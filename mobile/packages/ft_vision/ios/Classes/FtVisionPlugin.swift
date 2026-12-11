@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import Flutter
 import UIKit
 import Vision
@@ -94,6 +95,49 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// Reads an odometer photo several ways (normal, high-contrast grey, inverted for light-on-dark LCDs),
+  /// on the whole photo and on the centre band where the scanner box was. Returns every text line found.
+  static func odometerTexts(_ cg: CGImage) -> [String] {
+    let W = CGFloat(cg.width), H = CGFloat(cg.height)
+    var crops: [CGImage] = [cg]
+    if let band = cg.cropping(to: CGRect(x: W * 0.04, y: H * 0.22, width: W * 0.92, height: H * 0.46).integral) { crops.append(band) }
+    var out: [String] = []
+    for c in crops {
+      for v in variants(c) { out.append(contentsOf: ocr(v)) }
+    }
+    return out
+  }
+
+  static func variants(_ cg: CGImage) -> [CGImage] {
+    var out = [cg]
+    let ctx = CIContext(options: nil)
+    let base = CIImage(cgImage: cg)
+    guard let f = CIFilter(name: "CIColorControls") else { return out }
+    f.setValue(base, forKey: kCIInputImageKey)
+    f.setValue(0.0, forKey: kCIInputSaturationKey)
+    f.setValue(1.9, forKey: kCIInputContrastKey)
+    guard let grey = f.outputImage, let g = ctx.createCGImage(grey, from: grey.extent) else { return out }
+    out.append(g)
+    if let inv = CIFilter(name: "CIColorInvert") {
+      inv.setValue(grey, forKey: kCIInputImageKey)
+      if let io = inv.outputImage, let i = ctx.createCGImage(io, from: io.extent) { out.append(i) }
+    }
+    return out
+  }
+
+  static func ocr(_ cg: CGImage) -> [String] {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    request.minimumTextHeight = 0.015
+    do { try VNImageRequestHandler(cgImage: cg, options: [:]).perform([request]) } catch { return [] }
+    var out: [String] = []
+    for obs in request.results ?? [] {
+      for cand in obs.topCandidates(2) { out.append(cand.string) }
+    }
+    return out
+  }
+
   static func upright(_ img: UIImage) -> CGImage? {
     if img.imageOrientation == .up { return img.cgImage }
     let format = UIGraphicsImageRendererFormat()
@@ -154,7 +198,8 @@ class OdometerScannerController: UIViewController, DataScannerViewControllerDele
   private let valueLabel = UILabel()
   private let hintLabel = UILabel()
   private let useButton = UIButton(type: .system)
-  private var recent: [String] = []
+  private var picks: [(Date, String?)] = []
+  private var leader: String?
   private var latestTexts: [String] = []
   private var current: String?
   private var finished = false
@@ -170,7 +215,7 @@ class OdometerScannerController: UIViewController, DataScannerViewControllerDele
       isHighFrameRateTrackingEnabled: true,
       isPinchToZoomEnabled: true,
       isGuidanceEnabled: false,
-      isHighlightingEnabled: true)
+      isHighlightingEnabled: false)
     scanner.delegate = self
     addChild(scanner)
     scanner.view.frame = view.bounds
@@ -227,16 +272,15 @@ class OdometerScannerController: UIViewController, DataScannerViewControllerDele
     valueLabel.textAlignment = .center
     valueLabel.font = .monospacedDigitSystemFont(ofSize: 40, weight: .bold)
 
-    useButton.setTitle("Use this reading", for: .normal)
+    useButton.setTitle("Take photo", for: .normal)
     useButton.backgroundColor = blue
     useButton.tintColor = .white
     useButton.titleLabel?.font = .systemFont(ofSize: 18, weight: .semibold)
     useButton.layer.cornerRadius = 14
-    useButton.isHidden = true
     useButton.addTarget(self, action: #selector(onUse), for: .touchUpInside)
 
     let type = UIButton(type: .system)
-    type.setTitle("Can't scan? Take photo and type it", for: .normal)
+    type.setTitle("Can't read it? Type the number", for: .normal)
     type.tintColor = UIColor(white: 1, alpha: 0.8)
     type.addTarget(self, action: #selector(onManual), for: .touchUpInside)
 
@@ -295,22 +339,27 @@ class OdometerScannerController: UIViewController, DataScannerViewControllerDele
       if case .text(let t) = item { texts.append(t.transcript) }
     }
     latestTexts = texts
-    let best = pick(texts)
-    recent.append(best ?? "")
-    if recent.count > 6 { recent.removeFirst(recent.count - 6) }
-    current = best
-    if let b = best {
-      valueLabel.text = b + " km"
-      useButton.isHidden = false
-      hintLabel.text = "Hold steady…"
-      // Same number in the last 3 readings → capture automatically
-      if recent.count >= 3 && recent.suffix(3).allSatisfy({ $0 == b }) {
-        finish(value: b, steady: true)
-      }
-    } else {
-      valueLabel.text = " "
-      useButton.isHidden = true
+    // Vote over the last 2 seconds: one bad frame no longer resets the reading
+    let now = Date()
+    picks.append((now, pick(texts)))
+    picks.removeAll { now.timeIntervalSince($0.0) > 2.0 }
+    let valid = picks.compactMap { $0.1 }
+    let counts = Dictionary(grouping: valid, by: { $0 }).mapValues { $0.count }
+    guard let top = counts.max(by: { $0.value < $1.value }) else {
+      if picks.count > 6 { leader = nil; current = nil; valueLabel.text = " "; useButton.setTitle("Take photo", for: .normal) }
       hintLabel.text = texts.isEmpty ? "Point at the odometer and keep the numbers inside the box" : "Move closer to the odometer numbers"
+      return
+    }
+    if top.key != leader {
+      leader = top.key
+      current = top.key
+      valueLabel.text = top.key + " km"
+      useButton.setTitle("Use \(top.key)", for: .normal)
+    }
+    hintLabel.text = "Hold steady…"
+    // Clear winner seen several times → capture automatically
+    if top.value >= 4 && Double(top.value) >= Double(valid.count) * 0.6 {
+      finish(value: top.key, steady: true)
     }
   }
 
@@ -345,8 +394,9 @@ class OdometerScannerController: UIViewController, DataScannerViewControllerDele
 
   // MARK: actions
 
-  @objc private func onUse() { if let c = current { finish(value: c, steady: false) } }
-  @objc private func onManual() { finish(value: nil, steady: false) }
+  /// "Use 084354" when a reading is shown, otherwise "Take photo" (the photo is then read automatically)
+  @objc private func onUse() { finish(value: current, steady: false) }
+  @objc private func onManual() { finish(value: nil, steady: false, readPhoto: false) }
   @objc private func onCancel() {
     finished = true
     scanner.stopScanning()
@@ -367,20 +417,28 @@ class OdometerScannerController: UIViewController, DataScannerViewControllerDele
     d.unlockForConfiguration()
   }
 
-  private func finish(value: String?, steady: Bool) {
+  private func finish(value: String?, steady: Bool, readPhoto: Bool = true) {
     guard !finished else { return }
     finished = true
-    let generator = UINotificationFeedbackGenerator()
-    generator.notificationOccurred(.success)
-    hintLabel.text = "Got it"
+    UINotificationFeedbackGenerator().notificationOccurred(.success)
+    hintLabel.text = value == nil ? "Reading the photo…" : "Got it"
+    useButton.isEnabled = false
     Task { @MainActor in
       var path: String? = nil
-      if let img = try? await scanner.capturePhoto() { path = FtVisionPlugin.savePhoto(img, prefix: "odometer") }
+      var photoTexts: [String] = []
+      if let img = try? await scanner.capturePhoto() {
+        path = FtVisionPlugin.savePhoto(img, prefix: "odometer")
+        if readPhoto, let cg = FtVisionPlugin.upright(img) {
+          photoTexts = await Task.detached(priority: .userInitiated) { FtVisionPlugin.odometerTexts(cg) }.value
+        }
+      }
       scanner.stopScanning()
       setTorch(false)
-      var res: [String: Any] = ["texts": latestTexts, "steady": steady]
+      var finalValue = value
+      if finalValue == nil && !photoTexts.isEmpty { finalValue = pick(photoTexts) }
+      var res: [String: Any] = ["texts": latestTexts + photoTexts, "steady": steady]
       if let p = path { res["path"] = p }
-      if let v = value { res["value"] = v }
+      if let v = finalValue { res["value"] = v }
       dismiss(animated: true) { self.completion?(res) }
     }
   }

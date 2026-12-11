@@ -14,8 +14,13 @@ Future<OdometerCapture?> captureOdometer(BuildContext context,
         title: title, minDigits: (digits - 2).clamp(3, 7).toInt(), maxDigits: (digits + 1).clamp(4, 8).toInt(), lastKm: lastKm, expectedKm: expected);
     if (scan == null || !context.mounted) return null;
     if (scan.photoPath != null) {
-      final r = OdometerReader.assess(scan.value, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, steady: scan.steady);
-      final texts = scan.texts.map((t) => VisionText(t, scan.steady ? 0.95 : 0.7, 0, 0)).toList();
+      final texts = scan.texts.map((t) => VisionText(t, scan.steady ? 0.95 : 0.8, 0, 0)).toList();
+      // Live reading → check it; no live reading → use what was read from the photo
+      var r = OdometerReader.assess(scan.value, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, steady: scan.steady);
+      if (!scan.steady && texts.isNotEmpty) {
+        final fromPhoto = OdometerReader.read(texts, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast);
+        if (fromPhoto.value != null && (scan.value == null || fromPhoto.value == scan.value)) r = fromPhoto;
+      }
       return Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) =>
           ConfirmReadingPage(photo: scan.photoPath!, result: r, texts: texts, box: const Rect.fromLTWH(0, 0, 1, 1))));
     }
