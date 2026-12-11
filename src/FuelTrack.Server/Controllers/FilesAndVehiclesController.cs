@@ -1,0 +1,142 @@
+using FuelTrack.Core.Domain;
+using FuelTrack.Core.Ocr;
+using FuelTrack.Server.Auth;
+using FuelTrack.Server.Contracts;
+using FuelTrack.Server.Data;
+using FuelTrack.Server.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Controllers;
+
+[ApiController]
+[Authorize]
+[Route("api/files")]
+public class FilesController(AppDbContext db, FileStorage files, AccessService access, ReceiptProcessor receipts) : ControllerBase
+{
+    /// <summary>Upload a photo. kind = odometer | receipt | odoref (odometer reference photo; id = vehicle id).</summary>
+    [HttpPost("{kind}/{id:guid}")]
+    [RequestSizeLimit(15_000_000)]
+    public async Task<IActionResult> Upload(string kind, Guid id, IFormFile file, CancellationToken ct)
+    {
+        if (!FileStorage.Kinds.Contains(kind)) return BadRequest(new { message = "Unknown photo kind." });
+        if (file.Length == 0) return BadRequest(new { message = "Empty file." });
+        var me = User.UserId();
+
+        // Ownership: if the record already exists it must be yours. (Photos may arrive before the record.)
+        switch (kind)
+        {
+            case "odometer":
+                var r = await db.OdometerReadings.FirstOrDefaultAsync(x => x.Id == id, ct);
+                if (r is not null && r.EmployeeId != me) return Forbid();
+                var (p1, _) = await files.SaveAsync(kind, id, file.OpenReadStream());
+                if (r is not null) r.PhotoPath = p1;
+                break;
+            case "receipt":
+                var rc = await db.FuelReceipts.FirstOrDefaultAsync(x => x.Id == id, ct);
+                if (rc is not null && rc.EmployeeId != me) return Forbid();
+                var (p2, hash) = await files.SaveAsync(kind, id, file.OpenReadStream());
+                if (rc is not null)
+                {
+                    rc.PhotoPath = p2;
+                    rc.ImageHash = hash;
+                    await receipts.ProcessAsync(rc, ct); // re-check for duplicate photo
+                }
+                break;
+            case "odoref":
+                var v = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
+                if (v is null) return NotFound();
+                if (v.EmployeeId != me && !User.SeesEveryone()) return Forbid();
+                var (p3, _) = await files.SaveAsync(kind, id, file.OpenReadStream());
+                v.OdometerReferencePhoto = p3;
+                break;
+        }
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    [HttpGet("{kind}/{id:guid}")]
+    public async Task<IActionResult> Get(string kind, Guid id, CancellationToken ct)
+    {
+        if (!FileStorage.Kinds.Contains(kind)) return NotFound();
+        Guid? owner = kind switch
+        {
+            "odometer" => await db.OdometerReadings.Where(x => x.Id == id).Select(x => (Guid?)x.EmployeeId).FirstOrDefaultAsync(ct),
+            "receipt" => await db.FuelReceipts.Where(x => x.Id == id).Select(x => (Guid?)x.EmployeeId).FirstOrDefaultAsync(ct),
+            _ => await db.Vehicles.Where(x => x.Id == id).Select(x => (Guid?)x.EmployeeId).FirstOrDefaultAsync(ct)
+        };
+        if (owner is null || !await access.CanViewAsync(User, owner.Value)) return NotFound();
+        var path = files.FullPath(FileStorage.RelativePath(kind, id));
+        return System.IO.File.Exists(path) ? PhysicalFile(path, "image/jpeg") : NotFound();
+    }
+}
+
+/// <summary>Employees register their own car and its odometer camera profile from the app.</summary>
+[ApiController]
+[Authorize]
+[Route("api/vehicles")]
+public class VehiclesController(AppDbContext db, AuditService audit) : ControllerBase
+{
+    [HttpPost]
+    public async Task<ActionResult<Guid>> Create(VehicleUpsert v, [FromQuery] Guid? id, CancellationToken ct)
+    {
+        var vehicle = new Vehicle { Id = id ?? Guid.NewGuid(), EmployeeId = User.UserId() };
+        Apply(vehicle, v);
+        db.Vehicles.Add(vehicle);
+        audit.Log(User.UserId(), "VehicleAdded", nameof(Vehicle), vehicle.Id, vehicle.PlateNumber);
+        await db.SaveChangesAsync(ct);
+        return vehicle.Id;
+    }
+
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> Update(Guid id, VehicleUpsert v, CancellationToken ct)
+    {
+        var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (vehicle is null) return NotFound();
+        if (vehicle.EmployeeId != User.UserId() && !User.SeesEveryone()) return Forbid();
+        Apply(vehicle, v);
+        audit.Log(User.UserId(), "VehicleUpdated", nameof(Vehicle), id);
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Saves the marked odometer area (from the reference photo) and display type for this car.</summary>
+    [HttpPut("{id:guid}/odometer-profile")]
+    public async Task<IActionResult> OdometerProfile(Guid id, OdometerProfileUpdate p, CancellationToken ct)
+    {
+        var v = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (v is null) return NotFound();
+        if (v.EmployeeId != User.UserId() && !User.SeesEveryone()) return Forbid();
+        if (p.W <= 0 || p.H <= 0 || p.X < 0 || p.Y < 0 || p.X + p.W > 1.001 || p.Y + p.H > 1.001)
+            return BadRequest(new { message = "Region must be inside the photo (values 0–1)." });
+        v.OdometerDisplayType = p.DisplayType; v.OdometerDigitCount = Math.Clamp(p.DigitCount, 4, 7);
+        v.OdoRegionX = p.X; v.OdoRegionY = p.Y; v.OdoRegionW = p.W; v.OdoRegionH = p.H;
+        v.UpdatedUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Server-side odometer check (same logic as the phone). Useful for testing OCR output and for
+    /// the dashboard "re-check" button.
+    /// </summary>
+    [HttpPost("odometer-check")]
+    public async Task<ActionResult<OdometerResult>> OdometerCheck(OdometerCheckRequest req, CancellationToken ct)
+    {
+        var v = await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == req.VehicleId, ct);
+        if (v is null) return NotFound();
+        return OdometerReader.Read(req.Texts, v.OdometerDigitCount, v.LastOdometerKm, req.GpsKmSinceLast);
+    }
+
+    private static void Apply(Vehicle vehicle, VehicleUpsert v)
+    {
+        vehicle.PlateNumber = v.PlateNumber.Trim().ToUpperInvariant();
+        vehicle.Make = v.Make.Trim(); vehicle.Model = v.Model.Trim(); vehicle.Year = v.Year;
+        vehicle.FuelGrade = v.FuelGrade;
+        vehicle.TankCapacityLitres = Math.Clamp(v.TankCapacityLitres, 20, 200);
+        vehicle.RatedLPer100Km = Math.Clamp(v.RatedLPer100Km, 3, 30);
+        if (v.CityFactor is double f) vehicle.CityFactor = Math.Clamp(f, 1.0, 1.6);
+        vehicle.UpdatedUtc = DateTime.UtcNow;
+    }
+}

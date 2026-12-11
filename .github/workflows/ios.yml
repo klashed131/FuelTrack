@@ -1,0 +1,59 @@
+# Builds the FuelTrack iPhone app on a GitHub cloud Mac.
+# Result: a Release named "iPhone build N" with FuelTrack.ipa (install from Windows with Sideloadly).
+# The full build log is also saved to the "ci-logs" branch so problems can be diagnosed.
+name: iPhone app
+
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+
+      - name: Build iPhone app
+        shell: bash
+        working-directory: mobile
+        run: bash ci_build.sh ${{ github.run_number }} 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Publish release (FuelTrack.ipa)
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "ios-build-${{ github.run_number }}" mobile/build/FuelTrack.ipa \
+            --title "iPhone build ${{ github.run_number }}" \
+            --notes "Install from Windows with Sideloadly (see mobile/INSTALL-iPhone.md). Commit ${{ github.sha }}." \
+            --prerelease
+
+      - name: Save build log
+        if: always()
+        shell: bash
+        run: |
+          N=${{ github.run_number }}
+          STATUS=${{ job.status }}
+          REPO_URL="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          rm -rf /tmp/logs
+          if ! git clone --depth 1 --branch ci-logs "$REPO_URL" /tmp/logs 2>/dev/null; then
+            mkdir -p /tmp/logs && cd /tmp/logs && git init -q -b ci-logs && git remote add origin "$REPO_URL" && cd -
+          fi
+          cp build.log "/tmp/logs/build-$N.log" 2>/dev/null || echo "no log" > "/tmp/logs/build-$N.log"
+          cp "/tmp/logs/build-$N.log" /tmp/logs/latest.log
+          echo "build $N: $STATUS (commit ${{ github.sha }})" > /tmp/logs/latest-status.txt
+          cd /tmp/logs
+          git config user.name "FuelTrack CI"; git config user.email "ci@users.noreply.github.com"
+          git add -A && git commit -qm "Build $N: $STATUS" && git push -q origin ci-logs

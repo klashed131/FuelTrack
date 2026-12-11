@@ -1,0 +1,229 @@
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Auth;
+using FuelTrack.Server.Contracts;
+using FuelTrack.Server.Data;
+using FuelTrack.Server.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Controllers;
+
+/// <summary>
+/// Top-up flow:  Staff → Direct manager → Procurement manager → Procurement processes (loads the card).
+/// Any stage can ask the employee for more explanation / documents; the answer returns it to that stage.
+/// </summary>
+[ApiController]
+[Authorize]
+[Route("api/topups")]
+public class TopUpsController(AppDbContext db, TopUpService topUps, AccessService access, SettingsService settings, FileStorage files) : ControllerBase
+{
+    private static readonly TopUpStatus[] OpenStatuses =
+        { TopUpStatus.PendingJustification, TopUpStatus.PendingApproval, TopUpStatus.InfoRequested, TopUpStatus.ManagerApproved, TopUpStatus.Approved };
+    private static readonly string[] DocTypes = { ".jpg", ".jpeg", ".png", ".pdf", ".heic", ".webp" };
+
+    /// <summary>My fuel cards with balance and any open request (staff portal / app).</summary>
+    [HttpGet("cards")]
+    public async Task<IActionResult> MyCards(CancellationToken ct)
+    {
+        var me = User.UserId();
+        var cards = await db.FuelCards.AsNoTracking().Where(c => c.AssignedEmployeeId == me && c.IsActive).ToListAsync(ct);
+        var result = new List<object>();
+        foreach (var c in cards)
+        {
+            var loaded = await db.CardTopUps.Where(t => t.FuelCardId == c.Id).SumAsync(t => (decimal?)t.AmountAed, ct) ?? 0;
+            var spent = await db.FuelReceipts.Where(r => r.FuelCardId == c.Id && r.Status != ReceiptStatus.Rejected).SumAsync(r => (decimal?)r.TotalAed, ct) ?? 0;
+            var last = await db.CardTopUps.Where(t => t.FuelCardId == c.Id).OrderByDescending(t => t.TopUpUtc).Select(t => new { t.AmountAed, t.TopUpUtc }).FirstOrDefaultAsync(ct);
+            var open = await db.TopUpRequests.Where(t => t.FuelCardId == c.Id && OpenStatuses.Contains(t.Status))
+                .Select(t => new { t.Id, t.Status, t.RequestedAmountAed, t.CreatedUtc }).FirstOrDefaultAsync(ct);
+            result.Add(new { c.Id, c.Provider, c.CardLast4, c.Label, c.StandardTopUpAed, loadedAed = loaded, spentAed = spent,
+                balanceAed = Math.Max(0, loaded - spent), lastTopUp = last, openRequest = open });
+        }
+        return Ok(result);
+    }
+
+    /// <summary>Shows the automatic check before submitting (exactly what the approver will see).</summary>
+    [HttpPost("preview")]
+    public async Task<IActionResult> Preview(TopUpPreviewRequest req, CancellationToken ct)
+    {
+        var card = await MyCardAsync(req.FuelCardId, ct);
+        if (card is null) return NotFound(new { message = "This card is not assigned to you." });
+        var (j, input, since) = await topUps.BuildAsync(User.UserId(), card, ct);
+        return Ok(new { justification = j, input, periodStartUtc = since });
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> Submit(TopUpSubmit req, CancellationToken ct)
+    {
+        var card = await MyCardAsync(req.FuelCardId, ct);
+        if (card is null) return NotFound(new { message = "This card is not assigned to you." });
+        if (req.Id is Guid existing && await db.TopUpRequests.AnyAsync(t => t.Id == existing, ct))
+            return Ok(await db.TopUpRequests.AsNoTracking().FirstAsync(t => t.Id == existing, ct)); // already received (offline retry)
+
+        if (await db.TopUpRequests.AnyAsync(t => t.FuelCardId == card.Id && OpenStatuses.Contains(t.Status), ct))
+            return Conflict(new { message = "There is already an open top-up request for this card." });
+
+        var r = await topUps.SubmitAsync(User.UserId(), card, req.Amount, req.Justification, req.Id, ct);
+        await db.SaveChangesAsync(ct);
+        return Ok(new { r.Id, r.Status, r.RequiresJustification });
+    }
+
+    [HttpPost("{id:guid}/justify")]
+    public async Task<IActionResult> Justify(Guid id, TopUpJustify req, CancellationToken ct)
+    {
+        var r = await db.TopUpRequests.FirstOrDefaultAsync(x => x.Id == id && x.EmployeeId == User.UserId(), ct);
+        if (r is null) return NotFound();
+        if (r.Status is not (TopUpStatus.PendingJustification or TopUpStatus.InfoRequested))
+            return BadRequest(new { message = "This request is not waiting for an explanation." });
+        if (string.IsNullOrWhiteSpace(req.Justification) || req.Justification.Trim().Length < 10)
+            return BadRequest(new { message = "Please explain in a few words (at least 10 characters)." });
+        await topUps.AddJustificationAsync(r, req.Justification, ct);
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Requests with the full check broken into clear parts (figures, reasons, explanation, findings, timeline).</summary>
+    [HttpGet]
+    public async Task<IActionResult> List([FromQuery] TopUpStatus? status, [FromQuery] Guid? employeeId, CancellationToken ct)
+    {
+        var s = await settings.GetAsync();
+        var visible = access.VisibleEmployeeIds(User);
+        var q = db.TopUpRequests.AsNoTracking().Where(t => visible.Contains(t.EmployeeId));
+        if (status is TopUpStatus st) q = q.Where(t => t.Status == st);
+        if (employeeId is Guid e) q = q.Where(t => t.EmployeeId == e);
+        var items = await q.OrderByDescending(t => t.CreatedUtc).Take(200).ToListAsync(ct);
+
+        var empIds = items.Select(i => i.EmployeeId).Distinct().ToList();
+        var people = await db.Employees.AsNoTracking().Select(x => new { x.Id, x.FullName, x.EmployeeNo, x.Department }).ToDictionaryAsync(x => x.Id, ct);
+        var cardIds = items.Select(i => i.FuelCardId).Distinct().ToList();
+        var cards = await db.FuelCards.AsNoTracking().Where(c => cardIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.CardLast4, ct);
+        var reqIds = items.Select(i => i.Id).ToList();
+        var loads = await db.CardTopUps.AsNoTracking().Where(t => t.TopUpRequestId != null && reqIds.Contains(t.TopUpRequestId.Value)).ToListAsync(ct);
+        var flags = await db.Flags.AsNoTracking()
+            .Where(f => empIds.Contains(f.EmployeeId) && f.Status == FlagStatus.Open && f.Severity != FlagSeverity.Info)
+            .OrderByDescending(f => f.Severity).ThenByDescending(f => f.CreatedUtc).ToListAsync(ct);
+
+        string? Name(Guid? id) => id is Guid g && people.TryGetValue(g, out var p) ? p.FullName : null;
+        var managers = await db.Employees.AsNoTracking().Where(x => empIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.ManagerId, ct);
+        var me = User.UserId(); var role = User.Role();
+        var canAct = new Dictionary<Guid, bool>();
+        foreach (var t in items) canAct[t.Id] = (await topUps.CanActAsync(t, me, role, ct)).can;
+
+        return Ok(items.Select(t =>
+        {
+            var extra = t.ReceiptsTotalAed - t.ExpectedCostAed;
+            var reasons = new List<object>();
+            if (t.VariancePct > s.SpendVarianceThresholdPct && extra > s.MinVarianceAed)
+                reasons.Add(new { kind = "overspend", text = $"Fuel bought is {extra:0} AED ({t.VariancePct:0}%) more than the logged trips need. The limit is {s.SpendVarianceThresholdPct:0}%." });
+            if (t.TripsCount == 0 && t.ReceiptsTotalAed > s.MinVarianceAed)
+                reasons.Add(new { kind = "notrips", text = $"{t.ReceiptsTotalAed:0} AED of fuel was bought but no trips were logged." });
+            if (t.LastTopUpAed > 0 && t.EstimatedCardBalanceAed > t.LastTopUpAed * (decimal)(s.EarlyTopUpRemainingPct / 100) && t.EstimatedCardBalanceAed > s.MinVarianceAed)
+                reasons.Add(new { kind = "early", text = $"The card should still have about {t.EstimatedCardBalanceAed:0} AED from the last top-up." });
+            if (t.OpenFlagsCount > 0)
+                reasons.Add(new { kind = "findings", text = $"{t.OpenFlagsCount} finding{(t.OpenFlagsCount == 1 ? "" : "s")} on trips or bills still need an explanation." });
+            var load = loads.FirstOrDefault(l => l.TopUpRequestId == t.Id);
+            var p = people.GetValueOrDefault(t.EmployeeId);
+            // While waiting for the employee's reply, show the stage that asked as the current one
+            var at = t.Status == TopUpStatus.InfoRequested ? t.InfoReturnStatus ?? TopUpStatus.PendingApproval : t.Status;
+            return new
+            {
+                t.Id, t.EmployeeId, employee = p?.FullName, employeeNo = p?.EmployeeNo, department = p?.Department,
+                t.FuelCardId, cardLast4 = cards.GetValueOrDefault(t.FuelCardId),
+                t.RequestedAmountAed, t.CreatedUtc, t.Status, t.PeriodStartUtc, t.PeriodEndUtc,
+                figures = new
+                {
+                    t.LastTopUpAed, t.ReceiptsTotalAed, t.ReceiptsLitres, t.TripsCount, t.TripsKm, t.ExpectedLitres,
+                    t.ExpectedCostAed, differenceAed = extra, t.VariancePct, t.EstimatedCardBalanceAed, t.OpenFlagsCount
+                },
+                t.RequiresJustification, reasons, t.Justification,
+                findings = flags.Where(f => f.EmployeeId == t.EmployeeId).Take(6)
+                    .Select(f => new { f.Id, f.Code, f.Severity, f.Message, f.TripId, f.ReceiptId, f.CreatedUtc }),
+                stages = new object[]
+                {
+                    new { key = "submitted", label = "Submitted", who = p?.FullName, utc = (DateTime?)t.CreatedUtc, note = (string?)null, state = "done" },
+                    new { key = "manager", label = "Direct manager", who = Name(t.ManagerById) ?? Name(managers.GetValueOrDefault(t.EmployeeId)), utc = t.ManagerUtc, note = t.ManagerNote,
+                          state = t.ManagerUtc != null || t.ManagerNote != null ? "done" : at == TopUpStatus.PendingApproval ? "current" : "waiting" },
+                    new { key = "procurementManager", label = "Procurement manager", who = Name(t.ProcurementManagerById), utc = t.ProcurementManagerUtc, note = t.ProcurementManagerNote,
+                          state = t.ProcurementManagerUtc != null ? "done" : at == TopUpStatus.ManagerApproved ? "current" : "waiting" },
+                    new { key = "processed", label = "Processed by procurement", who = Name(load?.RecordedById), utc = load?.TopUpUtc, note = load?.Notes,
+                          state = load != null ? "done" : at == TopUpStatus.Approved ? "current" : "waiting" },
+                },
+                infoRequest = t.InfoRequestedUtc is null ? null : new { by = Name(t.InfoRequestedById), utc = t.InfoRequestedUtc, note = t.InfoRequestNote, open = t.Status == TopUpStatus.InfoRequested },
+                rejected = t.Status == TopUpStatus.Rejected ? new { by = Name(t.DecidedById), utc = t.DecidedUtc, note = t.DecisionNote } : null,
+                loaded = load is null ? null : new { by = Name(load.RecordedById), utc = load.TopUpUtc, amountAed = load.AmountAed, notes = load.Notes },
+                documents = files.ListDocs(t.Id),
+                canAct = canAct[t.Id],
+                isMine = t.EmployeeId == me,
+                t.SummaryText
+            };
+        }));
+    }
+
+    /// <summary>Approve / reject / ask for more information at the current stage (direct manager, procurement manager, or procurement).</summary>
+    [HttpPost("{id:guid}/decide")]
+    public async Task<IActionResult> Decide(Guid id, TopUpActionRequest req, CancellationToken ct)
+    {
+        var r = await db.TopUpRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (r is null) return NotFound();
+        var (can, why) = await topUps.CanActAsync(r, User.UserId(), User.Role(), ct);
+        if (!can) return BadRequest(new { message = why });
+        if (!Enum.TryParse<TopUpService.Action>(req.Action, true, out var action))
+            return BadRequest(new { message = "Action must be Approve, Reject or RequestInfo." });
+        if (r.Status == TopUpStatus.Approved && action == TopUpService.Action.Approve)
+            return BadRequest(new { message = "This request is fully approved — use 'Mark as processed' after loading the card." });
+        if (action is TopUpService.Action.Reject or TopUpService.Action.RequestInfo && string.IsNullOrWhiteSpace(req.Note))
+            return BadRequest(new { message = action == TopUpService.Action.Reject ? "Please give the reason for rejecting." : "Please write what the employee should explain or upload." });
+        if (action == TopUpService.Action.Approve && r.RequiresJustification && string.IsNullOrWhiteSpace(r.Justification) && string.IsNullOrWhiteSpace(req.Note))
+            return BadRequest(new { message = "This request is above the limits and has no explanation. Add a note explaining why you approve it." });
+
+        await topUps.DecideAsync(r, User.UserId(), action, string.IsNullOrWhiteSpace(req.Note) ? null : req.Note.Trim(), req.Amount, ct);
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Procurement: the card has been loaded.</summary>
+    [HttpPost("{id:guid}/loaded")]
+    public async Task<IActionResult> Loaded(Guid id, TopUpLoaded req, CancellationToken ct)
+    {
+        var r = await db.TopUpRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (r is null) return NotFound();
+        if (r.Status != TopUpStatus.Approved) return BadRequest(new { message = "Only fully approved requests can be processed." });
+        var (can, why) = await topUps.CanActAsync(r, User.UserId(), User.Role(), ct);
+        if (!can) return BadRequest(new { message = why });
+        var amount = req.AmountAed is > 0 ? req.AmountAed.Value : r.RequestedAmountAed;
+        await topUps.CompleteAsync(r, User.UserId(), amount, req.Reference, req.Note, ct);
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    // ----- Supporting documents (receipts, approvals, emails, photos) -----
+
+    [HttpPost("{id:guid}/documents")]
+    [RequestSizeLimit(20_000_000)]
+    public async Task<IActionResult> Upload(Guid id, IFormFile file, CancellationToken ct)
+    {
+        var r = await db.TopUpRequests.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (r is null) return NotFound();
+        if (r.EmployeeId != User.UserId() && !await access.CanViewAsync(User, r.EmployeeId)) return Forbid();
+        if (r.Status is TopUpStatus.Rejected or TopUpStatus.ToppedUp) return BadRequest(new { message = "This request is closed." });
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        if (!DocTypes.Contains(ext)) return BadRequest(new { message = "Upload a photo (JPG, PNG, HEIC) or a PDF." });
+        if (file.Length == 0 || file.Length > 15_000_000) return BadRequest(new { message = "File must be under 15 MB." });
+        await files.SaveDocAsync(id, file.FileName, file.OpenReadStream());
+        return NoContent();
+    }
+
+    [HttpGet("{id:guid}/documents/{name}")]
+    public async Task<IActionResult> Document(Guid id, string name, CancellationToken ct)
+    {
+        var r = await db.TopUpRequests.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (r is null || !await access.CanViewAsync(User, r.EmployeeId)) return NotFound();
+        var path = files.DocPath(id, name);
+        if (path is null) return NotFound();
+        var type = Path.GetExtension(path).ToLowerInvariant() switch { ".pdf" => "application/pdf", ".png" => "image/png", ".webp" => "image/webp", ".heic" => "image/heic", _ => "image/jpeg" };
+        return PhysicalFile(path, type, Path.GetFileName(path));
+    }
+
+    private Task<FuelCard?> MyCardAsync(Guid cardId, CancellationToken ct) =>
+        db.FuelCards.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cardId && c.AssignedEmployeeId == User.UserId() && c.IsActive, ct);
+}

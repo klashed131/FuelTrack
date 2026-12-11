@@ -1,0 +1,75 @@
+using FuelTrack.Core.Domain;
+
+namespace FuelTrack.Core.Calc;
+
+public record DistanceDecision(double? FinalKm, DistanceSource Source, bool Mismatch, double? DifferencePct);
+
+public record FuelEstimate(double LPer100Km, double Litres, decimal PricePerLitre, decimal CostAed);
+
+public record FullTankFill(DateTime Utc, double OdometerKm, double Litres, bool IsFullTank);
+
+public static class FuelCalculator
+{
+    /// <summary>
+    /// The confirmed odometer is the car's own record, so it wins when available.
+    /// GPS is used as a cross-check, or as the distance when there is no odometer pair.
+    /// </summary>
+    public static DistanceDecision DecideDistance(double? gpsKm, double? odometerKm, double tolerancePct, double minAbsKm = 3)
+    {
+        var hasGps = gpsKm is > 0;
+        var hasOdo = odometerKm is >= 0;
+
+        if (hasOdo && hasGps)
+        {
+            var diffPct = Math.Abs(odometerKm!.Value - gpsKm!.Value) / Math.Max(odometerKm.Value, gpsKm.Value) * 100;
+            // Both the % and the km difference must be meaningful (short trips / whole-km odometers are not flagged)
+            var mismatch = diffPct > tolerancePct && Math.Abs(odometerKm.Value - gpsKm.Value) > minAbsKm;
+            return new DistanceDecision(odometerKm, DistanceSource.Odometer, mismatch, Math.Round(diffPct, 1));
+        }
+        if (hasOdo) return new DistanceDecision(odometerKm, DistanceSource.Odometer, false, null);
+        if (hasGps) return new DistanceDecision(gpsKm, DistanceSource.Gps, false, null);
+        return new DistanceDecision(null, DistanceSource.None, false, null);
+    }
+
+    /// <summary>Litres per 100 km to use: learned real figure if known, otherwise rated × city factor.</summary>
+    public static double EffectiveLPer100Km(Vehicle v) =>
+        v.LearnedLPer100Km ?? Math.Round(v.RatedLPer100Km * v.CityFactor, 2);
+
+    public static FuelEstimate Estimate(double km, double lPer100Km, decimal pricePerLitre)
+    {
+        var litres = Math.Round(km * lPer100Km / 100.0, 2);
+        var cost = Math.Round((decimal)litres * pricePerLitre, 2, MidpointRounding.AwayFromZero);
+        return new FuelEstimate(lPer100Km, litres, pricePerLitre, cost);
+    }
+
+    /// <summary>
+    /// Real consumption from the full-tank method: between two full-tank fills, all litres put in
+    /// after the first full tank (up to and including the second) were burned over that distance.
+    /// Averages the most recent intervals and ignores impossible values.
+    /// </summary>
+    public static double? LearnConsumption(IEnumerable<FullTankFill> fills, int maxIntervals = 5)
+    {
+        var list = fills.Where(f => f.OdometerKm > 0).OrderBy(f => f.OdometerKm).ToList();
+        var results = new List<double>();
+        int? lastFullIdx = null;
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (!list[i].IsFullTank) continue;
+            if (lastFullIdx is int start)
+            {
+                var km = list[i].OdometerKm - list[start].OdometerKm;
+                var litres = list.Skip(start + 1).Take(i - start).Sum(f => f.Litres);
+                if (km >= 50)
+                {
+                    var l100 = litres / km * 100;
+                    if (l100 is >= 3 and <= 30) results.Add(l100);
+                }
+            }
+            lastFullIdx = i;
+        }
+
+        if (results.Count == 0) return null;
+        return Math.Round(results.TakeLast(maxIntervals).Average(), 2);
+    }
+}

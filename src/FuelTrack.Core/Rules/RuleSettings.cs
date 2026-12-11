@@ -1,0 +1,40 @@
+namespace FuelTrack.Core.Rules;
+
+/// <summary>All thresholds the admin can change from the dashboard. Stored as JSON in AppSettings.</summary>
+public record RuleSettings
+{
+    /// <summary>Odometer km vs GPS km allowed difference before flagging (%).</summary>
+    public double OdometerGpsTolerancePct { get; init; } = 15;
+    /// <summary>Card spend vs expected fuel cost allowed difference before justification is required (%).</summary>
+    public double SpendVarianceThresholdPct { get; init; } = 15;
+    /// <summary>Minutes without movement before the "end trip?" alert.</summary>
+    public int IdleAlertMinutes { get; init; } = 5;
+    /// <summary>A gap in GPS points longer than this while the car moved counts as a GPS gap.</summary>
+    public int GpsGapMinutes { get; init; } = 3;
+    /// <summary>Distance driven vs expected road route before flagging a detour (%).</summary>
+    public double RouteDetourPct { get; init; } = 30;
+    public TimeOnly WorkDayStart { get; init; } = new(7, 0);
+    public TimeOnly WorkDayEnd { get; init; } = new(19, 0);
+    /// <summary>UAE weekend by default.</summary>
+    public DayOfWeek[] WeekendDays { get; init; } = { DayOfWeek.Saturday, DayOfWeek.Sunday };
+    /// <summary>Local time offset for work-hour checks (UAE = +4).</summary>
+    public double UtcOffsetHours { get; init; } = 4;
+    /// <summary>Allowed difference between receipt price/litre and official price (AED).</summary>
+    public decimal PriceToleranceAed { get; init; } = 0.03m;
+    /// <summary>Share of odometer readings edited by hand in a month before flagging (%).</summary>
+    public double FrequentEditPct { get; init; } = 30;
+    /// <summary>Learned consumption this much above rated (×CityFactor) flags the car (%).</summary>
+    public double ConsumptionAbovePct { get; init; } = 25;
+    /// <summary>If the card should still hold more than this share of the last top-up, a new request is "early" (%).</summary>
+    public double EarlyTopUpRemainingPct { get; init; } = 25;
+    /// <summary>Ignore money differences smaller than this, even if the % is high (AED).</summary>
+    public decimal MinVarianceAed { get; init; } = 50m;
+    /// <summary>Odometer vs GPS differences smaller than this are never flagged (km).</summary>
+    public double MinOdometerGapKm { get; init; } = 3;
+    /// <summary>Fills smaller than this are not checked for "no trips around fill" (litres).</summary>
+    public double MinFillLitresToCheck { get; init; } = 10;
+    /// <summary>Tell the employee's manager every time new trips/bills arrive from a phone.</summary>
+    public bool NotifyManagersOnSync { get; init; } = true;
+    /// <summary>Server addresses the app tries in order (office LAN first, then internet).</summary>
+    public string[] ServerAddresses { get; init; } = { "http://fueltrack-server.local:5080" };
+}

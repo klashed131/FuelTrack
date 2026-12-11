@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Prepares the generated iOS project for FuelTrack (run in the cloud build after `flutter create`).
+set -euo pipefail
+PL=ios/Runner/Info.plist
+pb() { /usr/libexec/PlistBuddy -c "$1" "$PL"; }
+del() { /usr/libexec/PlistBuddy -c "Delete :$1" "$PL" 2>/dev/null || true; }
+
+for k in CFBundleDisplayName NSCameraUsageDescription NSLocationWhenInUseUsageDescription \
+         NSLocationAlwaysAndWhenInUseUsageDescription NSLocationAlwaysUsageDescription UIBackgroundModes NSAppTransportSecurity; do del "$k"; done
+
+pb "Add :CFBundleDisplayName string FuelTrack"
+pb "Add :NSCameraUsageDescription string 'FuelTrack uses the camera to read your odometer and fuel receipts.'"
+pb "Add :NSLocationWhenInUseUsageDescription string 'FuelTrack records the route of your work trips to calculate distance and fuel.'"
+pb "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Allow Always so FuelTrack can keep recording your work trip while the phone is locked. Location is recorded only while a trip is running.'"
+pb "Add :NSLocationAlwaysUsageDescription string 'FuelTrack records your route only while a work trip is running.'"
+pb "Add :UIBackgroundModes array"
+pb "Add :UIBackgroundModes:0 string location"
+pb "Add :UIBackgroundModes:1 string fetch"
+# Office server is plain http on the local network
+pb "Add :NSAppTransportSecurity dict"
+pb "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true"
+pb "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
+
+# Minimum iOS 14 (Apple Vision text recognition, camera & location plugins)
+sed -i '' "s/^# platform :ios.*/platform :ios, '14.0'/" ios/Podfile || true
+grep -q "^platform :ios" ios/Podfile || sed -i '' "1s/^/platform :ios, '14.0'\n/" ios/Podfile
+sed -i '' -E "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = 14.0;/g" ios/Runner.xcodeproj/project.pbxproj
+
+# App version shown on the phone
+echo "iOS project prepared."

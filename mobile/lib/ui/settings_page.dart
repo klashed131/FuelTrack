@@ -1,0 +1,82 @@
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../api.dart';
+import '../app_state.dart';
+import '../db.dart';
+import '../trip_service.dart';
+import 'car_setup_page.dart';
+import 'login_page.dart';
+import 'theme.dart';
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late final _addr = TextEditingController(text: Api.addresses.join('\n'));
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppState.I;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${s.me?['fullName'] ?? ''}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          Text('${s.me?['employeeNo'] ?? ''} · ${s.organization}', style: const TextStyle(color: Brand.ink2)),
+        ])),
+        const SizedBox(height: 12),
+        for (final v in s.vehicles)
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: Panel(
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CarSetupPage(existing: v))),
+            child: Row(children: [
+              const Icon(Icons.directions_car, color: Brand.primary), const SizedBox(width: 12),
+              Expanded(child: Text('${v['make']} ${v['model']} · ${v['plateNumber']}\n${gradeNames[v['fuelGrade']] ?? ''} · tank ${v['tankCapacityLitres']} L',
+                  style: const TextStyle(height: 1.4))),
+              const Icon(Icons.chevron_right),
+            ]),
+          )),
+        if (s.vehicles.isEmpty)
+          OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CarSetupPage())),
+              icon: const Icon(Icons.add), label: const Text('Set up my car')),
+        const SizedBox(height: 16),
+        const Text('Server addresses', style: TextStyle(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        const Text('One per line. The office address first, then the internet address. Your admin can also set these on the server.',
+            style: TextStyle(color: Brand.ink2, fontSize: 13)),
+        const SizedBox(height: 8),
+        TextField(controller: _addr, maxLines: 3, autocorrect: false, keyboardType: TextInputType.url),
+        const SizedBox(height: 8),
+        OutlinedButton(onPressed: () async {
+          await Api.saveAddresses(_addr.text.split('\n'));
+          final ok = await Api.findServer();
+          if (context.mounted) snack(context, ok ? 'Connected to ${Api.baseUrl}' : 'No server answered.', error: !ok);
+        }, child: const Text('Save & test connection')),
+        const SizedBox(height: 16),
+        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.open_in_browser), title: const Text('Open web portal'),
+            subtitle: const Text('Requests, documents and reports in the browser'),
+            onTap: () { if (Api.baseUrl != null) launchUrl(Uri.parse(Api.baseUrl!), mode: LaunchMode.externalApplication); }),
+        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.logout, color: Brand.bad), title: const Text('Sign out', style: TextStyle(color: Brand.bad)),
+            onTap: () async {
+              if (TripService.I.running) { snack(context, 'Stop the running trip first.', error: true); return; }
+              final pending = await LocalDb.pendingCount();
+              if (!context.mounted) return;
+              final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+                title: const Text('Sign out?'),
+                content: Text(pending > 0 ? '$pending item(s) have not been sent yet and will be deleted from this phone.' : 'You can sign in again any time.'),
+                actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                  TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sign out'))]));
+              if (ok != true) return;
+              await Api.logout();
+              await LocalDb.clearAll();
+              if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false);
+            }),
+        const SizedBox(height: 30),
+        Text('FuelTrack v0.3 · ${s.organization}\n$copyright\nDeveloped by $developer',
+            textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontSize: 12, height: 1.5)),
+      ]),
+    );
+  }
+}

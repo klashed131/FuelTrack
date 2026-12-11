@@ -1,0 +1,389 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:sqflite/sqflite.dart';
+import '../app_state.dart';
+import '../db.dart';
+import '../sync.dart';
+import '../trip_service.dart';
+import 'camera_page.dart';
+import 'car_setup_page.dart';
+import 'receipt_page.dart';
+import 'requests_page.dart';
+import 'settings_page.dart';
+import 'theme.dart';
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  List<Map<String, Object?>> _recent = [];
+  Timer? _timer;
+  bool _syncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    TripService.I.addListener(_refresh);
+    AppState.I.addListener(_refresh);
+    _loadRecent();
+    _sync(quiet: true);
+    _timer = Timer.periodic(const Duration(minutes: 15), (_) => _sync(quiet: true));
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    TripService.I.removeListener(_refresh);
+    AppState.I.removeListener(_refresh);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _sync(quiet: true);
+  }
+
+  void _refresh() { if (mounted) setState(() {}); }
+
+  Future<void> _loadRecent() async {
+    final d = await LocalDb.db;
+    _recent = await d.query('trips', where: "status != 'Active'", orderBy: 'start_utc DESC', limit: 10);
+    _refresh();
+  }
+
+  Future<void> _sync({bool quiet = false}) async {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+    try {
+      final msg = await SyncService.run(quiet: quiet);
+      if (msg != null && mounted) snack(context, msg);
+    } catch (e) {
+      if (!quiet && mounted) snack(context, e.toString(), error: true);
+    } finally {
+      await AppState.I.refreshPending();
+      await _loadRecent();
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<double?> _lastOdometer(String vehicleId) async {
+    final d = await LocalDb.db;
+    final local = Sqflite.firstIntValue(await d.rawQuery('SELECT CAST(MAX(confirmed) AS INTEGER) FROM readings WHERE vehicle_id = ?', [vehicleId]));
+    final server = (AppState.I.vehicle(vehicleId)?['lastOdometerKm'] as num?)?.toDouble();
+    final l = local?.toDouble();
+    if (l == null) return server;
+    if (server == null) return l;
+    return l > server ? l : server;
+  }
+
+  Rect? _boxOf(Map<String, dynamic> v) {
+    final w = (v['odoRegionW'] as num?)?.toDouble() ?? 0;
+    if (w <= 0) return null;
+    return Rect.fromLTWH((v['odoRegionX'] as num).toDouble(), (v['odoRegionY'] as num).toDouble(), w, (v['odoRegionH'] as num).toDouble());
+  }
+
+  Future<String> _saveReading(OdometerCapture c, String vehicleId, String kind, double? lat, double? lng) async {
+    final id = uuid.v4();
+    await (await LocalDb.db).insert('readings', {
+      'id': id, 'vehicle_id': vehicleId, 'kind': kind, 'captured_utc': nowUtc(), 'lat': lat, 'lng': lng,
+      'ocr_value': c.ocrValue, 'ocr_conf': c.confidenceName, 'ocr_texts': c.textsJson, 'expected': c.expected,
+      'confirmed': c.confirmed, 'photo_path': c.photoPath, 'synced': 0, 'photo_synced': 0,
+    });
+    return id;
+  }
+
+  // ------------------------------------------------------------------ start / stop
+
+  Future<void> _startTrip() async {
+    if (AppState.I.vehicles.isEmpty) {
+      final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const CarSetupPage()));
+      if (ok != true) return;
+    }
+    final v = AppState.I.vehicles.length == 1 ? AppState.I.vehicles.first : await _pickVehicle();
+    if (v == null || !mounted) return;
+    final perm = await TripService.ensurePermission();
+    if (perm != null) { if (mounted) snack(context, perm, error: true); return; }
+    final posFuture = TripService.currentPosition();
+    final last = await _lastOdometer(v['id']);
+    if (!mounted) return;
+    final cap = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) => CameraPage(
+        mode: CameraMode.odometer, title: 'Start: odometer photo', box: _boxOf(v),
+        digits: (v['odometerDigitCount'] as num?)?.toInt(), lastKm: last)));
+    if (cap == null) return;
+    final pos = await posFuture;
+    if (pos == null) { if (mounted) snack(context, 'Could not get your location. Try again outside.', error: true); return; }
+    final readingId = await _saveReading(cap, v['id'], 'TripStart', pos.latitude, pos.longitude);
+    await TripService.I.start(vehicleId: v['id'], readingId: readingId, at: pos);
+    if (mounted) snack(context, 'Trip started. Drive safely — you can lock your phone.');
+  }
+
+  Future<void> _stopTrip() async {
+    final t = TripService.I.active!;
+    final v = AppState.I.vehicle(t['vehicle_id'] as String?)!;
+    final d = await LocalDb.db;
+    final startRow = await d.query('readings', where: 'id = ?', whereArgs: [t['start_reading_id']]);
+    final startOdo = startRow.isEmpty ? null : (startRow.first['confirmed'] as num?)?.toDouble();
+    final posFuture = TripService.currentPosition();
+    if (!mounted) return;
+    final cap = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) => CameraPage(
+        mode: CameraMode.odometer, title: 'End: odometer photo', box: _boxOf(v),
+        digits: (v['odometerDigitCount'] as num?)?.toInt(), lastKm: startOdo, gpsKmSinceLast: TripService.I.kmSoFar)));
+    if (cap == null) return;
+    final pos = await posFuture;
+    final readingId = await _saveReading(cap, v['id'], 'TripEnd', pos?.latitude, pos?.longitude);
+    final summary = await TripService.I.finish(readingId: readingId, startOdo: startOdo ?? cap.confirmed, endOdo: cap.confirmed, at: pos);
+    if (!mounted) return;
+    final purpose = await Navigator.push<String?>(context, MaterialPageRoute(builder: (_) => SummaryPage(summary: summary)));
+    await TripService.I.confirm(purpose);
+    await AppState.I.refreshPending();
+    await _loadRecent();
+    _sync(quiet: true);
+  }
+
+  Future<Map<String, dynamic>?> _pickVehicle() => showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const ListTile(title: Text('Which car?', style: TextStyle(fontWeight: FontWeight.w700))),
+            for (final v in AppState.I.vehicles)
+              ListTile(leading: const Icon(Icons.directions_car), title: Text('${v['make']} ${v['model']}'), subtitle: Text('${v['plateNumber']}'),
+                  onTap: () => Navigator.pop(ctx, v)),
+          ])));
+
+  // ------------------------------------------------------------------ UI
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppState.I, t = TripService.I;
+    final card = s.cards.isEmpty ? null : s.cards.first;
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(s.organization, style: const TextStyle(fontSize: 12, color: Brand.ink2, fontWeight: FontWeight.w500)),
+          Text('Hi ${(s.me?['fullName'] as String? ?? '').split(' ').first}'),
+        ]),
+        actions: [
+          IconButton(icon: _syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
+              onPressed: () => _sync()),
+          IconButton(icon: const Icon(Icons.settings_outlined),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsPage()))),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: () => _sync(),
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+          if (t.running) _runningCard(t) else _startCard(),
+          const SizedBox(height: 14),
+          Row(children: [
+            Expanded(child: _tile(Icons.credit_card, 'Card balance', card == null ? '—' : '${aed(card['estimatedBalanceAed'] as num?)} AED',
+                card == null ? 'No card assigned' : 'ENOC ••${card['cardLast4']}',
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RequestsPage())))),
+            const SizedBox(width: 12),
+            Expanded(child: _tile(Icons.receipt_long, 'Fuel bill', 'Add bill', 'Photo of receipt', () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const ReceiptPage()));
+              await AppState.I.refreshPending();
+              _sync(quiet: true);
+            })),
+          ]),
+          const SizedBox(height: 14),
+          _syncRow(s),
+          if (s.notifications.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            const Text('Updates', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+            const SizedBox(height: 8),
+            for (final n in s.notifications.take(4))
+              Padding(padding: const EdgeInsets.only(bottom: 8), child: Panel(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${n['title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text('${n['body']}', style: const TextStyle(color: Brand.ink2)),
+              ]))),
+          ],
+          const SizedBox(height: 18),
+          const Text('Recent trips', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+          const SizedBox(height: 8),
+          if (_recent.isEmpty) const Panel(child: Text('No trips yet. Tap “Start trip” before you drive for work.', style: TextStyle(color: Brand.ink2))),
+          for (final r in _recent) _tripRow(r),
+        ]),
+      ),
+    );
+  }
+
+  Widget _startCard() => Panel(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Going out for work?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          const Text('Take a photo of the odometer to start. The app records the route by itself.', style: TextStyle(color: Brand.ink2)),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _startTrip, icon: const Icon(Icons.play_arrow_rounded, size: 28),
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(60)),
+            label: const Text('Start trip', style: TextStyle(fontSize: 18)),
+          ),
+        ]),
+      );
+
+  Widget _runningCard(TripService t) {
+    final start = DateTime.tryParse(t.active!['start_utc'] as String? ?? '')?.toLocal();
+    final mins = start == null ? 0 : DateTime.now().difference(start).inMinutes;
+    return Card(
+      color: Brand.navy,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Row(children: [
+            Icon(Icons.circle, color: Color(0xFF34D399), size: 12), SizedBox(width: 8),
+            Text('Trip running', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16)),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            _big('${km1(t.liveKm)} km', 'GPS distance'),
+            const SizedBox(width: 24),
+            _big('${mins ~/ 60}h ${mins % 60}m', 'since ${start == null ? '' : DateFormat.Hm().format(start)}'),
+            const SizedBox(width: 24),
+            _big('${t.stops.length}', 'stops'),
+          ]),
+          if ((t.active!['start_place'] as String?) != null) ...[
+            const SizedBox(height: 10),
+            Text('From ${t.active!['start_place']}${t.stops.isEmpty ? '' : ' → ${t.stops.map((s) => s['place'] ?? 'Stop').join(' → ')}'}',
+                style: const TextStyle(color: Colors.white70)),
+          ],
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _stopTrip, icon: const Icon(Icons.stop_rounded, size: 28),
+            style: FilledButton.styleFrom(backgroundColor: Brand.bad, minimumSize: const Size.fromHeight(58)),
+            label: const Text('Stop trip', style: TextStyle(fontSize: 18)),
+          ),
+          TextButton(
+            onPressed: () async {
+              final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+                title: const Text('Cancel this trip?'), content: const Text('Use this only if you started a trip by mistake. Nothing will be saved.'),
+                actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep trip')),
+                  TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Cancel trip', style: TextStyle(color: Brand.bad)))]));
+              if (ok == true) await TripService.I.cancel();
+            },
+            child: const Text('Started by mistake?', style: TextStyle(color: Colors.white60)),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _big(String v, String l) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(v, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700)),
+        Text(l, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+      ]);
+
+  Widget _tile(IconData icon, String label, String value, String sub, VoidCallback onTap) => Panel(
+        onTap: onTap, padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, color: Brand.primary),
+          const SizedBox(height: 10),
+          Text(label, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+          Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          Text(sub, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+        ]),
+      );
+
+  Widget _syncRow(AppState s) {
+    final last = s.lastSync == null ? 'never' : DateFormat('d MMM, HH:mm').format(s.lastSync!);
+    return Panel(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      onTap: () => _sync(),
+      child: Row(children: [
+        Icon(s.pending == 0 ? Icons.cloud_done_outlined : Icons.cloud_upload_outlined, color: s.pending == 0 ? Brand.ok : Brand.warn),
+        const SizedBox(width: 12),
+        Expanded(child: Text(s.pending == 0 ? 'All data sent · last sync $last' : '${s.pending} item(s) waiting to send · tap to send now',
+            style: const TextStyle(color: Brand.ink2))),
+      ]),
+    );
+  }
+
+  Widget _tripRow(Map<String, Object?> r) {
+    final start = DateTime.tryParse(r['start_utc'] as String? ?? '')?.toLocal();
+    final km = (r['odo_km'] as num?)?.toDouble() ?? (r['gps_km'] as num?)?.toDouble();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Panel(
+        padding: const EdgeInsets.all(14),
+        child: Row(children: [
+          const Icon(Icons.route_outlined, color: Brand.primary),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${r['start_place'] ?? 'Start'} → ${r['end_place'] ?? 'End'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text('${start == null ? '' : DateFormat('d MMM, HH:mm').format(start)} · ${km1(km)} km · ${aed(r['cost'] as num?)} AED', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+          ])),
+          Icon((r['synced'] as int? ?? 0) == 1 ? Icons.cloud_done : Icons.cloud_queue, size: 18, color: (r['synced'] as int? ?? 0) == 1 ? Brand.ok : Brand.ink2),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Shown after "Stop trip": the driver checks and confirms. Purpose is one optional tap.
+class SummaryPage extends StatefulWidget {
+  final Map<String, dynamic> summary;
+  const SummaryPage({super.key, required this.summary});
+  @override
+  State<SummaryPage> createState() => _SummaryPageState();
+}
+
+class _SummaryPageState extends State<SummaryPage> {
+  String? _purpose;
+  static const purposes = ['Client meeting', 'Delivery / pickup', 'Site visit', 'Bank / government', 'Other work'];
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.summary;
+    final route = [s['startPlace'], ...(s['stops'] as List), s['endPlace']].join('  →  ');
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Trip summary'), automaticallyImplyLeading: false),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Route', style: TextStyle(color: Brand.ink2, fontSize: 12)),
+            const SizedBox(height: 4),
+            Text(route, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.4)),
+          ])),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: _fig('${km1(s['km'])} km', 'Distance')),
+            const SizedBox(width: 10),
+            Expanded(child: _fig('${km1(s['litres'])} L', 'Fuel')),
+            const SizedBox(width: 10),
+            Expanded(child: _fig('${aed(s['cost'])}', 'AED')),
+          ]),
+          const SizedBox(height: 10),
+          Text('Odometer ${km1(s['odoKm'])} km · GPS ${km1(s['gpsKm'])} km · ${km1(s['l100'])} L/100 km · ${aed(s['price'])} AED/L',
+              style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+          if (s['mismatch'] == true) ...[
+            const SizedBox(height: 12),
+            Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFFDE68A))),
+                child: const Text('The odometer and GPS distances are quite different. If you typed a reading, please make sure it matches the photo. Your manager may ask about it.',
+                    style: TextStyle(color: Color(0xFF78350F)))),
+          ],
+          const SizedBox(height: 20),
+          const Text('Purpose (optional)', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final p in purposes) ChoiceChip(label: Text(p), selected: _purpose == p, onSelected: (sel) => setState(() => _purpose = sel ? p : null)),
+          ]),
+          const SizedBox(height: 28),
+          FilledButton(onPressed: () => Navigator.pop(context, _purpose), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(58)),
+              child: const Text('Confirm trip', style: TextStyle(fontSize: 18))),
+        ]),
+      ),
+    );
+  }
+
+  Widget _fig(String v, String l) => Panel(padding: const EdgeInsets.all(14), child: Column(children: [
+        Text(v, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+        Text(l, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+      ]));
+}

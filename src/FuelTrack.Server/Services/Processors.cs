@@ -1,0 +1,147 @@
+using FuelTrack.Core.Calc;
+using FuelTrack.Core.Domain;
+using FuelTrack.Core.Rules;
+using FuelTrack.Server.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Services;
+
+/// <summary>Calculates distance, fuel and cost for a finished trip and raises its flags.</summary>
+public class TripProcessor(AppDbContext db, PriceService prices, SettingsService settings, RouteService routes, AuditService audit)
+{
+    public async Task<List<Flag>> ProcessAsync(Trip trip, CancellationToken ct = default)
+    {
+        if (trip.Status is TripStatus.Active or TripStatus.Cancelled) return new();
+        var s = await settings.GetAsync();
+        var vehicle = await db.Vehicles.FirstAsync(v => v.Id == trip.VehicleId, ct);
+
+        // 1. GPS track
+        var pts = await db.GpsPoints.AsNoTracking().Where(p => p.TripId == trip.Id)
+            .Select(p => new TrackPoint(p.TimestampUtc, p.Lat, p.Lng, p.AccuracyM, p.IsMock)).ToListAsync(ct);
+        var track = GeoMath.AnalyseTrack(pts, s.GpsGapMinutes);
+        trip.GpsDistanceKm = pts.Count >= 2 ? track.DistanceKm : null;
+        trip.GpsGapMinutes = track.GapMinutes;
+        trip.MockLocationDetected = trip.MockLocationDetected || track.MockDetected;
+
+        // 2. Odometer pair
+        var readingIds = new[] { trip.StartOdometerReadingId, trip.EndOdometerReadingId }.Where(i => i is not null).Select(i => i!.Value).ToList();
+        var readings = await db.OdometerReadings.AsNoTracking().Where(r => readingIds.Contains(r.Id)).ToListAsync(ct);
+        var startR = readings.FirstOrDefault(r => r.Id == trip.StartOdometerReadingId);
+        var endR = readings.FirstOrDefault(r => r.Id == trip.EndOdometerReadingId);
+        if (startR is not null) trip.StartOdometerKm = startR.ConfirmedValueKm;
+        if (endR is not null) trip.EndOdometerKm = endR.ConfirmedValueKm;
+        trip.OdometerDistanceKm = trip.StartOdometerKm is double a && trip.EndOdometerKm is double b && b >= a ? b - a : null;
+
+        // 3. Expected road route (if a routing server is configured)
+        if (trip.ExpectedRouteKm is null && trip.EndLat is double eLat && trip.EndLng is double eLng)
+        {
+            var firstLeg = await routes.DrivingKmAsync(trip.StartLat, trip.StartLng, eLat, eLng, ct);
+            trip.ExpectedRouteKm = firstLeg;
+        }
+
+        // 4. Distance + fuel + cost
+        var decision = FuelCalculator.DecideDistance(trip.GpsDistanceKm, trip.OdometerDistanceKm, s.OdometerGpsTolerancePct, s.MinOdometerGapKm);
+        trip.FinalDistanceKm = decision.FinalKm;
+        trip.DistanceSource = decision.Source;
+        var price = await prices.GetAsync(trip.StartUtc, vehicle.FuelGrade);
+        if (decision.FinalKm is double km && price is decimal p)
+        {
+            var est = FuelCalculator.Estimate(km, FuelCalculator.EffectiveLPer100Km(vehicle), p);
+            trip.LPer100KmUsed = est.LPer100Km;
+            trip.EstimatedLitres = est.Litres;
+            trip.FuelPriceAed = p;
+            trip.EstimatedCostAed = est.CostAed;
+        }
+
+        if (trip.EndOdometerKm is double end && (vehicle.LastOdometerKm is null || end > vehicle.LastOdometerKm))
+            vehicle.LastOdometerKm = end;
+
+        // 5. Flags (re-created each time so re-syncs don't duplicate them; resolved ones are kept)
+        var prevEnd = await db.Trips.AsNoTracking()
+            .Where(t => t.VehicleId == trip.VehicleId && t.Id != trip.Id && t.StartUtc < trip.StartUtc && t.EndOdometerKm != null)
+            .OrderByDescending(t => t.StartUtc).Select(t => t.EndOdometerKm).FirstOrDefaultAsync(ct);
+
+        var lowest = readings.Count == 0 ? OcrConfidenceLevel.High : readings.Min(r => r.OcrConfidence);
+        var results = FlagRules.CheckTrip(new TripCheckInput(trip, decision.Mismatch, decision.DifferencePct, prevEnd,
+            startR?.WasEdited ?? false, endR?.WasEdited ?? false, lowest), s);
+
+        var flags = await ReplaceFlagsAsync(trip.EmployeeId, results, tripId: trip.Id, ct: ct);
+
+        if (trip.ReviewStatus != ReviewStatus.Reviewed)
+            trip.ReviewStatus = results.Any(f => f.Severity >= FlagSeverity.Warning) ? ReviewStatus.Flagged : ReviewStatus.Ok;
+        trip.UpdatedUtc = DateTime.UtcNow;
+        audit.Log(trip.EmployeeId, "TripProcessed", nameof(Trip), trip.Id, $"{trip.FinalDistanceKm:0.#} km, {trip.EstimatedCostAed:0.00} AED");
+        return flags;
+    }
+
+    /// <summary>Removes this item's open auto-flags and adds the new set. Resolved/dismissed flags stay as history.</summary>
+    public async Task<List<Flag>> ReplaceFlagsAsync(Guid employeeId, List<FlagResult> results,
+        Guid? tripId = null, Guid? receiptId = null, CancellationToken ct = default)
+    {
+        var resolvedCodes = await db.Flags
+            .Where(f => (tripId != null && f.TripId == tripId) || (receiptId != null && f.ReceiptId == receiptId))
+            .Where(f => f.Status != FlagStatus.Open).Select(f => f.Code).ToListAsync(ct);
+        var open = await db.Flags
+            .Where(f => (tripId != null && f.TripId == tripId) || (receiptId != null && f.ReceiptId == receiptId))
+            .Where(f => f.Status == FlagStatus.Open).ToListAsync(ct);
+        db.Flags.RemoveRange(open);
+
+        var added = results.Where(r => !resolvedCodes.Contains(r.Code)).Select(r => new Flag
+        {
+            EmployeeId = employeeId, TripId = tripId, ReceiptId = receiptId,
+            Code = r.Code, Severity = r.Severity, Message = r.Message
+        }).ToList();
+        db.Flags.AddRange(added);
+        return added;
+    }
+}
+
+/// <summary>Checks a fuel bill and updates the car's learned consumption on full-tank fills.</summary>
+public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsService settings, TripProcessor trips)
+{
+    public async Task<List<Flag>> ProcessAsync(FuelReceipt r, CancellationToken ct = default)
+    {
+        var s = await settings.GetAsync();
+        var vehicle = await db.Vehicles.FirstAsync(v => v.Id == r.VehicleId, ct);
+        var grade = r.FuelGrade ?? vehicle.FuelGrade;
+        var official = await prices.GetExactAsync(r.ReceiptUtc, grade);
+
+        var duplicate = await db.FuelReceipts.AsNoTracking().AnyAsync(o => o.Id != r.Id && (
+            (r.ImageHash != null && o.ImageHash == r.ImageHash) ||
+            (r.ReceiptNumber != null && r.ReceiptNumber != "" && o.ReceiptNumber == r.ReceiptNumber && o.StationName == r.StationName)), ct);
+
+        // Fuel is often bought before or after the trips it is used for
+        var from = r.ReceiptUtc.AddDays(-10);
+        var until = r.ReceiptUtc.AddDays(3);
+        var tripsAround = await db.Trips.AsNoTracking().CountAsync(t =>
+            t.EmployeeId == r.EmployeeId && t.StartUtc >= from && t.StartUtc <= until &&
+            t.Status != TripStatus.Cancelled, ct);
+
+        // In the first 2 days of a month, a bill at last month's price is normal (prices change at midnight)
+        decimal? prevPrice = null;
+        if (r.ReceiptUtc.AddHours(4).Day <= 2)
+            prevPrice = await prices.GetExactAsync(r.ReceiptUtc.AddHours(4).AddDays(-3).AddHours(-4), grade);
+
+        var results = FlagRules.CheckReceipt(new ReceiptCheckInput(r, vehicle, official, duplicate, tripsAround, prevPrice), s);
+        if (r.WasEdited)
+            results.Add(new FlagResult(FlagCode.ReceiptEdited, FlagSeverity.Info, "Receipt details were corrected by hand (photo kept for checking)."));
+
+        var flags = await trips.ReplaceFlagsAsync(r.EmployeeId, results, receiptId: r.Id, ct: ct);
+
+        if (r.IsFullTank && r.OdometerKm is > 0)
+            await RelearnConsumptionAsync(vehicle, ct);
+
+        r.UpdatedUtc = DateTime.UtcNow;
+        return flags;
+    }
+
+    private async Task RelearnConsumptionAsync(Vehicle v, CancellationToken ct)
+    {
+        var fills = await db.FuelReceipts.AsNoTracking()
+            .Where(x => x.VehicleId == v.Id && x.OdometerKm != null && x.Status != ReceiptStatus.Rejected)
+            .Select(x => new FullTankFill(x.ReceiptUtc, x.OdometerKm!.Value, x.Litres, x.IsFullTank))
+            .ToListAsync(ct);
+        var learned = FuelCalculator.LearnConsumption(fills);
+        if (learned is not null) v.LearnedLPer100Km = learned;
+    }
+}

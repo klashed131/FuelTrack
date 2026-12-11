@@ -1,0 +1,62 @@
+namespace FuelTrack.Core.Domain;
+
+/// <summary>Manager = direct manager. ProcurementManager approves top-ups after the direct manager. Procurement processes (loads the card).</summary>
+public enum UserRole { Employee = 0, Manager = 1, Finance = 2, Admin = 3, Procurement = 4, ProcurementManager = 5 }
+
+public enum FuelGrade { EPlus91 = 91, Special95 = 95, Super98 = 98, Diesel = 1 }
+
+public enum OdometerDisplayType { DigitalSegment = 0, DigitalTft = 1, Mechanical = 2 }
+
+public enum TripStatus { Active = 0, Completed = 1, AutoEnded = 2, Cancelled = 3 }
+
+public enum DistanceSource { None = 0, Gps = 1, Odometer = 2 }
+
+public enum ReviewStatus { Pending = 0, Ok = 1, Flagged = 2, Reviewed = 3 }
+
+public enum OdometerReadingKind { TripStart = 0, TripEnd = 1, FuelFill = 2, Manual = 3 }
+
+public enum OcrConfidenceLevel { None = 0, Low = 1, Medium = 2, High = 3 }
+
+public enum ReceiptStatus { Submitted = 0, Verified = 1, Rejected = 2 }
+
+/// <summary>
+/// Approval chain: PendingApproval (direct manager) → ManagerApproved (procurement manager) → Approved (ready to process) → ToppedUp (card loaded).
+/// PendingJustification / InfoRequested = waiting for the employee to explain or upload documents.
+/// </summary>
+public enum TopUpStatus { PendingJustification = 0, PendingApproval = 1, Approved = 2, Rejected = 3, InfoRequested = 4, ToppedUp = 5, ManagerApproved = 6 }
+
+public enum FlagSeverity { Info = 0, Warning = 1, Critical = 2 }
+
+public enum FlagStatus { Open = 0, Resolved = 1, Dismissed = 2 }
+
+public enum PriceSource { Manual = 0, Auto = 1, Seed = 2 }
+
+public enum FlagCode
+{
+    // Trip
+    OdometerGpsMismatch,
+    OdometerWentBackwards,
+    GpsGap,
+    MockLocation,
+    OutsideWorkHours,
+    WeekendTrip,
+    TripAutoEnded,
+    OdometerEdited,
+    RouteDetour,
+    LowOcrConfidence,
+    // Receipt
+    DuplicateReceipt,
+    OverTankCapacity,
+    FuelGradeMismatch,
+    PriceMismatch,
+    NoTripsAroundFill,
+    ReceiptEdited,
+    ReceiptMathMismatch,
+    // Driver / card
+    FrequentOdometerEdits,
+    ConsumptionAboveNormal,
+    SpendAboveExpected,
+    EarlyTopUpRequest,
+    // System
+    FuelPriceMissing
+}

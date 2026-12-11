@@ -1,0 +1,290 @@
+##FT_SCRIPT
+# =====================================================================
+#  FuelTrack one-click install / upgrade
+#  Runs from FuelTrack-Upgrade-vX.bat (the new version is packed inside it).
+#  - stops the running server
+#  - backs up code, app and database
+#  - installs the new code (keeps your settings and database history)
+#  - updates the database structure if the new version needs it
+#  - builds, installs/starts the "FuelTrack Server" Windows service
+#  - checks it is running; rolls back to the previous version if not
+# =====================================================================
+$ErrorActionPreference = 'Stop'
+$Version     = '__VERSION__'
+$Root        = 'C:\FuelTrack'
+$Src         = Join-Path $Root 'source'
+$App         = Join-Path $Root 'app'
+$OldApp      = Join-Path $Root 'app.previous'
+$Backups     = Join-Path $Root 'backups'
+$Logs        = Join-Path $Root 'logs'
+$ServerProj  = Join-Path $Src 'src\FuelTrack.Server'
+$ServiceName = 'FuelTrack Server'
+$Port        = 5080
+$Stamp       = Get-Date -Format 'yyyyMMdd-HHmmss'
+$Work        = Join-Path $env:TEMP "FuelTrackUpgrade-$Stamp"
+
+New-Item -ItemType Directory -Force -Path $Root, $Backups, $Logs | Out-Null
+$LogFile = Join-Path $Logs "upgrade-$Stamp.log"
+try { $Host.UI.RawUI.WindowTitle = "FuelTrack - install / upgrade to v$Version" } catch { }
+
+function Write-Log([string]$t) { Add-Content -Path $LogFile -Value ("{0}  {1}" -f (Get-Date -Format 'HH:mm:ss'), $t) -Encoding UTF8 }
+function Step([string]$n, [string]$t) { Write-Host ""; Write-Host " [$n] $t" -ForegroundColor Cyan; Write-Log "== [$n] $t" }
+function Ok([string]$t)   { Write-Host "      OK  $t" -ForegroundColor Green; Write-Log "OK $t" }
+function Info([string]$t) { Write-Host "      $t" -ForegroundColor Gray;  Write-Log $t }
+function Warn([string]$t) { Write-Host "      !   $t" -ForegroundColor Yellow; Write-Log "WARN $t" }
+
+# Runs a program, writes its output to the log, returns @{ Code; Out }
+function Run([string]$exe, [string[]]$argList, [string]$cwd = $Root) {
+    Write-Log "> $exe $($argList -join ' ')   (in $cwd)"
+    Push-Location $cwd
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        $out = & $exe @argList 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $prev; Pop-Location }
+    if ($out) { Add-Content -Path $LogFile -Value $out -Encoding UTF8 }
+    return @{ Code = $code; Out = ($out -join "`n") }
+}
+
+function Sql([string]$query, [string]$db = 'master') {
+    $cs = "Server=$SqlServer;Database=$db;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=15"
+    $c = New-Object System.Data.SqlClient.SqlConnection $cs
+    $c.Open()
+    try { $cmd = $c.CreateCommand(); $cmd.CommandText = $query; $cmd.CommandTimeout = 900; return $cmd.ExecuteScalar() }
+    finally { $c.Close() }
+}
+
+function Copy-Tree([string]$from, [string]$to, [string[]]$extra) {
+    $a = @($from, $to, '/MIR', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:1') + $extra
+    $r = Run 'robocopy.exe' $a
+    if ($r.Code -ge 8) { throw "Copying files failed (robocopy code $($r.Code)). See log." }
+}
+
+function Wait-Healthy([int]$seconds) {
+    $until = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $until) {
+        try { return Invoke-RestMethod -Uri "http://localhost:$Port/api/health" -TimeoutSec 3 } catch { Start-Sleep -Seconds 2 }
+    }
+    return $null
+}
+
+function Stop-FuelTrack {
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force; Info 'Stopped the FuelTrack service.' }
+    # Also stop a server started by hand with "dotnet run"
+    $procs = Get-CimInstance Win32_Process | Where-Object {
+        ($_.Name -eq 'FuelTrack.Server.exe') -or ($_.Name -eq 'dotnet.exe' -and $_.CommandLine -match 'FuelTrack\.Server')
+    }
+    foreach ($p in $procs) { try { Stop-Process -Id $p.ProcessId -Force; Info "Stopped running server (process $($p.ProcessId))." } catch { } }
+    Start-Sleep -Seconds 2
+}
+
+$rollbackPossible = $false
+$success = $false
+try {
+    Write-Host ""
+    Write-Host "  =============================================" -ForegroundColor White
+    Write-Host "    FuelTrack  -  install / upgrade to v$Version" -ForegroundColor White
+    Write-Host "  =============================================" -ForegroundColor White
+    Write-Log "FuelTrack upgrade to v$Version"
+
+    # ---------------------------------------------------------------
+    Step '1/9' 'Checking this computer'
+    $sdks = (Run 'dotnet' @('--list-sdks')).Out
+    if ($sdks -notmatch '(?m)^8\.') { throw '.NET 8 SDK is not installed. Install it from https://dotnet.microsoft.com/download/dotnet/8.0 and run this file again.' }
+    Ok '.NET 8 SDK found'
+
+    $sqlSvc = Get-Service -Name 'MSSQL*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'MSSQL$*' -or $_.Name -eq 'MSSQLSERVER' } | Select-Object -First 1
+    if (-not $sqlSvc) { throw 'SQL Server is not installed. Install SQL Server Express (Basic) and run this file again.' }
+    if ($sqlSvc.Status -ne 'Running') { Start-Service $sqlSvc.Name; Info "Started $($sqlSvc.Name)." }
+    Ok "SQL Server running ($($sqlSvc.Name))"
+
+    $efExe = Join-Path $env:USERPROFILE '.dotnet\tools\dotnet-ef.exe'
+    if (-not (Test-Path $efExe)) {
+        Info 'Installing the database tool (dotnet-ef 8.0.11)...'
+        $r = Run 'dotnet' @('tool', 'install', '--global', 'dotnet-ef', '--version', '8.0.11')
+        if (-not (Test-Path $efExe)) { throw "Could not install dotnet-ef. $($r.Out)" }
+    }
+    Ok 'Database tool ready'
+
+    # ---------------------------------------------------------------
+    Step '2/9' "Unpacking FuelTrack v$Version"
+    New-Item -ItemType Directory -Force -Path $Work | Out-Null
+    $payload = $t.Substring($t.LastIndexOf('#' + '#FT_PAYLOAD') + 12).Trim()
+    $zipPath = Join-Path $Work 'fueltrack.zip'
+    [IO.File]::WriteAllBytes($zipPath, [Convert]::FromBase64String($payload))
+    Expand-Archive -Path $zipPath -DestinationPath $Work -Force
+    $NewSrc = Join-Path $Work 'FuelTrack'
+    if (-not (Test-Path (Join-Path $NewSrc 'src\FuelTrack.Server\FuelTrack.Server.csproj'))) { throw 'The upgrade package looks damaged. Please download it again.' }
+    Ok 'Unpacked'
+
+    # ---------------------------------------------------------------
+    Step '3/9' 'Finding your current installation'
+    $oldMigrations = $null; $oldSettings = $null
+    if (Test-Path (Join-Path $ServerProj 'Migrations')) {
+        Ok "Installed copy found in $Src"
+    } else {
+        # First time: look for the copy that was run by hand (e.g. on the Desktop)
+        $places = @("$env:USERPROFILE\Desktop", "$env:USERPROFILE\OneDrive\Desktop", "$env:USERPROFILE\Downloads", "$env:USERPROFILE\Documents") | Where-Object { Test-Path $_ }
+        $found = Get-ChildItem -Path $places -Directory -Recurse -Filter 'Migrations' -ErrorAction SilentlyContinue |
+                 Where-Object { $_.Parent.Name -eq 'FuelTrack.Server' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($found) {
+            $oldMigrations = $found.FullName
+            $s = Join-Path $found.Parent.FullName 'appsettings.json'
+            if (Test-Path $s) { $oldSettings = $s }
+            Ok "Found your earlier copy: $($found.Parent.FullName)"
+        } else {
+            Info 'No earlier copy found - this is a fresh install.'
+        }
+    }
+
+    # Connection settings (from your existing settings file if there is one)
+    $settingsFile = if (Test-Path (Join-Path $ServerProj 'appsettings.json')) { Join-Path $ServerProj 'appsettings.json' } elseif ($oldSettings) { $oldSettings } else { Join-Path $NewSrc 'src\FuelTrack.Server\appsettings.json' }
+    $cfg = Get-Content $settingsFile -Raw | ConvertFrom-Json
+    $conn = $cfg.ConnectionStrings.Default
+    $SqlServer = if ($conn -match '(?i)(?:Server|Data Source)\s*=\s*([^;]+)') { $Matches[1].Trim() } else { 'localhost\SQLEXPRESS' }
+    $DbName    = if ($conn -match '(?i)(?:Database|Initial Catalog)\s*=\s*([^;]+)') { $Matches[1].Trim() } else { 'FuelTrack' }
+    $dbExists = [bool](Sql "SELECT CASE WHEN DB_ID(N'$DbName') IS NULL THEN 0 ELSE 1 END")
+    Ok "Database: $DbName on $SqlServer $(if ($dbExists) { '(exists)' } else { '(will be created)' })"
+
+    # ---------------------------------------------------------------
+    Step '4/9' 'Stopping the server'
+    Stop-FuelTrack
+    Ok 'Server stopped'
+
+    # ---------------------------------------------------------------
+    Step '5/9' 'Backing up'
+    $bk = Join-Path $Backups $Stamp
+    New-Item -ItemType Directory -Force -Path $bk | Out-Null
+    if (Test-Path $Src) { Copy-Tree $Src (Join-Path $bk 'source') @('/XD', 'bin', 'obj') ; Ok 'Code backed up' }
+    if (Test-Path $App) { Copy-Tree $App (Join-Path $bk 'app') @() ; Ok 'Installed app backed up' }
+    if ($dbExists) {
+        $bakName = "${DbName}_$Stamp.bak"
+        Sql "BACKUP DATABASE [$DbName] TO DISK = N'$bakName' WITH INIT, COPY_ONLY" | Out-Null
+        $bakDir = Sql "SELECT CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS nvarchar(400))"
+        Ok "Database backed up: $bakDir\$bakName"
+        Set-Content -Path (Join-Path $bk 'database-backup.txt') -Value "$bakDir\$bakName"
+    }
+    # keep the 10 most recent backups
+    Get-ChildItem $Backups -Directory | Sort-Object Name -Descending | Select-Object -Skip 10 | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+    # ---------------------------------------------------------------
+    Step '6/9' 'Installing the new code'
+    # Mirror the new code, but never touch your database history (Migrations) or your settings
+    Copy-Tree $NewSrc $Src @('/XD', 'Migrations', 'bin', 'obj', '/XF', 'appsettings.json')
+    if (-not (Test-Path (Join-Path $ServerProj 'appsettings.json'))) {
+        $from = if ($oldSettings) { $oldSettings } else { Join-Path $NewSrc 'src\FuelTrack.Server\appsettings.json' }
+        Copy-Item $from (Join-Path $ServerProj 'appsettings.json')
+    }
+    if ($oldMigrations -and -not (Test-Path (Join-Path $ServerProj 'Migrations'))) {
+        Copy-Item $oldMigrations (Join-Path $ServerProj 'Migrations') -Recurse
+        Info 'Copied your database history (Migrations) from the earlier copy.'
+    }
+    Ok "Code updated in $Src"
+
+    # ---------------------------------------------------------------
+    Step '7/9' 'Updating the database structure'
+    $migDir = Join-Path $ServerProj 'Migrations'
+    if (-not (Test-Path $migDir)) {
+        $tables = if ($dbExists) { Sql "SELECT COUNT(*) FROM [$DbName].sys.tables" } else { 0 }
+        if ($tables -gt 0) { throw "The database '$DbName' already has tables but the database history (Migrations folder) was not found. Copy your old FuelTrack folder to the Desktop and run this again, or contact support." }
+        $r = Run $efExe @('migrations', 'add', 'Initial') $ServerProj
+        if ($r.Code -ne 0) { throw "Creating the database setup failed. See log: $LogFile" }
+        Ok 'Database setup created'
+    } else {
+        $r = Run $efExe @('migrations', 'has-pending-model-changes') $ServerProj
+        if ($r.Code -eq 0 -and $r.Out -notmatch 'Changes have been made') {
+            Ok 'No database changes needed'
+        } else {
+            # New version changes the database (or the check is not available): prepare the update.
+            $name = ("Upgrade_v" + ($Version -replace '[^0-9]', '_') + "_" + $Stamp) -replace '-', '_'
+            $r2 = Run $efExe @('migrations', 'add', $name) $ServerProj
+            if ($r2.Code -ne 0) { throw "Preparing the database update failed (the new version may not have built). See log: $LogFile" }
+            Ok "Database update prepared ($name) - it is applied when the server starts"
+        }
+    }
+
+    # Database login for the Windows service (runs as Local System)
+    Sql "IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'NT AUTHORITY\SYSTEM') CREATE LOGIN [NT AUTHORITY\SYSTEM] FROM WINDOWS;" | Out-Null
+    if (-not $dbExists) { Sql "CREATE DATABASE [$DbName]" | Out-Null }
+    Sql "IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'NT AUTHORITY\SYSTEM') CREATE USER [NT AUTHORITY\SYSTEM] FOR LOGIN [NT AUTHORITY\SYSTEM]; ALTER ROLE db_owner ADD MEMBER [NT AUTHORITY\SYSTEM];" $DbName | Out-Null
+    Ok 'Database access for the service is set'
+
+    # ---------------------------------------------------------------
+    Step '8/9' 'Building and installing'
+    if (Test-Path $OldApp) { Remove-Item $OldApp -Recurse -Force }
+    if (Test-Path $App) { Rename-Item $App $OldApp; $rollbackPossible = $true }
+    $r = Run 'dotnet' @('publish', $ServerProj, '-c', 'Release', '-o', $App, '--nologo') $Src
+    if ($r.Code -ne 0) { throw "Building the new version failed. See log: $LogFile" }
+    Ok "Installed to $App"
+
+    $exe = Join-Path $App 'FuelTrack.Server.exe'
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $svc) {
+        New-Service -Name $ServiceName -BinaryPathName "`"$exe`"" -DisplayName 'FuelTrack Server' -StartupType Automatic -Description 'FuelTrack fuel card & trip tracking server and dashboard' | Out-Null
+        Run 'sc.exe' @('failure', $ServiceName, 'reset=', '86400', 'actions=', 'restart/5000/restart/10000/restart/60000') | Out-Null
+        Ok 'Windows service created (starts automatically with Windows)'
+    }
+    if (-not (Get-NetFirewallRule -DisplayName "FuelTrack $Port" -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -DisplayName "FuelTrack $Port" -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow | Out-Null
+        Ok "Firewall opened for port $Port (office network access)"
+    }
+
+    # ---------------------------------------------------------------
+    Step '9/9' 'Starting and checking'
+    $startTime = Get-Date
+    try { Start-Service -Name $ServiceName } catch { Warn "Windows reported: $($_.Exception.Message)" }
+    $health = Wait-Healthy 90
+    if (-not $health) {
+        $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $startTime } -ErrorAction SilentlyContinue |
+                  Where-Object { $_.ProviderName -match 'FuelTrack|\.NET Runtime|Application Error' } | Select-Object -First 3
+        foreach ($e in $events) { Write-Log $e.Message; Warn (($e.Message -split "`n")[0..4] -join ' ') }
+        throw 'The new version did not start.'
+    }
+    Ok "FuelTrack is running - server v$($health.version)"
+    Set-Content -Path (Join-Path $Root 'version.txt') -Value $Version
+    if (Test-Path $OldApp) { Remove-Item $OldApp -Recurse -Force -ErrorAction SilentlyContinue }
+
+    # Desktop shortcut to the dashboard
+    try {
+        $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'FuelTrack Dashboard.url'
+        Set-Content -Path $lnk -Value "[InternetShortcut]`r`nURL=http://localhost:$Port/`r`n" -Encoding ASCII
+    } catch { }
+    $success = $true
+}
+catch {
+    Write-Host ""
+    Write-Host "  PROBLEM: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Log "ERROR $($_.Exception.Message)`n$($_.ScriptStackTrace)"
+    if ($rollbackPossible -and (Test-Path $OldApp)) {
+        Write-Host "  Going back to the previous version..." -ForegroundColor Yellow
+        try {
+            Stop-FuelTrack
+            if (Test-Path $App) { Remove-Item $App -Recurse -Force }
+            Rename-Item $OldApp $App
+            Start-Service -Name $ServiceName
+            if (Wait-Healthy 60) { Write-Host "  The previous version is running again. Nothing was lost." -ForegroundColor Yellow }
+        } catch { Write-Host "  Could not restore automatically: $($_.Exception.Message)" -ForegroundColor Red }
+    } elseif ((Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $App 'FuelTrack.Server.exe'))) {
+        # Failed before the new version was installed: start the current version again
+        try { Start-Service -Name $ServiceName; if (Wait-Healthy 60) { Write-Host "  Your current version is running again. Nothing was changed." -ForegroundColor Yellow } } catch { }
+    }
+    Write-Host ""
+    Write-Host "  Please send this file to support:" -ForegroundColor Yellow
+    Write-Host "  $LogFile" -ForegroundColor Yellow
+}
+finally {
+    if (Test-Path $Work) { Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+if ($success) {
+    Write-Host ""
+    Write-Host "  =============================================" -ForegroundColor Green
+    Write-Host "    Done!  FuelTrack v$Version is running." -ForegroundColor Green
+    Write-Host "    Dashboard:  http://localhost:$Port" -ForegroundColor Green
+    Write-Host "    (a 'FuelTrack Dashboard' shortcut is on your desktop)" -ForegroundColor Green
+    Write-Host "  =============================================" -ForegroundColor Green
+    Start-Process "http://localhost:$Port/"
+}
+Write-Host ""
+Read-Host "  Press Enter to close"

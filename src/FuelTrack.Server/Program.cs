@@ -1,0 +1,108 @@
+using System.Text.Json.Serialization;
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Auth;
+using FuelTrack.Server.Data;
+using FuelTrack.Server.Services;
+using Microsoft.AspNetCore.Authentication.BearerToken;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.OpenApi.Models;
+
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory // so it works as a Windows Service
+});
+
+// Runs as a normal console app, or as a Windows Service when installed with sc.exe
+builder.Host.UseWindowsService(o => o.ServiceName = "FuelTrack Server");
+
+var storageRoot = builder.Configuration["Storage:Root"] ?? Path.Combine(AppContext.BaseDirectory, "data");
+Directory.CreateDirectory(storageRoot);
+
+// ---------- Database ----------
+builder.Services.AddDbContext<AppDbContext>(o =>
+    o.UseSqlServer(builder.Configuration.GetConnectionString("Default"), sql => sql.EnableRetryOnFailure()));
+
+// ---------- Login (bearer tokens; keys kept on disk so tokens survive restarts) ----------
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(storageRoot, "keys")))
+    .SetApplicationName("FuelTrack");
+builder.Services.AddAuthentication(BearerTokenDefaults.AuthenticationScheme)
+    .AddBearerToken(o =>
+    {
+        o.BearerTokenExpiration = TimeSpan.FromHours(12);
+        o.RefreshTokenExpiration = TimeSpan.FromDays(30); // staff stay signed in on their phone
+    });
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy(Policies.Approver, p => p.RequireRole(nameof(UserRole.Manager), nameof(UserRole.Finance), nameof(UserRole.Admin)))
+    .AddPolicy(Policies.FinanceOrAdmin, p => p.RequireRole(nameof(UserRole.Finance), nameof(UserRole.Admin), nameof(UserRole.Procurement), nameof(UserRole.ProcurementManager)))
+    .AddPolicy(Policies.Procurement, p => p.RequireRole(nameof(UserRole.Procurement), nameof(UserRole.ProcurementManager), nameof(UserRole.Admin)))
+    .AddPolicy(Policies.AdminOnly, p => p.RequireRole(nameof(UserRole.Admin)));
+builder.Services.AddScoped<IPasswordHasher<Employee>, PasswordHasher<Employee>>();
+
+// ---------- App services ----------
+builder.Services.AddScoped<AccessService>();
+builder.Services.AddScoped<SettingsService>();
+builder.Services.AddScoped<AuditService>();
+builder.Services.AddScoped<PriceService>();
+builder.Services.AddScoped<TripProcessor>();
+builder.Services.AddScoped<ReceiptProcessor>();
+builder.Services.AddScoped<TopUpService>();
+builder.Services.AddScoped<ReportService>();
+builder.Services.AddScoped<DemoDataService>();
+builder.Services.AddSingleton<FileStorage>();
+builder.Services.AddHttpClient<RouteService>(c => c.Timeout = TimeSpan.FromSeconds(8));
+builder.Services.AddHttpClient("prices", c =>
+{
+    c.Timeout = TimeSpan.FromSeconds(20);
+    c.DefaultRequestHeaders.UserAgent.ParseAdd("FuelTrack/1.0 (company fuel tracking)");
+});
+builder.Services.AddSingleton<FuelPriceUpdater>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<FuelPriceUpdater>());
+
+builder.Services.AddControllers()
+    .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(c =>
+{
+    c.SwaggerDoc("v1", new OpenApiInfo { Title = "FuelTrack API", Version = "v1", Description = "Developed by Faraz Moula. All rights reserved." });
+    c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http, Scheme = "bearer", In = ParameterLocation.Header,
+        Description = "Paste the accessToken from /api/auth/login"
+    });
+    c.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        { new OpenApiSecurityScheme { Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" } }, Array.Empty<string>() }
+    });
+});
+builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+
+var app = builder.Build();
+
+// ---------- Create / upgrade the database, then seed ----------
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    if (db.Database.GetMigrations().Any()) db.Database.Migrate();   // normal path once migrations exist
+    else db.Database.EnsureCreated();                                // first run before any migration was added
+    await Seed.RunAsync(db, app.Configuration, scope.ServiceProvider.GetRequiredService<IPasswordHasher<Employee>>());
+}
+
+// Web dashboard (wwwroot) at http://<server>:5080/
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
+app.UseSwagger();
+app.UseSwaggerUI(c => c.DocumentTitle = "FuelTrack API");
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapControllers();
+app.MapGet("/api/health", () => Results.Ok(new { status = "ok", serverUtc = DateTime.UtcNow, version = typeof(Program).Assembly.GetName().Version?.ToString(),
+        product = "FuelTrack", developer = "Faraz Moula", copyright = $"© {DateTime.UtcNow.Year} Faraz Moula. All rights reserved." }))
+   .AllowAnonymous();
+
+app.Run();

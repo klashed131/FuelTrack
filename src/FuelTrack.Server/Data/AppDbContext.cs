@@ -1,0 +1,129 @@
+using FuelTrack.Core.Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Data;
+
+public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+{
+    public DbSet<Employee> Employees => Set<Employee>();
+    public DbSet<Vehicle> Vehicles => Set<Vehicle>();
+    public DbSet<FuelCard> FuelCards => Set<FuelCard>();
+    public DbSet<CardTopUp> CardTopUps => Set<CardTopUp>();
+    public DbSet<Trip> Trips => Set<Trip>();
+    public DbSet<TripStop> TripStops => Set<TripStop>();
+    public DbSet<GpsPoint> GpsPoints => Set<GpsPoint>();
+    public DbSet<OdometerReading> OdometerReadings => Set<OdometerReading>();
+    public DbSet<FuelReceipt> FuelReceipts => Set<FuelReceipt>();
+    public DbSet<TopUpRequest> TopUpRequests => Set<TopUpRequest>();
+    public DbSet<Flag> Flags => Set<Flag>();
+    public DbSet<FuelPrice> FuelPrices => Set<FuelPrice>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<DeviceSync> DeviceSyncs => Set<DeviceSync>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<AppSetting> AppSettings => Set<AppSetting>();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        // Ids are created on the phone, never by the database
+        foreach (var type in new[] { typeof(Employee), typeof(Vehicle), typeof(FuelCard), typeof(CardTopUp), typeof(Trip),
+                     typeof(TripStop), typeof(OdometerReading), typeof(FuelReceipt), typeof(TopUpRequest), typeof(Flag), typeof(Notification) })
+            b.Entity(type).Property(nameof(Entity.Id)).ValueGeneratedNever();
+
+        b.Entity<Employee>(e =>
+        {
+            e.HasIndex(x => x.EmployeeNo).IsUnique();
+            e.Property(x => x.EmployeeNo).HasMaxLength(50);
+            e.Property(x => x.FullName).HasMaxLength(200);
+            e.Property(x => x.Email).HasMaxLength(200);
+            e.Property(x => x.Phone).HasMaxLength(50);
+            e.Property(x => x.Department).HasMaxLength(100);
+            e.HasOne(x => x.Manager).WithMany().HasForeignKey(x => x.ManagerId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<Vehicle>(e =>
+        {
+            e.Property(x => x.PlateNumber).HasMaxLength(30);
+            e.Property(x => x.Make).HasMaxLength(60);
+            e.Property(x => x.Model).HasMaxLength(60);
+            e.HasIndex(x => x.PlateNumber);
+            e.HasOne(x => x.Employee).WithMany(x => x.Vehicles).HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<FuelCard>(e =>
+        {
+            e.Property(x => x.CardLast4).HasMaxLength(4);
+            e.Property(x => x.StandardTopUpAed).HasPrecision(10, 2);
+            e.HasOne(x => x.AssignedEmployee).WithMany().HasForeignKey(x => x.AssignedEmployeeId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<CardTopUp>(e =>
+        {
+            e.Property(x => x.AmountAed).HasPrecision(10, 2);
+            e.HasOne(x => x.FuelCard).WithMany().HasForeignKey(x => x.FuelCardId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.FuelCardId, x.TopUpUtc });
+        });
+
+        b.Entity<Trip>(e =>
+        {
+            e.HasOne(x => x.Employee).WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Vehicle).WithMany().HasForeignKey(x => x.VehicleId).OnDelete(DeleteBehavior.Restrict);
+            e.HasMany(x => x.Stops).WithOne().HasForeignKey(x => x.TripId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.FuelPriceAed).HasPrecision(6, 3);
+            e.Property(x => x.EstimatedCostAed).HasPrecision(10, 2);
+            e.HasIndex(x => new { x.EmployeeId, x.StartUtc });
+            e.HasIndex(x => new { x.VehicleId, x.StartUtc });
+        });
+
+        b.Entity<GpsPoint>(e =>
+        {
+            e.HasOne<Trip>().WithMany().HasForeignKey(x => x.TripId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.TripId, x.TimestampUtc }).IsUnique();
+        });
+
+        b.Entity<OdometerReading>(e =>
+        {
+            e.HasIndex(x => new { x.VehicleId, x.CapturedUtc });
+            e.HasIndex(x => x.TripId);
+        });
+
+        b.Entity<FuelReceipt>(e =>
+        {
+            e.Property(x => x.PricePerLitre).HasPrecision(6, 3);
+            e.Property(x => x.TotalAed).HasPrecision(10, 2);
+            e.Property(x => x.ReceiptNumber).HasMaxLength(60);
+            e.Property(x => x.StationName).HasMaxLength(150);
+            e.Property(x => x.ImageHash).HasMaxLength(64);
+            e.HasIndex(x => new { x.EmployeeId, x.ReceiptUtc });
+            e.HasIndex(x => x.ImageHash);
+            e.HasIndex(x => x.ReceiptNumber);
+        });
+
+        b.Entity<TopUpRequest>(e =>
+        {
+            e.HasOne(x => x.Employee).WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            foreach (var p in new[] { nameof(TopUpRequest.RequestedAmountAed), nameof(TopUpRequest.LastTopUpAed),
+                         nameof(TopUpRequest.ReceiptsTotalAed), nameof(TopUpRequest.ExpectedCostAed), nameof(TopUpRequest.EstimatedCardBalanceAed) })
+                e.Property(p).HasPrecision(10, 2);
+            e.HasIndex(x => new { x.Status, x.CreatedUtc });
+        });
+
+        b.Entity<Flag>(e =>
+        {
+            e.Property(x => x.Message).HasMaxLength(500);
+            e.HasIndex(x => new { x.EmployeeId, x.Status });
+            e.HasIndex(x => x.TripId);
+            e.HasIndex(x => x.ReceiptId);
+        });
+
+        b.Entity<FuelPrice>(e =>
+        {
+            e.Property(x => x.PriceAed).HasPrecision(6, 3);
+            e.HasIndex(x => new { x.Month, x.Grade }).IsUnique();
+        });
+
+        b.Entity<Notification>(e => e.HasIndex(x => new { x.RecipientId, x.IsRead }));
+        b.Entity<DeviceSync>(e => e.HasIndex(x => new { x.EmployeeId, x.DeviceId }).IsUnique());
+        b.Entity<AuditLog>(e => e.HasIndex(x => x.Utc));
+        b.Entity<AppSetting>(e => e.HasKey(x => x.Key));
+    }
+}

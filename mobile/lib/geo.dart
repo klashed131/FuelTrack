@@ -1,0 +1,35 @@
+import 'dart:math';
+
+class TrackPoint {
+  final DateTime t;
+  final double lat, lng;
+  final double? acc;
+  TrackPoint(this.t, this.lat, this.lng, [this.acc]);
+}
+
+double haversineKm(double lat1, double lng1, double lat2, double lng2) {
+  double rad(double d) => d * pi / 180;
+  final dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
+  final a = sin(dLat / 2) * sin(dLat / 2) + cos(rad(lat1)) * cos(rad(lat2)) * sin(dLng / 2) * sin(dLng / 2);
+  return 2 * 6371.0088 * asin(min(1.0, sqrt(a)));
+}
+
+/// Same clean-up as the server: skips inaccurate points, impossible jumps and parked "drift".
+double trackKm(List<TrackPoint> points) {
+  final pts = [...points]..sort((a, b) => a.t.compareTo(b.t));
+  TrackPoint? last;
+  double km = 0;
+  for (final p in pts) {
+    if (p.acc != null && p.acc! > 50) continue;
+    if (last == null) { last = p; continue; }
+    final step = haversineKm(last.lat, last.lng, p.lat, p.lng);
+    final hours = p.t.difference(last.t).inMilliseconds / 3600000.0;
+    if (hours <= 0) continue;
+    if (step / hours > 220) continue;
+    final noiseM = max(15.0, max(last.acc ?? 0, p.acc ?? 0));
+    if (step * 1000 < noiseM) continue;
+    km += step;
+    last = p;
+  }
+  return km;
+}
