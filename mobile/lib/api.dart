@@ -65,10 +65,21 @@ class Api {
     await saveAddresses([url, ...addresses]);
     baseUrl = url;
     await _store.write(key: 'baseUrl', value: url);
-    final r = await http
-        .post(Uri.parse('$url/api/auth/login'), headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'employeeNo': employeeNo, 'password': password}))
-        .timeout(const Duration(seconds: 15));
+    http.Response r;
+    try {
+      r = await http
+          .post(Uri.parse('$url/api/auth/login'), headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({'employeeNo': employeeNo, 'password': password}))
+          .timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      throw ApiException('No answer from $url. Check that the server is running, the PC firewall allows port 5080, '
+          'your phone is on the office Wi-Fi, and Settings → FuelTrack → Local Network is on.');
+    } on Exception catch (e) {
+      if (e is SocketException || e is http.ClientException) {
+        throw ApiException('Could not connect to $url. Check the address, that the server is running, and that your phone is on the office Wi-Fi.');
+      }
+      rethrow;
+    }
     if (r.statusCode != 200) throw ApiException(_message(r) ?? 'Login failed (${r.statusCode})', r.statusCode);
     await _saveTokens(jsonDecode(r.body));
   }

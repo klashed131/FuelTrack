@@ -6,7 +6,7 @@ pb() { /usr/libexec/PlistBuddy -c "$1" "$PL"; }
 del() { /usr/libexec/PlistBuddy -c "Delete :$1" "$PL" 2>/dev/null || true; }
 
 for k in CFBundleDisplayName NSCameraUsageDescription NSLocationWhenInUseUsageDescription \
-         NSLocationAlwaysAndWhenInUseUsageDescription NSLocationAlwaysUsageDescription UIBackgroundModes NSAppTransportSecurity; do del "$k"; done
+         NSLocationAlwaysAndWhenInUseUsageDescription NSLocationAlwaysUsageDescription UIBackgroundModes NSAppTransportSecurity NSLocalNetworkUsageDescription; do del "$k"; done
 
 pb "Add :CFBundleDisplayName string FuelTrack"
 pb "Add :NSCameraUsageDescription string 'FuelTrack uses the camera to read your odometer and fuel receipts.'"
@@ -16,6 +16,7 @@ pb "Add :NSLocationAlwaysUsageDescription string 'FuelTrack records your route o
 pb "Add :UIBackgroundModes array"
 pb "Add :UIBackgroundModes:0 string location"
 pb "Add :UIBackgroundModes:1 string fetch"
+pb "Add :NSLocalNetworkUsageDescription string 'FuelTrack connects to your office FuelTrack server on the local Wi-Fi to send trips and fuel bills.'"
 # Office server is plain http on the local network
 pb "Add :NSAppTransportSecurity dict"
 pb "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true"
