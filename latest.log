@@ -75,15 +75,20 @@ Try `flutter pub outdated` for more information.
 Analyzing mobile...                                             
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/Users/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/Users/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
+warning • The '!' will have no effect because the receiver can't be null • lib/odometer_reader.dart:60:53 • unnecessary_non_null_assertion
 
-1 issue found. (ran in 5.7s)
+2 issues found. (ran in 6.8s)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                           1,067ms
+Running pod install...                                           1,379ms
 Running Xcode build...                                          
-Xcode build done.                                           50.3s
-✓ Built build/ios/iphoneos/Runner.app (20.0MB)
-== Package .ipa
--rw-r--r--  1 runner  staff  8189627 Dec 11 08:29 build/FuelTrack.ipa
-== BUILD OK
+Xcode build done.                                           10.8s
+Failed to build iOS app
+Swift Compiler Error (Xcode): Main actor-isolated class property 'isSupported' can not be referenced from a nonisolated context
+/Users/runner/work/FuelTrack/FuelTrack/mobile/packages/ft_vision/ios/Classes/FtVisionPlugin.swift:26:41
+
+Swift Compiler Error (Xcode): Main actor-isolated class property 'isAvailable' can not be referenced from a nonisolated autoclosure
+/Users/runner/work/FuelTrack/FuelTrack/mobile/packages/ft_vision/ios/Classes/FtVisionPlugin.swift:26:82
+
+Encountered error while building for device.
