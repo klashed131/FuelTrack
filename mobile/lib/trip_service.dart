@@ -60,6 +60,8 @@ class TripService extends ChangeNotifier {
   static const stopRadiusM = 200.0;
 
   bool get running => active != null;
+  List<TrackPoint> get track => List.unmodifiable(_track);
+  Position? get lastPosition => _last;
 
   /// Resume a trip that was running when the app was closed.
   Future<void> restore() async {
@@ -243,6 +245,8 @@ class TripService extends ChangeNotifier {
       'stops': stops.map((s) => s['place'] ?? 'Stop').toList(), 'km': km, 'gpsKm': gpsKm, 'odoKm': odoKm,
       'litres': litres, 'cost': cost, 'price': price, 'l100': l100, 'mismatch': mismatch,
       'startUtc': active!['start_utc'], 'endUtc': update['end_utc'],
+      'points': List<TrackPoint>.from(_track),
+      'stopPoints': stops.map((s) => {'lat': s['lat'], 'lng': s['lng'], 'place': s['place']}).toList(),
     };
   }
 

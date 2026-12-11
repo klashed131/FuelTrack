@@ -9,6 +9,9 @@ import '../trip_service.dart';
 import 'camera_page.dart';
 import 'approvals_page.dart';
 import 'car_setup_page.dart';
+import 'live_trip_page.dart';
+import 'trip_detail_page.dart';
+import 'trip_map.dart';
 import 'odometer_capture.dart';
 import 'receipt_page.dart';
 import 'requests_page.dart';
@@ -261,7 +264,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Text('From ${t.active!['start_place']}${t.stops.isEmpty ? '' : ' → ${t.stops.map((s) => s['place'] ?? 'Stop').join(' → ')}'}',
                 style: const TextStyle(color: Colors.white70)),
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LiveTripPage(onStop: _stopTrip))),
+            icon: const Icon(Icons.map_outlined), label: const Text('Open live map'),
+            style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white38), minimumSize: const Size.fromHeight(48)),
+          ),
+          const SizedBox(height: 10),
           FilledButton.icon(
             onPressed: _stopTrip, icon: const Icon(Icons.stop_rounded, size: 28),
             style: FilledButton.styleFrom(backgroundColor: Brand.bad, minimumSize: const Size.fromHeight(58)),
@@ -319,6 +328,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       padding: const EdgeInsets.only(bottom: 8),
       child: Panel(
         padding: const EdgeInsets.all(14),
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TripDetailPage(trip: r))),
         child: Row(children: [
           const Icon(Icons.route_outlined, color: Brand.primary),
           const SizedBox(width: 12),
@@ -354,6 +364,14 @@ class _SummaryPageState extends State<SummaryPage> {
       child: Scaffold(
         appBar: AppBar(title: const Text('Trip summary'), automaticallyImplyLeading: false),
         body: ListView(padding: const EdgeInsets.all(16), children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: SizedBox(height: 260, child: TripMap(
+              points: (s['points'] as List?)?.cast() ?? const [], showEnd: true,
+              stops: ((s['stopPoints'] as List?) ?? const []).map((p) => MapStop((p['lat'] as num).toDouble(), (p['lng'] as num).toDouble(), p['place'] as String?)).toList(),
+            )),
+          ),
+          const SizedBox(height: 12),
           Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Route', style: TextStyle(color: Brand.ink2, fontSize: 12)),
             const SizedBox(height: 4),
