@@ -57,7 +57,7 @@ class OdometerReader {
     if (below) return OdometerResult(value, OcrConfidence.low, expected, 'This is lower than the last reading. Please check carefully.');
     if (!within) {
       return OdometerResult(value, OcrConfidence.low, expected,
-          'This is far from the expected ~${expected!.toStringAsFixed(0)} km. Please check carefully.');
+          'This is far from the expected ~${expected.toStringAsFixed(0)} km. Please check carefully.');
     }
     return steady
         ? OdometerResult(value, OcrConfidence.high, expected, 'Read clearly. Please confirm.')

@@ -22,6 +22,17 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
     switch call.method {
     case "recognize":
       recognize(args, result)
+    case "scannerSupported", "scanOdometer", "scanDocument":
+      // VisionKit / UIKit must be used on the main thread
+      Task { @MainActor in self.handleUI(call.method, args, result) }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  @MainActor
+  private func handleUI(_ method: String, _ args: [String: Any], _ result: @escaping FlutterResult) {
+    switch method {
     case "scannerSupported":
       if #available(iOS 16.0, *) {
         result(DataScannerViewController.isSupported && DataScannerViewController.isAvailable)
@@ -39,15 +50,13 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       vc.completion = { res in result(res) }
       vc.modalPresentationStyle = .fullScreen
       FtVisionPlugin.topController()?.present(vc, animated: true)
-    case "scanDocument":
+    default: // scanDocument
       guard VNDocumentCameraViewController.isSupported else { result(nil); return }
       let vc = VNDocumentCameraViewController()
       let d = DocDelegate { [weak self] path in result(path); self?.docDelegate = nil }
       docDelegate = d
       vc.delegate = d
       FtVisionPlugin.topController()?.present(vc, animated: true)
-    default:
-      result(FlutterMethodNotImplemented)
     }
   }
 
@@ -100,6 +109,7 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
     do { try data.write(to: url); return url.path } catch { return nil }
   }
 
+  @MainActor
   static func topController() -> UIViewController? {
     let window = UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
