@@ -22,22 +22,18 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
         { TopUpStatus.PendingJustification, TopUpStatus.PendingApproval, TopUpStatus.InfoRequested, TopUpStatus.ManagerApproved, TopUpStatus.Approved };
     private static readonly string[] DocTypes = { ".jpg", ".jpeg", ".png", ".pdf", ".heic", ".webp" };
 
-    /// <summary>My fuel cards with balance and any open request (staff portal / app).</summary>
+    /// <summary>My fuel cards: balance, usage since the last top-up, this month, and any open request (staff portal / app).</summary>
     [HttpGet("cards")]
-    public async Task<IActionResult> MyCards(CancellationToken ct)
+    public async Task<IActionResult> MyCards([FromServices] CardStatusService cards, CancellationToken ct)
     {
         var me = User.UserId();
-        var cards = await db.FuelCards.AsNoTracking().Where(c => c.AssignedEmployeeId == me && c.IsActive).ToListAsync(ct);
+        var list = await cards.ForAsync(db.Employees.Where(e => e.Id == me).Select(e => e.Id), ct);
         var result = new List<object>();
-        foreach (var c in cards)
+        foreach (var c in list)
         {
-            var loaded = await db.CardTopUps.Where(t => t.FuelCardId == c.Id).SumAsync(t => (decimal?)t.AmountAed, ct) ?? 0;
-            var spent = await db.FuelReceipts.Where(r => r.FuelCardId == c.Id && r.Status != ReceiptStatus.Rejected).SumAsync(r => (decimal?)r.TotalAed, ct) ?? 0;
-            var last = await db.CardTopUps.Where(t => t.FuelCardId == c.Id).OrderByDescending(t => t.TopUpUtc).Select(t => new { t.AmountAed, t.TopUpUtc }).FirstOrDefaultAsync(ct);
             var open = await db.TopUpRequests.Where(t => t.FuelCardId == c.Id && OpenStatuses.Contains(t.Status))
                 .Select(t => new { t.Id, t.Status, t.RequestedAmountAed, t.CreatedUtc }).FirstOrDefaultAsync(ct);
-            result.Add(new { c.Id, c.Provider, c.CardLast4, c.Label, c.StandardTopUpAed, loadedAed = loaded, spentAed = spent,
-                balanceAed = Math.Max(0, loaded - spent), lastTopUp = last, openRequest = open });
+            result.Add(new { card = c, openRequest = open });
         }
         return Ok(result);
     }

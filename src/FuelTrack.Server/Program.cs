@@ -52,6 +52,7 @@ builder.Services.AddScoped<ReceiptProcessor>();
 builder.Services.AddScoped<TopUpService>();
 builder.Services.AddScoped<ReportService>();
 builder.Services.AddScoped<DemoDataService>();
+builder.Services.AddScoped<CardStatusService>();
 builder.Services.AddSingleton<FileStorage>();
 builder.Services.AddHttpClient<RouteService>(c => c.Timeout = TimeSpan.FromSeconds(8));
 builder.Services.AddHttpClient("prices", c =>

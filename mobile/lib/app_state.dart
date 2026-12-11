@@ -15,6 +15,8 @@ class AppState extends ChangeNotifier {
   List<Map<String, dynamic>> cards = [];
   List<Map<String, dynamic>> prices = [];
   List<Map<String, dynamic>> notifications = [];
+  List<Map<String, dynamic>> cardStatus = [];   // balance & usage per card (from the server)
+  Map<String, double> unsent = {'trips': 0, 'km': 0, 'litres': 0, 'cost': 0};  // trips on the phone not yet sent
   Map<String, dynamic> config = {'idleAlertMinutes': 5, 'odometerGpsTolerancePct': 15, 'serverAddresses': []};
   String organization = 'Tarahum Charity Foundation';
   int pending = 0;
@@ -26,6 +28,9 @@ class AppState extends ChangeNotifier {
     if (pull is Map) _apply(Map<String, dynamic>.from(pull));
     final org = await LocalDb.get('organization');
     if (org is String) organization = org;
+    final cs = await LocalDb.get('cardStatus');
+    if (cs is List) cardStatus = _list(cs);
+    await refreshUnsent();
     final ls = await LocalDb.get('lastSync');
     if (ls is String) lastSync = DateTime.tryParse(ls);
     pending = await LocalDb.pendingCount();
@@ -52,6 +57,18 @@ class AppState extends ChangeNotifier {
     final addrs = (config['serverAddresses'] as List?)?.cast<String>() ?? const <String>[];
     if (addrs.isNotEmpty) await Api.saveAddresses([...Api.addresses, ...addrs]);
     try {
+      final cs = await Api.get('/api/topups/cards');
+      if (cs is List) {
+        // newer servers return {card, openRequest}; older ones return the card fields directly
+        cardStatus = cs.map((x) {
+          final m = Map<String, dynamic>.from(x as Map);
+          return m['card'] is Map ? (Map<String, dynamic>.from(m['card'] as Map)..['openRequest'] = m['openRequest']) : m;
+        }).toList();
+        await LocalDb.put('cardStatus', cardStatus);
+      }
+    } catch (_) {}
+    await refreshUnsent();
+    try {
       final b = await Api.get('/api/branding');
       if (b is Map && b['organizationName'] is String) {
         organization = b['organizationName'];
@@ -63,7 +80,28 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshPending() async {
     pending = await LocalDb.pendingCount();
+    await refreshUnsent();
     notifyListeners();
+  }
+
+  /// Trips confirmed on this phone but not yet sent — added to the usage figures so they update immediately.
+  Future<void> refreshUnsent() async {
+    final d = await LocalDb.db;
+    final r = await d.rawQuery("SELECT COUNT(*) n, SUM(CASE WHEN COALESCE(odo_km,0) > 0 THEN odo_km ELSE COALESCE(gps_km,0) END) km, SUM(COALESCE(litres,0)) l, SUM(COALESCE(cost,0)) c "
+        "FROM trips WHERE synced = 0 AND status = 'Completed'");
+    final row = r.first;
+    unsent = {
+      'trips': ((row['n'] as num?) ?? 0).toDouble(), 'km': ((row['km'] as num?) ?? 0).toDouble(),
+      'litres': ((row['l'] as num?) ?? 0).toDouble(), 'cost': ((row['c'] as num?) ?? 0).toDouble(),
+    };
+  }
+
+  /// Usage since the last top-up and this month (server figures + trips still on the phone).
+  Map<String, double> usage(Map<String, dynamic> c, {bool month = false}) {
+    double n(String k) => ((c[k] as num?) ?? 0).toDouble();
+    return month
+        ? {'trips': n('monthTrips') + unsent['trips']!, 'km': n('monthKm') + unsent['km']!, 'litres': n('monthLitres') + unsent['litres']!, 'cost': n('monthCostAed') + unsent['cost']!}
+        : {'trips': n('tripsSinceTopUp') + unsent['trips']!, 'km': n('kmSinceTopUp') + unsent['km']!, 'litres': n('litresSinceTopUp') + unsent['litres']!, 'cost': n('tripCostSinceTopUpAed') + unsent['cost']!};
   }
 
   void setSynced(String? message) {

@@ -398,6 +398,7 @@ async function pageOverview(el, _id, q) {
   const o = await api('/api/reports/overview?month=' + month);
   const t = o.totals;
   const variance = t.expectedCostAed > 0 ? ((t.receiptsAed - t.expectedCostAed) / t.expectedCostAed) * 100 : null;
+  const cardStat = await api('/api/reports/cards').catch(() => []);
   el.innerHTML = `
     <div class="page-head"><div><h1>Overview</h1><div class="muted">${esc(o.period)} · all drivers you can see</div></div><div class="spacer"></div>
       <input type="month" id="m" value="${month}"></div>
@@ -417,7 +418,18 @@ async function pageOverview(el, _id, q) {
         <td class="num">${pct(r.variancePct)}</td><td class="num">${aed(r.topUpsAed)}</td>
         <td class="num">${r.openCritical ? `<span class="chip bad">${r.openCritical}</span> ` : ''}${r.openWarnings ? `<span class="chip warn">${r.openWarnings}</span>` : r.openCritical ? '' : '—'}</td>
         <td>${statusChip(r.status)}</td></tr>`).join('')
-        : `<tr><td colspan="10" class="empty">No drivers yet. Add employees (tick “Uses the app / drives for work”) under Setup → Employees${isRole('Admin') ? ', or create demo data under Settings' : ''}.</td></tr>`}</tbody></table></div></div>`;
+        : `<tr><td colspan="10" class="empty">No drivers yet. Add employees (tick “Uses the app / drives for work”) under Setup → Employees${isRole('Admin') ? ', or create demo data under Settings' : ''}.</td></tr>`}</tbody></table></div></div>
+    <div class="card"><h2>Fuel cards — balance &amp; usage</h2>${cardStat.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Driver</th><th>Card</th><th class="num">Last top-up</th><th class="num">Used by trips since</th><th class="num">Fuel bills since</th><th class="num">Card balance</th><th class="num">This month used</th><th></th></tr></thead>
+      <tbody>${cardStat.map((c) => `<tr class="click" data-id="${c.employeeId}">
+        <td><b>${esc(c.employee)}</b><div class="small muted">${esc(c.employeeNo || '')}</div></td><td>${esc(c.provider)} ••${esc(c.cardLast4)}</td>
+        <td class="num">${aed(c.lastTopUpAed)}<div class="small muted">${c.lastTopUpUtc ? fmtDate(c.lastTopUpUtc) : '—'}</div></td>
+        <td class="num"><b>${aed(c.tripCostSinceTopUpAed)}</b><div class="small muted">${c.tripsSinceTopUp} trips · ${n0(c.kmSinceTopUp)} km</div></td>
+        <td class="num">${aed(c.billsSinceTopUpAed)}</td>
+        <td class="num"><b>${aed(c.balanceAed)}</b></td>
+        <td class="num">${aed(c.monthCostAed)}<div class="small muted">${n0(c.monthKm)} km · ${n1(c.monthLitres)} L</div></td>
+        <td>${c.lowBalance ? '<span class="chip bad">Low</span>' : '<span class="chip ok">OK</span>'}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">No fuel cards assigned yet (Setup → Fuel cards).</div>'}</div>`;
   $('#m').onchange = (e) => (location.hash = '#/overview?month=' + e.target.value);
   $$('tr.click', el).forEach((tr) => tr.onclick = () => (location.hash = `#/driver/${tr.dataset.id}?month=${month}`));
 }
@@ -643,6 +655,27 @@ async function pageBills(el, _id, q) {
   if (q.get('open')) openBill(q.get('open'), () => route(), items);
 }
 
+/** My cards with balance & usage (flattened for the pages below). */
+async function myCards() {
+  const list = await api('/api/topups/cards').catch(() => []);
+  return list.map((x) => ({ ...x.card, openRequest: x.openRequest }));
+}
+
+/** Small card-status block used on the staff portal and overview. */
+function cardUsageHtml(c) {
+  const usedPct = c.lastTopUpAed > 0 ? Math.min(100, (c.tripCostSinceTopUpAed / c.lastTopUpAed) * 100) : 0;
+  return `<div class="cardbox ${c.lowBalance ? 'low' : ''}">
+    <div class="cb-top"><span>${esc(c.provider)} ••${esc(c.cardLast4)}</span>${c.lowBalance ? '<span class="chip bad">Low balance</span>' : ''}</div>
+    <div class="cb-bal">${aed(c.balanceAed)} <small>AED balance</small></div>
+    <div class="cb-bar"><div style="width:${usedPct.toFixed(0)}%"></div></div>
+    <div class="cb-rows">
+      <div><span>Last top-up</span><b>${aed(c.lastTopUpAed)} AED</b><small>${c.lastTopUpUtc ? fmtDate(c.lastTopUpUtc) : '—'}</small></div>
+      <div><span>Used by trips since</span><b>${aed(c.tripCostSinceTopUpAed)} AED</b><small>${c.tripsSinceTopUp} trips · ${n0(c.kmSinceTopUp)} km · ${n1(c.litresSinceTopUp)} L</small></div>
+      <div><span>Fuel bills since</span><b>${aed(c.billsSinceTopUpAed)} AED</b><small>paid with the card</small></div>
+      <div><span>This month</span><b>${aed(c.monthCostAed)} AED</b><small>${c.monthTrips} trips · ${n0(c.monthKm)} km · ${n1(c.monthLitres)} L</small></div>
+    </div></div>`;
+}
+
 // =====================================================================
 // Top-up requests  (Staff → Direct manager → Procurement manager → Processed)
 // =====================================================================
@@ -661,14 +694,14 @@ async function pageTopUps(el, _id, q) {
   const openId = q.get('open');
   let tab = q.get('tab') || (openId ? 'all' : (tabs[0][2].length ? 'action' : 'progress'));
   const list = (tabs.find((t) => t[0] === tab) || tabs[4])[2];
-  const myCards = isRole('Admin', 'Finance') && !S.me.isDriver ? [] : await api('/api/topups/cards').catch(() => []);
+  const cardsMine = isRole('Admin', 'Finance') && !S.me.isDriver ? [] : await myCards();
   el.innerHTML = `
     <div class="page-head"><div><h1>Top-up requests</h1><div class="muted">Staff → Direct manager → Procurement manager → Processed by procurement</div></div>
-      <div class="spacer"></div>${myCards.length ? '<button class="primary" id="newReq">+ Request a top-up</button>' : ''}</div>
+      <div class="spacer"></div>${cardsMine.length ? '<button class="primary" id="newReq">+ Request a top-up</button>' : ''}</div>
     <div class="tabs" style="margin-bottom:16px">${tabs.map(([k, l, items]) => `<button data-tab="${k}" class="${k === tab ? 'active' : ''}">${l}${items.length && k !== 'all' ? ` <span class="count">${items.length}</span>` : ''}</button>`).join('')}</div>
     <div id="tlist">${list.length ? list.map(topUpCard).join('') : '<div class="card empty">Nothing here.</div>'}</div>`;
   $$('[data-tab]', el).forEach((b) => b.onclick = () => (location.hash = '#/topups?tab=' + b.dataset.tab));
-  if ($('#newReq')) $('#newReq').onclick = () => requestTopUp(myCards);
+  if ($('#newReq')) $('#newReq').onclick = () => requestTopUp(cardsMine);
   wireTopUpCards(el, all);
   if (openId) { const c = $(`[data-req="${openId}"]`, el); if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); c.classList.add('focus'); } }
 }
@@ -847,7 +880,7 @@ async function pageMe(el) {
   const { from, to } = monthRange(month);
   const [rep, cards, mineReq, flags, trips, notes] = await Promise.all([
     api(`/api/reports/driver/${S.me.id}?month=${month}`).catch(() => null),
-    api('/api/topups/cards').catch(() => []),
+    myCards(),
     api(`/api/topups?employeeId=${S.me.id}`).catch(() => []),
     api(`/api/flags?employeeId=${S.me.id}`).catch(() => []),
     api(`/api/trips?employeeId=${S.me.id}&from=${from}&to=${to}&pageSize=10`).catch(() => ({ items: [] })),
@@ -862,12 +895,12 @@ async function pageMe(el) {
       <div class="spacer"></div>${cards.length ? '<button class="primary" id="newReq">+ Request a top-up</button>' : ''}</div>
     ${toReply.length ? `<div class="notice warn" style="margin-bottom:16px">⚠ ${toReply.length} top-up request${toReply.length > 1 ? 's need' : ' needs'} your reply. <a href="#/topups?tab=action">Open →</a></div>` : ''}
     <div class="tiles">
-      ${cards.map((c) => `<div class="tile"><div class="label">Fuel card ••${esc(c.cardLast4)}</div><div class="value">${aed(c.balanceAed)}</div><div class="sub">AED estimated balance${c.lastTopUp ? ` · last load ${fmtDate(c.lastTopUp.topUpUtc)}` : ''}</div></div>`).join('')}
       <div class="tile"><div class="label">Trips this month</div><div class="value">${s ? s.trips : 0}</div><div class="sub">${s ? n1(s.km) : 0} km</div></div>
       <div class="tile"><div class="label">Fuel your trips need</div><div class="value">${s ? aed(s.expectedCostAed) : '0.00'}</div><div class="sub">AED</div></div>
       <div class="tile"><div class="label">Fuel bills</div><div class="value">${s ? aed(s.receiptsAed) : '0.00'}</div><div class="sub">AED · ${s ? s.receipts : 0} bills</div></div>
       <div class="tile ${real.length ? 'warn' : 'ok'}"><div class="label">Items to explain</div><div class="value">${real.length}</div><div class="sub">${real.length ? 'see below' : 'all good'}</div></div>
     </div>
+    ${cards.length ? `<div class="card"><h2>My fuel card</h2><div class="cardgrid">${cards.map(cardUsageHtml).join('')}</div></div>` : ''}
     <div class="grid two" style="margin-top:16px">
       <div class="card"><h2>My top-up requests</h2>${mineReq.length ? `<div class="mini-list">${mineReq.slice(0, 6).map((t) => `<a class="row" href="#/topups?open=${t.id}">
           <div><b>${aed(t.requestedAmountAed)} AED</b><div class="small muted">${fmtDT(t.createdUtc)}</div></div>${statusChip(t.status)}</a>`).join('')}</div>` : '<div class="muted">No requests yet.</div>'}</div>
@@ -1007,19 +1040,22 @@ async function pageCars(el) {
 // Setup: fuel cards
 // =====================================================================
 async function pageCards(el) {
-  const [cards, emps] = await Promise.all([api('/api/admin/cards'), api('/api/admin/employees')]);
+  const [cards, emps, stat] = await Promise.all([api('/api/admin/cards'), api('/api/admin/employees'), api('/api/reports/cards').catch(() => [])]);
+  const statById = Object.fromEntries(stat.map((c) => [c.id, c]));
   const byId = Object.fromEntries(cards.map((c) => [c.id, c]));
   el.innerHTML = `
     <div class="page-head"><div><h1>Fuel cards</h1><div class="muted">${cards.length} cards · only the last 4 digits are stored</div></div>
       <div class="spacer"></div><button class="primary" id="add">+ Add card</button></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Card</th><th>Assigned to</th><th class="num">Standard top-up</th><th class="num">Total loaded</th>
-      <th class="num">Spent (bills)</th><th class="num">Est. balance</th><th>Last top-up</th><th>Status</th><th></th></tr></thead>
+      <th class="num">Spent (bills)</th><th class="num">Est. balance</th><th class="num">Used by trips since top-up</th><th>Last top-up</th><th>Status</th><th></th></tr></thead>
     <tbody>${cards.length ? cards.map((c) => `<tr data-id="${c.id}"><td><b>${esc(c.provider)} ••${esc(c.cardLast4)}</b><div class="small muted">${esc(c.label || '')}</div></td>
       <td>${esc(c.assignedTo || '—')}</td><td class="num">${aed(c.standardTopUpAed)}</td><td class="num">${aed(c.topUpsAed)}</td><td class="num">${aed(c.spentAed)}</td>
-      <td class="num"><b>${aed(Math.max(0, c.topUpsAed - c.spentAed))}</b></td><td class="small">${c.lastTopUpUtc ? fmtDate(c.lastTopUpUtc) : '—'}</td>
+      <td class="num"><b>${aed(Math.max(0, c.topUpsAed - c.spentAed))}</b></td>
+      <td class="num">${statById[c.id] ? `${aed(statById[c.id].tripCostSinceTopUpAed)}<div class="small muted">${statById[c.id].tripsSinceTopUp} trips · ${n0(statById[c.id].kmSinceTopUp)} km</div>` : '—'}</td>
+      <td class="small">${c.lastTopUpUtc ? fmtDate(c.lastTopUpUtc) : '—'}</td>
       <td>${c.isActive ? '<span class="chip ok">Active</span>' : '<span class="chip info">Inactive</span>'}</td>
       <td class="nowrap"><button class="sm" data-top="${c.id}">Record top-up</button> <button class="sm" data-edit="${c.id}">Edit</button></td></tr>`).join('')
-      : '<tr><td colspan="9" class="empty">No cards yet. Add each ENOC card and assign it to an employee.</td></tr>'}</tbody></table></div></div>`;
+      : '<tr><td colspan="10" class="empty">No cards yet. Add each ENOC card and assign it to an employee.</td></tr>'}</tbody></table></div></div>`;
   const edit = (c) => {
     const isNew = !c;
     c = c || { provider: 'ENOC', standardTopUpAed: 500, isActive: true };
@@ -1142,7 +1178,7 @@ async function pageSettings(el) {
           <p class="small muted">Demo logins (password <b>Demo@1234</b>): staff <b>DEMO-001</b>…<b>DEMO-006</b>, direct manager <b>DEMO-M01</b>, procurement manager <b>DEMO-PM1</b>, procurement <b>DEMO-P01</b>.</p>
           ${demo.exists ? '<div class="notice" style="margin-bottom:12px">Demo data is loaded.</div><button class="danger" id="demoDel">Remove all demo data</button>'
                        : '<button class="primary" id="demoAdd">Create demo data</button>'}</div>` : ''}
-        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.3</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
+        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.3.1</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
       </div>
     </div>`;
   api('/api/health').then((h) => ($('#health').textContent = `OK · server v${h.version}`)).catch(() => ($('#health').textContent = 'not reachable'));

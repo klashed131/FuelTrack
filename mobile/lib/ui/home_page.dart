@@ -156,6 +156,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final s = AppState.I, t = TripService.I;
     final card = s.cards.isEmpty ? null : s.cards.first;
+    final status = s.cardStatus.isEmpty ? null : s.cardStatus.first;
     return Scaffold(
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -174,9 +175,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
           if (t.running) _runningCard(t) else _startCard(),
           const SizedBox(height: 14),
+          if (status != null) ...[_usageCard(s, status), const SizedBox(height: 14)],
           Row(children: [
-            Expanded(child: _tile(Icons.credit_card, 'Card balance', card == null ? '—' : '${aed(card['estimatedBalanceAed'] as num?)} AED',
-                card == null ? 'No card assigned' : 'ENOC ••${card['cardLast4']}',
+            Expanded(child: _tile(Icons.credit_card, 'Card & top-ups', card == null ? '—' : '${aed((status?['balanceAed'] ?? card['estimatedBalanceAed']) as num?)} AED',
+                card == null ? 'No card assigned' : 'Request a top-up',
                 () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RequestsPage())))),
             const SizedBox(width: 12),
             Expanded(child: _tile(Icons.receipt_long, 'Fuel bill', 'Add bill', 'Photo of receipt', () async {
@@ -290,6 +292,48 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
   }
+
+  /// Card balance + fuel used by trips since the last top-up and this month.
+  Widget _usageCard(AppState s, Map<String, dynamic> c) {
+    final since = s.usage(c), month = s.usage(c, month: true);
+    final last = ((c['lastTopUpAed'] as num?) ?? 0).toDouble();
+    final pct = last > 0 ? (since['cost']! / last).clamp(0.0, 1.0) : 0.0;
+    final low = c['lowBalance'] == true;
+    return Card(
+      color: low ? const Color(0xFF7F1D1D) : const Color(0xFF1E3A8A),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Text('${c['provider'] ?? 'ENOC'} ••${c['cardLast4']}', style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
+            const Spacer(),
+            if (low) Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(99)),
+                child: const Text('Low balance', style: TextStyle(color: Colors.white, fontSize: 12))),
+          ]),
+          const SizedBox(height: 6),
+          Text('${aed(c['balanceAed'] as num?)} AED', style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
+          const Text('card balance (top-ups minus fuel bills)', style: TextStyle(color: Colors.white60, fontSize: 12)),
+          const SizedBox(height: 12),
+          ClipRRect(borderRadius: BorderRadius.circular(99), child: LinearProgressIndicator(value: pct, minHeight: 6,
+              backgroundColor: Colors.white24, valueColor: const AlwaysStoppedAnimation(Color(0xFF38BDF8)))),
+          const SizedBox(height: 12),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: _usage('Used since top-up', since, last > 0 ? 'of ${aed(last)} AED loaded' : null)),
+            const SizedBox(width: 12),
+            Expanded(child: _usage('This month', month, null)),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _usage(String label, Map<String, double> u, String? extra) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+        Text('${aed(u['cost'])} AED', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+        Text('${u['trips']!.toStringAsFixed(0)} trips · ${u['km']!.toStringAsFixed(0)} km · ${u['litres']!.toStringAsFixed(1)} L',
+            style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        if (extra != null) Text(extra, style: const TextStyle(color: Colors.white54, fontSize: 11)),
+      ]);
 
   Widget _big(String v, String l) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(v, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700)),

@@ -27,6 +27,11 @@ public class ReportsController(ReportService reports, AccessService access) : Co
         return Ok(new { summary.Status, summary.Text, summary.Cautions, stats });
     }
 
+    /// <summary>Card balance and fuel usage for every card you can see (staff: own; manager: team; office: all).</summary>
+    [HttpGet("cards")]
+    public async Task<IActionResult> Cards([FromServices] CardStatusService cards, CancellationToken ct) =>
+        Ok(await cards.ForAsync(access.VisibleEmployeeIds(User), ct));
+
     /// <summary>All drivers for the month, most findings first.</summary>
     [HttpGet("overview")]
     public async Task<IActionResult> Overview([FromQuery] string? month, CancellationToken ct)

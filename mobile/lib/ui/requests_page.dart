@@ -32,9 +32,13 @@ class _RequestsPageState extends State<RequestsPage> {
 
   Future<void> _load() async {
     try {
-      final c = await Api.get('/api/topups/cards');
+      final c = (await Api.get('/api/topups/cards') as List)
+          .map((x) {
+            final m = Map<String, dynamic>.from(x as Map);
+            return m['card'] is Map ? (Map<String, dynamic>.from(m['card'] as Map)..['openRequest'] = m['openRequest']) : m;
+          }).toList();
       final r = await Api.get('/api/topups');
-      setState(() { _cards = c as List; _requests = (r as List).where((x) => x['isMine'] == true).toList(); _error = null; });
+      setState(() { _cards = c; _requests = (r as List).where((x) => x['isMine'] == true).toList(); _error = null; });
     } catch (e) {
       setState(() => _error = e.toString());
     }
