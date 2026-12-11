@@ -8,6 +8,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 cp -r "$ROOT" "$TMP/FuelTrack"
 find "$TMP/FuelTrack" -type d \( -name bin -o -name obj -o -name Migrations \) -prune -exec rm -rf {} +
+rm -rf "$TMP/FuelTrack/.git" "$TMP/FuelTrack/mobile" "$TMP/FuelTrack/.github"
 (cd "$TMP" && zip -rq payload.zip FuelTrack)
 BAT="$OUT/FuelTrack-Upgrade-v$VERSION.bat"
 {
