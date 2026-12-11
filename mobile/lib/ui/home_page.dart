@@ -7,6 +7,7 @@ import '../db.dart';
 import '../sync.dart';
 import '../trip_service.dart';
 import 'camera_page.dart';
+import 'approvals_page.dart';
 import 'car_setup_page.dart';
 import 'odometer_capture.dart';
 import 'receipt_page.dart';
@@ -181,6 +182,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               _sync(quiet: true);
             })),
           ]),
+          if (isOfficeRole(s.me?['role'] as String?)) ...[
+            const SizedBox(height: 14),
+            Panel(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ApprovalsPage())),
+              child: const Row(children: [
+                Icon(Icons.fact_check_outlined, color: Brand.primary),
+                SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Approvals', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  Text('Top-up requests waiting for you', style: TextStyle(color: Brand.ink2, fontSize: 13)),
+                ])),
+                Icon(Icons.chevron_right),
+              ]),
+            ),
+          ],
           const SizedBox(height: 14),
           _syncRow(s),
           if (s.notifications.isNotEmpty) ...[
