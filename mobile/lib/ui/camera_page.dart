@@ -114,7 +114,7 @@ class _CameraPageState extends State<CameraPage> {
       final r = OdometerReader.read(texts, digits: widget.digits, lastKm: widget.lastKm, gpsKmSinceLast: widget.gpsKmSinceLast);
       if (!mounted) return;
       final confirmed = await Navigator.push<OdometerCapture>(
-          context, MaterialPageRoute(builder: (_) => _ConfirmReading(photo: dest, result: r, texts: texts, box: _box)));
+          context, MaterialPageRoute(builder: (_) => ConfirmReadingPage(photo: dest, result: r, texts: texts, box: _box)));
       if (confirmed != null && mounted) Navigator.pop(context, confirmed);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not take the photo: $e')));
@@ -230,17 +230,17 @@ class _Shade extends CustomPainter {
 }
 
 /// Shows what was read; the driver confirms or corrects it.
-class _ConfirmReading extends StatefulWidget {
+class ConfirmReadingPage extends StatefulWidget {
   final String photo;
   final OdometerResult result;
   final List<VisionText> texts;
   final Rect box;
-  const _ConfirmReading({required this.photo, required this.result, required this.texts, required this.box});
+  const ConfirmReadingPage({super.key, required this.photo, required this.result, required this.texts, required this.box});
   @override
-  State<_ConfirmReading> createState() => _ConfirmReadingState();
+  State<ConfirmReadingPage> createState() => _ConfirmReadingState();
 }
 
-class _ConfirmReadingState extends State<_ConfirmReading> {
+class _ConfirmReadingState extends State<ConfirmReadingPage> {
   late final TextEditingController _ctl =
       TextEditingController(text: widget.result.value?.toStringAsFixed(0) ?? '');
 

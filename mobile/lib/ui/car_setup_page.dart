@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../trip_service.dart';
-import 'camera_page.dart';
 import 'theme.dart';
 
 /// First-time setup of the employee's car, including marking where the odometer is on the dashboard.
@@ -31,11 +30,6 @@ class _CarSetupPageState extends State<CarSetupPage> {
       snack(context, 'Enter the plate number, make and model.', error: true);
       return;
     }
-    // Step 2: mark the odometer on a reference photo
-    final ref = await Navigator.push<(String, Rect)>(context, MaterialPageRoute(builder: (_) => const CameraPage(
-        mode: CameraMode.setupBox, title: 'Mark your odometer')));
-    if (ref == null) return;
-    final (photo, box) = ref;
     setState(() => _busy = true);
     try {
       final id = widget.existing?['id'] as String? ?? uuid.v4();
@@ -50,8 +44,7 @@ class _CarSetupPageState extends State<CarSetupPage> {
         await Api.put('/api/vehicles/$id', body);
       }
       await Api.put('/api/vehicles/$id/odometer-profile',
-          {'displayType': _display, 'digitCount': _digits, 'x': box.left, 'y': box.top, 'w': box.width, 'h': box.height});
-      await Api.upload('/api/files/odoref/$id', photo);
+          {'displayType': _display, 'digitCount': _digits, 'x': 0.08, 'y': 0.4, 'w': 0.84, 'h': 0.2});
       await AppState.I.pull();
       if (mounted) {
         snack(context, 'Car saved. You can start trips now.');
@@ -112,10 +105,10 @@ class _CarSetupPageState extends State<CarSetupPage> {
           IconButton(onPressed: _digits < 7 ? () => setState(() => _digits++) : null, icon: const Icon(Icons.add_circle_outline)),
         ]),
         const SizedBox(height: 18),
-        FilledButton.icon(onPressed: _busy ? null : _save, icon: const Icon(Icons.photo_camera), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
-            label: Text(_busy ? 'Saving…' : 'Next: mark the odometer on a photo', style: const TextStyle(fontSize: 16))),
+        FilledButton.icon(onPressed: _busy ? null : _save, icon: const Icon(Icons.check), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+            label: Text(_busy ? 'Saving…' : 'Save car', style: const TextStyle(fontSize: 16))),
         const SizedBox(height: 8),
-        const Text('Turn the car on so the odometer is lit, then move the box over the odometer numbers (not the trip meter).',
+        const Text('Count the digits on your odometer (for example 084354 has 6). This helps the scanner ignore the trip meter.',
             style: TextStyle(color: Brand.ink2, fontSize: 13)),
       ]),
     );

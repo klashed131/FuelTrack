@@ -45,6 +45,25 @@ class OdometerReader {
     }
   }
 
+  /// Confidence for a value from the live scanner.
+  static OdometerResult assess(double? value, {double? lastKm, double? gpsKmSinceLast, bool steady = false}) {
+    final expected = (lastKm != null && gpsKmSinceLast != null) ? (lastKm + gpsKmSinceLast).roundToDouble() : null;
+    if (value == null) {
+      return OdometerResult(null, OcrConfidence.none, expected, 'Type the odometer reading shown in the photo.');
+    }
+    final tolerance = max(20.0, (gpsKmSinceLast ?? 0) * 0.2);
+    final within = expected == null || (value - expected).abs() <= tolerance;
+    final below = lastKm != null && value < lastKm - 1;
+    if (below) return OdometerResult(value, OcrConfidence.low, expected, 'This is lower than the last reading. Please check carefully.');
+    if (!within) {
+      return OdometerResult(value, OcrConfidence.low, expected,
+          'This is far from the expected ~${expected!.toStringAsFixed(0)} km. Please check carefully.');
+    }
+    return steady
+        ? OdometerResult(value, OcrConfidence.high, expected, 'Read clearly. Please confirm.')
+        : OdometerResult(value, OcrConfidence.medium, expected, 'Please check the number before confirming.');
+  }
+
   static OdometerResult read(List<VisionText> texts, {int? digits, double? lastKm, double? gpsKmSinceLast}) {
     final expected = (lastKm != null && gpsKmSinceLast != null) ? (lastKm + gpsKmSinceLast).roundToDouble() : null;
     final tolerance = max(20.0, (gpsKmSinceLast ?? 0) * 0.2);

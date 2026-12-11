@@ -9,17 +9,48 @@ class VisionText {
   VisionText(this.text, this.confidence, this.rank, this.line);
 }
 
-/// Apple Vision (on-device, works offline) text recognition.
+/// Result of the live odometer scanner.
+class OdometerScan {
+  final String? photoPath;
+  final double? value;      // null = driver chose to type it
+  final bool steady;        // captured automatically after a steady reading
+  final List<String> texts; // everything the scanner saw in the box
+  OdometerScan(this.photoPath, this.value, this.steady, this.texts);
+}
+
+/// Apple Vision / VisionKit (on-device, works offline).
 class FtVision {
   static const _channel = MethodChannel('ft_vision');
 
-  /// Reads text inside a region of a photo. Region values are 0..1 of the (upright) photo.
-  static Future<List<VisionText>> recognize(String path,
-      {double x = 0, double y = 0, double w = 1, double h = 1}) async {
+  /// Reads text inside a region of a saved photo. Region values are 0..1 of the (upright) photo.
+  static Future<List<VisionText>> recognize(String path, {double x = 0, double y = 0, double w = 1, double h = 1}) async {
     final res = await _channel.invokeMethod<List<dynamic>>('recognize', {'path': path, 'x': x, 'y': y, 'w': w, 'h': h});
     return (res ?? const [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .map((m) => VisionText(m['text'] as String, (m['confidence'] as num).toDouble(), m['rank'] as int, m['line'] as int))
         .toList();
   }
+
+  /// True on iPhones that support the live scanner (iOS 16+, iPhone XS / XR or newer).
+  static Future<bool> scannerSupported() async {
+    try {
+      return await _channel.invokeMethod<bool>('scannerSupported') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Live odometer scanner. Returns null if cancelled.
+  static Future<OdometerScan?> scanOdometer({required String title, int minDigits = 4, int maxDigits = 7, double? lastKm, double? expectedKm}) async {
+    final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('scanOdometer', {
+      'title': title, 'minDigits': minDigits, 'maxDigits': maxDigits, 'lastKm': lastKm, 'expectedKm': expectedKm,
+    });
+    if (res == null) return null;
+    final m = Map<String, dynamic>.from(res);
+    return OdometerScan(m['path'] as String?, m['value'] == null ? null : double.tryParse('${m['value']}'),
+        m['steady'] == true, ((m['texts'] as List?) ?? const []).map((e) => '$e').toList());
+  }
+
+  /// Apple's document scanner (finds the receipt edges and flattens it). Returns the photo path or null.
+  static Future<String?> scanDocument() => _channel.invokeMethod<String>('scanDocument');
 }

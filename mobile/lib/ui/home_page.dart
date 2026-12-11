@@ -8,6 +8,7 @@ import '../sync.dart';
 import '../trip_service.dart';
 import 'camera_page.dart';
 import 'car_setup_page.dart';
+import 'odometer_capture.dart';
 import 'receipt_page.dart';
 import 'requests_page.dart';
 import 'settings_page.dart';
@@ -82,12 +83,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return l > server ? l : server;
   }
 
-  Rect? _boxOf(Map<String, dynamic> v) {
-    final w = (v['odoRegionW'] as num?)?.toDouble() ?? 0;
-    if (w <= 0) return null;
-    return Rect.fromLTWH((v['odoRegionX'] as num).toDouble(), (v['odoRegionY'] as num).toDouble(), w, (v['odoRegionH'] as num).toDouble());
-  }
-
   Future<String> _saveReading(OdometerCapture c, String vehicleId, String kind, double? lat, double? lng) async {
     final id = uuid.v4();
     await (await LocalDb.db).insert('readings', {
@@ -112,9 +107,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final posFuture = TripService.currentPosition();
     final last = await _lastOdometer(v['id']);
     if (!mounted) return;
-    final cap = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) => CameraPage(
-        mode: CameraMode.odometer, title: 'Start: odometer photo', box: _boxOf(v),
-        digits: (v['odometerDigitCount'] as num?)?.toInt(), lastKm: last)));
+    final cap = await captureOdometer(context, title: 'Start: odometer', vehicle: v, lastKm: last);
     if (cap == null) return;
     final pos = await posFuture;
     if (pos == null) { if (mounted) snack(context, 'Could not get your location. Try again outside.', error: true); return; }
@@ -131,9 +124,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final startOdo = startRow.isEmpty ? null : (startRow.first['confirmed'] as num?)?.toDouble();
     final posFuture = TripService.currentPosition();
     if (!mounted) return;
-    final cap = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) => CameraPage(
-        mode: CameraMode.odometer, title: 'End: odometer photo', box: _boxOf(v),
-        digits: (v['odometerDigitCount'] as num?)?.toInt(), lastKm: startOdo, gpsKmSinceLast: TripService.I.kmSoFar)));
+    final cap = await captureOdometer(context, title: 'End: odometer', vehicle: v, lastKm: startOdo, gpsKmSinceLast: TripService.I.kmSoFar);
     if (cap == null) return;
     final pos = await posFuture;
     final readingId = await _saveReading(cap, v['id'], 'TripEnd', pos?.latitude, pos?.longitude);
