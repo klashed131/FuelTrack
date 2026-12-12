@@ -15,6 +15,25 @@ double haversineKm(double lat1, double lng1, double lat2, double lng2) {
 }
 
 /// Same clean-up as the server: skips inaccurate points, impossible jumps and parked "drift".
+/// Top speed and average moving speed (km/h) from saved GPS points (columns t, speed, acc).
+/// Same rules as the server: inaccurate points ignored, top speed must show on two points in a row.
+({double? max, double? avg}) speedStats(List<Map<String, Object?>> rows) {
+  final pts = rows.where((r) {
+    final v = (r['speed'] as num?)?.toDouble();
+    final a = (r['acc'] as num?)?.toDouble() ?? 0;
+    return v != null && v >= 0 && v <= 250 && a <= 30;
+  }).toList();
+  if (pts.isEmpty) return (max: null, avg: null);
+  double sp(Map<String, Object?> r) => (r['speed'] as num).toDouble();
+  double top = pts.length == 1 ? sp(pts.first) : 0;
+  for (var i = 1; i < pts.length; i++) {
+    final both = min(sp(pts[i - 1]), sp(pts[i]));
+    if (both > top) top = both;
+  }
+  final moving = pts.map(sp).where((v) => v > 5).toList();
+  return (max: top, avg: moving.isEmpty ? null : moving.reduce((a, b) => a + b) / moving.length);
+}
+
 /// Same rules as [trackKm], but adds one point at a time (used while driving).
 class TrackMeter {
   TrackPoint? _last;

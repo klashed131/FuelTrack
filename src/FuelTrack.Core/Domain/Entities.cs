@@ -118,6 +118,12 @@ public class Trip : Entity
     public decimal? FuelPriceAed { get; set; }
     public decimal? EstimatedCostAed { get; set; }
     public double GpsGapMinutes { get; set; }
+    /// <summary>Top speed seen on the GPS (km/h).</summary>
+    public double? MaxSpeedKmh { get; set; }
+    /// <summary>Average speed while moving (km/h).</summary>
+    public double? AvgSpeedKmh { get; set; }
+    /// <summary>Minutes driven above the speed limit setting.</summary>
+    public double OverSpeedMinutes { get; set; }
     public int IdleAlertsCount { get; set; }
     public bool MockLocationDetected { get; set; }
     public ReviewStatus ReviewStatus { get; set; } = ReviewStatus.Pending;

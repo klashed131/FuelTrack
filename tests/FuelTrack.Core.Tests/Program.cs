@@ -38,6 +38,19 @@ Console.WriteLine("GPS distance");
     Check($"gap detected ({g.GapMinutes} min)", g.GapMinutes >= 9.9);
 }
 
+// ---------------------------------------------------------------- speed
+{
+    var t0 = new DateTime(2026, 12, 12, 8, 0, 0, DateTimeKind.Utc);
+    var sp = new List<(DateTime, double?, double?)>();
+    for (int i = 0; i < 60; i++) sp.Add((t0.AddSeconds(i * 5), i < 30 ? 100.0 : 150.0, 8.0)); // 2.5 min at 100, 2.5 min at 150
+    sp.Add((t0.AddSeconds(301), 240.0, 8.0));   // single GPS spike: must not count as top speed
+    sp.Add((t0.AddSeconds(306), 0.0, 8.0));
+    var st = GeoMath.Speeds(sp, 140);
+    Check($"top speed ignores one-point spike ({st.MaxKmh})", st.MaxKmh == 150);
+    Check($"average while moving ({st.AvgMovingKmh})", st.AvgMovingKmh is > 120 and < 130);
+    Check($"time above 140 ≈ 2.4 min ({st.OverLimitMinutes})", st.OverLimitMinutes is > 2.2 and < 2.6);
+}
+
 Console.WriteLine("Distance decision & fuel");
 {
     var d1 = FuelCalculator.DecideDistance(41.2, 42, 15);

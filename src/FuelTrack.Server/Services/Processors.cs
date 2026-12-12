@@ -22,6 +22,12 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         trip.GpsDistanceKm = pts.Count >= 2 ? track.DistanceKm : null;
         trip.GpsGapMinutes = track.GapMinutes;
         trip.MockLocationDetected = trip.MockLocationDetected || track.MockDetected;
+        var speedRows = await db.GpsPoints.AsNoTracking().Where(p => p.TripId == trip.Id)
+            .Select(p => new { p.TimestampUtc, p.SpeedKmh, p.AccuracyM }).ToListAsync(ct);
+        var sp = GeoMath.Speeds(speedRows.Select(p => (p.TimestampUtc, p.SpeedKmh, p.AccuracyM)), s.SpeedLimitKmh);
+        trip.MaxSpeedKmh = sp.MaxKmh;
+        trip.AvgSpeedKmh = sp.AvgMovingKmh;
+        trip.OverSpeedMinutes = sp.OverLimitMinutes;
 
         // 2. Odometer pair
         var readingIds = new[] { trip.StartOdometerReadingId, trip.EndOdometerReadingId }.Where(i => i is not null).Select(i => i!.Value).ToList();

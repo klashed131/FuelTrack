@@ -32,7 +32,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
             {
                 t.Id, t.EmployeeId, Employee = t.Employee!.FullName, Plate = t.Vehicle!.PlateNumber, t.Purpose, t.ClientOrProject,
                 t.Status, t.StartUtc, t.EndUtc, t.StartPlace, t.EndPlace, t.FinalDistanceKm, t.DistanceSource,
-                t.GpsDistanceKm, t.OdometerDistanceKm, t.EstimatedLitres, t.EstimatedCostAed, t.ReviewStatus,
+                t.GpsDistanceKm, t.OdometerDistanceKm, t.EstimatedLitres, t.EstimatedCostAed, t.MaxSpeedKmh, t.OverSpeedMinutes, t.ReviewStatus,
                 OpenFlags = db.Flags.Count(fl => fl.TripId == t.Id && fl.Status == FlagStatus.Open)
             }).ToListAsync(ct);
         return Ok(new { total, page, pageSize, items });
@@ -61,6 +61,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
                 t.Purpose, t.ClientOrProject, t.Status, t.StartUtc, t.EndUtc, t.StartLat, t.StartLng, t.StartPlace, t.EndLat, t.EndLng, t.EndPlace,
                 t.StartOdometerKm, t.EndOdometerKm, t.GpsDistanceKm, t.OdometerDistanceKm, t.ExpectedRouteKm, t.FinalDistanceKm, t.DistanceSource,
                 t.LPer100KmUsed, t.EstimatedLitres, t.FuelPriceAed, t.EstimatedCostAed, t.GpsGapMinutes, t.IdleAlertsCount, t.MockLocationDetected,
+                t.MaxSpeedKmh, t.AvgSpeedKmh, t.OverSpeedMinutes,
                 t.ReviewStatus, t.ReviewNote,
                 Stops = t.Stops.OrderBy(s => s.ArrivedUtc).Select(s => new { s.Lat, s.Lng, s.PlaceName, s.ArrivedUtc, s.LeftUtc, s.Note })
             },

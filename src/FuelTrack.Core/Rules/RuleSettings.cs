@@ -33,6 +33,8 @@ public record RuleSettings
     public double MinOdometerGapKm { get; init; } = 3;
     /// <summary>Fills smaller than this are not checked for "no trips around fill" (litres).</summary>
     public double MinFillLitresToCheck { get; init; } = 10;
+    /// <summary>Speed shown as "above limit" in trip reports (km/h). UAE highways are mostly 120–140.</summary>
+    public double SpeedLimitKmh { get; init; } = 140;
     /// <summary>Tell the employee's manager every time new trips/bills arrive from a phone.</summary>
     public bool NotifyManagersOnSync { get; init; } = true;
     /// <summary>Server addresses the app tries in order (office LAN first, then internet).</summary>

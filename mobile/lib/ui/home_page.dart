@@ -259,7 +259,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             const SizedBox(width: 24),
             _big('${mins ~/ 60}h ${mins % 60}m', 'since ${start == null ? '' : DateFormat.Hm().format(start)}'),
             const SizedBox(width: 24),
-            _big('${t.stops.length}', 'stops'),
+            _big(t.speedNow == null ? '—' : t.speedNow!.toStringAsFixed(0), 'km/h now'),
+            const SizedBox(width: 24),
+            _big(t.topSpeed > 0 ? t.topSpeed.toStringAsFixed(0) : '—', 'top km/h'),
           ]),
           if ((t.active!['start_place'] as String?) != null) ...[
             const SizedBox(height: 10),
@@ -428,6 +430,12 @@ class _SummaryPageState extends State<SummaryPage> {
             Expanded(child: _fig('${km1(s['litres'])} L', 'Fuel')),
             const SizedBox(width: 10),
             Expanded(child: _fig('${aed(s['cost'])}', 'AED')),
+          ]),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(child: _fig(s['maxSpeed'] == null ? '—' : '${(s['maxSpeed'] as num).toStringAsFixed(0)} km/h', 'Top speed')),
+            const SizedBox(width: 10),
+            Expanded(child: _fig(s['avgSpeed'] == null ? '—' : '${(s['avgSpeed'] as num).toStringAsFixed(0)} km/h', 'Average while moving')),
           ]),
           const SizedBox(height: 10),
           Text('Odometer ${km1(s['odoKm'])} km · GPS ${km1(s['gpsKm'])} km · ${km1(s['l100'])} L/100 km · ${aed(s['price'])} AED/L',

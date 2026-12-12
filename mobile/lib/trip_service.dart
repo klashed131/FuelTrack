@@ -62,6 +62,15 @@ class TripService extends ChangeNotifier {
   bool get running => active != null;
   List<TrackPoint> get track => List.unmodifiable(_track);
   Position? get lastPosition => _last;
+  /// Current speed in km/h (null when the GPS has no speed yet or the reading is old).
+  double? get speedNow {
+    final p = _last;
+    if (p == null || p.speed < 0 || DateTime.now().difference(p.timestamp).inSeconds > 20) return null;
+    return p.speed * 3.6;
+  }
+  /// Highest speed so far on this trip (seen on two GPS updates in a row).
+  double topSpeed = 0;
+  double? _prevSpeed;
 
   /// Resume a trip that was running when the app was closed.
   Future<void> restore() async {
@@ -72,6 +81,8 @@ class TripService extends ChangeNotifier {
     final pts = await d.query('points', where: 'trip_id = ?', whereArgs: [active!['id']], orderBy: 't');
     _track..clear()..addAll(pts.map((p) => TrackPoint(DateTime.parse(p['t'] as String), p['lat'] as double, p['lng'] as double, p['acc'] as double?)));
     _meter.reset();
+    topSpeed = 0;
+    _prevSpeed = null;
     for (final t in [..._track]..sort((a, b) => a.t.compareTo(b.t))) { _meter.add(t); }
     liveKm = _meter.km;
     stops = (await d.query('stops', where: 'trip_id = ?', whereArgs: [active!['id']], orderBy: 'arrived')).map((e) => Map<String, dynamic>.from(e)).toList();
@@ -140,6 +151,8 @@ class TripService extends ChangeNotifier {
     active = Map<String, dynamic>.from(row);
     _track.clear();
     _meter.reset();
+    topSpeed = 0;
+    _prevSpeed = null;
     stops = [];
     liveKm = 0;
     _last = null;
@@ -220,6 +233,14 @@ class TripService extends ChangeNotifier {
     final tp = TrackPoint(p.timestamp.toUtc(), p.latitude, p.longitude, p.accuracy);
     _track.add(tp);
     _meter.add(tp);
+    if (p.speed >= 0 && p.accuracy <= 30) {
+      final v = p.speed * 3.6;
+      if (_prevSpeed != null && v <= 250) {
+        final both = v < _prevSpeed! ? v : _prevSpeed!;
+        if (both > topSpeed) topSpeed = both;
+      }
+      _prevSpeed = v;
+    }
     _last = p;
     liveKm = _meter.km;
     _notifySoon();
@@ -271,6 +292,7 @@ class TripService extends ChangeNotifier {
         });
       }
     }
+    final speeds = speedStats(await d.query('points', columns: ['t', 'speed', 'acc'], where: 'trip_id = ?', whereArgs: [id], orderBy: 't'));
     final vehicle = AppState.I.vehicle(active!['vehicle_id'] as String?)!;
     final odoKm = (endOdo - startOdo).clamp(0, 100000).toDouble();
     final gpsKm = liveKm;
@@ -293,6 +315,7 @@ class TripService extends ChangeNotifier {
       'tripId': id, 'startPlace': active!['start_place'] ?? 'Start', 'endPlace': endName ?? 'End',
       'stops': stops.map((s) => s['place'] ?? 'Stop').toList(), 'km': km, 'gpsKm': gpsKm, 'odoKm': odoKm,
       'litres': litres, 'cost': cost, 'price': price, 'l100': l100, 'mismatch': mismatch,
+      'maxSpeed': speeds.max, 'avgSpeed': speeds.avg,
       'startUtc': active!['start_utc'], 'endUtc': update['end_utc'],
       'points': List<TrackPoint>.from(_track),
       'stopPoints': stops.map((s) => {'lat': s['lat'], 'lng': s['lng'], 'place': s['place']}).toList(),
@@ -308,6 +331,8 @@ class TripService extends ChangeNotifier {
     liveKm = 0;
     _track.clear();
     _meter.reset();
+    topSpeed = 0;
+    _prevSpeed = null;
     notifyListeners();
   }
 
@@ -327,6 +352,8 @@ class TripService extends ChangeNotifier {
     liveKm = 0;
     _track.clear();
     _meter.reset();
+    topSpeed = 0;
+    _prevSpeed = null;
     notifyListeners();
   }
 }

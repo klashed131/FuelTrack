@@ -16,6 +16,7 @@ class TripDetailPage extends StatefulWidget {
 class _TripDetailPageState extends State<TripDetailPage> {
   List<TrackPoint>? _points;
   List<Map<String, Object?>> _stops = [];
+  ({double? max, double? avg}) _speed = (max: null, avg: null);
 
   @override
   void initState() {
@@ -28,6 +29,7 @@ class _TripDetailPageState extends State<TripDetailPage> {
     final id = widget.trip['id'];
     final pts = await d.query('points', where: 'trip_id = ?', whereArgs: [id], orderBy: 't');
     _stops = await d.query('stops', where: 'trip_id = ?', whereArgs: [id], orderBy: 'arrived');
+    _speed = speedStats(pts);
     setState(() => _points = pts.map((p) => TrackPoint(DateTime.parse(p['t'] as String), p['lat'] as double, p['lng'] as double, p['acc'] as double?)).toList());
   }
 
@@ -62,6 +64,12 @@ class _TripDetailPageState extends State<TripDetailPage> {
           Expanded(child: _fig('${km1(t['litres'] as num?)} L', 'Fuel')),
           const SizedBox(width: 10),
           Expanded(child: _fig(aed(t['cost'] as num?), 'AED')),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: _fig(_speed.max == null ? '—' : '${_speed.max!.toStringAsFixed(0)} km/h', 'Top speed')),
+          const SizedBox(width: 10),
+          Expanded(child: _fig(_speed.avg == null ? '—' : '${_speed.avg!.toStringAsFixed(0)} km/h', 'Average while moving')),
         ]),
         const SizedBox(height: 8),
         Text('Odometer ${km1(t['odo_km'] as num?)} km · GPS ${km1(t['gps_km'] as num?)} km · ${(t['synced'] as int? ?? 0) == 1 ? 'sent to office ✓' : 'waiting to send'}',

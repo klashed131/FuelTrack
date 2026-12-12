@@ -10,8 +10,33 @@ public record TrackAnalysis(
     int PointsRejected,
     bool MockDetected);
 
+/// <summary>Speed figures for one trip (km/h; minutes above the limit).</summary>
+public record SpeedStats(double? MaxKmh, double? AvgMovingKmh, double OverLimitMinutes);
+
 public static class GeoMath
 {
+    /// <summary>
+    /// Top speed, average while moving (above 5 km/h) and time above the limit, from the phone's GPS speed.
+    /// Inaccurate points and impossible values are ignored; the top speed must be seen on two points in a row
+    /// so a single GPS glitch can't create a false "200 km/h".
+    /// </summary>
+    public static SpeedStats Speeds(IEnumerable<(DateTime Utc, double? Kmh, double? AccuracyM)> points, double limitKmh = 140)
+    {
+        var pts = points.Where(p => p.Kmh is >= 0 and <= 250 && (p.AccuracyM ?? 0) <= 30).OrderBy(p => p.Utc).ToList();
+        if (pts.Count == 0) return new(null, null, 0);
+        double max = 0, over = 0;
+        for (var i = 1; i < pts.Count; i++)
+        {
+            var both = Math.Min(pts[i - 1].Kmh!.Value, pts[i].Kmh!.Value);
+            if (both > max) max = both;
+            var mins = (pts[i].Utc - pts[i - 1].Utc).TotalMinutes;
+            if (mins is > 0 and < 2 && both > limitKmh) over += mins;
+        }
+        if (pts.Count == 1) max = pts[0].Kmh!.Value;
+        var moving = pts.Where(p => p.Kmh > 5).Select(p => p.Kmh!.Value).ToList();
+        return new(Math.Round(max, 0), moving.Count == 0 ? null : Math.Round(moving.Average(), 0), Math.Round(over, 1));
+    }
+
     private const double EarthRadiusKm = 6371.0088;
 
     public static double HaversineKm(double lat1, double lng1, double lat2, double lng2)

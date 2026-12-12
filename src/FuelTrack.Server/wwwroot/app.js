@@ -489,13 +489,14 @@ function flagList(flags, { resolvable = false } = {}) {
 function tripsTable(items, showDriver = true) {
   if (!items.length) return '<div class="empty">No trips in this period.</div>';
   return `<div class="table-wrap"><table><thead><tr><th>Date</th>${showDriver ? '<th>Driver</th>' : ''}<th>Car</th><th>Purpose / destination</th>
-    <th class="num">Km</th><th>Source</th><th class="num">Litres</th><th class="num">Cost (AED)</th><th>Findings</th><th>Status</th></tr></thead><tbody>
+    <th class="num">Km</th><th>Source</th><th class="num">Litres</th><th class="num">Cost (AED)</th><th class="num">Top speed</th><th>Findings</th><th>Status</th></tr></thead><tbody>
     ${items.map((t) => `<tr class="click" data-trip="${t.id}">
       <td class="nowrap">${fmtDate(t.startUtc)}<div class="small muted">${fmtTime(t.startUtc)}–${fmtTime(t.endUtc)}</div></td>
       ${showDriver ? `<td>${esc(t.employee)}</td>` : ''}<td class="nowrap">${esc(t.plate)}</td>
       <td>${esc(t.purpose || '—')}<div class="small muted">${esc(t.clientOrProject || t.endPlace || '')}</div></td>
       <td class="num">${n1(t.finalDistanceKm)}</td><td class="small muted">${t.distanceSource === 'Odometer' ? 'Odometer' : t.distanceSource === 'Gps' ? 'GPS' : '—'}</td>
       <td class="num">${n1(t.estimatedLitres)}</td><td class="num">${aed(t.estimatedCostAed)}</td>
+      <td class="num nowrap">${t.maxSpeedKmh == null ? '—' : `${n0(t.maxSpeedKmh)} km/h${t.overSpeedMinutes > 0 ? ' <span class="chip bad">fast</span>' : ''}`}</td>
       <td>${t.openFlags ? `<span class="chip warn">${t.openFlags}</span>` : '—'}</td><td>${statusChip(t.reviewStatus)}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
@@ -539,6 +540,7 @@ async function pageTrip(el, id) {
       <div class="tile ${Math.abs(diff ?? 0) > 15 ? 'warn' : ''}"><div class="label">GPS track</div><div class="value">${n1(t.gpsDistanceKm)} km</div><div class="sub">${diff == null ? '' : (diff > 0 ? '+' : '') + diff.toFixed(0) + '% odometer vs GPS'}</div></div>
       <div class="tile"><div class="label">Fuel</div><div class="value">${n1(t.estimatedLitres)} L</div><div class="sub">at ${n1(t.lPer100KmUsed)} L/100 km</div></div>
       <div class="tile"><div class="label">Cost</div><div class="value">${aed(t.estimatedCostAed)}</div><div class="sub">AED · ${t.fuelPriceAed ? Number(t.fuelPriceAed).toFixed(2) : '—'} AED/L ${esc(GRADES[t.vehicle.fuelGrade] || '')}</div></div>
+      <div class="tile ${t.overSpeedMinutes > 0 ? 'warn' : ''}"><div class="label">Speed</div><div class="value">${t.maxSpeedKmh == null ? '—' : n0(t.maxSpeedKmh) + ' km/h'}</div><div class="sub">top · average ${t.avgSpeedKmh == null ? '—' : n0(t.avgSpeedKmh) + ' km/h'}${t.overSpeedMinutes > 0 ? ` · <b>${n1(t.overSpeedMinutes)} min above the limit</b>` : ''}</div></div>
       <div class="tile ${t.gpsGapMinutes >= 3 ? 'warn' : ''}"><div class="label">GPS gaps</div><div class="value">${n0(t.gpsGapMinutes)} min</div><div class="sub">${t.idleAlertsCount} idle alerts</div></div>
     </div>
     <div class="grid side-r" style="margin-top:16px">
@@ -1010,15 +1012,16 @@ async function pageCars(el) {
       : '<tr><td colspan="10" class="empty">No cars yet.</td></tr>'}</tbody></table></div></div>
     <div class="notice" style="margin-top:16px">💡 <b>Rated L/100 km</b> is the manufacturer’s figure; the system adds 15% for city driving until it learns the car’s <b>real</b> consumption from full-tank fills.</div>`;
   const edit = (c) => {
+    setTimeout(wireCarPickers, 0);
     const isNew = !c;
     c = c || { fuelGrade: 'Special95', tankCapacityLitres: 60, ratedLPer100Km: 8, cityFactor: 1.15, odometerDigitCount: 6, isActive: true };
     modal(isNew ? 'Add car' : 'Edit ' + c.plateNumber, `<div class="form">
       ${field('Owner / driver', `<select name="employeeId"><option value="">— choose —</option>${emps.filter((e) => e.isActive).map((e) => opt(e.id, e.fullName + ' (' + e.employeeNo + ')', c.employeeId)).join('')}</select>`, 'full')}
       ${field('Plate number', `<input name="plateNumber" value="${esc(c.plateNumber || '')}" placeholder="DXB A 12345">`)}
       ${field('Fuel grade', `<select name="fuelGrade">${Object.entries(GRADES).map(([k, v]) => opt(k, v, c.fuelGrade)).join('')}</select>`)}
-      ${field('Make', `<input name="make" value="${esc(c.make || '')}" placeholder="Toyota">`)}
-      ${field('Model', `<input name="model" value="${esc(c.model || '')}" placeholder="Corolla">`)}
-      ${field('Year', `<input name="year" data-type="number" type="number" value="${c.year || ''}">`)}
+      ${field('Make', `<input name="make" id="carMake" list="carMakes" autocomplete="off" value="${esc(c.make || '')}" placeholder="Type to search, e.g. Toyota"><datalist id="carMakes"></datalist>`)}
+      ${field('Model', `<input name="model" id="carModel" list="carModels" autocomplete="off" value="${esc(c.model || '')}" placeholder="Type to search, e.g. Corolla"><datalist id="carModels"></datalist>`)}
+      ${field('Model year', `<select name="year" data-type="number"><option value="">— choose —</option>${carYears().map((y) => opt(y, y, c.year)).join('')}</select>`)}
       ${field('Tank size (litres)', `<input name="tankCapacityLitres" data-type="number" type="number" value="${c.tankCapacityLitres}">`)}
       ${field('Rated consumption (L/100 km)', `<input name="ratedLPer100Km" data-type="number" type="number" step="0.1" value="${c.ratedLPer100Km}">`)}
       ${field('City driving factor', `<input name="cityFactor" data-type="number" type="number" step="0.05" value="${c.cityFactor}">`)}
@@ -1027,6 +1030,7 @@ async function pageCars(el) {
     [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
       if (!f.employeeId) throw new Error('Choose the owner / driver.');
+      if (!f.make || !f.model) throw new Error('Choose the make and model.');
       if (isNew) await api('/api/admin/vehicles', { method: 'POST', body: f });
       else await api('/api/admin/vehicles/' + c.id, { method: 'PUT', body: f });
       close(); toast('Saved', 'ok'); route();
@@ -1034,6 +1038,34 @@ async function pageCars(el) {
   };
   $('#add').onclick = () => edit(null);
   $$('tr[data-id]', el).forEach((tr) => tr.onclick = () => edit(byId[tr.dataset.id]));
+}
+
+// Built-in list of makes/models common in the UAE (typical L/100 km and tank size to pre-fill).
+let CAR_CATALOG = null;
+const carYears = () => { const ys = []; for (let y = new Date().getFullYear() + 1; y >= 1995; y--) ys.push(y); return ys; };
+async function wireCarPickers() {
+  if (!CAR_CATALOG) CAR_CATALOG = await fetch('/car-catalog.json').then((r) => r.json()).catch(() => ({}));
+  const make = $('#carMake'), model = $('#carModel');
+  if (!make || !model) return;
+  const findMake = () => Object.keys(CAR_CATALOG).find((k) => k.toLowerCase() === make.value.trim().toLowerCase());
+  $('#carMakes').innerHTML = Object.keys(CAR_CATALOG).map((k) => `<option value="${esc(k)}">`).join('');
+  const fillModels = () => {
+    const mk = findMake();
+    $('#carModels').innerHTML = (mk ? CAR_CATALOG[mk] : []).map((m) => `<option value="${esc(m.model)}">${m.l100 ? `about ${m.l100} L/100 km` : ''}</option>`).join('');
+  };
+  fillModels();
+  make.addEventListener('input', fillModels);
+  make.addEventListener('change', () => { const mk = findMake(); if (mk) make.value = mk; fillModels(); });
+  model.addEventListener('change', () => {
+    const mk = findMake();
+    const m = mk && CAR_CATALOG[mk].find((x) => x.model.toLowerCase() === model.value.trim().toLowerCase());
+    if (!m) return;
+    model.value = m.model;
+    const form = model.closest('.form');
+    if (m.l100) form.querySelector('[name=ratedLPer100Km]').value = m.l100;
+    if (m.tank) form.querySelector('[name=tankCapacityLitres]').value = m.tank;
+    toast(`Typical figures for ${mk} ${m.model} filled in — change them if the car is different.`);
+  });
 }
 
 // =====================================================================
@@ -1158,6 +1190,7 @@ async function pageSettings(el) {
         ${num('minVarianceAed', 'Ignore money differences below', 1, 'AED')}
         ${num('minOdometerGapKm', 'Ignore odometer vs GPS differences below', 0.5, 'km')}
         ${num('minFillLitresToCheck', 'Ignore small fills below', 1, 'litres')}
+        ${num('speedLimitKmh', 'Speed shown as “above limit” over', 5, 'km/h')}
         <label class="check full"><input type="checkbox" name="notifyManagersOnSync" ${s.notifyManagersOnSync ? 'checked' : ''}> Notify direct managers each time an employee’s phone sends new trips or bills</label>
         ${field('Work day starts', `<input name="workDayStart" type="time" value="${hhmm(s.workDayStart)}">`)}
         ${field('Work day ends', `<input name="workDayEnd" type="time" value="${hhmm(s.workDayEnd)}">`)}
@@ -1178,7 +1211,7 @@ async function pageSettings(el) {
           <p class="small muted">Demo logins (password <b>Demo@1234</b>): staff <b>DEMO-001</b>…<b>DEMO-006</b>, direct manager <b>DEMO-M01</b>, procurement manager <b>DEMO-PM1</b>, procurement <b>DEMO-P01</b>.</p>
           ${demo.exists ? '<div class="notice" style="margin-bottom:12px">Demo data is loaded.</div><button class="danger" id="demoDel">Remove all demo data</button>'
                        : '<button class="primary" id="demoAdd">Create demo data</button>'}</div>` : ''}
-        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.3.1</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
+        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.4</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
       </div>
     </div>`;
   api('/api/health').then((h) => ($('#health').textContent = `OK · server v${h.version}`)).catch(() => ($('#health').textContent = 'not reachable'));

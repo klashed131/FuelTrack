@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../trip_service.dart';
+import 'car_picker.dart';
 import 'theme.dart';
 
 /// First-time setup of the employee's car, including marking where the odometer is on the dashboard.
@@ -24,6 +24,50 @@ class _CarSetupPageState extends State<CarSetupPage> {
   String _display = 'DigitalSegment';
   int _digits = 6;
   bool _busy = false;
+  Map<String, List<CarModel>> _catalog = {};
+
+  @override
+  void initState() {
+    super.initState();
+    CarCatalog.load().then((c) { if (mounted) setState(() => _catalog = c); });
+  }
+
+  Future<void> _pickMake() async {
+    final makes = _catalog.keys.toList();
+    final v = await pickWithSearch(context, title: 'Car make', items: makes, hint: 'Search make, e.g. Toyota', current: _make.text,
+        subtitle: (m) => '${_catalog[m]?.length ?? 0} models');
+    if (v == null || v == _make.text) return;
+    setState(() { _make.text = v; _model.clear(); });
+    _pickModel();
+  }
+
+  Future<void> _pickModel() async {
+    if (_make.text.isEmpty) return _pickMake();
+    final models = _catalog[_make.text] ?? const <CarModel>[];
+    final v = await pickWithSearch(context, title: '${_make.text} model', items: models.map((m) => m.model).toList(),
+        hint: 'Search model', current: _model.text,
+        subtitle: (name) {
+          final m = models.firstWhere((x) => x.model == name);
+          return m.l100 == null ? 'Electric / no data' : 'about ${m.l100} L/100 km · ${m.tank?.toStringAsFixed(0) ?? '—'} L tank';
+        });
+    if (v == null) return;
+    setState(() => _model.text = v);
+    final m = models.where((x) => x.model == v).firstOrNull;
+    if (m?.l100 != null) {
+      setState(() {
+        _l100.text = m!.l100!.toString();
+        if (m.tank != null) _tank.text = m.tank!.toStringAsFixed(0);
+      });
+      if (mounted) snack(context, 'Typical fuel use and tank size filled in. Change them if your car is different.');
+    }
+    if (_year.text.isEmpty) _pickYear();
+  }
+
+  Future<void> _pickYear() async {
+    final v = await pickWithSearch(context, title: 'Model year', items: CarCatalog.years(), hint: 'Search year, e.g. 2021',
+        current: _year.text, allowCustom: false, keyboard: TextInputType.number);
+    if (v != null) setState(() => _year.text = v);
+  }
 
   Future<void> _save() async {
     if (_plate.text.trim().isEmpty || _make.text.trim().isEmpty || _model.text.trim().isEmpty) {
@@ -67,13 +111,13 @@ class _CarSetupPageState extends State<CarSetupPage> {
         TextField(controller: _plate, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Plate number', hintText: 'DXB A 12345')),
         const SizedBox(height: 10),
         Row(children: [
-          Expanded(child: TextField(controller: _make, decoration: const InputDecoration(labelText: 'Make', hintText: 'Toyota'))),
+          Expanded(child: PickerField(label: 'Make', hint: 'Choose', value: _make.text, onTap: _pickMake)),
           const SizedBox(width: 10),
-          Expanded(child: TextField(controller: _model, decoration: const InputDecoration(labelText: 'Model', hintText: 'Corolla'))),
+          Expanded(child: PickerField(label: 'Model', hint: _make.text.isEmpty ? 'Choose make first' : 'Choose', value: _model.text, onTap: _pickModel)),
         ]),
         const SizedBox(height: 10),
         Row(children: [
-          Expanded(child: TextField(controller: _year, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Year'))),
+          Expanded(child: PickerField(label: 'Model year', hint: 'Choose', value: _year.text, onTap: _pickYear)),
           const SizedBox(width: 10),
           Expanded(child: DropdownButtonFormField<String>(value: _grade, decoration: const InputDecoration(labelText: 'Fuel'),
               items: gradeNames.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
@@ -83,7 +127,7 @@ class _CarSetupPageState extends State<CarSetupPage> {
         Row(children: [
           Expanded(child: TextField(controller: _tank, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Tank size (L)'))),
           const SizedBox(width: 10),
-          Expanded(child: TextField(controller: _l100, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'L per 100 km', helperText: 'From the car manual/website'))),
+          Expanded(child: TextField(controller: _l100, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'L per 100 km', helperText: 'Filled in from the model; edit if needed'))),
         ]),
         const SizedBox(height: 18),
         const Text('Your odometer', style: TextStyle(fontWeight: FontWeight.w700)),
