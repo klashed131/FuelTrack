@@ -51,6 +51,15 @@ class FtVision {
         m['steady'] == true, ((m['texts'] as List?) ?? const []).map((e) => '$e').toList());
   }
 
+  /// Smaller copy of a photo for uploading (keeps the original). Falls back to the original path.
+  static Future<String> shrink(String path, {int maxSide = 1600}) async {
+    try {
+      return await _channel.invokeMethod<String>('shrink', {'path': path, 'maxSide': maxSide}) ?? path;
+    } catch (_) {
+      return path;
+    }
+  }
+
   /// Apple's document scanner (finds the receipt edges and flattens it). Returns the photo path or null.
   static Future<String?> scanDocument() => _channel.invokeMethod<String>('scanDocument');
 }

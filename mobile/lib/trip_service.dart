@@ -71,7 +71,9 @@ class TripService extends ChangeNotifier {
     active = Map<String, dynamic>.from(r.first);
     final pts = await d.query('points', where: 'trip_id = ?', whereArgs: [active!['id']], orderBy: 't');
     _track..clear()..addAll(pts.map((p) => TrackPoint(DateTime.parse(p['t'] as String), p['lat'] as double, p['lng'] as double, p['acc'] as double?)));
-    liveKm = trackKm(_track);
+    _meter.reset();
+    for (final t in [..._track]..sort((a, b) => a.t.compareTo(b.t))) { _meter.add(t); }
+    liveKm = _meter.km;
     stops = (await d.query('stops', where: 'trip_id = ?', whereArgs: [active!['id']], orderBy: 'arrived')).map((e) => Map<String, dynamic>.from(e)).toList();
     await _startStream();
     notifyListeners();
@@ -91,10 +93,19 @@ class TripService extends ChangeNotifier {
     return null;
   }
 
+  /// Location for the start/end of a trip. Uses a fresh fix the phone already has (no waiting);
+  /// otherwise asks for one, but never waits more than 6 seconds.
   static Future<Position?> currentPosition() async {
+    bool fresh(Position? p) => p != null && DateTime.now().difference(p.timestamp).inSeconds < 90 && p.accuracy <= 100;
+    final mine = I._last;
+    if (fresh(mine)) return mine;
     try {
-      return await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.best))
-          .timeout(const Duration(seconds: 12));
+      final known = await Geolocator.getLastKnownPosition();
+      if (fresh(known)) return known;
+    } catch (_) {}
+    try {
+      return await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high))
+          .timeout(const Duration(seconds: 6));
     } catch (_) {
       return await Geolocator.getLastKnownPosition();
     }
@@ -128,6 +139,7 @@ class TripService extends ChangeNotifier {
     await d.update('readings', {'trip_id': id}, where: 'id = ?', whereArgs: [readingId]);
     active = Map<String, dynamic>.from(row);
     _track.clear();
+    _meter.reset();
     stops = [];
     liveKm = 0;
     _last = null;
@@ -168,7 +180,31 @@ class TripService extends ChangeNotifier {
       }
     }
     await _addPoint(p);
-    await Notify.armIdle(AppState.I.idleMinutes);
+    // Re-arm the idle alarm at most every 30 s (it was being reset on every GPS update).
+    final now = DateTime.now();
+    if (_lastArm == null || now.difference(_lastArm!).inSeconds >= 30) {
+      _lastArm = now;
+      await Notify.armIdle(AppState.I.idleMinutes);
+    }
+  }
+
+  DateTime? _lastArm, _lastNotify;
+  Timer? _pendingNotify;
+  final TrackMeter _meter = TrackMeter();
+
+  /// Screen updates while driving: at most one per second.
+  void _notifySoon() {
+    final now = DateTime.now();
+    if (_lastNotify == null || now.difference(_lastNotify!).inMilliseconds >= 1000) {
+      _lastNotify = now;
+      notifyListeners();
+    } else {
+      _pendingNotify ??= Timer(const Duration(seconds: 1), () {
+        _pendingNotify = null;
+        _lastNotify = DateTime.now();
+        notifyListeners();
+      });
+    }
   }
 
   Future<void> _addPoint(Position p) async {
@@ -181,10 +217,12 @@ class TripService extends ChangeNotifier {
       active!['mock'] = 1;
       await d.update('trips', {'mock': 1}, where: 'id = ?', whereArgs: [active!['id']]);
     }
-    _track.add(TrackPoint(p.timestamp.toUtc(), p.latitude, p.longitude, p.accuracy));
+    final tp = TrackPoint(p.timestamp.toUtc(), p.latitude, p.longitude, p.accuracy);
+    _track.add(tp);
+    _meter.add(tp);
     _last = p;
-    liveKm = trackKm(_track);
-    notifyListeners();
+    liveKm = _meter.km;
+    _notifySoon();
   }
 
   Future<void> _addStop(Position at, DateTime from, DateTime to) async {
@@ -221,7 +259,18 @@ class TripService extends ChangeNotifier {
     final d = await LocalDb.db;
     final id = active!['id'] as String;
     if (at != null) await _addPoint(at);
-    final endName = at == null ? null : await placeName(at.latitude, at.longitude);
+    // Place name: wait at most 1.5 s; if the lookup is slower it is filled in afterwards.
+    String? endName;
+    if (at != null) {
+      final lookup = placeName(at.latitude, at.longitude);
+      endName = await lookup.timeout(const Duration(milliseconds: 1500), onTimeout: () => null);
+      if (endName == null) {
+        lookup.then((n) async {
+          if (n == null) return;
+          await (await LocalDb.db).update('trips', {'end_place': n}, where: 'id = ? AND end_place IS NULL', whereArgs: [id]);
+        });
+      }
+    }
     final vehicle = AppState.I.vehicle(active!['vehicle_id'] as String?)!;
     final odoKm = (endOdo - startOdo).clamp(0, 100000).toDouble();
     final gpsKm = liveKm;
@@ -258,6 +307,7 @@ class TripService extends ChangeNotifier {
     stops = [];
     liveKm = 0;
     _track.clear();
+    _meter.reset();
     notifyListeners();
   }
 
@@ -276,6 +326,7 @@ class TripService extends ChangeNotifier {
     stops = [];
     liveKm = 0;
     _track.clear();
+    _meter.reset();
     notifyListeners();
   }
 }

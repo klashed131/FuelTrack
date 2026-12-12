@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -19,6 +20,12 @@ class Api {
   static String? baseUrl;
   static String? _access, _refresh;
   static List<String> addresses = [];
+
+  /// One shared connection (kept alive between requests) with a short connect timeout,
+  /// so an address that can't be reached (e.g. office Wi-Fi when you're outside) fails in seconds, not 45.
+  static final http.Client _http = IOClient(HttpClient()
+    ..connectionTimeout = const Duration(seconds: 5)
+    ..idleTimeout = const Duration(seconds: 30));
 
   static Future<void> load() async {
     _access = await _store.read(key: 'access');
@@ -47,17 +54,24 @@ class Api {
   /// Finds a server address that answers (office first, then internet).
   static Future<bool> findServer() async {
     final candidates = <String>{if (baseUrl != null) baseUrl!, ...addresses}.toList();
+    if (candidates.isEmpty) return false;
+    // Try every address at the same time and use the first one that answers.
+    final done = Completer<String?>();
+    var left = candidates.length;
     for (final url in candidates) {
-      try {
-        final r = await http.get(Uri.parse('$url/api/health')).timeout(const Duration(seconds: 4));
-        if (r.statusCode == 200) {
-          baseUrl = url;
-          await _store.write(key: 'baseUrl', value: url);
-          return true;
-        }
-      } catch (_) {}
+      _http.get(Uri.parse('$url/api/health')).timeout(const Duration(seconds: 5)).then((r) {
+        if (r.statusCode == 200 && !done.isCompleted) done.complete(url);
+      }).catchError((_) {}).whenComplete(() {
+        if (--left == 0 && !done.isCompleted) done.complete(null);
+      });
     }
-    return false;
+    final url = await done.future;
+    if (url == null) return false;
+    if (url != baseUrl) {
+      baseUrl = url;
+      await _store.write(key: 'baseUrl', value: url);
+    }
+    return true;
   }
 
   static Future<void> login(String server, String employeeNo, String password) async {
@@ -67,7 +81,7 @@ class Api {
     await _store.write(key: 'baseUrl', value: url);
     http.Response r;
     try {
-      r = await http
+      r = await _http
           .post(Uri.parse('$url/api/auth/login'), headers: {'Content-Type': 'application/json'},
               body: jsonEncode({'employeeNo': employeeNo, 'password': password}))
           .timeout(const Duration(seconds: 15));
@@ -100,7 +114,7 @@ class Api {
   static Future<bool> _tryRefresh() async {
     if (_refresh == null || baseUrl == null) return false;
     try {
-      final r = await http.post(Uri.parse('$baseUrl/api/auth/refresh'),
+      final r = await _http.post(Uri.parse('$baseUrl/api/auth/refresh'),
           headers: {'Content-Type': 'application/json'}, body: jsonEncode({'refreshToken': _refresh}));
       if (r.statusCode != 200) return false;
       await _saveTokens(jsonDecode(r.body));
@@ -125,22 +139,24 @@ class Api {
       final uri = Uri.parse('$baseUrl$path');
       final b = body == null ? null : jsonEncode(body);
       final Future<http.Response> f = switch (method) {
-        'POST' => http.post(uri, headers: _headers, body: b),
-        'PUT' => http.put(uri, headers: _headers, body: b),
-        _ => http.get(uri, headers: _headers),
+        'POST' => _http.post(uri, headers: _headers, body: b),
+        'PUT' => _http.put(uri, headers: _headers, body: b),
+        _ => _http.get(uri, headers: _headers),
       };
-      return f.timeout(const Duration(seconds: 45));
+      return f.timeout(const Duration(seconds: 30));
     }
 
     http.Response r;
     try {
       r = await go();
-    } on TimeoutException {
-      throw ApiException('The server took too long to answer. Your data is saved and will be sent later.');
     } on Exception catch (e) {
-      if (e is! SocketException && e is! http.ClientException) rethrow;
+      if (e is! SocketException && e is! http.ClientException && e is! TimeoutException) rethrow;
       if (await findServer()) {
-        r = await go();
+        try {
+          r = await go();
+        } on TimeoutException {
+          throw ApiException('The server took too long to answer. Your data is saved and will be sent later.');
+        }
       } else {
         throw ApiException('Server not reachable. Your data is saved on the phone and will be sent later.');
       }
@@ -159,7 +175,7 @@ class Api {
       final req = http.MultipartRequest('POST', Uri.parse('$baseUrl$path'));
       if (_access != null) req.headers['Authorization'] = 'Bearer $_access';
       req.files.add(await http.MultipartFile.fromPath(field, filePath));
-      return req.send().timeout(const Duration(seconds: 90));
+      return _http.send(req).timeout(const Duration(seconds: 90));
     }
 
     var r = await go();

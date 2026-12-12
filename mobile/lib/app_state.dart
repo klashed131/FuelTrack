@@ -51,13 +51,16 @@ class AppState extends ChangeNotifier {
 
   /// Downloads my cars, cards, prices, settings and notifications.
   Future<void> pull() async {
+    // ask for everything at once instead of one after the other
+    final cardsF = Api.get('/api/topups/cards').then<dynamic>((v) => v, onError: (_) => null);
+    final brandF = Api.get('/api/branding').then<dynamic>((v) => v, onError: (_) => null);
     final p = Map<String, dynamic>.from(await Api.get('/api/sync/pull'));
     await LocalDb.put('pull', p);
     _apply(p);
     final addrs = (config['serverAddresses'] as List?)?.cast<String>() ?? const <String>[];
     if (addrs.isNotEmpty) await Api.saveAddresses([...Api.addresses, ...addrs]);
     try {
-      final cs = await Api.get('/api/topups/cards');
+      final cs = await cardsF;
       if (cs is List) {
         // newer servers return {card, openRequest}; older ones return the card fields directly
         cardStatus = cs.map((x) {
@@ -69,7 +72,7 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
     await refreshUnsent();
     try {
-      final b = await Api.get('/api/branding');
+      final b = await brandF;
       if (b is Map && b['organizationName'] is String) {
         organization = b['organizationName'];
         await LocalDb.put('organization', organization);

@@ -23,6 +23,13 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
     switch call.method {
     case "recognize":
       recognize(args, result)
+    case "shrink":
+      let path = args["path"] as? String ?? ""
+      let maxSide = CGFloat(args["maxSide"] as? Int ?? 1600)
+      DispatchQueue.global(qos: .utility).async {
+        let out = FtVisionPlugin.shrink(path, maxSide: maxSide) ?? path
+        DispatchQueue.main.async { result(out) }
+      }
     case "scannerSupported", "scanOdometer", "scanDocument":
       // VisionKit / UIKit must be used on the main thread
       Task { @MainActor in self.handleUI(call.method, args, result) }
@@ -143,6 +150,22 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
     let format = UIGraphicsImageRendererFormat()
     format.scale = img.scale
     return UIGraphicsImageRenderer(size: img.size, format: format).image { _ in img.draw(in: CGRect(origin: .zero, size: img.size)) }.cgImage
+  }
+
+  /// Smaller copy of a photo for sending to the office (the original stays on the phone).
+  /// Returns nil when the photo is already small.
+  static func shrink(_ path: String, maxSide: CGFloat) -> String? {
+    let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? 0
+    guard size > 600_000, let img = UIImage(contentsOfFile: path) else { return nil }
+    let longest = max(img.size.width, img.size.height)
+    let scale = min(1, maxSide / longest)
+    let target = CGSize(width: (img.size.width * scale).rounded(), height: (img.size.height * scale).rounded())
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let small = UIGraphicsImageRenderer(size: target, format: format).image { _ in img.draw(in: CGRect(origin: .zero, size: target)) }
+    guard let data = small.jpegData(compressionQuality: 0.72) else { return nil }
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("up-\(UUID().uuidString).jpg")
+    do { try data.write(to: url); return url.path } catch { return nil }
   }
 
   static func savePhoto(_ img: UIImage, prefix: String) -> String? {

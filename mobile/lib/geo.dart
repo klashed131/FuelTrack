@@ -15,6 +15,26 @@ double haversineKm(double lat1, double lng1, double lat2, double lng2) {
 }
 
 /// Same clean-up as the server: skips inaccurate points, impossible jumps and parked "drift".
+/// Same rules as [trackKm], but adds one point at a time (used while driving).
+class TrackMeter {
+  TrackPoint? _last;
+  double km = 0;
+  void reset() { _last = null; km = 0; }
+  void add(TrackPoint p) {
+    if (p.acc != null && p.acc! > 50) return;
+    final last = _last;
+    if (last == null) { _last = p; return; }
+    final step = haversineKm(last.lat, last.lng, p.lat, p.lng);
+    final hours = p.t.difference(last.t).inMilliseconds / 3600000.0;
+    if (hours <= 0) return;
+    if (step / hours > 220) return;
+    final noiseM = max(15.0, max(last.acc ?? 0, p.acc ?? 0));
+    if (step * 1000 < noiseM) return;
+    km += step;
+    _last = p;
+  }
+}
+
 double trackKm(List<TrackPoint> points) {
   final pts = [...points]..sort((a, b) => a.t.compareTo(b.t));
   TrackPoint? last;

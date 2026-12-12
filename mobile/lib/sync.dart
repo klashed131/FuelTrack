@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:sqflite/sqflite.dart';
+import 'package:ft_vision/ft_vision.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'db.dart';
@@ -31,7 +32,7 @@ class SyncService {
         final body = {
           'deviceId': await _deviceId(),
           'platform': Platform.isIOS ? 'iOS ${Platform.operatingSystemVersion}' : Platform.operatingSystem,
-          'appVersion': '0.3.0',
+          'appVersion': '0.3.5',
           'odometerReadings': readings.map((r) => {
                 'id': r['id'], 'vehicleId': r['vehicle_id'], 'tripId': r['trip_id'], 'kind': r['kind'],
                 'capturedUtc': _iso(r['captured_utc'] as String?), 'lat': r['lat'], 'lng': r['lng'],
@@ -83,10 +84,10 @@ class SyncService {
         if (errors.isNotEmpty && message == null) message = errors.first;
       }
 
-      await _uploadPhotos(d);
       await AppState.I.pull();
       await AppState.I.refreshPending();
       AppState.I.setSynced(message);
+      await _uploadPhotos(d);
       return message ?? (quiet ? null : 'Everything is up to date.');
     } finally {
       _running = false;
@@ -100,13 +101,18 @@ class SyncService {
         await d.update('readings', {'photo_synced': 1}, where: 'id = ?', whereArgs: [r['id']]);
         continue;
       }
-      await Api.upload('/api/files/odometer/${r['id']}', path);
-      await d.update('readings', {'photo_synced': 1}, where: 'id = ?', whereArgs: [r['id']]);
+      try {
+        await Api.upload('/api/files/odometer/${r['id']}', await FtVision.shrink(path, maxSide: 1600));
+        await d.update('readings', {'photo_synced': 1}, where: 'id = ?', whereArgs: [r['id']]);
+      } catch (_) {/* try again next sync */}
     }
     for (final r in await d.query('receipts', where: 'synced = 1 AND photo_synced = 0 AND photo_path IS NOT NULL')) {
       final path = r['photo_path'] as String;
-      if (File(path).existsSync()) await Api.upload('/api/files/receipt/${r['id']}', path);
-      await d.update('receipts', {'photo_synced': 1}, where: 'id = ?', whereArgs: [r['id']]);
+      try {
+        // receipts keep more detail so the small print stays readable
+        if (File(path).existsSync()) await Api.upload('/api/files/receipt/${r['id']}', await FtVision.shrink(path, maxSide: 2200));
+        await d.update('receipts', {'photo_synced': 1}, where: 'id = ?', whereArgs: [r['id']]);
+      } catch (_) {/* try again next sync */}
     }
   }
 
