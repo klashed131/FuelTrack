@@ -54,12 +54,12 @@ Downloading packages...
   petitparser 6.0.2 (7.3.0 available)
   platform 3.1.6 (3.2.0 available)
   proj4dart 2.1.0 (3.0.1 available)
-  sqflite 2.4.1 (2.4.6 available)
-  sqflite_android 2.4.0 (2.4.6 available)
-  sqflite_common 2.5.4+6 (2.5.17 available)
+  sqflite 2.4.1 (2.4.7 available)
+  sqflite_android 2.4.0 (2.4.7 available)
+  sqflite_common 2.5.4+6 (2.5.18 available)
   sqflite_darwin 2.4.1+1 (2.4.6 available)
-  sqflite_platform_interface 2.4.0 (2.4.4 available)
-  synchronized 3.3.0+3 (3.6.1+2 available)
+  sqflite_platform_interface 2.4.0 (2.4.4+1 available)
+  synchronized 3.3.0+3 (3.6.1+3 available)
   timezone 0.9.4 (0.11.2 available)
   unicode 0.3.1 (1.1.9 available)
   url_launcher 6.3.1 (6.3.3 available)
@@ -81,14 +81,14 @@ Analyzing mobile...
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/Users/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/Users/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
 
-1 issue found. (ran in 8.5s)
+1 issue found. (ran in 6.5s)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                           1,327ms
+Running pod install...                                           1,210ms
 Running Xcode build...                                          
-Xcode build done.                                           59.8s
+Xcode build done.                                           54.9s
 ✓ Built build/ios/iphoneos/Runner.app (28.3MB)
 == Package .ipa
--rw-r--r--  1 runner  staff  10938320 Dec 11 11:21 build/FuelTrack.ipa
+-rw-r--r--  1 runner  staff  10942238 Dec 12 12:36 build/FuelTrack.ipa
 == BUILD OK
