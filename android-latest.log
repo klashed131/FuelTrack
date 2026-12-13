@@ -187,7 +187,7 @@ warning • The include file 'package:flutter_lints/flutter.yaml' in '/home/runn
 warning • Unused import: 'package:ft_vision/ft_vision.dart' • lib/ui/receipt_page.dart:6:8 • unused_import
 warning • Unused import: 'camera_page.dart' • lib/ui/receipt_page.dart:11:8 • unused_import
 
-3 issues found. (ran in 14.7s)
+3 issues found. (ran in 10.3s)
 == Build
 
 Running Gradle task 'assembleRelease'...                        
@@ -224,7 +224,7 @@ Generating lint files for backported methods only (compile API B)
 Generating lint files for com.tools.android:desugar_jdk_libs:1.2.2 (compile API R)
 Caught exception: Already watching path: /home/runner/work/FuelTrack/FuelTrack/mobile/android
 Generating lint files for com.tools.android:desugar_jdk_libs_configuration:2.0.4 (compile API R)
-Running Gradle task 'assembleRelease'...                          432.5s
-✓ Built build/app/outputs/flutter-apk/app-release.apk (106.1MB)
--rw-r--r-- 1 runner runner 106078750 Dec 13 21:54 build/FuelTrack.apk
+Running Gradle task 'assembleRelease'...                          315.3s
+✓ Built build/app/outputs/flutter-apk/app-release.apk (106.2MB)
+-rw-r--r-- 1 runner runner 106177052 Dec 13 22:00 build/FuelTrack.apk
 == BUILD OK
