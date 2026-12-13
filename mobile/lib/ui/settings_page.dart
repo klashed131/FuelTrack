@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
-import '../i18n.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
 import '../app_state.dart';

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
-import '../i18n.dart';
 import 'package:intl/intl.dart';
 import '../db.dart';
 import '../geo.dart';

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
-import '../i18n.dart';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import '../app_state.dart';

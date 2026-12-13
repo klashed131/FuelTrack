@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart' hide Text;
-import 't.dart';
-import '../i18n.dart';
 import 'package:ft_vision/ft_vision.dart';
 import '../odometer_reader.dart';
 import 'camera_page.dart';

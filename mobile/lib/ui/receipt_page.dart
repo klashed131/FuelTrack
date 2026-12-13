@@ -171,8 +171,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
       'synced': 0, 'photo_synced': 0,
     });
     if (mounted) {
-      await AppState.I.refreshUnsent();
-      AppState.I.notifyListeners();
+      await AppState.I.refreshPending();
       if (!mounted) return;
       snack(context, 'Fuel bill saved and taken off your card balance. It will be sent to the office.');
       Navigator.pop(context, true);

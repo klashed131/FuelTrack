@@ -481,3 +481,18 @@ table.rpt td.csv, table.rpt th.csv { display: none; }
 .rpt-print { padding: 0 0 10px; font-size: 13px; }
 @media print { .rpt-print { display: block !important; } table.rpt { font-size: 11px; } .table-wrap { overflow: visible; } }
 [dir="rtl"] td.num, [dir="rtl"] .tile .value, [dir="rtl"] .pos, [dir="rtl"] .neg, [dir="rtl"] .mini .value, [dir="rtl"] .cb-bal { unicode-bidi: plaintext; }
+
+/* sign-in on phones: logo top right, language switch top left, emblem watermark behind the form */
+.login-panel { position: relative; overflow: hidden; }
+.login-panel::before { content: ""; position: absolute; width: 520px; height: 520px; right: -170px; bottom: -150px;
+  background: url(img/emblem.png) center/contain no-repeat; opacity: .05; pointer-events: none; }
+.login-box { position: relative; z-index: 1; }
+.login-top { direction: ltr; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.login-top .login-logo { display: none; width: auto; height: 46px; margin: 0; }
+@media (max-width: 900px) {
+  .login-panel { align-items: start; padding-top: 28px; }
+  .login-top { margin-bottom: 44px; }
+  .login-top .login-logo { display: block; }
+  .login-panel::before { width: 420px; height: 420px; right: -140px; bottom: -110px; opacity: .06; }
+}
+[dir="rtl"] .login-top { justify-content: space-between; }

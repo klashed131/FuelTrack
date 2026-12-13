@@ -303,8 +303,7 @@ function renderLogin() {
       <div class="hero-foot">${esc(S.brand.copyright)}</div>
     </section>
     <section class="login-panel"><div class="login-box">
-      <div class="login-top">${langSwitch()}</div>
-      <img class="login-logo" src="img/logo.png" alt="${esc(S.brand.organizationName)}">
+      <div class="login-top">${langSwitch()}<img class="login-logo" src="img/logo.png" alt="${esc(S.brand.organizationName)}"></div>
       <h2>Welcome</h2><p class="muted">Sign in to continue.</p>
       <form id="lf">
         ${field('Username', '<input name="employeeNo" autocomplete="username" required autofocus autocapitalize="characters" placeholder="Your employee ID, e.g. TCF007">')}

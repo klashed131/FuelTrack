@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
-import '../i18n.dart';
 import 'package:flutter/services.dart';
 import 'package:ft_vision/ft_vision.dart';
 import 'package:path/path.dart' as p;
