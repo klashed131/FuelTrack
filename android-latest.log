@@ -110,6 +110,10 @@ Downloading packages...
   cross_file 0.3.4+2 (0.4.0 available)
   dbus 0.7.12 (0.8.1 available)
   ffi 2.1.3 (2.2.0 available)
+  file_selector_linux 0.9.3+2 (0.9.4+1 available)
+  file_selector_macos 0.9.4+2 (0.9.5+2 available)
+  file_selector_platform_interface 2.6.2 (2.7.0 available)
+  file_selector_windows 0.9.3+4 (0.9.3+6 available)
   flutter_local_notifications 17.2.4 (23.0.4 available)
   flutter_local_notifications_linux 4.0.1 (9.0.0 available)
   flutter_local_notifications_platform_interface 7.2.0 (13.0.0 available)
@@ -131,6 +135,14 @@ Downloading packages...
   geolocator_web 4.1.4 (4.2.0 available)
   geolocator_windows 0.2.5 (0.3.0 available)
   http_parser 4.0.2 (4.1.3 available)
+  image_picker 1.1.2 (1.2.4 available)
+  image_picker_android 0.8.12+21 (0.8.13+25 available)
+  image_picker_for_web 3.0.6 (3.1.1 available)
+  image_picker_ios 0.8.12+2 (0.8.13+16 available)
+  image_picker_linux 0.2.1+2 (0.2.2 available)
+  image_picker_macos 0.2.1+2 (0.2.2+1 available)
+  image_picker_platform_interface 2.10.1 (2.11.2 available)
+  image_picker_windows 0.2.1+1 (0.2.2 available)
   intl 0.19.0 (0.20.3 available)
   js 0.6.7 (0.7.2 available)
   latlong2 0.9.1 (0.10.1 available)
@@ -166,14 +178,16 @@ Downloading packages...
   win32 5.10.1 (6.4.0 available)
   xml 6.5.0 (7.2.0 available)
 Got dependencies!
-66 packages have newer versions incompatible with dependency constraints.
+78 packages have newer versions incompatible with dependency constraints.
 Try `flutter pub outdated` for more information.
 == Code check (all problems are listed here)
 Analyzing mobile...                                             
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/home/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/home/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
+warning • Unused import: 'package:ft_vision/ft_vision.dart' • lib/ui/receipt_page.dart:6:8 • unused_import
+warning • Unused import: 'camera_page.dart' • lib/ui/receipt_page.dart:11:8 • unused_import
 
-1 issue found. (ran in 12.9s)
+3 issues found. (ran in 13.3s)
 == Build
 
 Running Gradle task 'assembleRelease'...                        
@@ -185,6 +199,7 @@ Your project is configured with Android NDK 23.1.7779620, but the following plug
 - ft_vision requires Android NDK 25.1.8937393
 - geocoding_android requires Android NDK 25.1.8937393
 - geolocator_android requires Android NDK 25.1.8937393
+- image_picker_android requires Android NDK 25.1.8937393
 - path_provider_android requires Android NDK 25.1.8937393
 - sqflite_android requires Android NDK 25.1.8937393
 - url_launcher_android requires Android NDK 25.1.8937393
@@ -204,12 +219,12 @@ Preparing "Install Android SDK Platform 33 (revision 3)".
 Installing Android SDK Platform 33 in /usr/local/lib/android/sdk/platforms/android-33
 "Install Android SDK Platform 33 (revision 3)" complete.
 "Install Android SDK Platform 33 (revision 3)" finished.
-Font asset "MaterialIcons-Regular.otf" was tree-shaken, reducing it from 1645184 to 9684 bytes (99.4% reduction). Tree-shaking can be disabled by providing the --no-tree-shake-icons flag when building your app.
+Font asset "MaterialIcons-Regular.otf" was tree-shaken, reducing it from 1645184 to 9824 bytes (99.4% reduction). Tree-shaking can be disabled by providing the --no-tree-shake-icons flag when building your app.
 Generating lint files for backported methods only (compile API B)
 Generating lint files for com.tools.android:desugar_jdk_libs:1.2.2 (compile API R)
 Caught exception: Already watching path: /home/runner/work/FuelTrack/FuelTrack/mobile/android
 Generating lint files for com.tools.android:desugar_jdk_libs_configuration:2.0.4 (compile API R)
-Running Gradle task 'assembleRelease'...                          331.7s
-✓ Built build/app/outputs/flutter-apk/app-release.apk (105.9MB)
--rw-r--r-- 1 runner runner 105946470 Dec 13 21:28 build/FuelTrack.apk
+Running Gradle task 'assembleRelease'...                          393.1s
+✓ Built build/app/outputs/flutter-apk/app-release.apk (106.1MB)
+-rw-r--r-- 1 runner runner 106078754 Dec 13 21:48 build/FuelTrack.apk
 == BUILD OK
