@@ -4,7 +4,10 @@ import '../i18n.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../trip_service.dart';
+import 'dart:io';
+import 'dart:typed_data';
 import 'car_picker.dart';
+import 'onboarding_page.dart';
 import 'theme.dart';
 
 /// First-time setup of the employee's car, including marking where the odometer is on the dashboard.
@@ -28,10 +31,54 @@ class _CarSetupPageState extends State<CarSetupPage> {
   bool _busy = false;
   Map<String, List<CarModel>> _catalog = {};
 
+  // Registration card (Mulkiya): what is on the server, and a new photo to upload on save
+  Uint8List? _card;
+  bool _cardChecked = false;
+  String? _newCard, _newCardText;
+
   @override
   void initState() {
     super.initState();
     CarCatalog.load().then((c) { if (mounted) setState(() => _catalog = c); });
+    final id = widget.existing?['id'];
+    if (id != null) {
+      Api.bytes('/api/vehicles/$id/registration-card')
+          .then((b) { if (mounted) setState(() { _card = Uint8List.fromList(b); _cardChecked = true; }); })
+          .catchError((_) { if (mounted) setState(() => _cardChecked = true); });
+    } else {
+      _cardChecked = true;
+    }
+  }
+
+  Future<void> _scanCard() async {
+    final r = await scanPaper(context, 'Registration card (Mulkiya)');
+    if (r != null && mounted) setState(() { _newCard = r.$1; _newCardText = r.$2; });
+  }
+
+  Widget _cardSection() {
+    final has = _newCard != null || _card != null;
+    return Panel(
+      onTap: _scanCard,
+      padding: const EdgeInsets.all(14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(has ? Icons.check_circle : Icons.document_scanner_outlined, color: has ? Brand.ok : Brand.warn),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Registration card (Mulkiya)', style: TextStyle(fontWeight: FontWeight.w700)),
+            Text(!_cardChecked ? 'Checking…' : _newCard != null ? 'New photo, uploaded when you save' : _card != null ? 'Uploaded' : 'Not uploaded: needed before recording trips',
+                style: TextStyle(color: has || !_cardChecked ? Brand.ink2 : Brand.bad, fontSize: 13)),
+          ])),
+          Text(has ? 'Replace' : 'Upload', style: const TextStyle(color: Brand.primary, fontWeight: FontWeight.w600)),
+        ]),
+        if (_newCard != null || _card != null) ...[
+          const SizedBox(height: 10),
+          ClipRRect(borderRadius: BorderRadius.circular(10), child: _newCard != null
+              ? Image.file(File(_newCard!), height: 150, width: double.infinity, fit: BoxFit.cover)
+              : Image.memory(_card!, height: 150, width: double.infinity, fit: BoxFit.cover)),
+        ],
+      ]),
+    );
   }
 
   Future<void> _pickMake() async {
@@ -88,6 +135,9 @@ class _CarSetupPageState extends State<CarSetupPage> {
         await Api.post('/api/vehicles?id=$id', body);
       } else {
         await Api.put('/api/vehicles/$id', body);
+      }
+      if (_newCard != null) {
+        await Api.post('/api/vehicles/$id/registration-card', {'photo': await photoDataUrl(_newCard!), 'ocrText': _newCardText});
       }
       await Api.put('/api/vehicles/$id/odometer-profile',
           {'displayType': _display, 'digitCount': _digits, 'x': 0.08, 'y': 0.4, 'w': 0.84, 'h': 0.2});
@@ -150,6 +200,8 @@ class _CarSetupPageState extends State<CarSetupPage> {
           Text('$_digits', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           IconButton(onPressed: _digits < 7 ? () => setState(() => _digits++) : null, icon: const Icon(Icons.add_circle_outline)),
         ]),
+        const SizedBox(height: 14),
+        _cardSection(),
         const SizedBox(height: 18),
         FilledButton.icon(onPressed: _busy ? null : _save, icon: const Icon(Icons.check), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
             label: Text(_busy ? 'Saving…' : 'Save car', style: const TextStyle(fontSize: 16))),
