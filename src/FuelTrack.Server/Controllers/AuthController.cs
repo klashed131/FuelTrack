@@ -55,7 +55,7 @@ public class AuthController(AppDbContext db, IPasswordHasher<Employee> hasher, A
     public async Task<ActionResult<MeDto>> Me()
     {
         var e = await db.Employees.AsNoTracking().FirstAsync(x => x.Id == User.UserId());
-        return new MeDto(e.Id, e.EmployeeNo, e.FullName, e.Role, e.Department, e.MustChangePassword, e.IsDriver);
+        return new MeDto(e.Id, e.EmployeeNo, e.FullName, e.Role, e.Department, e.MustChangePassword, e.IsDriver, e.IsSuperUser || e.Role == UserRole.Developer);
     }
 
     [Authorize]
@@ -76,11 +76,13 @@ public class AuthController(AppDbContext db, IPasswordHasher<Employee> hasher, A
         return NoContent();
     }
 
+    // First role claim = the person's role (approvals, what they see). A super user also gets "Developer" (system settings).
     private static ClaimsPrincipal Principal(Employee e) => new(new ClaimsIdentity(new[]
     {
         new Claim(ClaimTypes.NameIdentifier, e.Id.ToString()),
         new Claim(ClaimTypes.Name, e.FullName),
         new Claim(ClaimTypes.Role, e.Role.ToString()),
         new Claim("employee_no", e.EmployeeNo)
-    }, BearerTokenDefaults.AuthenticationScheme));
+    }.Concat(e.IsSuperUser && e.Role != UserRole.Developer ? new[] { new Claim(ClaimTypes.Role, nameof(UserRole.Developer)) } : Array.Empty<Claim>()),
+        BearerTokenDefaults.AuthenticationScheme));
 }

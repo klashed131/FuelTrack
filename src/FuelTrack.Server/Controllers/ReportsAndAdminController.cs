@@ -426,7 +426,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         .OrderBy(e => e.FullName)
         .Select(e => new
         {
-            e.Id, e.EmployeeNo, e.FullName, e.Email, e.Phone, e.Department, e.JobTitle, e.Role, e.ManagerId, e.IsDriver, e.IsActive,
+            e.Id, e.EmployeeNo, e.FullName, e.Email, e.Phone, e.Department, e.JobTitle, e.Role, e.IsSuperUser, e.ManagerId, e.IsDriver, e.IsActive,
             Vehicles = e.Vehicles.Count(v => v.IsActive),
             LastSyncUtc = db.DeviceSyncs.Where(d => d.EmployeeId == e.Id).Max(d => (DateTime?)d.LastSyncUtc)
         }).ToListAsync(ct));
@@ -435,7 +435,8 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> CreateEmployee(EmployeeUpsert req, CancellationToken ct)
     {
-        if (req.Role == UserRole.Developer && User.Role() != UserRole.Developer) return StatusCode(403, new { message = "Only a developer (super user) can give the Developer role." });
+        if ((req.Role == UserRole.Developer || req.IsSuperUser == true) && !User.IsInRole(nameof(UserRole.Developer)))
+            return StatusCode(403, new { message = "Only a developer (super user) can give developer access." });
         if (await db.Employees.AnyAsync(e => e.EmployeeNo == req.EmployeeNo.Trim(), ct))
             return Conflict(new { message = "Employee number already exists." });
         if (string.IsNullOrWhiteSpace(req.NewPassword) || req.NewPassword.Length < 8)
@@ -456,8 +457,9 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     {
         var e = await db.Employees.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (e is null) return NotFound();
-        if ((req.Role == UserRole.Developer || e.Role == UserRole.Developer) && User.Role() != UserRole.Developer)
-            return StatusCode(403, new { message = "Only a developer (super user) can change a Developer account or give that role." });
+        var dev = User.IsInRole(nameof(UserRole.Developer));
+        if ((req.Role == UserRole.Developer || e.Role == UserRole.Developer || e.IsSuperUser || (req.IsSuperUser ?? false) != e.IsSuperUser && req.IsSuperUser is not null) && !dev)
+            return StatusCode(403, new { message = "Only a developer (super user) can change a developer account or give developer access." });
         if (req.ManagerId == id) return BadRequest(new { message = "An employee cannot be their own manager." });
         Apply(e, req);
         if (!string.IsNullOrWhiteSpace(req.NewPassword))
@@ -549,6 +551,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         e.EmployeeNo = r.EmployeeNo.Trim(); e.FullName = r.FullName.Trim(); e.Email = r.Email; e.Phone = r.Phone;
         e.Department = r.Department; e.Role = r.Role; e.ManagerId = r.ManagerId; e.IsDriver = r.IsDriver; e.IsActive = r.IsActive;
         if (r.JobTitle is not null) e.JobTitle = string.IsNullOrWhiteSpace(r.JobTitle) ? null : r.JobTitle.Trim();
+        if (r.IsSuperUser is bool su) e.IsSuperUser = su;
         e.UpdatedUtc = DateTime.UtcNow;
     }
 

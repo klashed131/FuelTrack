@@ -82,6 +82,7 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] TopUpStatus? status, [FromQuery] Guid? employeeId, CancellationToken ct)
     {
+        await topUps.RepairStuckAsync(ct);
         var s = await settings.GetAsync();
         var visible = access.VisibleEmployeeIds(User);
         var q = db.TopUpRequests.AsNoTracking().Where(t => visible.Contains(t.EmployeeId));

@@ -164,6 +164,17 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
             audit.Notify(null, UserRole.Procurement, "Top-up ready to process",
                 $"{emp.FullName}: {req.RequestedAmountAed:0} AED fully approved. Please load the card and mark it as processed.", $"/topups/{req.Id}");
         }
+        else if (stage == TopUpStatus.PendingApproval && !await OtherProcurementManagerAsync(req.EmployeeId, userId, ct))
+        {
+            // The requester is the procurement manager (nobody approves their own request): the direct manager's approval is final.
+            req.ManagerById = userId; req.ManagerUtc = DateTime.UtcNow; req.ManagerNote = note;
+            req.ProcurementManagerNote = "Requested by the procurement manager - the direct manager's approval is final.";
+            req.Status = TopUpStatus.Approved;
+            req.DecidedById = userId; req.DecidedUtc = DateTime.UtcNow; req.DecisionNote = note;
+            audit.Notify(req.EmployeeId, null, "Top-up approved", $"Your top-up of {req.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{req.Id}");
+            audit.Notify(null, UserRole.Procurement, "Top-up ready to process",
+                $"{emp.FullName}: {req.RequestedAmountAed:0} AED fully approved. Please load the card and mark it as processed.", $"/topups/{req.Id}");
+        }
         else if (stage == TopUpStatus.PendingApproval)
         {
             req.ManagerById = userId; req.ManagerUtc = DateTime.UtcNow; req.ManagerNote = note;
@@ -199,6 +210,34 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
         audit.Notify(req.EmployeeId, null, "Card loaded", $"{amount:0} AED has been loaded on your fuel card.", $"/topups/{req.Id}");
         if (emp.ManagerId is Guid m) audit.Notify(m, null, "Card loaded", $"{emp.FullName}'s card was loaded with {amount:0} AED.", $"/topups/{req.Id}");
         audit.Log(userId, "TopUpProcessed", nameof(TopUpRequest), req.Id, $"{amount} AED {reference}");
+    }
+
+    /// <summary>Is there a procurement manager who is neither the requester nor the person approving now?</summary>
+    private Task<bool> OtherProcurementManagerAsync(Guid requesterId, Guid? approverId, CancellationToken ct) =>
+        db.Employees.AnyAsync(e => e.IsActive && e.Role == UserRole.ProcurementManager && e.Id != requesterId && e.Id != approverId, ct);
+
+    /// <summary>
+    /// Requests that can never move on (waiting for the procurement manager, but the requester is the only one)
+    /// go straight to procurement. Runs whenever the request list is opened.
+    /// </summary>
+    public async Task<int> RepairStuckAsync(CancellationToken ct = default)
+    {
+        var waiting = await db.TopUpRequests.Where(r => r.Status == TopUpStatus.ManagerApproved).ToListAsync(ct);
+        var n = 0;
+        foreach (var r in waiting)
+        {
+            if (await OtherProcurementManagerAsync(r.EmployeeId, null, ct)) continue;
+            var emp = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == r.EmployeeId, ct);
+            r.Status = TopUpStatus.Approved;
+            r.ProcurementManagerNote = "Requested by the procurement manager - the direct manager's approval is final.";
+            r.DecidedUtc = DateTime.UtcNow; r.UpdatedUtc = DateTime.UtcNow;
+            audit.Notify(r.EmployeeId, null, "Top-up approved", $"Your top-up of {r.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{r.Id}");
+            audit.Notify(null, UserRole.Procurement, "Top-up ready to process",
+                $"{emp.FullName}: {r.RequestedAmountAed:0} AED fully approved. Please load the card and mark it as processed.", $"/topups/{r.Id}");
+            n++;
+        }
+        if (n > 0) await db.SaveChangesAsync(ct);
+        return n;
     }
 
     /// <summary>Goes to the direct manager, or straight to the procurement manager if the employee has no manager.</summary>

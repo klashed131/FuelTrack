@@ -191,8 +191,8 @@ async function download(path, filename) {
 
 const isRole = (...roles) => S.me && roles.includes(S.me.role);
 const OFFICE = ['Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManager', 'Developer'];
-const isAdmin = () => isRole('Admin', 'Developer');        // everyone's data + setup
-const isDev = () => isRole('Developer');                   // super user: system settings
+const isDev = () => isRole('Developer') || !!(S.me && S.me.isSuperUser);   // super user: system settings
+const isAdmin = () => isRole('Admin') || isDev();                            // everyone's data + setup
 const canApprove = () => isRole('Manager', 'Finance', 'Admin');           // review trips & bills
 const isOffice = () => isRole(...OFFICE);                                 // sees other people's data
 const isFinance = () => isRole('Finance', 'Admin', 'Developer', 'Procurement', 'ProcurementManager'); // full staff list & setup
@@ -275,7 +275,7 @@ async function route() {
   const home = isOffice() ? 'overview' : 'me';
   const fn = ROUTES[page];
   const allowed = NAV.find((n) => n.id === page);
-  if (!fn || (allowed && allowed.roles && !isRole(...allowed.roles))) { location.hash = '#/' + home; return; }
+  if (!fn || (allowed && allowed.roles && !isRole(...allowed.roles) && !isDev())) { location.hash = '#/' + home; return; }
   renderShell(page === 'driver' ? 'overview' : page === 'trip' ? 'trips' : page);
   const content = $('#content');
   content.innerHTML = '<div class="loading"><span class="spin"></span> Loading…</div>';
@@ -357,7 +357,8 @@ function changePassword(forced = false) {
 }
 
 function renderShell(active) {
-  const nav = NAV.filter((n) => !n.roles || isRole(...n.roles)).map((n) => n.section
+  const allowed = (n) => !n.roles || isRole(...n.roles) || (isDev() && n.roles.some((r) => SETUP.includes(r) || r === 'Developer'));
+  const nav = NAV.filter(allowed).map((n) => n.section
     ? `<div class="nav-section">${n.section}</div>`
     : `<a href="#/${n.id}" class="${n.id === active ? 'active' : ''}">${icon(n.id)}<span>${n.label}</span>${n.id === 'topups' ? '<span class="badge" id="tbadge" hidden></span>' : ''}</a>`).join('');
   const initials = (S.me.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -992,7 +993,7 @@ async function pageEmployees(el, _id, q) {
     <div class="filters"><div class="tabs">${[['', 'All'], ['drivers', 'Drivers'], ['inactive', 'Inactive']].map(([k, l]) => `<button data-f="${k}" class="${k === filter ? 'active' : ''}">${l}</button>`).join('')}</div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Employee no.</th><th>Department / position</th><th>Role</th><th>Manager</th><th>Driver</th><th class="num">Cars</th><th>Last phone sync</th><th>Status</th></tr></thead>
     <tbody>${shown.length ? shown.map((e) => `<tr class="click" data-id="${e.id}"><td><b>${esc(e.fullName)}</b><div class="small muted">${esc(e.email || '')}</div></td>
-      <td>${esc(e.employeeNo)}</td><td>${esc(e.department || '—')}<div class="small muted">${esc(e.jobTitle || '')}</div></td><td>${esc(ROLE_LABEL[e.role] || e.role)}</td><td>${esc(byId[e.managerId]?.fullName || '—')}</td>
+      <td>${esc(e.employeeNo)}</td><td>${esc(e.department || '—')}<div class="small muted">${esc(e.jobTitle || '')}</div></td><td>${esc(ROLE_LABEL[e.role] || e.role)}${e.isSuperUser ? ' <span class="chip brand">Super user</span>' : ''}</td><td>${esc(byId[e.managerId]?.fullName || '—')}</td>
       <td>${e.isDriver ? '✔' : ''}</td><td class="num">${e.vehicles}</td><td class="small">${e.lastSyncUtc ? fmtDT(e.lastSyncUtc) : '<span class="muted">never</span>'}</td>
       <td>${e.isActive ? '<span class="chip ok">Active</span>' : '<span class="chip info">Inactive</span>'}</td></tr>`).join('')
       : '<tr><td colspan="9" class="empty">No employees.</td></tr>'}</tbody></table></div></div>`;
@@ -1012,9 +1013,10 @@ async function pageEmployees(el, _id, q) {
       ${field('Manager (approves their top-ups)', `<select name="managerId" data-type="nullable"><option value="">— none —</option>${managers.filter((m) => m.id !== e.id).map((m) => opt(m.id, m.fullName, e.managerId)).join('')}</select>`)}
       ${field(isNew ? 'First password (they change it on first login)' : 'Reset password (leave empty to keep)', '<input name="newPassword" data-type="nullable" type="text" autocomplete="off">')}
       <label class="check full"><input type="checkbox" name="isDriver" ${e.isDriver ? 'checked' : ''}> Uses the app / drives for work</label>
+      ${isDev() ? `<label class="check full"><input type="checkbox" name="isSuperUser" ${e.isSuperUser ? 'checked' : ''}> Super user (developer access: settings, branding, system) — keeps the role above for approvals</label>` : ''}
       <label class="check full"><input type="checkbox" name="isActive" ${e.isActive ? 'checked' : ''}> Active</label></div>
       ${isAdmin() ? '' : '<div class="notice warn" style="margin-top:14px">Only the Admin account can change employee details. Sign in as admin to edit.</div>'}`,
-    isAdmin() && (e.role !== 'Developer' || isDev()) ? [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
+    isAdmin() && ((e.role !== 'Developer' && !e.isSuperUser) || isDev()) ? [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
       if (isNew) await api('/api/admin/employees', { method: 'POST', body: f });
       else await api('/api/admin/employees/' + e.id, { method: 'PUT', body: f });

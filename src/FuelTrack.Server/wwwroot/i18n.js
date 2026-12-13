@@ -242,6 +242,7 @@ const AR = {
 
   'Only the Admin account can change employee details. Sign in as admin to edit.': 'يمكن لحساب مسؤول النظام فقط تعديل بيانات الموظفين. سجّل الدخول كمسؤول للتعديل.',
   'Developer (super user)': 'المطوّر (مستخدم خارق)', 'Only the developer can change settings.': 'يمكن للمطوّر فقط تغيير الإعدادات.',
+  'Super user': 'مستخدم خارق', 'Super user (developer access: settings, branding, system) — keeps the role above for approvals': 'مستخدم خارق (صلاحيات المطوّر: الإعدادات والهوية والنظام) — مع الإبقاء على الدور أعلاه للاعتمادات',
   // ---- team & live (new pages)
   'My team': 'فريقي', 'Team': 'الفريق',
 };

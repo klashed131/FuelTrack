@@ -53,6 +53,7 @@ public static class ArabicText
         ["Difference: cannot be calculated (no trip fuel expected)"] = "الفرق: لا يمكن حسابه (لا يوجد وقود متوقع للرحلات)",
         ["Fuel was bought but no trips were logged."] = "تم شراء وقود دون تسجيل رحلات.",
         ["No work trips were logged in this period."] = "لم تُسجّل رحلات عمل في هذه الفترة.",
+        ["Requested by the procurement manager - the direct manager's approval is final."] = "طلب من مدير المشتريات — اعتماد المدير المباشر نهائي.",
         ["please add more explanation or documents"] = "يرجى إضافة مزيد من التوضيح أو المستندات",
     };
 

@@ -21,6 +21,8 @@ public class Employee : Entity
     /// <summary>Job position from HR (e.g. "Social Researcher").</summary>
     public string? JobTitle { get; set; }
     public UserRole Role { get; set; } = UserRole.Employee;
+    /// <summary>Extra developer access (system settings) on top of the normal role, e.g. procurement manager + super user.</summary>
+    public bool IsSuperUser { get; set; }
     public Guid? ManagerId { get; set; }
     public Employee? Manager { get; set; }
     public bool IsActive { get; set; } = true;
