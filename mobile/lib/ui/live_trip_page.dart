@@ -49,7 +49,8 @@ class _LiveTripPageState extends State<LiveTripPage> {
     final mins = start == null ? 0 : DateTime.now().difference(start).inMinutes;
     final speed = p == null || p.speed < 0 ? null : p.speed * 3.6;
     return Scaffold(
-      body: Stack(children: [
+      // SizedBox.expand: the layers always cover the whole screen (a Scaffold body is only *allowed* to be full height)
+      body: SizedBox.expand(child: Stack(children: [
         Positioned.fill(child: Listener(
           onPointerDown: (_) { if (_follow) setState(() => _follow = false); },
           child: TripMap(
@@ -60,7 +61,7 @@ class _LiveTripPageState extends State<LiveTripPage> {
           ),
         )),
         // Top: back + figures
-        SafeArea(child: Padding(
+        Positioned(top: 0, left: 0, right: 0, child: SafeArea(bottom: false, child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(children: [
             _round(Icons.arrow_back, () => Navigator.pop(context)),
@@ -76,15 +77,15 @@ class _LiveTripPageState extends State<LiveTripPage> {
               ]),
             )),
           ]),
-        )),
+        ))),
         // Re-centre
         if (!_follow)
-          Positioned(right: 16, bottom: 120, child: _round(Icons.my_location, () {
+          Positioned(right: 16, bottom: 110 + MediaQuery.of(context).padding.bottom, child: _round(Icons.my_location, () {
             setState(() => _follow = true);
             if (p != null) _map.move(LatLng(p.latitude, p.longitude), 16);
           })),
         // Bottom: stop
-        Positioned(left: 16, right: 16, bottom: 0, child: SafeArea(child: Padding(
+        Positioned(left: 16, right: 16, bottom: 0, child: SafeArea(top: false, child: Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: FilledButton.icon(
             onPressed: () async {
@@ -96,7 +97,7 @@ class _LiveTripPageState extends State<LiveTripPage> {
             label: const Text('Stop trip', style: TextStyle(fontSize: 18)),
           ),
         ))),
-      ]),
+      ])),
     );
   }
 
