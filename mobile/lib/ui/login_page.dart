@@ -61,14 +61,29 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
-        child: ListView(padding: const EdgeInsets.fromLTRB(24, 40, 24, 24), children: [
-          Center(child: Container(width: 72, height: 72, decoration: BoxDecoration(color: Brand.primary, borderRadius: BorderRadius.circular(20)),
-              child: const Icon(Icons.local_gas_station_rounded, color: Colors.white, size: 40))),
+      body: ListView(padding: EdgeInsets.zero, children: [
+        // Brand header: Tarahum logo on dark blue with the emblem as a watermark
+        Container(
+          padding: EdgeInsets.fromLTRB(24, MediaQuery.of(context).padding.top + 28, 24, 30),
+          decoration: const BoxDecoration(gradient: Brand.heroGradient, borderRadius: BorderRadius.vertical(bottom: Radius.circular(32))),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(clipBehavior: Clip.none, children: [
+            Positioned(right: -70, bottom: -90, width: 240, height: 240,
+                child: Opacity(opacity: .08, child: Image.asset('assets/brand/emblem_white.png'))),
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Image.asset('assets/brand/logo_white.png', height: 58),
+              const SizedBox(height: 34),
+              const Text('FUELTRACK', style: TextStyle(color: Brand.gold2, fontWeight: FontWeight.w800, letterSpacing: 2.4, fontSize: 12)),
+              const SizedBox(height: 6),
+              const Text('Fuel cards &\nwork trips', style: TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800, height: 1.1, letterSpacing: -.6)),
+              const SizedBox(height: 8),
+              const Text('Scan the odometer, drive, scan again. That\'s it.', style: TextStyle(color: Color(0xFFB9C5EA), fontSize: 15)),
+            ]),
+          ]),
+        ),
+        Padding(padding: const EdgeInsets.fromLTRB(22, 26, 22, 24), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Sign in', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -.4)),
           const SizedBox(height: 16),
-          Text(AppState.I.organization, textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontWeight: FontWeight.w600)),
-          const Text('FuelTrack', textAlign: TextAlign.center, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 32),
           TextField(controller: _server, keyboardType: TextInputType.url, autocorrect: false,
               decoration: const InputDecoration(labelText: 'Server address', hintText: '192.168.1.20:5080', prefixIcon: Icon(Icons.dns_outlined))),
           const SizedBox(height: 12),
@@ -80,10 +95,10 @@ class _LoginPageState extends State<LoginPage> {
           const SizedBox(height: 20),
           FilledButton(onPressed: _busy ? null : _login, style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
               child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)) : const Text('Sign in', style: TextStyle(fontSize: 17))),
-          const SizedBox(height: 40),
+          const SizedBox(height: 36),
           Text('$copyright\nDeveloped by $developer', textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
-        ]),
-      ),
+        ])),
+      ]),
     );
   }
 }

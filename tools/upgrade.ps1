@@ -250,6 +250,20 @@ try {
         $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'FuelTrack Dashboard.url'
         Set-Content -Path $lnk -Value "[InternetShortcut]`r`nURL=http://localhost:$Port/`r`n" -Encoding ASCII
     } catch { }
+
+    # Server Control window (start / stop / restart / remote access) + desktop shortcut
+    try {
+        $ctl = Join-Path $Root 'FuelTrack Server Control.bat'
+        $hdr = Get-Content -Raw (Join-Path $Src 'tools\control-header.bat')
+        $ps  = Get-Content -Raw (Join-Path $Src 'tools\server-control.ps1')
+        [IO.File]::WriteAllText($ctl, ($hdr -replace "`r?`n", "`r`n") + ($ps -replace "`r?`n", "`r`n"), (New-Object Text.UTF8Encoding($false)))
+        $sh = New-Object -ComObject WScript.Shell
+        $s = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'FuelTrack Server Control.lnk'))
+        $s.TargetPath = $ctl; $s.WorkingDirectory = $Root; $s.Description = 'Start, stop or restart the FuelTrack server'
+        $s.IconLocation = "$env:SystemRoot\System32\imageres.dll,109"
+        $s.Save()
+        Ok 'Desktop shortcut: FuelTrack Server Control'
+    } catch { Warn "Could not create the Server Control shortcut: $($_.Exception.Message)" }
     $success = $true
 }
 catch {

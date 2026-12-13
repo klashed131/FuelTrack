@@ -159,10 +159,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final status = s.cardStatus.isEmpty ? null : s.cardStatus.first;
     return Scaffold(
       appBar: AppBar(
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(s.organization, style: const TextStyle(fontSize: 12, color: Brand.ink2, fontWeight: FontWeight.w500)),
-          Text('Hi ${(s.me?['fullName'] as String? ?? '').split(' ').first}'),
-        ]),
+        toolbarHeight: 64,
+        title: Image.asset('assets/brand/logo.png', height: 36),
         actions: [
           IconButton(icon: _syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
               onPressed: () => _sync()),
@@ -172,7 +170,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
       body: RefreshIndicator(
         onRefresh: () => _sync(),
-        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${_greeting()}, ${(s.me?['fullName'] as String? ?? '').split(' ').first}',
+                  style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -.6)),
+              Text(DateFormat('EEEE, d MMMM').format(DateTime.now()), style: const TextStyle(color: Brand.ink2)),
+            ]),
+          ),
           if (t.running) _runningCard(t) else _startCard(),
           const SizedBox(height: 14),
           if (status != null) ...[_usageCard(s, status), const SizedBox(height: 14)],
@@ -207,8 +213,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _syncRow(s),
           if (s.notifications.isNotEmpty) ...[
             const SizedBox(height: 18),
-            const Text('Updates', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            const SizedBox(height: 8),
+            const SectionTitle('Updates'),
             for (final n in s.notifications.take(4))
               Padding(padding: const EdgeInsets.only(bottom: 8), child: Panel(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('${n['title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -217,8 +222,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ]))),
           ],
           const SizedBox(height: 18),
-          const Text('Recent trips', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-          const SizedBox(height: 8),
+          const SectionTitle('Recent trips'),
           if (_recent.isEmpty) const Panel(child: Text('No trips yet. Tap “Start trip” before you drive for work.', style: TextStyle(color: Brand.ink2))),
           for (final r in _recent) _tripRow(r),
         ]),
@@ -226,16 +230,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _startCard() => Panel(
-        padding: const EdgeInsets.all(20),
+  String _greeting() {
+    final h = DateTime.now().hour;
+    return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  }
+
+  Widget _startCard() => HeroPanel(
+        padding: const EdgeInsets.all(22),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('Going out for work?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          const Text('GOING OUT FOR WORK?', style: TextStyle(color: Brand.gold2, fontWeight: FontWeight.w800, letterSpacing: 1.6, fontSize: 11.5)),
+          const SizedBox(height: 6),
+          const Text('Start a trip', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -.4)),
           const SizedBox(height: 4),
-          const Text('Take a photo of the odometer to start. The app records the route by itself.', style: TextStyle(color: Brand.ink2)),
-          const SizedBox(height: 16),
+          const Text('Scan the odometer to start. The app records the route by itself.', style: TextStyle(color: Color(0xFFB9C5EA))),
+          const SizedBox(height: 18),
           FilledButton.icon(
             onPressed: _startTrip, icon: const Icon(Icons.play_arrow_rounded, size: 28),
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(60)),
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(60), backgroundColor: Colors.white, foregroundColor: Brand.navy),
             label: const Text('Start trip', style: TextStyle(fontSize: 18)),
           ),
         ]),
@@ -244,10 +255,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _runningCard(TripService t) {
     final start = DateTime.tryParse(t.active!['start_utc'] as String? ?? '')?.toLocal();
     final mins = start == null ? 0 : DateTime.now().difference(start).inMinutes;
-    return Card(
-      color: Brand.navy,
+    return HeroPanel(
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.zero,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Row(children: [
             Icon(Icons.circle, color: Color(0xFF34D399), size: 12), SizedBox(width: 8),
@@ -301,10 +311,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final last = ((c['lastTopUpAed'] as num?) ?? 0).toDouble();
     final pct = last > 0 ? (since['cost']! / last).clamp(0.0, 1.0) : 0.0;
     final low = c['lowBalance'] == true;
-    return Card(
-      color: low ? const Color(0xFF7F1D1D) : const Color(0xFF1E3A8A),
+    return HeroPanel(
+      gradient: low
+          ? const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF3B0D0D), Color(0xFF991B1B)])
+          : const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF0D1B42), Color(0xFF1E3A8A), Color(0xFF2B4DB3)]),
+      padding: const EdgeInsets.all(18),
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: EdgeInsets.zero,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Text('${c['provider'] ?? 'ENOC'} ••${c['cardLast4']}', style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
@@ -317,7 +330,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const Text('card balance (top-ups minus fuel bills)', style: TextStyle(color: Colors.white60, fontSize: 12)),
           const SizedBox(height: 12),
           ClipRRect(borderRadius: BorderRadius.circular(99), child: LinearProgressIndicator(value: pct, minHeight: 6,
-              backgroundColor: Colors.white24, valueColor: const AlwaysStoppedAnimation(Color(0xFF38BDF8)))),
+              backgroundColor: Colors.white24, valueColor: const AlwaysStoppedAnimation(Brand.gold2))),
           const SizedBox(height: 12),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: _usage('Used since top-up', since, last > 0 ? 'of ${aed(last)} AED loaded' : null)),
@@ -345,8 +358,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _tile(IconData icon, String label, String value, String sub, VoidCallback onTap) => Panel(
         onTap: onTap, padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, color: Brand.primary),
-          const SizedBox(height: 10),
+          Container(width: 40, height: 40, decoration: BoxDecoration(color: Brand.soft, borderRadius: BorderRadius.circular(12)),
+              child: Icon(icon, color: Brand.primary, size: 22)),
+          const SizedBox(height: 12),
           Text(label, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
           Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           Text(sub, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
@@ -376,7 +390,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         padding: const EdgeInsets.all(14),
         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TripDetailPage(trip: r))),
         child: Row(children: [
-          const Icon(Icons.route_outlined, color: Brand.primary),
+          Container(width: 42, height: 42, decoration: BoxDecoration(color: Brand.soft, borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.route_outlined, color: Brand.primary)),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('${r['start_place'] ?? 'Start'} → ${r['end_place'] ?? 'End'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),

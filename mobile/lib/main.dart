@@ -24,6 +24,7 @@ class FuelTrackApp extends StatelessWidget {
         title: 'FuelTrack',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
+        builder: (context, child) => BrandWatermark(child: child ?? const SizedBox()),
         home: Api.loggedIn ? const HomePage() : const LoginPage(),
       );
 }

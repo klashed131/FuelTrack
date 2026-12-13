@@ -277,8 +277,10 @@ window.addEventListener('hashchange', route);
 // =====================================================================
 // Login & shell
 // =====================================================================
-function brandLogo(cls = 'org-logo') {
-  return S.brand.hasLogo ? `<img class="${cls}" src="/api/branding/logo?v=${S.brand.v || 1}" alt="${esc(S.brand.organizationName)}">` : '';
+/** Organisation logo: the uploaded one (Settings → Branding) or the built-in Tarahum logo. */
+function brandLogo(cls = 'org-logo', dark = false) {
+  const src = S.brand.hasLogo ? `/api/branding/logo?v=${S.brand.v || 1}` : dark ? 'img/logo-white.png' : 'img/logo.png';
+  return `<img class="${cls}${S.brand.hasLogo && dark ? ' on-dark' : ''}" src="${src}" alt="${esc(S.brand.organizationName)}">`;
 }
 async function loadBranding() {
   try { const b = await (await fetch('/api/branding')).json(); S.brand = { ...S.brand, ...b, v: Date.now() }; } catch { /* keep defaults */ }
@@ -286,16 +288,32 @@ async function loadBranding() {
 }
 
 function renderLogin() {
-  app.innerHTML = `<div class="login"><div class="login-col"><div class="card">
-    <div class="login-brand">${brandLogo('login-logo')}<div class="org-name">${esc(S.brand.organizationName)}</div></div>
-    <div class="brand"><div class="logo">${icon('prices').replace('stroke="currentColor"', 'stroke="#fff"')}</div>FuelTrack</div>
-    <h1 style="margin-bottom:4px">Sign in</h1><p class="muted" style="margin-top:0">Fuel card &amp; trip tracking</p>
-    <form id="lf">
-      ${field('Employee number', '<input name="employeeNo" autocomplete="username" required autofocus>')}
-      ${field('Password', '<input name="password" type="password" autocomplete="current-password" required>')}
-      <button class="primary" style="justify-content:center">Sign in</button>
-      <div id="lerr" class="small" style="color:var(--bad)"></div>
-    </form></div><div class="rights">${esc(S.brand.copyright)}<br>Developed by ${DEVELOPER}</div></div></div>`;
+  app.innerHTML = `<div class="login2">
+    <section class="login-hero">
+      ${brandLogo('hero-logo', true)}
+      <div class="hero-text">
+        <div class="eyebrow">FuelTrack</div>
+        <h1>Fuel cards &amp; work trips,<br>clear and accountable.</h1>
+        <p>Odometer scans, GPS routes, fuel bills and top-up approvals for every driver, in one place.</p>
+        <ul class="hero-points">
+          <li><span>${icon('trips')}</span>Every trip measured by odometer and GPS</li>
+          <li><span>${icon('cards')}</span>Card balance and usage after every top-up</li>
+          <li><span>${icon('topups')}</span>Top-ups approved step by step, with documents</li>
+        </ul>
+      </div>
+      <div class="hero-foot">${esc(S.brand.copyright)} · Developed by ${DEVELOPER}</div>
+    </section>
+    <section class="login-panel"><div class="login-box">
+      ${brandLogo('login-logo')}
+      <h2>Sign in</h2><p class="muted">Use your employee number and password.</p>
+      <form id="lf">
+        ${field('Employee number', '<input name="employeeNo" autocomplete="username" required autofocus placeholder="e.g. 1024">')}
+        ${field('Password', '<input name="password" type="password" autocomplete="current-password" required placeholder="••••••••">')}
+        <button class="primary big">Sign in</button>
+        <div id="lerr" class="small" style="color:var(--bad)"></div>
+      </form>
+      <div class="rights">${esc(S.brand.organizationName)}</div>
+    </div></section></div>`;
   $('#lf').onsubmit = async (e) => {
     e.preventDefault();
     const btn = $('button', e.target); btn.disabled = true; $('#lerr').textContent = '';
@@ -337,12 +355,14 @@ function renderShell(active) {
   const initials = (S.me.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
   app.innerHTML = `<div class="shell">
     <aside class="side">
-      <div class="side-org">${brandLogo('side-logo')}<div><div class="org">${esc(S.brand.organizationName)}</div><div class="app">FuelTrack</div></div></div>
+      <div class="side-org">${brandLogo('side-logo', true)}<div class="app-name"><span>FuelTrack</span>Fuel &amp; trip control</div></div>
       <nav class="nav">${nav}</nav>
       <div class="side-foot">Signed in as ${esc(ROLE_LABEL[S.me.role] || S.me.role)}<br><span class="rights-side">${esc(S.brand.copyright)}</span></div>
     </aside>
     <div class="main">
       <div class="topbar">
+        <div class="tb-title"><div class="tb-page">${esc((NAV.find((n) => n.id === active) || {}).label || 'FuelTrack')}</div>
+          <div class="tb-date">${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
         <div class="spacer"></div>
         <button class="ghost bell" id="bell" title="Notifications">${icon('bell').replace('<svg', '<svg width="20" height="20"')}<span class="dot" id="bdot" hidden></span></button>
         <div class="user"><div class="avatar">${esc(initials)}</div>
@@ -1211,7 +1231,7 @@ async function pageSettings(el) {
           <p class="small muted">Demo logins (password <b>Demo@1234</b>): staff <b>DEMO-001</b>…<b>DEMO-006</b>, direct manager <b>DEMO-M01</b>, procurement manager <b>DEMO-PM1</b>, procurement <b>DEMO-P01</b>.</p>
           ${demo.exists ? '<div class="notice" style="margin-bottom:12px">Demo data is loaded.</div><button class="danger" id="demoDel">Remove all demo data</button>'
                        : '<button class="primary" id="demoAdd">Create demo data</button>'}</div>` : ''}
-        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.4</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
+        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.5</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
       </div>
     </div>`;
   api('/api/health').then((h) => ($('#health').textContent = `OK · server v${h.version}`)).catch(() => ($('#health').textContent = 'not reachable'));

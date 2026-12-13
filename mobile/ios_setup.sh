@@ -27,5 +27,10 @@ sed -i '' "s/^# platform :ios.*/platform :ios, '14.0'/" ios/Podfile || true
 grep -q "^platform :ios" ios/Podfile || sed -i '' "1s/^/platform :ios, '14.0'\n/" ios/Podfile
 sed -i '' -E "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = 14.0;/g" ios/Runner.xcodeproj/project.pbxproj
 
+# Tarahum app icon + launch screen emblem
+rm -rf ios/Runner/Assets.xcassets/AppIcon.appiconset ios/Runner/Assets.xcassets/LaunchImage.imageset
+cp -R ios_assets/AppIcon.appiconset ios/Runner/Assets.xcassets/
+cp -R ios_assets/LaunchImage.imageset ios/Runner/Assets.xcassets/
+
 # App version shown on the phone
 echo "iOS project prepared."

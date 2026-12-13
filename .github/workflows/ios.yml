@@ -35,9 +35,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "ios-build-${{ github.run_number }}" mobile/build/FuelTrack.ipa \
-            --title "iPhone build ${{ github.run_number }}" \
-            --notes "Install from Windows with Sideloadly (see mobile/INSTALL-iPhone.md). Commit ${{ github.sha }}." \
+          gh release create "ios-build-${{ github.run_number }}" mobile/build/FuelTrack.ipa downloads/*.bat \
+            --title "FuelTrack build ${{ github.run_number }} (iPhone app + Windows server files)" \
+            --notes "FuelTrack.ipa: install on the iPhone from Windows with Sideloadly. FuelTrack-Upgrade-*.bat: run once on the server PC to install/upgrade. FuelTrack-Server-Control.bat: start / stop / restart the server and remote access. Commit ${{ github.sha }}." \
             --prerelease
 
       - name: Save build log
