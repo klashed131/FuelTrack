@@ -59,5 +59,9 @@ public enum FlagCode
     SpendAboveExpected,
     EarlyTopUpRequest,
     // System
-    FuelPriceMissing
+    FuelPriceMissing,
+    // Receipt (added v0.7.2 - kept at the end so stored values don't change)
+    ReceiptVehicleMismatch,
+    ReceiptCustomerMismatch,
+    ReceiptDetailsMismatch
 }

@@ -114,7 +114,8 @@ public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsServ
 
         var duplicate = await db.FuelReceipts.AsNoTracking().AnyAsync(o => o.Id != r.Id && (
             (r.ImageHash != null && o.ImageHash == r.ImageHash) ||
-            (r.ReceiptNumber != null && r.ReceiptNumber != "" && o.ReceiptNumber == r.ReceiptNumber && o.StationName == r.StationName)), ct);
+            (r.ReceiptNumber != null && r.ReceiptNumber != "" && o.ReceiptNumber == r.ReceiptNumber &&
+             (r.ReceiptNumber.Length >= 12 || o.StationName == r.StationName))), ct);   // long ENOC sale numbers are unique everywhere
 
         // Fuel is often bought before or after the trips it is used for
         var from = r.ReceiptUtc.AddDays(-10);
@@ -136,6 +137,48 @@ public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsServ
                 $"The receipt photo shows {ocrTotal:0.00} AED but {r.TotalAed:0.00} AED was submitted."));
         else if (r.WasEdited)
             results.Add(new FlagResult(FlagCode.ReceiptEdited, FlagSeverity.Info, "Receipt details were corrected by hand (photo kept for checking)."));
+
+        // The receipt is for another vehicle (ENOC prints the plate linked to the fuel card / RFID tag)
+        var platePhoto = FuelTrack.Core.Ocr.ReceiptText.PlateKey(read.Plate);
+        var plateCar = FuelTrack.Core.Ocr.ReceiptText.PlateKey(vehicle.PlateNumber);
+        if (platePhoto.Length > 0 && plateCar.Length > 0 && platePhoto.Split(' ').Last() != plateCar.Split(' ').Last())
+            results.Add(new FlagResult(FlagCode.ReceiptVehicleMismatch, FlagSeverity.Warning,
+                $"The receipt is for vehicle {read.Plate}, but the bill was submitted for {vehicle.PlateNumber}."));
+        // Bought on a fuel card that is not Tarahum's
+        if (!string.IsNullOrWhiteSpace(read.CustomerName) && !read.CustomerName.Contains("TARAHUM", StringComparison.OrdinalIgnoreCase))
+            results.Add(new FlagResult(FlagCode.ReceiptCustomerMismatch, FlagSeverity.Warning,
+                $"The receipt customer is \"{read.CustomerName}\", not Tarahum Charity Foundation."));
+        // Litres or date different from the photo
+        if (read.Litres is double photoLitres && Math.Abs(photoLitres - r.Litres) > 0.5)
+            results.Add(new FlagResult(FlagCode.ReceiptDetailsMismatch, FlagSeverity.Warning,
+                $"The receipt photo shows {photoLitres:0.00} litres but {r.Litres:0.00} litres were submitted."));
+        if (read.LocalDate is DateTime photoLocal && Math.Abs((photoLocal.AddHours(-4) - r.ReceiptUtc).TotalHours) > 2)
+            results.Add(new FlagResult(FlagCode.ReceiptDetailsMismatch, FlagSeverity.Warning,
+                $"The receipt photo is dated {photoLocal:dd MMM yyyy HH:mm} but {r.ReceiptUtc.AddHours(4):dd MMM yyyy HH:mm} was submitted."));
+
+        // Odometer typed on the bill: compare with the car's previous bill (by receipt date, so late uploads fit in)
+        if (r.OdometerKm is double odo && odo > 0)
+        {
+            var prev = await db.FuelReceipts.AsNoTracking()
+                .Where(o => o.Id != r.Id && o.VehicleId == r.VehicleId && o.OdometerKm != null && o.OdometerKm > 0 &&
+                            o.ReceiptUtc < r.ReceiptUtc && o.Status != ReceiptStatus.Rejected)
+                .OrderByDescending(o => o.ReceiptUtc).FirstOrDefaultAsync(ct);
+            if (prev is not null)
+            {
+                var km = odo - prev.OdometerKm!.Value;
+                if (km < 0)
+                    results.Add(new FlagResult(FlagCode.ReceiptDetailsMismatch, FlagSeverity.Warning,
+                        $"Odometer {odo:0} km is lower than {prev.OdometerKm:0} km on the previous bill ({prev.ReceiptUtc.AddHours(4):d MMM})."));
+                else if (r.IsFullTank && prev.IsFullTank && km >= 50)
+                {
+                    var used = r.Litres / km * 100;
+                    var normal = vehicle.LearnedLPer100Km ?? vehicle.RatedLPer100Km * vehicle.CityFactor;
+                    if (used > normal * (1 + s.ConsumptionAbovePct / 100))
+                        results.Add(new FlagResult(FlagCode.ConsumptionAboveNormal, FlagSeverity.Warning,
+                            $"This fill works out at {used:0.0} L/100 km over {km:0} km since the last full tank - normal for this car is about {normal:0.0}."));
+                }
+            }
+        }
 
         var flags = await trips.ReplaceFlagsAsync(r.EmployeeId, results, receiptId: r.Id, ct: ct);
 

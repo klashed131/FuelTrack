@@ -8,6 +8,9 @@ class ArPattern {
 
 /// Phrases that contain numbers or names.
 final arPatterns = <ArPattern>[
+  ArPattern(r'^This receipt is for vehicle (.+), which is not your registered car\. It will be flagged for checking\.$',
+      (m) => 'هذه الفاتورة للمركبة ${m[1]}، وهي ليست سيارتك المسجلة. سيتم تمييزها للتدقيق.'),
+  ArPattern(r'^Vehicle on receipt: (.+)$', (m) => 'المركبة في الفاتورة: ${m[1]}'),
   ArPattern(r'^I, (.*), have read this notice and agree that my location is recorded during work trips\.$',
       (m) => 'أنا ${m[1]}، قرأت هذا الإشعار وأوافق على تسجيل موقعي أثناء رحلات العمل.'),
   ArPattern(r"^You haven't moved for (\d+) minutes\. If you have arrived and finished, open FuelTrack and stop the trip\.$",
@@ -61,6 +64,7 @@ String _ar(String s) => arDict[s] ?? s;
 
 const arDict = <String, String>{
   // v0.7 — consent, Android
+  'Litres × price = total on the receipt ✓': 'اللترات × السعر = الإجمالي في الفاتورة ✓',
   'Location tracking notice': 'إشعار تتبّع الموقع',
   'Before your first trip, please read how FuelTrack uses your location.': 'قبل رحلتك الأولى، يرجى قراءة كيفية استخدام FuelTrack لموقعك.',
   'Your location is recorded only while a work trip is running — from when you press Start until you press Stop.': 'يُسجَّل موقعك فقط أثناء رحلة العمل — من لحظة الضغط على "ابدأ" حتى الضغط على "إنهاء".',

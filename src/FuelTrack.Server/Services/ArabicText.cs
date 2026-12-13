@@ -63,6 +63,14 @@ public static class ArabicText
     };
     private static readonly (Regex re, string ar)[] Rules = new (string, string)[]
     {
+        (@"^Since the previous bill on (?<a>.+?): (?<b>\d+) km driven in (?<c>[\d.]+) days, (?<d>\d+) km logged as work trips, (?<e>[\d.]+) L/100 km \(normal for this car about (?<f>[\d.]+)\)\.$", "منذ الفاتورة السابقة بتاريخ ${a}: قُطعت ${b} كم خلال ${c} يوم، منها ${d} كم مسجلة كرحلات عمل، بمعدل ${e} لتر/100 كم (المعتاد لهذه السيارة نحو ${f})."),
+        (@"^Since the previous bill on (?<a>.+?): (?<b>\d+) km driven in (?<c>[\d.]+) days, (?<d>\d+) km logged as work trips\.$", "منذ الفاتورة السابقة بتاريخ ${a}: قُطعت ${b} كم خلال ${c} يوم، منها ${d} كم مسجلة كرحلات عمل."),
+        (@"^Odometer (?<a>\d+) km is lower than (?<b>\d+) km on the previous bill \((?<c>.+)\)\.$", "قراءة العداد ${a} كم أقل من ${b} كم في الفاتورة السابقة (${c})."),
+        (@"^This fill works out at (?<a>[\d.]+) L/100 km over (?<b>\d+) km since the last full tank - normal for this car is about (?<c>[\d.]+)\.$", "هذه التعبئة تعادل ${a} لتر/100 كم على مدى ${b} كم منذ آخر تعبئة كاملة — المعتاد لهذه السيارة نحو ${c}."),
+        (@"^The receipt is for vehicle (?<a>.+), but the bill was submitted for (?<b>.+)\.$", "الفاتورة للمركبة ${a}، لكنها قُدّمت للسيارة ${b}."),
+        (@"^The receipt customer is ""(?<a>.+)"", not Tarahum Charity Foundation\.$", "العميل في الفاتورة هو \"${a}\" وليس مؤسسة تراحم الخيرية."),
+        (@"^The receipt photo shows (?<a>[\d.]+) litres but (?<b>[\d.]+) litres were submitted\.$", "صورة الفاتورة تُظهر ${a} لتر بينما قُدّم ${b} لتر."),
+        (@"^The receipt photo is dated (?<a>.+) but (?<b>.+) was submitted\.$", "تاريخ صورة الفاتورة ${a} بينما قُدّم ${b}."),
         (@"^Database backed up \((?<a>[\d.]+) MB\) to (?<b>.+?)\. Copied to (?<c>.+) \((?<d>\d+) new photo/document files?\)\.$", "تم النسخ الاحتياطي لقاعدة البيانات (${a} ميجابايت) إلى ${b}. ونُسخت إلى ${c} (${d} ملف صور/مستندات جديد)."),
         (@"^Database backed up \((?<a>[\d.]+) MB\) to (?<b>.+?)\. No copy folder is set - set one in Settings so a copy is kept off this PC\.$", "تم النسخ الاحتياطي لقاعدة البيانات (${a} ميجابايت) إلى ${b}. لم يُحدَّد مجلد نسخة إضافية — حدّده في الإعدادات للاحتفاظ بنسخة خارج هذا الجهاز."),
         (@"^Backup failed: (?<a>.+)$", "فشل النسخ الاحتياطي: ${a}"),

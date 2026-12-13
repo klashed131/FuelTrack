@@ -247,7 +247,12 @@ const AR = {
   'Copy folder (optional)': 'مجلد النسخة الإضافية (اختياري)', 'Save folder': 'حفظ المجلد', 'Back up now': 'نسخ احتياطي الآن', 'Backing up…': 'جارٍ النسخ…',
   'Backup folder saved': 'تم حفظ مجلد النسخ', 'not yet': 'ليس بعد',
   'The database is backed up every night at 02:00 (the last 14 days are kept). Set a copy folder on another drive, a file server or a OneDrive folder so a copy is kept off this PC — photos and receipts are copied there too.': 'تُنسخ قاعدة البيانات احتياطياً كل ليلة الساعة 02:00 (مع الاحتفاظ بآخر 14 يوماً). حدّد مجلداً على قرص آخر أو خادم ملفات أو OneDrive للاحتفاظ بنسخة خارج هذا الجهاز — وتُنسخ الصور والإيصالات إليه أيضاً.',
-  'Locked': 'مقفل', 'No consent yet': 'لم يوافق بعد', 'Has not accepted the location notice in the app yet': 'لم يوافق على إشعار تتبّع الموقع في التطبيق بعد',
+  'Usage since the previous bill': 'الاستهلاك منذ الفاتورة السابقة', 'Km driven': 'المسافة المقطوعة', 'Work trips logged': 'رحلات العمل المسجلة',
+  'Consumption': 'الاستهلاك', 'Shown when this and the previous bill are both full-tank fills': 'يظهر عندما تكون هذه الفاتورة والسابقة تعبئة كاملة',
+  'Receipt for another vehicle': 'فاتورة لمركبة أخرى', 'Not a Tarahum card': 'ليست بطاقة تراحم', 'Photo differs from bill': 'الصورة تختلف عن الفاتورة',
+  'Read from the receipt photo': 'المقروء من صورة الفاتورة', 'Plate on receipt': 'اللوحة في الفاتورة', 'Sale transaction': 'رقم عملية البيع',
+  'Amount before VAT': 'المبلغ قبل الضريبة', 'Auth code': 'رمز التفويض', 'Site / pump': 'المحطة / المضخة', 'Customer': 'العميل', 'Payment': 'الدفع',
+  'Receipt maths checks out': 'حسابات الفاتورة صحيحة', 'Locked': 'مقفل', 'No consent yet': 'لم يوافق بعد', 'Has not accepted the location notice in the app yet': 'لم يوافق على إشعار تتبّع الموقع في التطبيق بعد',
   'Wrong username or password.': 'اسم المستخدم أو كلمة المرور غير صحيحة.',
   // ---- team & live (new pages)
   'My team': 'فريقي', 'Team': 'الفريق',
@@ -255,6 +260,8 @@ const AR = {
 
 // Phrases with numbers in them: [pattern, Arabic]
 const AR_PATTERNS = [
+  [/^([\d,.]+) km not logged as work$/, '$1 كم غير مسجلة كعمل'],
+  [/^Vehicle on receipt: (.+)$/, 'المركبة في الفاتورة: $1'],
   [/^Locked after 5 wrong passwords until (.+)\. Press Save to unlock now \(reset the password too if they forgot it\)\.$/, 'مقفل بعد 5 محاولات خاطئة حتى $1. اضغط حفظ لفتحه الآن (وأعد تعيين كلمة المرور إن نسيها).'],
   [/^Accepted the location-tracking notice on (.+)\.$/, 'وافق على إشعار تتبّع الموقع بتاريخ $1.'],
   [/^Too many wrong passwords\. Try again in (\d+) min, or ask the admin to unlock your account\.$/, 'محاولات خاطئة كثيرة. حاول مرة أخرى بعد $1 دقيقة، أو اطلب من المسؤول فتح حسابك.'],

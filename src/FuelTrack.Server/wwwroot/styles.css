@@ -496,3 +496,42 @@ table.rpt td.csv, table.rpt th.csv { display: none; }
   .login-panel::before { width: 420px; height: 420px; right: -140px; bottom: -110px; opacity: .06; }
 }
 [dir="rtl"] .login-top { justify-content: space-between; }
+
+
+/* ===== Phone & small tablet (v0.7.2): menu slides in, compact top bar, everything one column ===== */
+.menu-btn, .side-shade { display: none; }
+@media (max-width: 900px) {
+  .shell { display: block; grid-template-columns: none; }
+  .side { position: fixed; top: 0; bottom: 0; inset-inline-start: 0; width: 272px; height: 100vh; height: 100dvh; z-index: 60;
+          transform: translateX(-105%); transition: transform .22s ease; box-shadow: 0 10px 40px rgba(9,19,49,.35); }
+  [dir="rtl"] .side { transform: translateX(105%); }
+  body.menu-open .side { transform: none; }
+  .side-shade { display: block; position: fixed; inset: 0; background: rgba(9,19,49,.45); z-index: 55; opacity: 0; pointer-events: none; transition: opacity .2s; }
+  body.menu-open .side-shade { opacity: 1; pointer-events: auto; }
+  body.menu-open { overflow: hidden; }
+  .main { min-width: 0; }
+  .menu-btn { display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 10px; flex: none; }
+  .topbar { padding: 10px 12px; gap: 8px; flex-wrap: nowrap; }
+  .topbar .tb-date, .topbar .user > div:last-child, .topbar .tb-pw { display: none; }
+  .topbar .tb-title { display: none; }
+  .topbar .tb-page { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .lang-switch { margin: 0; }
+  .topbar .lang-switch button { padding: 6px 8px; font-size: 12px; }
+  .topbar .tb-out { padding: 6px 10px; font-size: 12px; white-space: nowrap; }
+  .topbar .avatar { width: 32px; height: 32px; }
+  .content { padding: 16px 12px 28px; }
+  .page-head { flex-wrap: wrap; gap: 10px; }
+  .page-head h1 { font-size: 22px; }
+  .grid.two, .grid.side-r, .form, .readings, .grid.three { grid-template-columns: 1fr; }
+  .stats, .kpis, .tiles { grid-template-columns: 1fr 1fr; }
+  .card { padding: 16px; min-width: 0; }
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .filters { flex-wrap: wrap; gap: 8px; }
+  .filters .tabs { overflow-x: auto; max-width: 100%; }
+  .modal { width: calc(100vw - 20px) !important; max-height: calc(100dvh - 20px); }
+  .main::before { display: none; }
+}
+@media (max-width: 420px) {
+  .topbar .lang-switch button { padding: 5px 6px; }
+  .stats, .kpis, .tiles { grid-template-columns: 1fr 1fr; }
+}

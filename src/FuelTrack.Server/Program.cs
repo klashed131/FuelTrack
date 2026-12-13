@@ -50,6 +50,7 @@ builder.Services.AddScoped<AuditService>();
 builder.Services.AddScoped<PriceService>();
 builder.Services.AddScoped<TripProcessor>();
 builder.Services.AddScoped<ReceiptProcessor>();
+builder.Services.AddScoped<FuelUsageService>();
 builder.Services.AddScoped<TopUpService>();
 builder.Services.AddScoped<ReportService>();
 builder.Services.AddScoped<DemoDataService>();

@@ -13,60 +13,171 @@ import 'theme.dart';
 
 /// Reads litres, price, total, receipt number and station from the receipt text.
 class ReceiptParse {
-  String? station, receiptNo, grade;
-  double? litres, price, total;
+  String? station, receiptNo, grade, plate, customer, siteNo, authCode;
+  double? litres, price, total, exVat, vat;
   DateTime? when;
+  bool consistent = false;
 
-  static double? _num(String s) => double.tryParse(s.replaceAll(',', '.'));
+  static double? _num(String? s) => s == null ? null : double.tryParse(s.replaceAll(',', '.'));
+  static String? _g(RegExpMatch? m, [int g = 1]) => m?.group(g)?.trim();
+  static RegExp _re(String p) => RegExp(p, caseSensitive: false);
+  static const _emirates = ['DXB', 'AUH', 'SHJ', 'AJM', 'RAK', 'FUJ', 'UAQ'];
 
+  /// Plate as "DXB P 44291" so P-DXB-44291 on the receipt matches the car however it was typed.
+  static String plateKey(String? plate) {
+    if (plate == null || plate.trim().isEmpty) return '';
+    final u = plate.toUpperCase().replaceAll('DUBAI', 'DXB').replaceAll('ABU DHABI', 'AUH').replaceAll('SHARJAH', 'SHJ')
+        .replaceAll('AJMAN', 'AJM').replaceAll('FUJAIRAH', 'FUJ').replaceAll('RAS AL KHAIMAH', 'RAK');
+    final parts = RegExp(r'[A-Z]+|[0-9]+').allMatches(u).map((m) => m.group(0)!).toList();
+    final em = parts.firstWhere((p) => _emirates.contains(p), orElse: () => '');
+    final nums = parts.where((p) => RegExp(r'^\d').hasMatch(p)).toList()..sort((a, b) => b.length.compareTo(a.length));
+    final code = parts.firstWhere((p) => !RegExp(r'^\d').hasMatch(p) && p != em && p.length <= 2, orElse: () => '');
+    final num = nums.isEmpty ? '' : nums.first.replaceFirst(RegExp(r'^0+'), '');
+    return '$em $code $num'.trim().replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  static String plateNumber(String? plate) {
+    final k = plateKey(plate);
+    return k.isEmpty ? '' : k.split(' ').last;
+  }
+
+  /// UAE fuel receipts (ENOC tax invoice first). OCR splits rows into label and value and mixes the order,
+  /// so the money values are chosen by the receipt's own arithmetic: litres × unit price = total, amount + 5% VAT = total.
   static ReceiptParse parse(String text) {
     final r = ReceiptParse();
-    final lines = text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
-    final up = text.toUpperCase();
-    r.station = lines.firstWhere((l) => RegExp(r'ENOC|EPPCO|ADNOC|EMARAT', caseSensitive: false).hasMatch(l), orElse: () => '');
-    if (r.station!.isEmpty) r.station = null;
-    if (RegExp(r'SUPER|98').hasMatch(up)) {
-      r.grade = 'Super98';
-    } else if (RegExp(r'SPECIAL|\b95\b').hasMatch(up)) {
-      r.grade = 'Special95';
-    } else if (RegExp(r'E[\s-]?PLUS|\b91\b').hasMatch(up)) {
-      r.grade = 'EPlus91';
-    } else if (up.contains('DIESEL')) {
-      r.grade = 'Diesel';
+    final flat = text.toUpperCase().replaceAll(RegExp(r'\s+'), ' ');
+    final nums = RegExp(r'(?<![\d.,])(\d{1,4}[.,]\d{2,3})(?!\d)').allMatches(flat).map((m) => _num(m.group(1))).whereType<double>().toList();
+    final uniq = nums.toSet().toList();
+    bool near(double a, double b, [double tol = 0.011]) => (a - b).abs() <= tol;
+
+    double? price = _num(_g(_re(r'UNIT\s*PRICE[^0-9]{0,20}(\d{1,2}[.,]\d{2,3})').firstMatch(flat))) ??
+        _num(_g(_re(r'(\d[.,]\d{2,3})\s*(?:AED)?\s*/\s*(?:L|LTR|LITRE)\b').firstMatch(flat))) ??
+        _num(_g(_re(r'(?:PRICE|RATE)[^0-9]{0,16}(\d[.,]\d{2,3})').firstMatch(flat)));
+    if (price != null && (price < 1 || price > 6)) price = null;
+
+    final row = _re(r'(SPECIAL|SUPER|E[\s-]?PLUS|DIESEL|PETROL|GASOLINE)[^0-9]{0,12}(\d{1,3}[.,]\d{2,3})\s+(?:AED\s*)?(\d{1,4}[.,]\d{2})').firstMatch(flat);
+    final rowLitres = _num(_g(row, 2)), rowAmount = _num(_g(row, 3));
+    final labelled = _re(r'(?<!SUB\s?)TOTAL\s*(?:AMOUNT)?\s*:?[^0-9]{0,24}?(\d{1,4}[.,]\d{2})(?!\d)')
+        .allMatches(flat).map((m) => _num(m.group(1))).whereType<double>().toList();
+    double? vat = _num(_g(_re(r'\bVAT(?!\s*(?:RATE|REG|NO|%|\d))\s*(?:AMOUNT)?\s*:?\s*(?:AED)?\s*(\d{1,3}[.,]\d{2})(?!\s*%)').firstMatch(flat)));
+    double? litres, total, exVat = rowAmount;
+
+    // litres × price = total
+    if (price != null) {
+      final ls = {...uniq, if (rowLitres != null) rowLitres}.where((x) => x >= 1 && x <= 250);
+      (double, double, int, double)? best;
+      for (final l in ls) {
+        for (final t in uniq.where((x) => x >= 3 && x <= 3000 && x > l)) {
+          final err = (l * price - t).abs();
+          if (err > (t * 0.003 > 0.06 ? t * 0.003 : 0.06)) continue;
+          final rank = (labelled.contains(t) ? 0 : 2) + (l == rowLitres ? 0 : 1);
+          if (best == null || rank < best.$3 || (rank == best.$3 && err < best.$4)) best = (l, t, rank, err);
+        }
+      }
+      if (best != null) { litres = best.$1; total = best.$2; r.consistent = true; }
     }
-    final lit = RegExp(r'(\d{1,3}[.,]\d{1,3})\s*(L\b|LTR|LITRE|LITER|LTRS)', caseSensitive: false).firstMatch(text) ??
-        RegExp(r'(VOLUME|QTY|QUANTITY|LITRES?)[^\d]{0,12}(\d{1,3}[.,]\d{1,3})', caseSensitive: false).firstMatch(text);
-    if (lit != null) r.litres = _num(lit.groupCount >= 2 && RegExp(r'^\d').hasMatch(lit.group(2) ?? '') ? lit.group(2)! : lit.group(1)!);
-    final pr = RegExp(r'(\d[.,]\d{2})\s*(AED)?\s*/\s*(L|LTR)', caseSensitive: false).firstMatch(text) ??
-        RegExp(r'(PRICE|RATE|UNIT)[^\d]{0,14}(\d[.,]\d{2})', caseSensitive: false).firstMatch(text);
-    if (pr != null) r.price = _num(pr.groupCount >= 2 && RegExp(r'^\d').hasMatch(pr.group(2) ?? '') ? pr.group(2)! : pr.group(1)!);
-    final tot = RegExp(r'(TOTAL|AMOUNT|NET|SALE|PAID|CARD)[^\d]{0,16}(\d{1,4}[.,]\d{2})', caseSensitive: false).allMatches(text).toList();
-    if (tot.isNotEmpty) r.total = _num(tot.last.group(2)!);
-    if (r.total == null) {
-      final aedNum = RegExp(r'AED\s*(\d{1,4}[.,]\d{2})|(\d{1,4}[.,]\d{2})\s*AED', caseSensitive: false).allMatches(text).toList();
-      if (aedNum.isNotEmpty) r.total = _num(aedNum.last.group(1) ?? aedNum.last.group(2)!);
+    // amount + 5% VAT = total
+    if (total == null || exVat == null || vat == null) {
+      (double, double, double, int)? tri;
+      for (final a in uniq.where((x) => x >= 2)) {
+        for (final v in uniq.where((x) => x > 0 && x < 300)) {
+          if ((a * 0.05 - v).abs() > 0.06) continue;
+          final t = double.parse((a + v).toStringAsFixed(2));
+          if (!uniq.any((x) => near(x, t))) continue;
+          final rank = labelled.any((x) => near(x, t)) ? 0 : 1;
+          if (tri == null || rank < tri.$4 || (rank == tri.$4 && t > tri.$3)) tri = (a, v, t, rank);
+        }
+      }
+      if (tri != null && (total == null || near(tri.$3, total, 0.02))) {
+        total ??= tri.$3; exVat ??= tri.$1; vat ??= tri.$2;
+      }
     }
-    if (r.total == null) {
-      // last resort: the largest money amount on the receipt
-      final all = RegExp(r'\b(\d{1,4}[.,]\d{2})\b').allMatches(text).map((m) => _num(m.group(1)!) ?? 0).where((v) => v >= 5 && v <= 2000).toList()..sort();
-      if (all.isNotEmpty) r.total = all.last;
+    // price not next to its label: price × litres = the total confirmed above
+    if (price == null && total != null) {
+      (double, double, int, double)? g;
+      for (final pc in uniq.where((x) => x >= 1.5 && x <= 5)) {
+        for (final l in {...uniq, if (rowLitres != null) rowLitres}.where((x) => x >= 1 && x <= 250 && x != pc)) {
+          final err = (l * pc - total).abs();
+          if (err > (total * 0.003 > 0.06 ? total * 0.003 : 0.06)) continue;
+          final rank = l == rowLitres ? 0 : 1;
+          if (g == null || rank < g.$3 || (rank == g.$3 && err < g.$4)) g = (pc, l, rank, err);
+        }
+      }
+      if (g != null) { price = g.$1; litres = g.$2; r.consistent = exVat != null && vat != null; }
     }
-    // Date and time printed on the receipt (dd/mm/yyyy, dd-mm-yy ...)
-    final dm = RegExp(r'\b(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})\b').firstMatch(text);
+    if (total == null && labelled.isNotEmpty) {
+      final counts = <double, int>{};
+      for (final x in labelled) { counts[x] = (counts[x] ?? 0) + 1; }
+      total = (counts.entries.toList()..sort((a, b) => b.value != a.value ? b.value.compareTo(a.value) : b.key.compareTo(a.key))).first.key;
+    }
+    if (total == null) {
+      final aed = _re(r'AED\s*(\d{1,4}[.,]\d{2})').allMatches(flat).map((m) => _num(m.group(1))).whereType<double>().toList();
+      if (aed.isNotEmpty) total = aed.reduce((a, b) => a > b ? a : b);
+    }
+    litres ??= rowLitres ??
+        _num(_g(_re(r'(\d{1,3}[.,]\d{1,3})\s*(?:L\b|LTR|LTRS|LITRES?|LITERS?)').firstMatch(flat))) ??
+        _num(_g(_re(r'(?:VOLUME|QTY|QUANTITY)[^0-9]{0,16}(\d{1,3}[.,]\d{1,3})').firstMatch(flat)));
+    if (litres == null && total != null && price != null && price > 0) litres = double.parse((total / price).toStringAsFixed(2));
+    if (price == null && litres != null && total != null && litres > 0) price = double.parse((total / litres).toStringAsFixed(2));
+    r..litres = litres..price = price..total = total..exVat = exVat..vat = vat;
+
+    // Date (dd/MM/yyyy) and time (4:10 PM)
+    final dm = _re(r'DATE\s*:?\s*(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})').firstMatch(flat) ??
+        RegExp(r'\b(\d{1,2})[/\-.](\d{1,2})[/\-.](20\d{2}|\d{2})\b').firstMatch(flat);
     if (dm != null) {
       var y = int.parse(dm.group(3)!); if (y < 100) y += 2000;
       final d = int.parse(dm.group(1)!), mo = int.parse(dm.group(2)!);
-      final tm = RegExp(r'\b([01]?\d|2[0-3]):([0-5]\d)\b').firstMatch(text);
-      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
-        final w = DateTime(y, mo, d, tm == null ? 12 : int.parse(tm.group(1)!), tm == null ? 0 : int.parse(tm.group(2)!));
+      final tm = _re(r'TIME\s*:?\s*(\d{1,2})[:.](\d{2})\s*(AM|PM)?').firstMatch(flat) ??
+          _re(r'\b(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?\b').firstMatch(flat);
+      var h = 12, mi = 0;
+      if (tm != null) {
+        h = int.parse(tm.group(1)!); mi = int.parse(tm.group(2)!);
+        if (tm.group(3) == 'PM' && h < 12) h += 12;
+        if (tm.group(3) == 'AM' && h == 12) h = 0;
+      }
+      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h < 24 && mi < 60) {
+        final w = DateTime(y, mo, d, h, mi);
         if (w.isBefore(DateTime.now().add(const Duration(hours: 1))) && w.isAfter(DateTime.now().subtract(const Duration(days: 60)))) r.when = w;
       }
     }
-    final no = RegExp(r'(RECEIPT|INVOICE|TRANS(ACTION)?|BILL|REF)\s*(NO|NUMBER|#)?\s*[:.#]?\s*([A-Z0-9-]{4,})', caseSensitive: false).firstMatch(text);
-    if (no != null) r.receiptNo = no.group(4);
-    // Fill a missing value from the other two
-    if (r.total == null && r.litres != null && r.price != null) r.total = double.parse((r.litres! * r.price!).toStringAsFixed(2));
-    if (r.litres == null && r.total != null && r.price != null && r.price! > 0) r.litres = double.parse((r.total! / r.price!).toStringAsFixed(2));
+
+    // Identifiers
+    final vatReg = _g(_re(r'VAT\s*REG(?:ISTRATION)?\s*(?:NO)?\s*:?\s*(\d{15})').firstMatch(flat));
+    final payment = _g(_re(r'PAYMENT\s*TRANS(?:ACTION)?\s*(?:NO)?\s*:?\s*(\d{6,})').firstMatch(flat));
+    r.receiptNo = _g(_re(r'SALE\s*TRANS(?:ACTION)?\s*(?:NO)?\s*:?\s*(\d{10,})').firstMatch(flat)) ??
+        _g(_re(r'(?:RECEIPT|INVOICE|BILL|TRANS(?:ACTION)?)\s*(?:NO|NUMBER|#)\s*[:.#]?\s*([A-Z0-9-]{4,})').firstMatch(flat));
+    if (r.receiptNo == null) {
+      for (final m in RegExp(r'\b\d{16,22}\b').allMatches(flat)) {
+        if (m.group(0) != vatReg && m.group(0) != payment) { r.receiptNo = m.group(0); break; }
+      }
+    }
+    var pm = _re(r'\b([A-Z]{1,2})\s*[-\s]\s*(DXB|AUH|SHJ|AJM|RAK|FUJ|UAQ)\s*[-\s]\s*(\d{1,5})\b').firstMatch(flat);
+    if (pm != null) {
+      r.plate = '${pm.group(2)} ${pm.group(1)} ${pm.group(3)}';
+    } else {
+      pm = _re(r'\b(DXB|AUH|SHJ|AJM|RAK|FUJ|UAQ)\s*[-\s]\s*([A-Z]{1,2})\s*[-\s]\s*(\d{1,5})\b').firstMatch(flat);
+      if (pm != null) r.plate = '${pm.group(1)} ${pm.group(2)} ${pm.group(3)}';
+    }
+    final g = row?.group(1) ?? flat;
+    if (_re(r'SUPER|\b98\b').hasMatch(g)) {
+      r.grade = 'Super98';
+    } else if (_re(r'SPECIAL|\b95\b').hasMatch(g)) {
+      r.grade = 'Special95';
+    } else if (_re(r'E[\s-]?PLUS|\b91\b').hasMatch(g)) {
+      r.grade = 'EPlus91';
+    } else if (g.contains('DIESEL')) {
+      r.grade = 'Diesel';
+    }
+    final st = _re(r'\b(ENOC|EPPCO|ADNOC|EMARAT)\b').firstMatch(flat)?.group(1);
+    r.siteNo = _g(_re(r'\bSITE\s*(?:NO)?\s*:?\s*(\d{2,6})').firstMatch(flat));
+    if (st != null) r.station = r.siteNo == null ? st : '$st site ${r.siteNo}';
+    r.authCode = _g(_re(r'AUTH(?:ORI[SZ]ATION)?\s*CODE\s*:?\s*([A-Z0-9]{4,10})').firstMatch(flat));
+    final cm = _re(r'CUSTOMER\b(.{0,120}?)\bVEHICLE\b').firstMatch(flat);
+    if (cm != null) {
+      final words = cm.group(1)!.replaceAll(_re(r'\b(CUSTOMER|CODE|NAME|NO)\b|[:\d]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (words.length >= 3) r.customer = words;
+    }
+    if (r.customer == null && flat.contains('TARAHUM')) r.customer = 'TARAHUM CHARITY FOUNDATION';
     return r;
   }
 }
@@ -86,6 +197,8 @@ class _ReceiptPageState extends State<ReceiptPage> {
   bool _full = true;
   DateTime _when = DateTime.now();
   bool _saving = false;
+  Map<String, dynamic>? _vehicle;     // the car this bill is for (matched by the plate on the receipt)
+  String? _plateWarning;
 
   @override
   void initState() {
@@ -120,6 +233,17 @@ class _ReceiptPageState extends State<ReceiptPage> {
       if (p.price != null) _price.text = p.price!.toStringAsFixed(2);
       if (p.total != null) _total.text = p.total!.toStringAsFixed(2);
       if (p.when != null) _when = p.when!;
+      // ENOC prints the plate of the car linked to the fuel card: pick that car, or warn if it isn't one of yours
+      _plateWarning = null;
+      final num = ReceiptParse.plateNumber(p.plate);
+      if (num.isNotEmpty && AppState.I.vehicles.isNotEmpty) {
+        final match = AppState.I.vehicles.where((v) => ReceiptParse.plateNumber('${v['plateNumber']}') == num).firstOrNull;
+        if (match != null) {
+          _vehicle = Map<String, dynamic>.from(match);
+        } else {
+          _plateWarning = 'This receipt is for vehicle ${p.plate}, which is not your registered car. It will be flagged for checking.';
+        }
+      }
     });
   }
 
@@ -158,7 +282,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
       return;
     }
     setState(() => _saving = true);
-    final v = AppState.I.vehicles.firstOrNull;
+    final v = _vehicle ?? AppState.I.vehicles.firstOrNull;
     final card = AppState.I.cards.firstOrNull;
     final pos = await TripService.currentPosition();
     final p = _parsed;
@@ -189,6 +313,28 @@ class _ReceiptPageState extends State<ReceiptPage> {
               GestureDetector(onTap: _scan, child: ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.file(File(_photo!), height: 180, fit: BoxFit.cover))),
               const SizedBox(height: 6),
               const Text('Check the details read from the receipt. Tap the photo to retake it.', style: TextStyle(color: Brand.ink2, fontSize: 13)),
+              if (_parsed?.consistent == true) ...[
+                const SizedBox(height: 6),
+                const Row(children: [
+                  Icon(Icons.verified_outlined, color: Brand.ok, size: 18), SizedBox(width: 6),
+                  Expanded(child: Text('Litres × price = total on the receipt ✓', style: TextStyle(color: Brand.ok, fontSize: 13, fontWeight: FontWeight.w600))),
+                ]),
+              ],
+              if (_parsed?.plate != null && _plateWarning == null) ...[
+                const SizedBox(height: 4),
+                Text('Vehicle on receipt: ${_parsed!.plate}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+              ],
+              if (_plateWarning != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: Brand.warn.withOpacity(.08), borderRadius: BorderRadius.circular(10)),
+                  child: Row(children: [
+                    const Icon(Icons.warning_amber_rounded, color: Brand.warn), const SizedBox(width: 8),
+                    Expanded(child: Text(_plateWarning!, style: const TextStyle(color: Brand.warn, fontSize: 13))),
+                  ]),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(children: [
                 Expanded(child: TextField(controller: _litres, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: numFmt, decoration: InputDecoration(labelText: tr('Litres')))),

@@ -103,7 +103,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
 [ApiController]
 [Authorize]
 [Route("api/receipts")]
-public class ReceiptsController(AppDbContext db, AccessService access, AuditService audit) : ControllerBase
+public class ReceiptsController(AppDbContext db, AccessService access, AuditService audit, FuelUsageService usage) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] Guid? employeeId, [FromQuery] DateTime? from, [FromQuery] DateTime? to,
@@ -119,13 +119,30 @@ public class ReceiptsController(AppDbContext db, AccessService access, AuditServ
         var items = await q.OrderByDescending(r => r.ReceiptUtc).Take(500)
             .Join(db.Employees, r => r.EmployeeId, emp => emp.Id, (r, emp) => new
             {
-                r.Id, r.EmployeeId, Employee = emp.FullName, r.ReceiptUtc, r.StationName, r.ReceiptNumber, r.FuelGrade, r.Litres,
+                r.Id, r.EmployeeId, r.VehicleId, Employee = emp.FullName, r.ReceiptUtc, r.StationName, r.ReceiptNumber, r.FuelGrade, r.Litres,
                 r.PricePerLitre, r.TotalAed, r.IsFullTank, r.OdometerKm, r.Status, r.WasEdited,
                 Photo = r.PhotoPath == null ? null : "/api/files/receipt/" + r.Id,
                 Flags = db.Flags.Where(fl => fl.ReceiptId == r.Id && fl.Status == FlagStatus.Open)
-                    .Select(fl => new { fl.Code, fl.Severity, fl.Message }).ToList()
+                    .Select(fl => new { fl.Code, fl.Severity, fl.Message }).ToList(),
+                r.OcrRawText
             }).ToListAsync(ct);
-        return Ok(items);
+        var use = await usage.ForReceiptsAsync(items.Select(i => i.Id).ToList(), ct);
+        // What the receipt photo itself says (plate, transaction no., VAT ...) for checking against the bill
+        return Ok(items.Select(r =>
+        {
+            var o = FuelTrack.Core.Ocr.ReceiptText.Read(r.OcrRawText);
+            return new
+            {
+                r.Id, r.EmployeeId, r.Employee, r.ReceiptUtc, r.StationName, r.ReceiptNumber, r.FuelGrade, r.Litres,
+                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.OdometerKm, r.Status, r.WasEdited, r.Photo, r.Flags,
+                usage = use.GetValueOrDefault(r.Id),
+                fromPhoto = string.IsNullOrWhiteSpace(r.OcrRawText) ? null : new
+                {
+                    o.Plate, o.ReceiptNumber, o.PaymentTransaction, o.AuthCode, o.SiteNo, o.PumpNo, o.CustomerName, o.PaymentMethod,
+                    o.Litres, o.PricePerLitre, o.TotalAed, o.AmountExVatAed, o.VatAed, o.LocalDate, o.Grade, o.Consistent
+                }
+            };
+        }));
     }
 
     [HttpPost("{id:guid}/review")]

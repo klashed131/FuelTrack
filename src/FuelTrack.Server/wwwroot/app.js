@@ -104,7 +104,7 @@ const FLAG_NAMES = {
   OutsideWorkHours: 'After hours', WeekendTrip: 'Weekend trip', TripAutoEnded: 'Auto-ended', OdometerEdited: 'Odometer corrected',
   RouteDetour: 'Detour', LowOcrConfidence: 'Unclear photo', DuplicateReceipt: 'Duplicate receipt', OverTankCapacity: 'More than tank',
   FuelGradeMismatch: 'Wrong fuel grade', PriceMismatch: 'Price mismatch', NoTripsAroundFill: 'No trips around fill',
-  ReceiptEdited: 'Receipt corrected', ReceiptMathMismatch: 'Totals don’t add up', FrequentOdometerEdits: 'Frequent corrections',
+  ReceiptEdited: 'Receipt corrected', ReceiptMathMismatch: 'Totals don’t add up', ReceiptVehicleMismatch: 'Receipt for another vehicle', ReceiptCustomerMismatch: 'Not a Tarahum card', ReceiptDetailsMismatch: 'Photo differs from bill', FrequentOdometerEdits: 'Frequent corrections',
   ConsumptionAboveNormal: 'High consumption', SpendAboveExpected: 'Spend above expected', EarlyTopUpRequest: 'Early top-up', FuelPriceMissing: 'Price missing',
 };
 const sevChip = (s) => `<span class="chip ${s === 'Critical' ? 'bad' : s === 'Warning' ? 'warn' : 'info'}">${esc(s)}</span>`;
@@ -370,6 +370,7 @@ function renderShell(active) {
     </aside>
     <div class="main">
       <div class="topbar">
+        <button class="ghost menu-btn" id="menuBtn" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
         <div class="tb-title"><div class="tb-page">${esc((NAV.find((n) => n.id === active) || {}).label || 'FuelTrack')}</div>
           <div class="tb-date">${new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
         <div class="spacer"></div>
@@ -377,13 +378,20 @@ function renderShell(active) {
         <button class="ghost bell" id="bell" title="Notifications">${icon('bell').replace('<svg', '<svg width="20" height="20"')}<span class="dot" id="bdot" hidden></span></button>
         <div class="user"><div class="avatar">${esc(initials)}</div>
           <div><div style="font-weight:600">${esc(S.me.fullName)}</div><div class="small muted">${esc(S.me.employeeNo)}</div></div></div>
-        <button class="sm" id="pw">Password</button><button class="sm" id="out">Sign out</button>
+        <button class="sm tb-pw" id="pw">Password</button><button class="sm tb-out" id="out">Sign out</button>
       </div>
+      <div class="side-shade" id="shade"></div>
       <div class="print-only print-head">${brandLogo('print-logo')}<b>${esc(S.brand.organizationName)}</b> · FuelTrack report</div>
       <div class="content" id="content"></div>
       <footer class="app-foot">${esc(S.brand.copyright)} · FuelTrack, developed by ${DEVELOPER}</footer>
     </div></div>`;
   wireLangSwitch(app);
+  // Phone: the menu slides in from the side
+  const closeMenu = () => document.body.classList.remove('menu-open');
+  $('#menuBtn').onclick = () => document.body.classList.toggle('menu-open');
+  $('#shade').onclick = closeMenu;
+  $$('.nav a', app).forEach((a) => a.addEventListener('click', closeMenu));
+  closeMenu();
   $('#out').onclick = logout;
   $('#pw').onclick = () => changePassword(false);
   $('#bell').onclick = toggleNotifications;
@@ -658,6 +666,22 @@ async function openBill(id, reload, items) {
         <dt>Litres</dt><dd>${n1(r.litres)} L ${r.isFullTank ? '(full tank)' : ''}</dd><dt>Price</dt><dd>${Number(r.pricePerLitre).toFixed(2)} AED/L</dd>
         <dt>Total</dt><dd>${aed(r.totalAed)} AED</dd><dt>Odometer</dt><dd>${n0(r.odometerKm)} km</dd>
         <dt>Status</dt><dd>${statusChip(r.status)} ${r.wasEdited ? '<span class="chip warn">edited by hand</span>' : ''}</dd></dl>
+        ${r.usage ? `<h3 style="margin-top:16px">Usage since the previous bill</h3><dl class="kv small">
+          <dt>Km driven</dt><dd>${n0(r.usage.kmDriven)} km (${n0(r.usage.previousOdometerKm)} → ${n0(r.usage.odometerKm)}) in ${r.usage.days} days</dd>
+          <dt>Work trips logged</dt><dd>${n0(r.usage.workKm)} km${r.usage.otherKm > 0 ? ` · <span class="chip ${r.usage.otherKm > r.usage.kmDriven * 0.3 ? 'warn' : 'info'}">${n0(r.usage.otherKm)} km not logged as work</span>` : ''}</dd>
+          ${r.usage.lPer100Km != null ? `<dt>Consumption</dt><dd>${r.usage.lPer100Km} L/100 km <span class="muted">(normal ${r.usage.expectedLPer100Km})</span> · ${aed(r.usage.aedPerKm)} AED/km</dd>`
+            : '<dt>Consumption</dt><dd class="muted">Shown when this and the previous bill are both full-tank fills</dd>'}
+          </dl>` : ''}
+        ${r.fromPhoto ? `<h3 style="margin-top:16px">Read from the receipt photo</h3><dl class="kv small">
+          ${r.fromPhoto.plate ? `<dt>Plate on receipt</dt><dd>${esc(r.fromPhoto.plate)}</dd>` : ''}
+          ${r.fromPhoto.customerName ? `<dt>Customer</dt><dd>${esc(r.fromPhoto.customerName)}</dd>` : ''}
+          ${r.fromPhoto.receiptNumber ? `<dt>Sale transaction</dt><dd>${esc(r.fromPhoto.receiptNumber)}</dd>` : ''}
+          ${r.fromPhoto.totalAed != null ? `<dt>Total</dt><dd>${aed(r.fromPhoto.totalAed)} AED${r.fromPhoto.litres ? ` · ${n1(r.fromPhoto.litres)} L × ${Number(r.fromPhoto.pricePerLitre || 0).toFixed(2)}` : ''}</dd>` : ''}
+          ${r.fromPhoto.amountExVatAed != null ? `<dt>Amount before VAT</dt><dd>${aed(r.fromPhoto.amountExVatAed)} + VAT ${aed(r.fromPhoto.vatAed || 0)} AED</dd>` : ''}
+          ${r.fromPhoto.siteNo || r.fromPhoto.pumpNo ? `<dt>Site / pump</dt><dd>${esc(r.fromPhoto.siteNo || '—')} / ${esc(r.fromPhoto.pumpNo || '—')}</dd>` : ''}
+          ${r.fromPhoto.paymentMethod ? `<dt>Payment</dt><dd>${esc(r.fromPhoto.paymentMethod)}</dd>` : ''}
+          ${r.fromPhoto.authCode ? `<dt>Auth code</dt><dd>${esc(r.fromPhoto.authCode)}</dd>` : ''}
+          </dl>${r.fromPhoto.consistent ? '<div class="small" style="color:var(--ok,#059669)">✔ Receipt maths checks out</div>' : ''}` : ''}
         <h3 style="margin-top:16px">Findings</h3>
         ${r.flags.length ? `<div class="flag-list">${r.flags.map((f) => `<div class="flag ${f.severity}">${sevChip(f.severity)}<div class="msg small">${esc(f.message)}</div></div>`).join('')}</div>` : '<div class="muted">None ✅</div>'}
         ${actions.length > 1 ? field('Note (optional)', '<textarea name="note"></textarea>') : ''}

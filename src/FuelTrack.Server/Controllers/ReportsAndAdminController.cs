@@ -163,7 +163,10 @@ public class ReportsController(ReportService reports, AccessService access) : Co
     public record BillAudit(Guid Id, Guid EmployeeId, string Employee, string EmployeeNo, string? Department, DateTime ReceiptUtc, string? Station,
         string? ReceiptNumber, string? Card, string? Plate, FuelGrade? FuelGrade, double Litres, decimal PricePerLitre, decimal TotalAed,
         decimal? OfficialPrice, decimal? PriceDiffAed, bool IsFullTank, double? TankLitres, double? OcrLitres, decimal? OcrTotalAed,
-        string OcrCheck, string Checks, string Result, ReceiptStatus Status, bool HasPhoto, bool WasEdited);
+        string OcrCheck, string Checks, string Result, ReceiptStatus Status, bool HasPhoto, bool WasEdited)
+    {
+        public ReceiptRead? Photo { get; init; }
+    }
 
     private async Task<List<BillAudit>> BillAuditAsync(AppDbContext db, IQueryable<Guid> ids, DateTime f, DateTime t, CancellationToken ct)
     {
@@ -206,7 +209,7 @@ public class ReportsController(ReportService reports, AccessService access) : Co
             return new BillAudit(x.Id, x.EmployeeId, x.Emp?.FullName ?? "", x.Emp?.EmployeeNo ?? "", x.Emp?.Department, x.ReceiptUtc, x.StationName,
                 x.ReceiptNumber, x.Card, x.Car?.PlateNumber, x.FuelGrade, x.Litres, x.PricePerLitre, x.TotalAed,
                 off, off is null ? null : Math.Round((x.PricePerLitre - off.Value) * (decimal)x.Litres, 2), x.IsFullTank, x.Car?.TankCapacityLitres,
-                o.Litres, o.TotalAed, ocr, checks, result, x.Status, x.PhotoPath is not null, x.WasEdited);
+                o.Litres, o.TotalAed, ocr, checks, result, x.Status, x.PhotoPath is not null, x.WasEdited) { Photo = o };
         }).ToList();
     }
 
@@ -226,6 +229,7 @@ public class ReportsController(ReportService reports, AccessService access) : Co
         static string Safe(string? s) => System.Text.RegularExpressions.Regex.Replace(s ?? "", @"[^A-Za-z0-9\-]+", "-").Trim('-');
         static string L(DateTime utc) => utc.AddHours(4).ToString("yyyy-MM-dd HH:mm");
         static string Csv(object? v) { var s = Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? ""; return s.Contains(',') || s.Contains('"') || s.Contains('\n') ? "\"" + s.Replace("\"", "\"\"") + "\"" : s; }
+        static string? XlText(string? v) => string.IsNullOrEmpty(v) ? v : "=\"" + v + "\"";   // long numbers stay exact in Excel
         static string H(object? v) => System.Net.WebUtility.HtmlEncode(Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "");
 
         using var ms = new MemoryStream();
@@ -242,11 +246,13 @@ public class ReportsController(ReportService reports, AccessService access) : Co
             }
 
             var csv = new StringBuilder();
-            csv.AppendLine("Date (UAE),Employee ID,Employee,Department,Card,Car,Station,Receipt No,Fuel,Litres,Price AED/L,Total AED,Official AED/L,Price difference AED,Full tank,Tank L,OCR litres,OCR total AED,Photo check,Rule checks,Result,Status,Photo file");
+            csv.AppendLine("Date (UAE),Employee ID,Employee,Department,Card,Car,Station,Receipt No,Fuel,Litres,Price AED/L,Total AED,Official AED/L,Price difference AED,Full tank,Tank L,OCR litres,OCR total AED,Photo check,Rule checks,Result,Status,Photo file,Plate on receipt,Sale transaction,Payment transaction,Auth code,Site,Pump,Customer on receipt,Amount before VAT,VAT AED,Payment method");
             foreach (var r in rows)
                 csv.AppendLine(string.Join(",", new object?[] { L(r.ReceiptUtc), r.EmployeeNo, r.Employee, r.Department, r.Card is null ? "" : "••" + r.Card, r.Plate, r.Station, r.ReceiptNumber,
                     r.FuelGrade, r.Litres, r.PricePerLitre, r.TotalAed, r.OfficialPrice, r.PriceDiffAed, r.IsFullTank ? "Yes" : "No", r.TankLitres, r.OcrLitres, r.OcrTotalAed,
-                    r.OcrCheck, r.Checks, r.Result, r.Status, photoNames.GetValueOrDefault(r.Id) }.Select(Csv)));
+                    r.OcrCheck, r.Checks, r.Result, r.Status, photoNames.GetValueOrDefault(r.Id),
+                    r.Photo?.Plate, XlText(r.Photo?.ReceiptNumber), XlText(r.Photo?.PaymentTransaction), r.Photo?.AuthCode, r.Photo?.SiteNo, r.Photo?.PumpNo,
+                    r.Photo?.CustomerName, r.Photo?.AmountExVatAed, r.Photo?.VatAed, r.Photo?.PaymentMethod }.Select(Csv)));
             var ce = zip.CreateEntry("Fuel bills register.csv");
             await using (var w = new StreamWriter(ce.Open(), new UTF8Encoding(true))) await w.WriteAsync(csv.ToString());
 
