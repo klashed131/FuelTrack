@@ -1,1 +1,1 @@
-android build 1: failure (commit d2060e5a80d6eb636b27246f2909fd0ef34a0da9)
+android build 2: success (commit 12519aa7c82c8928785ac424a6b6a735596685a1)

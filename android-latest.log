@@ -125,7 +125,7 @@ Downloading packages...
   geocoding_android 3.3.1 (5.1.1 available)
   geocoding_platform_interface 3.2.0 (5.1.0 available)
   geolocator 13.0.4 (14.2.0 available)
-  geolocator_android 4.6.2 (5.3.0 available)
+! geolocator_android 4.6.1 (overridden) (5.3.0 available)
   geolocator_apple 2.4.4 (2.5.0 available)
   geolocator_platform_interface 4.4.1 (4.5.0 available)
   geolocator_web 4.1.4 (4.2.0 available)
@@ -172,64 +172,44 @@ Try `flutter pub outdated` for more information.
 Analyzing mobile...                                             
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/home/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/home/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
-  error • Two keys in a constant map literal can't be equal • lib/i18n_ar.dart:123:100 • equal_keys_in_const_map
 
-2 issues found. (ran in 15.2s)
-!! analyzer reported errors (see above)
+1 issue found. (ran in 15.0s)
 == Build
 
 Running Gradle task 'assembleRelease'...                        
+Your project is configured with Android NDK 23.1.7779620, but the following plugin(s) depend on a different Android NDK version:
+- camera_android_camerax requires Android NDK 25.1.8937393
+- flutter_local_notifications requires Android NDK 25.1.8937393
+- flutter_plugin_android_lifecycle requires Android NDK 25.1.8937393
+- flutter_secure_storage requires Android NDK 25.1.8937393
+- ft_vision requires Android NDK 25.1.8937393
+- geocoding_android requires Android NDK 25.1.8937393
+- geolocator_android requires Android NDK 25.1.8937393
+- path_provider_android requires Android NDK 25.1.8937393
+- sqflite_android requires Android NDK 25.1.8937393
+- url_launcher_android requires Android NDK 25.1.8937393
+Fix this issue by using the highest Android NDK version (they are backward compatible).
+Add the following to /home/runner/work/FuelTrack/FuelTrack/mobile/android/app/build.gradle:
 
-FAILURE: Build completed with 3 failures.
+    android {
+        ndkVersion = "25.1.8937393"
+        ...
+    }
 
-1: Task failed with an exception.
------------
-* Where:
-Build file '/home/runner/.pub-cache/hosted/pub.dev/geolocator_android-4.6.2/android/build.gradle' line: 29
-
-* What went wrong:
-A problem occurred evaluating project ':geolocator_android'.
-> Could not get unknown property 'flutter' for extension 'android' of type com.android.build.gradle.LibraryExtension.
-
-* Try:
-> Run with --stacktrace option to get the stack trace.
-> Run with --info or --debug option to get more log output.
-> Run with --scan to get full insights.
-> Get more help at https://help.gradle.org.
-==============================================================================
-
-2: Task failed with an exception.
------------
-* What went wrong:
-A problem occurred configuring project ':geolocator_android'.
-> Failed to notify project evaluation listener.
-   > Cannot invoke method substring() on null object
-   > compileSdkVersion is not specified. Please add it to build.gradle
-
-* Try:
-> Run with --stacktrace option to get the stack trace.
-> Run with --info or --debug option to get more log output.
-> Run with --scan to get full insights.
-> Get more help at https://help.gradle.org.
-==============================================================================
-
-3: Task failed with an exception.
------------
-* What went wrong:
-Failed to query the value of property 'buildFlowServiceProperty'.
-> Could not isolate value org.jetbrains.kotlin.gradle.plugin.statistics.BuildFlowService$Parameters_Decorated@cb0abce of type BuildFlowService.Parameters
-   > A problem occurred configuring project ':geolocator_android'.
-      > Failed to notify project evaluation listener.
-         > Cannot invoke method substring() on null object
-         > compileSdkVersion is not specified. Please add it to build.gradle
-
-* Try:
-> Run with --stacktrace option to get the stack trace.
-> Run with --info or --debug option to get more log output.
-> Run with --scan to get full insights.
-> Get more help at https://help.gradle.org.
-==============================================================================
-
-BUILD FAILED in 2m 54s
-Running Gradle task 'assembleRelease'...                          175.1s
-Gradle task assembleRelease failed with exit code 1
+Warning: SDK processing. This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+Checking the license for package Android SDK Platform 33 in /usr/local/lib/android/sdk/licenses
+License for package Android SDK Platform 33 accepted.
+Preparing "Install Android SDK Platform 33 (revision 3)".
+"Install Android SDK Platform 33 (revision 3)" ready.
+Installing Android SDK Platform 33 in /usr/local/lib/android/sdk/platforms/android-33
+"Install Android SDK Platform 33 (revision 3)" complete.
+"Install Android SDK Platform 33 (revision 3)" finished.
+Font asset "MaterialIcons-Regular.otf" was tree-shaken, reducing it from 1645184 to 8452 bytes (99.5% reduction). Tree-shaking can be disabled by providing the --no-tree-shake-icons flag when building your app.
+Generating lint files for backported methods only (compile API B)
+Generating lint files for com.tools.android:desugar_jdk_libs:1.2.2 (compile API R)
+Caught exception: Already watching path: /home/runner/work/FuelTrack/FuelTrack/mobile/android
+Generating lint files for com.tools.android:desugar_jdk_libs_configuration:2.0.4 (compile API R)
+Running Gradle task 'assembleRelease'...                          427.4s
+✓ Built build/app/outputs/flutter-apk/app-release.apk (105.3MB)
+-rw-r--r-- 1 runner runner 105339407 Dec 13 16:17 build/FuelTrack.apk
+== BUILD OK
