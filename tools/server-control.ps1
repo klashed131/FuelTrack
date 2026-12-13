@@ -423,7 +423,7 @@ $btnPerm.Add_Click({
             if (-not (Test-Path $cred)) { throw "Could not get the tunnel key from Cloudflare: $($tk.Err.Trim())" }
         }
 
-        # 3. Address app.tarahumdrive.com -> this tunnel
+        # 3. Address tarahumdrive.com (+ www) -> this tunnel
         Say "Pointing $PermHost to this server..."
         $d = Invoke-Cf $cf @('tunnel', '--origincert', (Join-Path $CfDir 'cert.pem'), 'route', 'dns', '--overwrite-dns', $PermName, $PermHost) 90
         if ($d.Code -ne 0) { throw "Cloudflare could not set the address: $($d.Err.Trim())" }
