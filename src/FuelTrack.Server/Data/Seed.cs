@@ -21,6 +21,14 @@ public static class Seed
             db.Employees.Add(admin);
         }
 
+        // The built-in admin account is the developer (super user); other admins don't see system settings.
+        if (!await db.Employees.AnyAsync(e => e.Role == UserRole.Developer))
+        {
+            var no = config["Seed:AdminEmployeeNo"] ?? "admin";
+            var sys = await db.Employees.FirstOrDefaultAsync(e => e.EmployeeNo == no);
+            if (sys is not null) { sys.Role = UserRole.Developer; await db.SaveChangesAsync(); }
+        }
+
         // Official UAE prices (AED/litre) — the background service adds new months automatically.
         var known = new (int y, int m, decimal e91, decimal s95, decimal s98, decimal diesel)[]
         {

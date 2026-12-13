@@ -107,7 +107,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
     public async Task<(bool can, string? why)> CanActAsync(TopUpRequest req, Guid userId, UserRole role, CancellationToken ct = default)
     {
         if (req.EmployeeId == userId) return (false, "You cannot act on your own request.");
-        var admin = role == UserRole.Admin;
+        var admin = role is UserRole.Admin or UserRole.Developer;
         switch (req.Status)
         {
             case TopUpStatus.PendingApproval:
@@ -152,7 +152,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
 
         if (amount is > 0) req.RequestedAmountAed = amount.Value;
         var actorRole = await db.Employees.AsNoTracking().Where(e => e.Id == userId).Select(e => e.Role).FirstAsync(ct);
-        if (stage == TopUpStatus.PendingApproval && actorRole is UserRole.ProcurementManager or UserRole.Admin)
+        if (stage == TopUpStatus.PendingApproval && actorRole is UserRole.ProcurementManager or UserRole.Admin or UserRole.Developer)
         {
             // The direct manager is also the procurement manager: one approval covers both steps.
             req.ManagerById = userId; req.ManagerUtc = DateTime.UtcNow; req.ManagerNote = note;

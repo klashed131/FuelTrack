@@ -55,7 +55,7 @@ public class BrandingController(AppDbContext db, IConfiguration config, AuditSer
 
     /// <summary>Admin: set the organisation name and (optionally) upload a new logo.</summary>
     [HttpPost]
-    [Authorize(Policy = Policies.AdminOnly)]
+    [Authorize(Policy = Policies.DeveloperOnly)]
     [RequestSizeLimit(5_000_000)]
     public async Task<IActionResult> Save([FromForm] string? organizationName, IFormFile? logo, CancellationToken ct)
     {

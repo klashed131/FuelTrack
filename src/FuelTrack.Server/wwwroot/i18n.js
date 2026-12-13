@@ -241,6 +241,7 @@ const AR = {
   '[resolved]': '[تمت المعالجة]', 'ManualLoad': 'تعبئة مسجلة', 'Rejected': 'مرفوض', 'Open': 'مفتوحة', 'Resolved': 'تمت المعالجة',
 
   'Only the Admin account can change employee details. Sign in as admin to edit.': 'يمكن لحساب مسؤول النظام فقط تعديل بيانات الموظفين. سجّل الدخول كمسؤول للتعديل.',
+  'Developer (super user)': 'المطوّر (مستخدم خارق)', 'Only the developer can change settings.': 'يمكن للمطوّر فقط تغيير الإعدادات.',
   // ---- team & live (new pages)
   'My team': 'فريقي', 'Team': 'الفريق',
 };

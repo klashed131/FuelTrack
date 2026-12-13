@@ -31,6 +31,7 @@ public class ReportsController(ReportService reports, AccessService access) : Co
 
     /// <summary>Card balance and fuel usage for every card you can see (staff: own; manager: team; office: all).</summary>
     [HttpGet("cards")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> Cards([FromServices] CardStatusService cards, CancellationToken ct) =>
         Ok(await cards.ForAsync(access.VisibleEmployeeIds(User), ct));
 
@@ -394,7 +395,8 @@ public class NotificationsController(AppDbContext db) : ControllerBase
         var role = User.Role();
         var items = await db.Notifications.AsNoTracking()
             .Where(n => n.RecipientId == me || (n.RecipientId == null && n.TargetRole == role) ||
-                        (n.RecipientId == null && role == UserRole.Admin && (n.TargetRole == UserRole.Finance || n.TargetRole == UserRole.Procurement || n.TargetRole == UserRole.ProcurementManager)))
+                        (n.RecipientId == null && role == UserRole.Developer && n.TargetRole == UserRole.Admin) ||
+                        (n.RecipientId == null && (role == UserRole.Admin || role == UserRole.Developer) && (n.TargetRole == UserRole.Finance || n.TargetRole == UserRole.Procurement || n.TargetRole == UserRole.ProcurementManager)))
             .OrderByDescending(n => n.CreatedUtc).Take(100)
             .Select(n => new NotificationDto(n.Id, n.Title, n.Body, n.Link, n.IsRead, n.CreatedUtc)).ToListAsync(ct);
         return Ok(items);
@@ -419,6 +421,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
 {
     // ----- Employees (all 50+ staff; IsDriver marks those using the app) -----
     [HttpGet("employees")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> Employees(CancellationToken ct) => Ok(await db.Employees.AsNoTracking()
         .OrderBy(e => e.FullName)
         .Select(e => new
@@ -432,6 +435,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> CreateEmployee(EmployeeUpsert req, CancellationToken ct)
     {
+        if (req.Role == UserRole.Developer && User.Role() != UserRole.Developer) return StatusCode(403, new { message = "Only a developer (super user) can give the Developer role." });
         if (await db.Employees.AnyAsync(e => e.EmployeeNo == req.EmployeeNo.Trim(), ct))
             return Conflict(new { message = "Employee number already exists." });
         if (string.IsNullOrWhiteSpace(req.NewPassword) || req.NewPassword.Length < 8)
@@ -452,6 +456,8 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     {
         var e = await db.Employees.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (e is null) return NotFound();
+        if ((req.Role == UserRole.Developer || e.Role == UserRole.Developer) && User.Role() != UserRole.Developer)
+            return StatusCode(403, new { message = "Only a developer (super user) can change a Developer account or give that role." });
         if (req.ManagerId == id) return BadRequest(new { message = "An employee cannot be their own manager." });
         Apply(e, req);
         if (!string.IsNullOrWhiteSpace(req.NewPassword))
@@ -526,7 +532,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         }
 
         // Approval roles
-        static bool Special(UserRole r) => r is UserRole.Admin or UserRole.Finance or UserRole.Procurement or UserRole.ProcurementManager;
+        static bool Special(UserRole r) => r is UserRole.Admin or UserRole.Developer or UserRole.Finance or UserRole.Procurement or UserRole.ProcurementManager;
         foreach (var m in managers) if (!Special(m.Role)) m.Role = UserRole.Manager;
         if (!string.IsNullOrWhiteSpace(req.ProcurementManagerNo) && byNo.TryGetValue(req.ProcurementManagerNo.Trim().ToUpperInvariant(), out var pm))
             pm.Role = UserRole.ProcurementManager;
@@ -548,6 +554,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
 
     // ----- Vehicles -----
     [HttpGet("vehicles")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> Vehicles(CancellationToken ct) => Ok(await db.Vehicles.AsNoTracking()
         .OrderBy(v => v.PlateNumber)
         .Select(v => new
@@ -559,6 +566,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
 
     /// <summary>Add a car for an employee (the employee can also add their own car from the app).</summary>
     [HttpPost("vehicles")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> CreateVehicle(AdminVehicleUpsert req, CancellationToken ct)
     {
         if (!await db.Employees.AnyAsync(e => e.Id == req.EmployeeId, ct)) return BadRequest(new { message = "Choose an employee." });
@@ -572,6 +580,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     }
 
     [HttpPut("vehicles/{id:guid}")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> UpdateVehicle(Guid id, AdminVehicleUpsert req, CancellationToken ct)
     {
         var v = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -609,6 +618,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         }).ToListAsync(ct));
 
     [HttpPost("cards")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> CreateCard(CardUpsert req, CancellationToken ct)
     {
         if (req.CardLast4.Length != 4 || !req.CardLast4.All(char.IsDigit))
@@ -622,6 +632,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     }
 
     [HttpPut("cards/{id:guid}")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> UpdateCard(Guid id, CardUpsert req, CancellationToken ct)
     {
         var c = await db.FuelCards.FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -661,10 +672,12 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
 
     // ----- Fuel prices -----
     [HttpGet("prices")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> Prices(CancellationToken ct) => Ok(await db.FuelPrices.AsNoTracking()
         .OrderByDescending(p => p.Month).ThenBy(p => p.Grade).Take(200).ToListAsync(ct));
 
     [HttpPost("prices")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> SetPrice(PriceSet req, CancellationToken ct)
     {
         if (req.PriceAed is < 1m or > 10m) return BadRequest(new { message = "Price looks wrong (expected 1–10 AED/L)." });
@@ -678,13 +691,16 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
 
     /// <summary>Run the automatic price search now (this month, and next month from the 27th).</summary>
     [HttpPost("prices/check-now")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> CheckPricesNow(CancellationToken ct) => Ok(await priceUpdater.CheckAsync(ct));
 
     /// <summary>Prices found online that still need a one-click confirmation.</summary>
     [HttpGet("prices/suggestions")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> PriceSuggestions() => Ok(await FuelPriceUpdater.SuggestionsAsync(db));
 
     [HttpPost("prices/confirm/{month}")]
+    [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> ConfirmPrices(string month, Dictionary<FuelGrade, decimal> prices, CancellationToken ct)
     {
         if (!DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", out var m)) return BadRequest(new { message = "Month must be yyyy-MM." });
@@ -697,10 +713,11 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
 
     // ----- Rules / thresholds -----
     [HttpGet("settings")]
+    [Authorize(Policy = Policies.DeveloperOnly)]
     public async Task<RuleSettings> GetSettings() => await settings.GetAsync();
 
     [HttpPut("settings")]
-    [Authorize(Policy = Policies.AdminOnly)]
+    [Authorize(Policy = Policies.DeveloperOnly)]
     public async Task<IActionResult> SaveSettings(RuleSettings s)
     {
         await settings.SaveAsync(s);
@@ -711,24 +728,26 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
 
     // ----- Demo data (to try the dashboard before the mobile app exists) -----
     [HttpGet("demo-data")]
+    [Authorize(Policy = Policies.DeveloperOnly)]
     public async Task<IActionResult> DemoStatus() => Ok(new { exists = await demo.ExistsAsync() });
 
     [HttpPost("demo-data")]
-    [Authorize(Policy = Policies.AdminOnly)]
+    [Authorize(Policy = Policies.DeveloperOnly)]
     public async Task<IActionResult> CreateDemo(CancellationToken ct) => Ok(new { message = await demo.CreateAsync(User.UserId(), ct) });
 
     [HttpDelete("demo-data")]
-    [Authorize(Policy = Policies.AdminOnly)]
+    [Authorize(Policy = Policies.DeveloperOnly)]
     public async Task<IActionResult> RemoveDemo(CancellationToken ct) => Ok(new { message = await demo.RemoveAsync(User.UserId(), ct) });
 
     // ----- Devices & audit -----
     [HttpGet("devices")]
+    [Authorize(Policy = Policies.DeveloperOnly)]
     public async Task<IActionResult> Devices(CancellationToken ct) => Ok(await db.DeviceSyncs.AsNoTracking()
         .Join(db.Employees, d => d.EmployeeId, e => e.Id, (d, e) => new { e.FullName, e.EmployeeNo, d.DeviceId, d.Platform, d.AppVersion, d.LastSyncUtc })
         .OrderBy(d => d.LastSyncUtc).ToListAsync(ct));
 
     [HttpGet("audit")]
-    [Authorize(Policy = Policies.AdminOnly)]
+    [Authorize(Policy = Policies.DeveloperOnly)]
     public async Task<IActionResult> Audit([FromQuery] int take = 200, CancellationToken ct = default) => Ok(await db.AuditLogs.AsNoTracking()
         .OrderByDescending(a => a.Utc).Take(Math.Clamp(take, 1, 2000)).ToListAsync(ct));
 }

@@ -1,7 +1,8 @@
 namespace FuelTrack.Core.Domain;
 
 /// <summary>Manager = direct manager. ProcurementManager approves top-ups after the direct manager. Procurement processes (loads the card).</summary>
-public enum UserRole { Employee = 0, Manager = 1, Finance = 2, Admin = 3, Procurement = 4, ProcurementManager = 5 }
+/// <summary>Developer = super user (everything incl. system settings); Admin = everyone's data + setup, no system settings.</summary>
+public enum UserRole { Employee = 0, Manager = 1, Finance = 2, Admin = 3, Procurement = 4, ProcurementManager = 5, Developer = 6 }
 
 public enum FuelGrade { EPlus91 = 91, Special95 = 95, Super98 = 98, Diesel = 1 }
 

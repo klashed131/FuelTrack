@@ -97,8 +97,8 @@ const pct = (v) => (v == null ? '—' : `<span class="${v > 0 ? 'pos' : 'neg'}">
 
 // ----- labels -----
 const GRADES = { EPlus91: 'E-Plus 91', Special95: 'Special 95', Super98: 'Super 98', Diesel: 'Diesel' };
-const ROLES = ['Employee', 'Manager', 'ProcurementManager', 'Procurement', 'Finance', 'Admin'];
-const ROLE_LABEL = { Employee: 'Staff', Manager: 'Direct manager', ProcurementManager: 'Procurement manager', Procurement: 'Procurement (processes top-ups)', Finance: 'Finance (view)', Admin: 'Admin' };
+const ROLES = ['Employee', 'Manager', 'ProcurementManager', 'Procurement', 'Finance', 'Admin', 'Developer'];
+const ROLE_LABEL = { Employee: 'Staff', Manager: 'Direct manager', ProcurementManager: 'Procurement manager', Procurement: 'Procurement (processes top-ups)', Finance: 'Finance (view)', Admin: 'Admin', Developer: 'Developer (super user)' };
 const FLAG_NAMES = {
   OdometerGpsMismatch: 'Odometer ≠ GPS', OdometerWentBackwards: 'Odometer went backwards', GpsGap: 'GPS gap', MockLocation: 'Fake GPS',
   OutsideWorkHours: 'After hours', WeekendTrip: 'Weekend trip', TripAutoEnded: 'Auto-ended', OdometerEdited: 'Odometer corrected',
@@ -190,17 +190,22 @@ async function download(path, filename) {
 }
 
 const isRole = (...roles) => S.me && roles.includes(S.me.role);
-const OFFICE = ['Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManager'];
+const OFFICE = ['Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManager', 'Developer'];
+const isAdmin = () => isRole('Admin', 'Developer');        // everyone's data + setup
+const isDev = () => isRole('Developer');                   // super user: system settings
 const canApprove = () => isRole('Manager', 'Finance', 'Admin');           // review trips & bills
 const isOffice = () => isRole(...OFFICE);                                 // sees other people's data
-const isFinance = () => isRole('Finance', 'Admin', 'Procurement', 'ProcurementManager'); // full staff list & setup
+const isFinance = () => isRole('Finance', 'Admin', 'Developer', 'Procurement', 'ProcurementManager'); // full staff list & setup
 
 /** Employees for filter dropdowns: full list for Finance/Admin, team from overview for Managers. */
 async function getPeople() {
   if (S.people) return S.people;
   try {
-    if (isFinance()) {
+    if (isAdmin()) {
       S.people = (await api('/api/admin/employees')).map((e) => ({ id: e.id, name: e.fullName, isDriver: e.isDriver, role: e.role }));
+    } else if (isOffice()) {
+      // managers: their own staff; procurement / finance: everyone (from the team list, not the employee records)
+      S.people = (await api('/api/reports/team')).map((e) => ({ id: e.id, name: e.fullName, isDriver: e.isDriver }));
     } else {
       const o = await api('/api/reports/overview');
       S.people = o.rows.map((r) => ({ id: r.employeeId, name: r.name, isDriver: true }));
@@ -232,7 +237,7 @@ const ICON = {
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k] || ''}</svg>`;
 
-const SETUP = ['Finance', 'Admin', 'Procurement', 'ProcurementManager'];
+const SETUP = ['Admin', 'Developer'];   // Employees, Cars, Fuel cards, Fuel prices
 const NAV = [
   { id: 'me', label: 'My dashboard' },
   { id: 'overview', label: 'Overview', roles: OFFICE },
@@ -246,7 +251,7 @@ const NAV = [
   { id: 'cars', label: 'Cars', roles: SETUP },
   { id: 'cards', label: 'Fuel cards', roles: SETUP },
   { id: 'prices', label: 'Fuel prices', roles: SETUP },
-  { id: 'settings', label: 'Settings', roles: ['Finance', 'Admin'] },
+  { id: 'settings', label: 'Settings', roles: ['Developer'] },
 ];
 
 // =====================================================================
@@ -443,7 +448,7 @@ async function pageOverview(el, _id, q) {
         <td class="num">${pct(r.variancePct)}</td><td class="num">${aed(r.topUpsAed)}</td>
         <td class="num">${r.openCritical ? `<span class="chip bad">${r.openCritical}</span> ` : ''}${r.openWarnings ? `<span class="chip warn">${r.openWarnings}</span>` : r.openCritical ? '' : '—'}</td>
         <td>${statusChip(r.status)}</td></tr>`).join('')
-        : `<tr><td colspan="10" class="empty">No drivers yet. Add employees (tick “Uses the app / drives for work”) under Setup → Employees${isRole('Admin') ? ', or create demo data under Settings' : ''}.</td></tr>`}</tbody></table></div></div>
+        : `<tr><td colspan="10" class="empty">No drivers yet. Add employees (tick “Uses the app / drives for work”) under Setup → Employees.</td></tr>`}</tbody></table></div></div>
     <div class="card"><h2>Fuel cards — balance &amp; usage</h2>${cardStat.length ? `<div class="table-wrap"><table>
       <thead><tr><th>Driver</th><th>Card</th><th class="num">Last top-up</th><th class="num">Used by trips since</th><th class="num">Fuel bills since</th><th class="num">Card balance</th><th class="num">This month used</th><th></th></tr></thead>
       <tbody>${cardStat.map((c) => `<tr class="click" data-id="${c.employeeId}">
@@ -721,7 +726,7 @@ async function pageTopUps(el, _id, q) {
   const openId = q.get('open');
   let tab = q.get('tab') || (openId ? 'all' : (tabs[0][2].length ? 'action' : 'progress'));
   const list = (tabs.find((t) => t[0] === tab) || tabs[4])[2];
-  const cardsMine = isRole('Admin', 'Finance') && !S.me.isDriver ? [] : await myCards();
+  const cardsMine = isRole('Admin', 'Developer', 'Finance') && !S.me.isDriver ? [] : await myCards();
   el.innerHTML = `
     <div class="page-head"><div><h1>Top-up requests</h1><div class="muted">Staff → Direct manager → Procurement manager → Processed by procurement</div></div>
       <div class="spacer"></div>${cardsMine.length ? '<button class="primary" id="newReq">+ Request a top-up</button>' : ''}</div>
@@ -983,7 +988,7 @@ async function pageEmployees(el, _id, q) {
   const byId = Object.fromEntries(list.map((e) => [e.id, e]));
   el.innerHTML = `
     <div class="page-head"><div><h1>Employees</h1><div class="muted">${list.length} people · ${list.filter((e) => e.isDriver && e.isActive).length} drivers using the app</div></div>
-      <div class="spacer"></div>${isRole('Admin') ? '<button id="imp">Import from Excel</button><button class="primary" id="add">+ Add employee</button>' : ''}</div>
+      <div class="spacer"></div>${isAdmin() ? '<button id="imp">Import from Excel</button><button class="primary" id="add">+ Add employee</button>' : ''}</div>
     <div class="filters"><div class="tabs">${[['', 'All'], ['drivers', 'Drivers'], ['inactive', 'Inactive']].map(([k, l]) => `<button data-f="${k}" class="${k === filter ? 'active' : ''}">${l}</button>`).join('')}</div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Employee no.</th><th>Department / position</th><th>Role</th><th>Manager</th><th>Driver</th><th class="num">Cars</th><th>Last phone sync</th><th>Status</th></tr></thead>
     <tbody>${shown.length ? shown.map((e) => `<tr class="click" data-id="${e.id}"><td><b>${esc(e.fullName)}</b><div class="small muted">${esc(e.email || '')}</div></td>
@@ -1003,13 +1008,13 @@ async function pageEmployees(el, _id, q) {
       ${field('Mobile', `<input name="phone" data-type="nullable" value="${esc(e.phone || '')}">`)}
       ${field('Department', `<input name="department" data-type="nullable" value="${esc(e.department || '')}">`)}
       ${field('Job position', `<input name="jobTitle" value="${esc(e.jobTitle || '')}">`)}
-      ${field('Role', `<select name="role">${ROLES.map((r) => opt(r, ROLE_LABEL[r], e.role)).join('')}</select>`)}
+      ${field('Role', `<select name="role">${ROLES.filter((r) => r !== 'Developer' || isDev() || e.role === 'Developer').map((r) => opt(r, ROLE_LABEL[r], e.role)).join('')}</select>`)}
       ${field('Manager (approves their top-ups)', `<select name="managerId" data-type="nullable"><option value="">— none —</option>${managers.filter((m) => m.id !== e.id).map((m) => opt(m.id, m.fullName, e.managerId)).join('')}</select>`)}
       ${field(isNew ? 'First password (they change it on first login)' : 'Reset password (leave empty to keep)', '<input name="newPassword" data-type="nullable" type="text" autocomplete="off">')}
       <label class="check full"><input type="checkbox" name="isDriver" ${e.isDriver ? 'checked' : ''}> Uses the app / drives for work</label>
       <label class="check full"><input type="checkbox" name="isActive" ${e.isActive ? 'checked' : ''}> Active</label></div>
-      ${isRole('Admin') ? '' : '<div class="notice warn" style="margin-top:14px">Only the Admin account can change employee details. Sign in as admin to edit.</div>'}`,
-    isRole('Admin') ? [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
+      ${isAdmin() ? '' : '<div class="notice warn" style="margin-top:14px">Only the Admin account can change employee details. Sign in as admin to edit.</div>'}`,
+    isAdmin() && (e.role !== 'Developer' || isDev()) ? [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
       if (isNew) await api('/api/admin/employees', { method: 'POST', body: f });
       else await api('/api/admin/employees/' + e.id, { method: 'PUT', body: f });
@@ -1296,17 +1301,17 @@ async function pageSettings(el) {
         ${field('Work day ends', `<input name="workDayEnd" type="time" value="${hhmm(s.workDayEnd)}">`)}
         <div class="field full"><span>Weekend days</span><div style="display:flex;gap:12px;flex-wrap:wrap">${days.map((d) => `<label class="check"><input type="checkbox" data-day="${d}" ${(s.weekendDays || []).includes(d) ? 'checked' : ''}> ${d.slice(0, 3)}</label>`).join('')}</div></div>
         ${field('Server addresses for the phone app (one per line, office first)', `<textarea id="addr">${esc((s.serverAddresses || []).join('\n'))}</textarea>`, 'full')}
-        <div class="full">${isRole('Admin') ? '<button class="primary" id="save">Save settings</button>' : '<span class="muted">Only Admin can change settings.</span>'}</div>
+        <div class="full">${isDev() ? '<button class="primary" id="save">Save settings</button>' : '<span class="muted">Only the developer can change settings.</span>'}</div>
       </div></div>
       <div>
-        ${isRole('Admin') ? `<div class="card"><h2>Branding</h2>
+        ${isDev() ? `<div class="card"><h2>Branding</h2>
           <div class="brand-preview">${brandLogo('preview-logo') || '<div class="no-logo">No logo yet</div>'}<div><b>${esc(S.brand.organizationName)}</b><div class="small muted">${esc(S.brand.copyright)}</div></div></div>
           <div class="form" id="bf" style="margin-top:12px">
             ${field('Organisation name', `<input name="organizationName" value="${esc(S.brand.organizationName)}">`, 'full')}
             <div class="field full"><span>Logo (PNG with transparent background works best)</span><input type="file" id="logo" accept=".png,.jpg,.jpeg,.svg,.webp"></div>
             <div class="full"><button class="primary" id="saveBrand">Save branding</button></div></div>
           <p class="small muted" style="margin-top:10px">Shown on the login page, the dashboard and printed reports. The developer credit (${DEVELOPER}) is part of the software.</p></div>` : ''}
-        ${isRole('Admin') && demo.exists ? `<div class="card"><h2>Sample data</h2>
+        ${isDev() && demo.exists ? `<div class="card"><h2>Sample data</h2>
           <p class="muted">Sample staff, cars, trips and bills from testing are still in the system. Remove them before real use. Your real staff and data are not touched.</p>
           <button class="danger" id="demoDel">Remove sample data</button></div>` : ''}
         <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.6</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>

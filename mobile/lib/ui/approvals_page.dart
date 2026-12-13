@@ -5,7 +5,7 @@ import 'package:intl/intl.dart';
 import '../api.dart';
 import 'theme.dart';
 
-const _office = {'Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManager'};
+const _office = {'Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManager', 'Developer'};
 bool isOfficeRole(String? role) => _office.contains(role);
 
 const _statusLabel = {

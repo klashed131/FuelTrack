@@ -36,10 +36,11 @@ builder.Services.AddAuthentication(BearerTokenDefaults.AuthenticationScheme)
         o.RefreshTokenExpiration = TimeSpan.FromDays(90); // "Remember me": staff stay signed in (renewed each time they use it)
     });
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy(Policies.Approver, p => p.RequireRole(nameof(UserRole.Manager), nameof(UserRole.Finance), nameof(UserRole.Admin)))
-    .AddPolicy(Policies.FinanceOrAdmin, p => p.RequireRole(nameof(UserRole.Finance), nameof(UserRole.Admin), nameof(UserRole.Procurement), nameof(UserRole.ProcurementManager)))
-    .AddPolicy(Policies.Procurement, p => p.RequireRole(nameof(UserRole.Procurement), nameof(UserRole.ProcurementManager), nameof(UserRole.Admin)))
-    .AddPolicy(Policies.AdminOnly, p => p.RequireRole(nameof(UserRole.Admin)));
+    .AddPolicy(Policies.Approver, p => p.RequireRole(nameof(UserRole.Manager), nameof(UserRole.Finance), nameof(UserRole.Admin), nameof(UserRole.Developer)))
+    .AddPolicy(Policies.FinanceOrAdmin, p => p.RequireRole(nameof(UserRole.Finance), nameof(UserRole.Admin), nameof(UserRole.Procurement), nameof(UserRole.ProcurementManager), nameof(UserRole.Developer)))
+    .AddPolicy(Policies.Procurement, p => p.RequireRole(nameof(UserRole.Procurement), nameof(UserRole.ProcurementManager), nameof(UserRole.Admin), nameof(UserRole.Developer)))
+    .AddPolicy(Policies.AdminOnly, p => p.RequireRole(nameof(UserRole.Admin), nameof(UserRole.Developer)))
+    .AddPolicy(Policies.DeveloperOnly, p => p.RequireRole(nameof(UserRole.Developer)));
 builder.Services.AddScoped<IPasswordHasher<Employee>, PasswordHasher<Employee>>();
 
 // ---------- App services ----------
