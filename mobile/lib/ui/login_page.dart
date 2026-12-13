@@ -11,10 +11,11 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final _server = TextEditingController(text: Api.baseUrl ?? Api.permanentUrl);
+  final _server = TextEditingController(text: Api.permanentUrl);  // one address for everyone
   final _user = TextEditingController();
   final _pass = TextEditingController();
   bool _busy = false;
+  bool _showServer = false;  // hidden: everyone uses tarahumdrive.com
   String? _error;
 
   Future<void> _login() async {
@@ -84,9 +85,11 @@ class _LoginPageState extends State<LoginPage> {
         Padding(padding: const EdgeInsets.fromLTRB(22, 26, 22, 24), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('Sign in', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -.4)),
           const SizedBox(height: 16),
-          TextField(controller: _server, keyboardType: TextInputType.url, autocorrect: false,
-              decoration: const InputDecoration(labelText: 'Server address', hintText: 'tarahumdrive.com', prefixIcon: Icon(Icons.dns_outlined))),
-          const SizedBox(height: 12),
+          if (_showServer) ...[
+            TextField(controller: _server, keyboardType: TextInputType.url, autocorrect: false,
+                decoration: const InputDecoration(labelText: 'Server address', hintText: 'tarahumdrive.com', prefixIcon: Icon(Icons.dns_outlined))),
+            const SizedBox(height: 12),
+          ],
           TextField(controller: _user, autocorrect: false, decoration: const InputDecoration(labelText: 'Employee number', prefixIcon: Icon(Icons.badge_outlined))),
           const SizedBox(height: 12),
           TextField(controller: _pass, obscureText: true, onSubmitted: (_) => _login(),
@@ -95,7 +98,11 @@ class _LoginPageState extends State<LoginPage> {
           const SizedBox(height: 20),
           FilledButton(onPressed: _busy ? null : _login, style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
               child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)) : const Text('Sign in', style: TextStyle(fontSize: 17))),
-          const SizedBox(height: 36),
+          const SizedBox(height: 8),
+          if (!_showServer)
+            Center(child: TextButton(onPressed: () => setState(() => _showServer = true),
+                child: const Text('Server settings', style: TextStyle(color: Brand.ink2, fontSize: 13)))),
+          const SizedBox(height: 28),
           Text('$copyright\nDeveloped by $developer', textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
         ])),
       ]),
