@@ -30,7 +30,8 @@ function mdToHtml(md) {
 // ---------- gate: runs before every page ----------
 S.onb = null;
 async function onboardingGate() {
-  if (!S.onb) S.onb = await api('/api/onboarding').catch(() => null);
+  // asked once per sign-in; a failed answer is remembered too, so pages don't wait on it again
+  if (S.onb === null) S.onb = await api('/api/onboarding').catch(() => false);
   if (!S.onb) return false;
   if (S.onb.needsAgreement) { renderAgreement(); return true; }
   if (S.onb.needsCar) { renderCarSetup(); return true; }

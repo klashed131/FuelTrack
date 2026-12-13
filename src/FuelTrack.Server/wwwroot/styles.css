@@ -608,3 +608,24 @@ table.rpt td.csv, table.rpt th.csv { display: none; }
   html[dir=rtl] .print-head .ph-text { direction: rtl; }
   .print-wm { display: block !important; padding: 0 !important; border: 0 !important; margin: 0 !important; position: fixed; top: 50%; left: 50%; width: 55%; transform: translate(-50%, -50%); opacity: .06; z-index: -1; }
 }
+
+/* Logo always top right, in English and Arabic */
+.onb-top { direction: ltr; flex-direction: row-reverse; }
+/* Website: Tarahum logo always in the top right corner.
+   English: in the top bar's right end. Arabic: the sidebar is on the right, so its logo is already top right. */
+.tb-logo { height: 42px; margin-inline-start: 6px; }
+html[dir=rtl] .tb-logo { display: none; }
+@media (max-width: 900px) { html[dir=rtl] .tb-logo { display: block; order: -1; margin: 0 0 0 6px; } }
+html:not([dir=rtl]) .side-logo { display: none; }
+@media (max-width: 700px) { .tb-logo { height: 30px; } }
+@media print { .tb-logo { display: none; } }
+/* Sign-in page: Tarahum logo always in the top right corner */
+@media (min-width: 901px) {
+  html:not([dir=rtl]) .login2 { grid-template-columns: 1fr 1.1fr; }
+  html:not([dir=rtl]) .login-hero { order: 2; }
+  html:not([dir=rtl]) .login-hero .hero-logo { align-self: flex-end; }
+}
+.login-top { direction: ltr; justify-content: space-between !important; align-items: center; }
+.login-top .login-logo { margin: 0 !important; max-height: 56px; }
+/* Arabic phones: the closed menu sits off-screen to the right; don't let it widen the page */
+html, body { overflow-x: hidden; }

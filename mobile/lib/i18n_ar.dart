@@ -325,4 +325,5 @@ const arDict = <String, String>{
   "Processed for payment": "تمت المعالجة للدفع",
   "Mark processed for payment": "تحديد كمُعالَج للدفع",
   "The approved amount will be paid with the employee’s next salary.": "سيُدفع المبلغ المعتمد مع الراتب القادم للموظف.",
+  "The agreement could not be loaded. Connect to the internet and try again. You must sign it before recording trips.": "تعذّر تحميل الاتفاقية. اتصل بالإنترنت وحاول مرة أخرى. يجب توقيعها قبل تسجيل الرحلات.",
 };

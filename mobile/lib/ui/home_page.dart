@@ -133,15 +133,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // ------------------------------------------------------------------ start / stop
 
   Future<void> _startTrip() async {
+    // The staff agreement (with location consent) must be signed before any trip
+    if (!await Onboarding.ensure(context, showTour: false)) return;
+    if (!mounted) return;
     if (AppState.I.vehicles.isEmpty) {
       final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const CarSetupPage()));
       if (ok != true) return;
-    }
-    await Onboarding.ensure(context, showTour: false);
-    if (!mounted) return;
-    if (!await Consent.ensure(context)) {
-      if (mounted) snack(context, 'Please accept the location notice to record trips.', error: true);
-      return;
     }
     if (!mounted) return;
     final v = AppState.I.vehicles.length == 1 ? AppState.I.vehicles.first : await _pickVehicle();
@@ -199,16 +196,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final card = s.cards.isEmpty ? null : s.cards.first;
     final status = s.cardStatus.isEmpty ? null : s.cardStatus.first;
     return Scaffold(
+      // Logo always in the top right corner (English and Arabic); buttons on the left
       appBar: AppBar(
         toolbarHeight: 64,
-        title: Image.asset('assets/brand/logo.png', height: 36),
-        actions: [
-          KeyedSubtree(key: AppTour.keys['bell'], child: const NotificationBell()),
-          IconButton(icon: _syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
-              onPressed: () => _sync()),
-          IconButton(key: AppTour.keys['settings'], icon: const Icon(Icons.settings_outlined),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsPage()))),
-        ],
+        automaticallyImplyLeading: false,
+        titleSpacing: 4,
+        title: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(children: [
+            IconButton(key: AppTour.keys['settings'], icon: const Icon(Icons.settings_outlined),
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsPage()))),
+            IconButton(icon: _syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
+                onPressed: () => _sync()),
+            KeyedSubtree(key: AppTour.keys['bell'], child: const NotificationBell()),
+            const Spacer(),
+            Padding(padding: const EdgeInsets.only(right: 10), child: Image.asset('assets/brand/logo.png', height: 36)),
+          ]),
+        ),
       ),
       body: RefreshIndicator(
         onRefresh: () => _sync(),

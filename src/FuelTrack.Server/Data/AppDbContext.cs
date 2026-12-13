@@ -128,6 +128,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<Notification>(e => e.HasIndex(x => new { x.RecipientId, x.IsRead }));
         b.Entity<DeviceSync>(e => e.HasIndex(x => new { x.EmployeeId, x.DeviceId }).IsUnique());
         b.Entity<AuditLog>(e => e.HasIndex(x => x.Utc));
+        // v0.8.1: lookups used on every page / app start
+        b.Entity<AgreementSignature>(e => e.HasIndex(x => new { x.EmployeeId, x.VersionNo }));
+        b.Entity<AllowanceApproval>(e => e.HasIndex(x => new { x.EmployeeId, x.Month }));
+        b.Entity<FuelReceipt>(e => e.HasIndex(x => new { x.VehicleId, x.ReceiptUtc }));
+        b.Entity<TopUpRequest>(e => e.HasIndex(x => new { x.Kind, x.EmployeeId }));
         b.Entity<AppSetting>(e => e.HasKey(x => x.Key));
     }
 }

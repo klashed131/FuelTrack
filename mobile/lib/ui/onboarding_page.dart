@@ -9,6 +9,7 @@ import 'package:ft_vision/ft_vision.dart';
 import 't.dart';
 import '../api.dart';
 import '../app_state.dart';
+import '../db.dart';
 import '../i18n.dart';
 import 'camera_page.dart';
 import 'car_setup_page.dart';
@@ -21,31 +22,38 @@ BuildContext? homeContext;
 class Onboarding {
   static bool _running = false;
 
-  /// Runs any step the employee still has to do. Safe to call often.
-  static Future<void> ensure(BuildContext context, {bool showTour = true}) async {
-    if (_running) return;
+  /// Runs any step the employee still has to do. Returns true when the employee may record trips
+  /// (agreement signed, or not required for this account). Safe to call often.
+  static Future<bool> ensure(BuildContext context, {bool showTour = true}) async {
+    if (_running) return false;
     _running = true;
     try {
       Map<String, dynamic> st;
       try {
         st = Map<String, dynamic>.from(await Api.get('/api/onboarding'));
-      } catch (_) {
-        return; // offline or an older server: try again next time
+      } catch (e) {
+        // No connection: allow only someone who has already signed on this phone
+        if (await LocalDb.get('agreementSigned') == true) return true;
+        if (context.mounted) {
+          snack(context, 'The agreement could not be loaded. Connect to the internet and try again. You must sign it before recording trips.', error: true);
+        }
+        return false;
       }
       var didSteps = false;
-      if (st['needsAgreement'] == true && st['agreement'] != null) {
-        if (!context.mounted) return;
+      if (st['needsAgreement'] == true) {
+        if (st['agreement'] == null || !context.mounted) return false;
         final ok = await Navigator.push<bool>(context, MaterialPageRoute(fullscreenDialog: true,
             builder: (_) => AgreementPage(agreement: Map<String, dynamic>.from(st['agreement']))));
-        if (ok != true) return;
+        if (ok != true) return false;
         didSteps = true;
         st = Map<String, dynamic>.from(await Api.get('/api/onboarding'));
       }
+      await LocalDb.put('agreementSigned', true);
       if (st['needsCar'] == true) {
-        if (!context.mounted) return;
+        if (!context.mounted) return false;
         final ok = await Navigator.push<bool>(context, MaterialPageRoute(fullscreenDialog: true,
             builder: (_) => CarOnboardingPage(car: st['car'] == null ? null : Map<String, dynamic>.from(st['car']))));
-        if (ok != true) return;
+        if (ok != true) return false;
         didSteps = true;
       }
       if (didSteps) await AppState.I.pull().catchError((_) {});
@@ -53,6 +61,9 @@ class Onboarding {
         await Navigator.push(context, MaterialPageRoute(fullscreenDialog: true, builder: (_) => const WelcomePage()));
         if (context.mounted) await AppTour.start(context);
       }
+      return true;
+    } catch (_) {
+      return false;
     } finally {
       _running = false;
     }

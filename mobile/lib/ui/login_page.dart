@@ -74,13 +74,15 @@ class _LoginPageState extends State<LoginPage> {
           decoration: const BoxDecoration(gradient: Brand.heroGradient, borderRadius: BorderRadius.vertical(bottom: Radius.circular(32))),
           clipBehavior: Clip.antiAlias,
           child: Stack(clipBehavior: Clip.none, children: [
-            Positioned(right: -70, bottom: -90, width: 240, height: 240,
+            Positioned(left: -70, bottom: -90, width: 240, height: 240,
                 child: Opacity(opacity: .08, child: Image.asset('assets/brand/emblem_white.png'))),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(child: Align(alignment: AlignmentDirectional.centerStart, child: Image.asset('assets/brand/logo_white.png', height: 54))),
+              // Logo always top right, in English and Arabic
+              Directionality(textDirection: TextDirection.ltr, child: Row(children: [
                 const LangSwitch(dark: true),
-              ]),
+                const Spacer(),
+                Image.asset('assets/brand/logo_white.png', height: 54),
+              ])),
               const SizedBox(height: 34),
               const Text('FUELTRACK', style: TextStyle(color: Brand.gold2, fontWeight: FontWeight.w800, letterSpacing: 2.4, fontSize: 12)),
               const SizedBox(height: 6),

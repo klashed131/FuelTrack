@@ -5,6 +5,7 @@ import '../api.dart';
 import '../app_state.dart';
 import '../db.dart';
 import 'theme.dart';
+import 'onboarding_page.dart';
 
 /// One-time notice about location tracking. Must be accepted before the first trip.
 /// The acceptance is recorded on the server (date and notice version) for HR / audit.
@@ -16,13 +17,8 @@ class Consent {
     return await LocalDb.get('consent') == version;
   }
 
-  /// Shows the notice if needed. Returns true when the employee has accepted.
-  static Future<bool> ensure(BuildContext context) async {
-    if (await given()) return true;
-    if (!context.mounted) return false;
-    final ok = await Navigator.push<bool>(context, MaterialPageRoute(fullscreenDialog: true, builder: (_) => const ConsentPage()));
-    return ok == true;
-  }
+  /// Location consent is now part of the staff agreement: signing it records the consent.
+  static Future<bool> ensure(BuildContext context) => Onboarding.ensure(context, showTour: false);
 
   /// Sends a locally stored acceptance that couldn't reach the server earlier.
   static Future<void> sendPending() async {

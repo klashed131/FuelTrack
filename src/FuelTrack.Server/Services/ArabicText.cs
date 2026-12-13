@@ -159,12 +159,27 @@ public static class ArabicText
         ["Jul"] = "يوليو", ["Aug"] = "أغسطس", ["Sep"] = "سبتمبر", ["Oct"] = "أكتوبر", ["Nov"] = "نوفمبر", ["Dec"] = "ديسمبر",
     };
 
-    private static readonly KeyValuePair<string, string>[] WordsLongestFirst = Words.OrderByDescending(w => w.Key.Length).ToArray();
+    private static readonly (Regex Re, string Ar)[] WordsLongestFirst = Words.OrderByDescending(w => w.Key.Length)
+        .Select(w => (new Regex(@"(?<![A-Za-z])" + Regex.Escape(w.Key) + @"(?![A-Za-z])", RegexOptions.Compiled | RegexOptions.CultureInvariant), w.Value.Replace("$", "$$"))).ToArray();
+
+    // Same texts come back on every page (statuses, labels): remember the answers.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Cache = new();
+    private static readonly Regex NotText = new(@"^(\{?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-|\d{4}-\d\d-\d\dT|[A-Z]{2,5}-[A-Z]{2,5}-\d{4}-\d+$|https?://|data:)", RegexOptions.Compiled);
 
     /// <summary>Arabic for one server message (each line separately); unchanged if it is not a known message.</summary>
     public static string Translate(string text)
     {
-        if (string.IsNullOrEmpty(text) || !text.Any(char.IsAsciiLetter)) return text;
+        if (string.IsNullOrEmpty(text) || !text.Any(char.IsAsciiLetter) || NotText.IsMatch(text)) return text;
+        if (text.Length > 400) return Do(text);
+        if (Cache.TryGetValue(text, out var hit)) return hit;
+        var r = Do(text);
+        if (Cache.Count > 50000) Cache.Clear();
+        Cache[text] = r;
+        return r;
+    }
+
+    private static string Do(string text)
+    {
         if (text.Contains('\n')) return string.Join("\n", text.Split('\n').Select(TranslateLine));
         return TranslateLine(text);
     }
@@ -182,7 +197,7 @@ public static class ArabicText
             var m = re.Match(core);
             if (!m.Success) continue;
             var outp = re.Replace(core, ar).Trim();
-            foreach (var (en, a) in WordsLongestFirst) outp = Regex.Replace(outp, @"(?<![A-Za-z])" + Regex.Escape(en) + @"(?![A-Za-z])", a.Replace("$", "$$"));
+            foreach (var (wre, a) in WordsLongestFirst) outp = wre.Replace(outp, a);
             // translate embedded known phrases (e.g. a status or verdict inside a line)
             foreach (var (en, a) in Exact) if (en.Length > 8 && outp.Contains(en)) outp = outp.Replace(en, a);
             return prefix + bullet + outp;

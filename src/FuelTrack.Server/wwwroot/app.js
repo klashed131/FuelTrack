@@ -391,6 +391,7 @@ function renderShell(active) {
         <div class="user"><div class="avatar">${esc(initials)}</div>
           <div><div style="font-weight:600">${esc(S.me.fullName)}</div><div class="small muted">${esc(S.me.employeeNo)}</div></div></div>
         <button class="sm tb-pw" id="pw">Password</button><button class="sm tb-out" id="out">Sign out</button>
+        <img class="tb-logo" src="img/logo.png" alt="${esc(S.brand.organizationName)}">
       </div>
       <div class="side-shade" id="shade"></div>
       <div class="print-only print-head"><div class="ph-text"><b>${esc(S.brand.organizationName)}</b> · FuelTrack report</div>${brandLogo('print-logo')}</div><img class="print-only print-wm" src="img/emblem.png" alt="">
