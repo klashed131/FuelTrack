@@ -121,6 +121,7 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
             var load = loads.FirstOrDefault(l => l.TopUpRequestId == t.Id);
             var p = people.GetValueOrDefault(t.EmployeeId);
             // While waiting for the employee's reply, show the stage that asked as the current one
+            var ownRequest = t.ProcurementManagerUtc == null && (t.ProcurementManagerNote ?? "").StartsWith("Requested by the procurement manager");
             var at = t.Status == TopUpStatus.InfoRequested ? t.InfoReturnStatus ?? TopUpStatus.PendingApproval : t.Status;
             return new
             {
@@ -140,7 +141,11 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
                     new { key = "submitted", label = "Submitted", who = p?.FullName, utc = (DateTime?)t.CreatedUtc, note = (string?)null, state = "done" },
                     new { key = "manager", label = "Direct manager", who = Name(t.ManagerById) ?? Name(managers.GetValueOrDefault(t.EmployeeId)), utc = t.ManagerUtc, note = t.ManagerNote,
                           state = t.ManagerUtc != null || t.ManagerNote != null ? "done" : at == TopUpStatus.PendingApproval ? "current" : "waiting" },
-                    new { key = "procurementManager", label = "Procurement manager", who = Name(t.ProcurementManagerById), utc = t.ProcurementManagerUtc, note = t.ProcurementManagerNote,
+                    ownRequest
+                        ? new { key = "procurementManager", label = "Procurement manager – not applicable (own request)",
+                                who = Name(t.ManagerById) is string gm ? $"Approved by {gm}" : null, utc = t.ManagerUtc,
+                                note = (string?)"The requester is the procurement manager, so the direct manager's approval is final.", state = "done" }
+                        : new { key = "procurementManager", label = "Procurement manager", who = Name(t.ProcurementManagerById), utc = t.ProcurementManagerUtc, note = t.ProcurementManagerNote,
                           state = t.ProcurementManagerUtc != null ? "done" : at == TopUpStatus.ManagerApproved ? "current" : "waiting" },
                     new { key = "processed", label = "Processed by procurement", who = Name(load?.RecordedById), utc = load?.TopUpUtc, note = load?.Notes,
                           state = load != null ? "done" : at == TopUpStatus.Approved ? "current" : "waiting" },

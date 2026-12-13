@@ -53,12 +53,15 @@ public static class ArabicText
         ["Difference: cannot be calculated (no trip fuel expected)"] = "الفرق: لا يمكن حسابه (لا يوجد وقود متوقع للرحلات)",
         ["Fuel was bought but no trips were logged."] = "تم شراء وقود دون تسجيل رحلات.",
         ["No work trips were logged in this period."] = "لم تُسجّل رحلات عمل في هذه الفترة.",
+        ["Procurement manager – not applicable (own request)"] = "مدير المشتريات – لا ينطبق (طلبه الشخصي)",
+        ["The requester is the procurement manager, so the direct manager's approval is final."] = "مقدّم الطلب هو مدير المشتريات، لذلك تكون موافقة المدير المباشر نهائية.",
         ["Requested by the procurement manager - the direct manager's approval is final."] = "طلب من مدير المشتريات — اعتماد المدير المباشر نهائي.",
         ["please add more explanation or documents"] = "يرجى إضافة مزيد من التوضيح أو المستندات",
     };
 
     private static readonly (Regex re, string ar)[] Rules = new (string, string)[]
     {
+        (@"^Approved by (?<a>.+)$", "اعتمده ${a}"),
         // findings
         (@"^Start odometer (?<a>[\d,.]+) km is lower than the previous trip's end reading (?<b>[\d,.]+) km\.$", "قراءة العداد عند البداية ${a} كم أقل من قراءة نهاية الرحلة السابقة ${b} كم."),
         (@"^Odometer shows (?<a>[\d.]+) km but the GPS route is (?<b>[\d.]+) km \((?<c>[+\-]?[\d.]+) km, (?<d>\d+)%\)(?: — GPS was off for (?<e>\d+) min)?\.?$", "العداد يُظهر ${a} كم بينما مسار GPS ${b} كم (${c} كم، ${d}%)"),
