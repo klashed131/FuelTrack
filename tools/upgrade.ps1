@@ -76,7 +76,25 @@ function Stop-FuelTrack {
         ($_.Name -eq 'FuelTrack.Server.exe') -or ($_.Name -eq 'dotnet.exe' -and $_.CommandLine -match 'FuelTrack\.Server')
     }
     foreach ($p in $procs) { try { Stop-Process -Id $p.ProcessId -Force; Info "Stopped running server (process $($p.ProcessId))." } catch { } }
+    # Anything else running from the app folder (e.g. an old copy started by hand)
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like "$App\*" } |
+        ForEach-Object { try { Stop-Process -Id $_.Id -Force; Info "Stopped $($_.ProcessName) (was using the app folder)." } catch { } }
+    # Wait until the server process has really exited (the service can report Stopped a moment earlier)
+    $until = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $until -and (Get-Process -Name 'FuelTrack.Server' -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 500 }
     Start-Sleep -Seconds 2
+}
+
+# Puts the files of $from into the app folder, file by file (works even if a window has the folder open).
+function Install-AppFiles([string]$from) {
+    for ($i = 1; $i -le 5; $i++) {
+        $r = Run 'robocopy.exe' @($from, $App, '/MIR', '/XD', 'data', 'logs', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:3', '/W:2')
+        if ($r.Code -lt 8) { return }
+        Info "Some files are still in use - trying again ($i/5)..."
+        Stop-FuelTrack
+        Start-Sleep -Seconds 3
+    }
+    throw "Windows would not let FuelTrack replace the files in $App. Close FuelTrack Server Control and any window showing that folder, then run this file again."
 }
 
 $rollbackPossible = $false
@@ -212,10 +230,15 @@ try {
 
     # ---------------------------------------------------------------
     Step '8/9' 'Building and installing'
-    if (Test-Path $OldApp) { Remove-Item $OldApp -Recurse -Force }
-    if (Test-Path $App) { Rename-Item $App $OldApp; $rollbackPossible = $true }
-    $r = Run 'dotnet' @('publish', $ServerProj, '-c', 'Release', '-o', $App, '--nologo') $Src
+    $stage = Join-Path $Work 'publish'
+    $r = Run 'dotnet' @('publish', $ServerProj, '-c', 'Release', '-o', $stage, '--nologo') $Src
     if ($r.Code -ne 0) { throw "Building the new version failed. See log: $LogFile" }
+    Ok 'New version built'
+    Stop-FuelTrack
+    $appBackup = Join-Path $bk 'app'
+    $rollbackPossible = Test-Path (Join-Path $appBackup 'FuelTrack.Server.exe')
+    New-Item -ItemType Directory -Force -Path $App | Out-Null
+    Install-AppFiles $stage
     Ok "Installed to $App"
 
     $exe = Join-Path $App 'FuelTrack.Server.exe'
@@ -270,12 +293,11 @@ catch {
     Write-Host ""
     Write-Host "  PROBLEM: $($_.Exception.Message)" -ForegroundColor Red
     Write-Log "ERROR $($_.Exception.Message)`n$($_.ScriptStackTrace)"
-    if ($rollbackPossible -and (Test-Path $OldApp)) {
+    if ($rollbackPossible) {
         Write-Host "  Going back to the previous version..." -ForegroundColor Yellow
         try {
             Stop-FuelTrack
-            if (Test-Path $App) { Remove-Item $App -Recurse -Force }
-            Rename-Item $OldApp $App
+            Install-AppFiles $appBackup
             Start-Service -Name $ServiceName
             if (Wait-Healthy 60) { Write-Host "  The previous version is running again. Nothing was lost." -ForegroundColor Yellow }
         } catch { Write-Host "  Could not restore automatically: $($_.Exception.Message)" -ForegroundColor Red }

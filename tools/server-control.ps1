@@ -13,6 +13,7 @@ $TunnelLog   = Join-Path $LogsDir 'remote-access.log'
 $TunnelPid   = Join-Path $Root 'remote-access.pid'
 $TunnelUrlF  = Join-Path $Root 'remote-access.url'
 New-Item -ItemType Directory -Force -Path $Root, $ToolsDir, $LogsDir | Out-Null
+Set-Location $Root
 
 # ---------- colours (Tarahum navy / gold, FuelTrack blue)
 function C([string]$hex) { [System.Drawing.ColorTranslator]::FromHtml($hex) }
@@ -62,7 +63,9 @@ $form.MaximizeBox = $false
 $form.BackColor = $Bg
 $form.Font = New-Object System.Drawing.Font($FontUI, 10)
 $iconPath = Join-Path $Root 'app\wwwroot\img\favicon.png'
-if (Test-Path $iconPath) { try { $bmp = [System.Drawing.Bitmap]::FromFile($iconPath); $form.Icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon()) } catch { } }
+# Pictures are read into memory so the files are not kept open (otherwise upgrades can't replace them)
+function Load-Image([string]$path) { $ms = New-Object IO.MemoryStream(, [IO.File]::ReadAllBytes($path)); return [System.Drawing.Image]::FromStream($ms) }
+if (Test-Path $iconPath) { try { $bmp = New-Object System.Drawing.Bitmap (Load-Image $iconPath); $form.Icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon()) } catch { } }
 
 # header
 $header = New-Object System.Windows.Forms.Panel
@@ -79,7 +82,7 @@ $logoPath = Join-Path $Root 'app\wwwroot\img\logo-white.png'
 if (Test-Path $logoPath) {
     $logo = New-Object System.Windows.Forms.PictureBox
     $logo.SetBounds(24, 22, 230, 58); $logo.SizeMode = 'Zoom'; $logo.BackColor = [System.Drawing.Color]::Transparent
-    $logo.Image = [System.Drawing.Image]::FromFile($logoPath)
+    try { $logo.Image = Load-Image $logoPath } catch { }
     $header.Controls.Add($logo)
 }
 $title = New-Object System.Windows.Forms.Label
