@@ -97,8 +97,39 @@ using (var scope = app.Services.CreateScope())
 }
 
 // Web dashboard (wwwroot) at http://<server>:5080/
-app.UseDefaultFiles();
-app.UseStaticFiles();
+// The page is always sent fresh and points to this server version's files (?v=<version>), so after an upgrade
+// browsers and Cloudflare never keep using an old app.js / styles.css.
+var webVersion = (System.Reflection.Assembly.GetExecutingAssembly()
+    .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+    .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "1")
+    .Split('+')[0] + "-" + new[] { "app.js", "i18n.js", "styles.css" }
+        .Select(f => Path.Combine(app.Environment.WebRootPath, f)).Where(System.IO.File.Exists)
+        .Select(f => System.IO.File.GetLastWriteTimeUtc(f).Ticks).DefaultIfEmpty(0).Max().ToString("x");
+app.Use(async (ctx, next) =>
+{
+    var path = ctx.Request.Path.Value ?? "/";
+    if (HttpMethods.IsGet(ctx.Request.Method) && (path == "/" || path.Equals("/index.html", StringComparison.OrdinalIgnoreCase)))
+    {
+        var file = Path.Combine(app.Environment.WebRootPath, "index.html");
+        var html = System.Text.RegularExpressions.Regex.Replace(await System.IO.File.ReadAllTextAsync(file), @"\?v=[\w.\-]+", "?v=" + webVersion);
+        ctx.Response.ContentType = "text/html; charset=utf-8";
+        ctx.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        await ctx.Response.WriteAsync(html);
+        return;
+    }
+    await next();
+});
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = c =>
+    {
+        var name = c.File.Name;
+        // versioned files can be cached; anything asked for without the current version is re-checked every time
+        var versioned = c.Context.Request.Query["v"].ToString() == webVersion;
+        if (name.EndsWith(".js") || name.EndsWith(".css") || name.EndsWith(".html"))
+            c.Context.Response.Headers.CacheControl = versioned ? "public, max-age=31536000, immutable" : "no-cache";
+    }
+});
 
 app.UseSwagger();
 app.UseSwaggerUI(c => c.DocumentTitle = "FuelTrack API");
