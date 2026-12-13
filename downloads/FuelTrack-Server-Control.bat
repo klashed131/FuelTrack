@@ -84,8 +84,8 @@ function Get-TunnelProcess {
 }
 function Get-TunnelUrl {
     if (Test-Path $TunnelLog) {
-        $m = Select-String -Path $TunnelLog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' -AllMatches -ErrorAction SilentlyContinue | Select-Object -Last 1
-        if ($m) { return $m.Matches[-1].Value }
+        $m = [regex]::Matches((Read-Shared $TunnelLog), 'https://[a-z0-9-]+\.trycloudflare\.com')
+        if ($m.Count -gt 0) { return $m[$m.Count - 1].Value }
     }
     return $null
 }
@@ -107,6 +107,13 @@ function Test-PermOk {
     }
     return $script:permOk
 }
+# Reads a text file that another program may still be writing; never returns null
+function Read-Shared([string]$path) {
+    try {
+        $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+        try { return [string](New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() }
+    } catch { return '' }
+}
 function Write-SetupLog([string]$t) { Add-Content -Path $SetupLog -Value ("{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $t) -Encoding UTF8 }
 # Runs cloudflared and returns @{ Code; Out (stdout); Err (stderr) } while keeping the window responsive
 function Invoke-Cf([string]$exe, [string[]]$cfArgs, [int]$timeout = 120) {
@@ -122,7 +129,7 @@ function Invoke-Cf([string]$exe, [string[]]$cfArgs, [int]$timeout = 120) {
     while (-not $p.HasExited -and (Get-Date) -lt $end) { Wait-Ui 300 }
     if (-not $p.HasExited) { try { $p.Kill() } catch { }; Write-SetupLog 'timed out'; return @{ Code = -1; Out = ''; Err = 'timed out' } }
     $p.WaitForExit()
-    $r = @{ Code = $p.ExitCode; Out = $o.Result; Err = $e.Result }
+    $r = @{ Code = $p.ExitCode; Out = [string]$o.Result; Err = [string]$e.Result }
     Write-SetupLog ("exit {0}`n{1}`n{2}" -f $r.Code, $r.Out, $r.Err)
     return $r
 }
@@ -399,7 +406,7 @@ $btnPerm.Add_Click({
             $end = (Get-Date).AddMinutes(10); $shown = $false
             while (-not $lp.HasExited -and (Get-Date) -lt $end -and -not (Test-Path $cert)) {
                 if (-not $shown -and (Test-Path $loginLog)) {
-                    $m = [regex]::Match((Get-Content $loginLog -Raw -ErrorAction SilentlyContinue), 'https://dash\.cloudflare\.com/argotunnel\S+')
+                    $m = [regex]::Match((Read-Shared $loginLog), 'https://dash\.cloudflare\.com/argotunnel\S+')
                     if ($m.Success) { $lnkUrl.Text = $m.Value; $shown = $true; Say 'Sign in to Cloudflare in the browser (or click the link below)...' }
                 }
                 Wait-Ui 500
