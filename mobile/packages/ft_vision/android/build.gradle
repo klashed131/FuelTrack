@@ -1,0 +1,35 @@
+group 'ae.tarahum.ft_vision'
+version '1.0'
+
+buildscript {
+    ext.kotlin_version = '1.9.24'
+    repositories { google(); mavenCentral() }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.1.0'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+    }
+}
+
+rootProject.allprojects { repositories { google(); mavenCentral() } }
+
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+android {
+    namespace 'ae.tarahum.ft_vision'
+    compileSdk 34
+    defaultConfig { minSdk 23 }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    kotlinOptions { jvmTarget = '1.8' }
+    sourceSets { main.java.srcDirs += 'src/main/kotlin' }
+}
+
+dependencies {
+    // Text recognition model bundled in the app: works offline, no Google Play download needed
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'androidx.exifinterface:exifinterface:1.3.7'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+}

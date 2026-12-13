@@ -30,6 +30,12 @@ public class Employee : Entity
     public bool IsDriver { get; set; }
     public string PasswordHash { get; set; } = "";
     public bool MustChangePassword { get; set; } = true;
+    /// <summary>Wrong passwords in a row. 5 locks the account for 15 minutes.</summary>
+    public int FailedLogins { get; set; }
+    public DateTime? LockedUntilUtc { get; set; }
+    /// <summary>When the employee accepted the location-tracking notice in the app (null = not yet).</summary>
+    public DateTime? LocationConsentUtc { get; set; }
+    public string? LocationConsentVersion { get; set; }
     public List<Vehicle> Vehicles { get; set; } = new();
 }
 

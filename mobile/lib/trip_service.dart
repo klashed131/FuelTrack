@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geocoding/geocoding.dart';
@@ -23,10 +24,19 @@ class Notify {
   static Future<void> init() async {
     tzdata.initializeTimeZones();
     await plugin.initialize(const InitializationSettings(
+        android: AndroidInitializationSettings('@drawable/ic_stat_fueltrack'),
         iOS: DarwinInitializationSettings(requestAlertPermission: true, requestBadgePermission: true, requestSoundPermission: true)));
+    if (Platform.isAndroid) {
+      // Android 13+ asks before showing notifications
+      try {
+        await plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
+      } catch (_) {}
+    }
   }
 
   static const _details = NotificationDetails(
+      android: AndroidNotificationDetails('fueltrack', 'FuelTrack',
+          channelDescription: 'Approvals, top-ups, findings and trip alerts', importance: Importance.high, priority: Priority.high),
       iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true, interruptionLevel: InterruptionLevel.timeSensitive));
 
   static Future<void> show(int id, String title, String body) => plugin.show(id, tr(title), tr(body), _details);
@@ -93,13 +103,18 @@ class TripService extends ChangeNotifier {
   }
 
   static Future<String?> ensurePermission() async {
-    if (!await Geolocator.isLocationServiceEnabled()) return 'Turn on Location Services in iPhone Settings.';
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      return Platform.isAndroid ? 'Turn on Location in the phone settings.' : 'Turn on Location Services in iPhone Settings.';
+    }
     var p = await Geolocator.checkPermission();
     if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
     if (p == LocationPermission.denied || p == LocationPermission.deniedForever) {
-      return 'FuelTrack needs location access to record trips. Open Settings → FuelTrack → Location → "Always".';
+      return Platform.isAndroid
+          ? 'FuelTrack needs location access to record trips. Open Settings → Apps → FuelTrack → Permissions → Location → "Allow only while using the app".'
+          : 'FuelTrack needs location access to record trips. Open Settings → FuelTrack → Location → "Always".';
     }
-    if (p == LocationPermission.whileInUse) {
+    // Android keeps recording through the trip notification (foreground service), so "while using" is enough there.
+    if (p == LocationPermission.whileInUse && Platform.isIOS) {
       // iOS asks for "Always" separately; trips still record while the app is open or recently used.
       p = await Geolocator.requestPermission();
     }
@@ -171,14 +186,27 @@ class TripService extends ChangeNotifier {
 
   Future<void> _startStream() async {
     await _sub?.cancel();
-    final settings = AppleSettings(
-      accuracy: LocationAccuracy.bestForNavigation,
-      activityType: ActivityType.automotiveNavigation,
-      distanceFilter: 15,
-      pauseLocationUpdatesAutomatically: false,
-      showBackgroundLocationIndicator: true,
-      allowBackgroundLocationUpdates: true,
-    );
+    final LocationSettings settings = Platform.isAndroid
+        ? AndroidSettings(
+            accuracy: LocationAccuracy.best,
+            distanceFilter: 15,
+            intervalDuration: const Duration(seconds: 5),
+            foregroundNotificationConfig: ForegroundNotificationConfig(
+              notificationTitle: tr('FuelTrack is recording your trip'),
+              notificationText: tr('Your route is recorded until you stop the trip.'),
+              notificationIcon: const AndroidResource(name: 'ic_stat_fueltrack', defType: 'drawable'),
+              enableWakeLock: true,
+              setOngoing: true,
+            ),
+          )
+        : AppleSettings(
+            accuracy: LocationAccuracy.bestForNavigation,
+            activityType: ActivityType.automotiveNavigation,
+            distanceFilter: 15,
+            pauseLocationUpdatesAutomatically: false,
+            showBackgroundLocationIndicator: true,
+            allowBackgroundLocationUpdates: true,
+          );
     _sub = Geolocator.getPositionStream(locationSettings: settings).listen(_onPosition, onError: (_) {});
     await Notify.armIdle(AppState.I.idleMinutes);
   }

@@ -64,6 +64,8 @@ builder.Services.AddHttpClient("prices", c =>
 });
 builder.Services.AddSingleton<FuelPriceUpdater>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FuelPriceUpdater>());
+builder.Services.AddSingleton<BackupService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<BackupService>());
 
 builder.Services.AddControllers(o => o.Filters.Add<FuelTrack.Server.Services.ArabicResultFilter>())
     .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));

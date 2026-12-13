@@ -25,7 +25,7 @@ class Api {
   /// One shared connection (kept alive between requests) with a short connect timeout,
   /// so an address that can't be reached (e.g. office Wi-Fi when you're outside) fails in seconds, not 45.
   static final http.Client _http = IOClient(HttpClient()
-    ..userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS like Mac OS X) FuelTrack/0.5'
+    ..userAgent = Platform.isAndroid ? 'Mozilla/5.0 (Linux; Android) FuelTrack/0.7' : 'Mozilla/5.0 (iPhone; CPU iPhone OS like Mac OS X) FuelTrack/0.7'
     ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 30));
 

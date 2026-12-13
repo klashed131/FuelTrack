@@ -56,4 +56,4 @@ jobs:
           echo "build $N: $STATUS (commit ${{ github.sha }})" > /tmp/logs/latest-status.txt
           cd /tmp/logs
           git config user.name "FuelTrack CI"; git config user.email "ci@users.noreply.github.com"
-          git add -A && git commit -qm "Build $N: $STATUS" && git push -q origin ci-logs
+          git add -A && git commit -qm "Build $N: $STATUS" && for i in 1 2 3; do git pull -q --rebase origin ci-logs 2>/dev/null; git push -q origin ci-logs && break; sleep 5; done

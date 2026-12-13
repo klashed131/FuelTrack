@@ -243,12 +243,22 @@ const AR = {
   'Only the Admin account can change employee details. Sign in as admin to edit.': 'يمكن لحساب مسؤول النظام فقط تعديل بيانات الموظفين. سجّل الدخول كمسؤول للتعديل.',
   'Developer (super user)': 'المطوّر (مستخدم خارق)', 'Only the developer can change settings.': 'يمكن للمطوّر فقط تغيير الإعدادات.',
   'Super user': 'مستخدم خارق', 'Super user (developer access: settings, branding, system) — keeps the role above for approvals': 'مستخدم خارق (صلاحيات المطوّر: الإعدادات والهوية والنظام) — مع الإبقاء على الدور أعلاه للاعتمادات',
+  'Daily backup': 'النسخ الاحتياطي اليومي', 'Last backup': 'آخر نسخة احتياطية', 'Result': 'النتيجة', 'Saved in': 'محفوظة في',
+  'Copy folder (optional)': 'مجلد النسخة الإضافية (اختياري)', 'Save folder': 'حفظ المجلد', 'Back up now': 'نسخ احتياطي الآن', 'Backing up…': 'جارٍ النسخ…',
+  'Backup folder saved': 'تم حفظ مجلد النسخ', 'not yet': 'ليس بعد',
+  'The database is backed up every night at 02:00 (the last 14 days are kept). Set a copy folder on another drive, a file server or a OneDrive folder so a copy is kept off this PC — photos and receipts are copied there too.': 'تُنسخ قاعدة البيانات احتياطياً كل ليلة الساعة 02:00 (مع الاحتفاظ بآخر 14 يوماً). حدّد مجلداً على قرص آخر أو خادم ملفات أو OneDrive للاحتفاظ بنسخة خارج هذا الجهاز — وتُنسخ الصور والإيصالات إليه أيضاً.',
+  'Locked': 'مقفل', 'No consent yet': 'لم يوافق بعد', 'Has not accepted the location notice in the app yet': 'لم يوافق على إشعار تتبّع الموقع في التطبيق بعد',
+  'Wrong username or password.': 'اسم المستخدم أو كلمة المرور غير صحيحة.',
   // ---- team & live (new pages)
   'My team': 'فريقي', 'Team': 'الفريق',
 };
 
 // Phrases with numbers in them: [pattern, Arabic]
 const AR_PATTERNS = [
+  [/^Locked after 5 wrong passwords until (.+)\. Press Save to unlock now \(reset the password too if they forgot it\)\.$/, 'مقفل بعد 5 محاولات خاطئة حتى $1. اضغط حفظ لفتحه الآن (وأعد تعيين كلمة المرور إن نسيها).'],
+  [/^Accepted the location-tracking notice on (.+)\.$/, 'وافق على إشعار تتبّع الموقع بتاريخ $1.'],
+  [/^Too many wrong passwords\. Try again in (\d+) min, or ask the admin to unlock your account\.$/, 'محاولات خاطئة كثيرة. حاول مرة أخرى بعد $1 دقيقة، أو اطلب من المسؤول فتح حسابك.'],
+  [/^Too many wrong passwords\. Your account is locked for (\d+) min, or ask the admin to unlock it\.$/, 'محاولات خاطئة كثيرة. تم قفل حسابك لمدة $1 دقيقة، أو اطلب من المسؤول فتحه.'],
   [/^(\d+) trips? · ([\d.,]+) km$/, '$1 رحلة · $2 كم'],
   [/^(\d+) trips · ([\d.,]+) km · ([\d.,]+) L$/, '$1 رحلة · $2 كم · $3 لتر'],
   [/^([\d.,]+) km · ([\d.,]+) L$/, '$1 كم · $2 لتر'],

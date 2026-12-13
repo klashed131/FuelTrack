@@ -995,7 +995,7 @@ async function pageEmployees(el, _id, q) {
     <tbody>${shown.length ? shown.map((e) => `<tr class="click" data-id="${e.id}"><td><b>${esc(e.fullName)}</b><div class="small muted">${esc(e.email || '')}</div></td>
       <td>${esc(e.employeeNo)}</td><td>${esc(e.department || '—')}<div class="small muted">${esc(e.jobTitle || '')}</div></td><td>${esc(ROLE_LABEL[e.role] || e.role)}${e.isSuperUser ? ' <span class="chip brand">Super user</span>' : ''}</td><td>${esc(byId[e.managerId]?.fullName || '—')}</td>
       <td>${e.isDriver ? '✔' : ''}</td><td class="num">${e.vehicles}</td><td class="small">${e.lastSyncUtc ? fmtDT(e.lastSyncUtc) : '<span class="muted">never</span>'}</td>
-      <td>${e.isActive ? '<span class="chip ok">Active</span>' : '<span class="chip info">Inactive</span>'}</td></tr>`).join('')
+      <td>${e.isActive ? '<span class="chip ok">Active</span>' : '<span class="chip info">Inactive</span>'}${e.lockedUntilUtc ? ' <span class="chip bad">Locked</span>' : ''}${e.isDriver && !e.locationConsentUtc ? ' <span class="chip warn" title="Has not accepted the location notice in the app yet">No consent yet</span>' : ''}</td></tr>`).join('')
       : '<tr><td colspan="9" class="empty">No employees.</td></tr>'}</tbody></table></div></div>`;
   $$('[data-f]', el).forEach((b) => b.onclick = () => (location.hash = '#/employees?f=' + b.dataset.f));
   const managers = list.filter((e) => e.role !== 'Employee' && e.isActive);
@@ -1003,6 +1003,8 @@ async function pageEmployees(el, _id, q) {
     const isNew = !e;
     e = e || { role: 'Employee', isActive: true, isDriver: true };
     modal(isNew ? 'Add employee' : 'Edit ' + e.fullName, `<div class="form">
+      ${e.lockedUntilUtc ? `<div class="notice warn full">Locked after 5 wrong passwords until ${fmtDT(e.lockedUntilUtc)}. Press Save to unlock now (reset the password too if they forgot it).</div>` : ''}
+      ${e.locationConsentUtc ? `<div class="notice full">Accepted the location-tracking notice on ${fmtDT(e.locationConsentUtc)}.</div>` : ''}
       ${field('Full name', `<input name="fullName" value="${esc(e.fullName || '')}">`)}
       ${field('Employee number (used to log in)', `<input name="employeeNo" value="${esc(e.employeeNo || '')}">`)}
       ${field('Email', `<input name="email" data-type="nullable" value="${esc(e.email || '')}">`)}
@@ -1277,7 +1279,8 @@ async function pagePrices(el) {
 // Setup: settings (+ demo data)
 // =====================================================================
 async function pageSettings(el) {
-  const [s, demo] = await Promise.all([api('/api/admin/settings'), api('/api/admin/demo-data').catch(() => ({ exists: false }))]);
+  const [s, demo, bk] = await Promise.all([api('/api/admin/settings'), api('/api/admin/demo-data').catch(() => ({ exists: false })),
+    api('/api/admin/backup').catch(() => null)]);
   const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   const hhmm = (t) => (t || '').slice(0, 5);
   const num = (name, label, step = 1, hint = '') => field(label + (hint ? ` (${hint})` : ''), `<input name="${name}" data-type="number" type="number" step="${step}" value="${s[name]}">`);
@@ -1313,10 +1316,18 @@ async function pageSettings(el) {
             <div class="field full"><span>Logo (PNG with transparent background works best)</span><input type="file" id="logo" accept=".png,.jpg,.jpeg,.svg,.webp"></div>
             <div class="full"><button class="primary" id="saveBrand">Save branding</button></div></div>
           <p class="small muted" style="margin-top:10px">Shown on the login page, the dashboard and printed reports. The developer credit (${DEVELOPER}) is part of the software.</p></div>` : ''}
+        ${bk ? `<div class="card"><h2>Daily backup</h2>
+          <p class="muted">The database is backed up every night at 02:00 (the last 14 days are kept). Set a copy folder on another drive, a file server or a OneDrive folder so a copy is kept off this PC — photos and receipts are copied there too.</p>
+          <dl class="kv small"><dt>Last backup</dt><dd>${bk.lastOkUtc ? fmtDT(bk.lastOkUtc) : '<span class="chip warn">not yet</span>'}</dd>
+            <dt>Result</dt><dd>${bk.lastResult ? esc(bk.lastResult) : '—'}</dd><dt>Saved in</dt><dd>${esc(bk.folder)}</dd></dl>
+          <div class="form" style="margin-top:10px">
+            ${field('Copy folder (optional)', `<input id="bkFolder" placeholder="e.g. D:\\Backups\\FuelTrack or \\\\server\\share\\FuelTrack" value="${esc(bk.copyFolder || '')}">`, 'full')}
+            <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button id="bkSave">Save folder</button><button class="primary" id="bkRun">Back up now</button></div></div>
+          ${bk.files.length ? `<details style="margin-top:10px"><summary class="small">Backup files (${bk.files.length})</summary><ul class="small">${bk.files.map((f) => `<li>${esc(f.name)} · ${f.sizeMb} MB</li>`).join('')}</ul></details>` : ''}</div>` : ''}
         ${isDev() && demo.exists ? `<div class="card"><h2>Sample data</h2>
           <p class="muted">Sample staff, cars, trips and bills from testing are still in the system. Remove them before real use. Your real staff and data are not touched.</p>
           <button class="danger" id="demoDel">Remove sample data</button></div>` : ''}
-        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.6</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
+        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.7</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
       </div>
     </div>`;
   api('/api/health').then((h) => ($('#health').textContent = `OK · server v${h.version}`)).catch(() => ($('#health').textContent = 'not reachable'));
@@ -1333,6 +1344,13 @@ async function pageSettings(el) {
       weekendDays: $$('[data-day]', el).filter((c) => c.checked).map((c) => c.dataset.day),
       serverAddresses: $('#addr').value.split('\n').map((x) => x.trim()).filter(Boolean) };
     try { await api('/api/admin/settings', { method: 'PUT', body }); toast('Settings saved', 'ok'); } catch (e) { fail(e); }
+  };
+  if ($('#bkSave')) $('#bkSave').onclick = async () => {
+    try { await api('/api/admin/backup', { method: 'PUT', body: { copyFolder: $('#bkFolder').value } }); toast('Backup folder saved', 'ok'); } catch (e) { fail(e); }
+  };
+  if ($('#bkRun')) $('#bkRun').onclick = async () => {
+    const b = $('#bkRun'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Backing up…';
+    try { const r = await api('/api/admin/backup/run', { method: 'POST' }); toast(r.message, 'ok'); route(); } catch (e) { fail(e); b.disabled = false; b.textContent = 'Back up now'; }
   };
   const demoAction = (method, btn, confirmText) => async () => {
     if (confirmText && !confirm(confirmText)) return;

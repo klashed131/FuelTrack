@@ -19,6 +19,9 @@ public static class ArabicText
         ["Above limits — explanation provided, please review."] = "فوق الحدود — تم تقديم توضيح، يرجى المراجعة.",
         ["Within limits."] = "ضمن الحدود.",
         ["Approved by your manager"] = "تم الاعتماد من مديرك",
+        ["Account locked"] = "تم قفل الحساب",
+        ["Wrong username or password."] = "اسم المستخدم أو كلمة المرور غير صحيحة.",
+        ["Daily backup failed"] = "فشل النسخ الاحتياطي اليومي",
         ["Data received"] = "تم استلام البيانات",
         ["Employee replied"] = "رد الموظف",
         ["Everything checked OK."] = "تم تدقيق كل شيء بنجاح.",
@@ -58,9 +61,14 @@ public static class ArabicText
         ["Requested by the procurement manager - the direct manager's approval is final."] = "طلب من مدير المشتريات — اعتماد المدير المباشر نهائي.",
         ["please add more explanation or documents"] = "يرجى إضافة مزيد من التوضيح أو المستندات",
     };
-
     private static readonly (Regex re, string ar)[] Rules = new (string, string)[]
     {
+        (@"^Database backed up \((?<a>[\d.]+) MB\) to (?<b>.+?)\. Copied to (?<c>.+) \((?<d>\d+) new photo/document files?\)\.$", "تم النسخ الاحتياطي لقاعدة البيانات (${a} ميجابايت) إلى ${b}. ونُسخت إلى ${c} (${d} ملف صور/مستندات جديد)."),
+        (@"^Database backed up \((?<a>[\d.]+) MB\) to (?<b>.+?)\. No copy folder is set - set one in Settings so a copy is kept off this PC\.$", "تم النسخ الاحتياطي لقاعدة البيانات (${a} ميجابايت) إلى ${b}. لم يُحدَّد مجلد نسخة إضافية — حدّده في الإعدادات للاحتفاظ بنسخة خارج هذا الجهاز."),
+        (@"^Backup failed: (?<a>.+)$", "فشل النسخ الاحتياطي: ${a}"),
+        (@"^Too many wrong passwords\. Try again in (?<a>\d+) min, or ask the admin to unlock your account\.$", "محاولات خاطئة كثيرة. حاول مرة أخرى بعد ${a} دقيقة، أو اطلب من المسؤول فتح حسابك."),
+        (@"^Too many wrong passwords\. Your account is locked for (?<a>\d+) min, or ask the admin to unlock it\.$", "محاولات خاطئة كثيرة. تم قفل حسابك لمدة ${a} دقيقة، أو اطلب من المسؤول فتحه."),
+        (@"^(?<a>.+) \((?<b>[^)]+)\) was locked for (?<c>\d+) minutes after (?<d>\d+) wrong passwords\.$", "تم قفل حساب ${a} (${b}) لمدة ${c} دقيقة بعد ${d} محاولات خاطئة."),
         (@"^Approved by (?<a>.+)$", "اعتمده ${a}"),
         // findings
         (@"^Start odometer (?<a>[\d,.]+) km is lower than the previous trip's end reading (?<b>[\d,.]+) km\.$", "قراءة العداد عند البداية ${a} كم أقل من قراءة نهاية الرحلة السابقة ${b} كم."),

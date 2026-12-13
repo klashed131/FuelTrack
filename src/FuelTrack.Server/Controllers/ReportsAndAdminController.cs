@@ -427,6 +427,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         .Select(e => new
         {
             e.Id, e.EmployeeNo, e.FullName, e.Email, e.Phone, e.Department, e.JobTitle, e.Role, e.IsSuperUser, e.ManagerId, e.IsDriver, e.IsActive,
+            LockedUntilUtc = e.LockedUntilUtc > DateTime.UtcNow ? e.LockedUntilUtc : null, e.LocationConsentUtc,
             Vehicles = e.Vehicles.Count(v => v.IsActive),
             LastSyncUtc = db.DeviceSyncs.Where(d => d.EmployeeId == e.Id).Max(d => (DateTime?)d.LastSyncUtc)
         }).ToListAsync(ct));
@@ -462,6 +463,11 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
             return StatusCode(403, new { message = "Only a developer (super user) can change a developer account or give developer access." });
         if (req.ManagerId == id) return BadRequest(new { message = "An employee cannot be their own manager." });
         Apply(e, req);
+        if (e.LockedUntilUtc != null || e.FailedLogins > 0)
+        {
+            e.LockedUntilUtc = null; e.FailedLogins = 0;   // saving the employee unlocks the account
+            audit.Log(User.UserId(), "AccountUnlocked", nameof(Employee), id);
+        }
         if (!string.IsNullOrWhiteSpace(req.NewPassword))
         {
             e.PasswordHash = hasher.HashPassword(e, req.NewPassword);
@@ -712,6 +718,64 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         audit.Log(User.UserId(), "FuelPricesConfirmed", nameof(FuelPrice), month, FuelPriceUpdater.Describe(prices));
         await db.SaveChangesAsync(ct);
         return NoContent();
+    }
+
+    // ----- Daily backup -----
+    public record BackupSettingsRequest(string? CopyFolder);
+
+    [HttpGet("backup")]
+    [Authorize(Policy = Policies.DeveloperOnly)]
+    public async Task<IActionResult> GetBackup([FromServices] BackupService backup, CancellationToken ct)
+    {
+        var kv = await db.AppSettings.AsNoTracking().Where(s => s.Key.StartsWith("Backup.")).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+        var files = Directory.Exists(backup.DailyFolder)
+            ? new DirectoryInfo(backup.DailyFolder).GetFiles("FuelTrack-*.bak").OrderByDescending(f => f.Name).Take(14)
+                .Select(f => new { name = f.Name, sizeMb = Math.Round(f.Length / 1024.0 / 1024.0, 1), utc = f.LastWriteTimeUtc }).ToList<object>()
+            : new List<object>();
+        return Ok(new
+        {
+            folder = backup.DailyFolder,
+            copyFolder = kv.GetValueOrDefault(BackupService.KeyCopyFolder),
+            lastUtc = kv.GetValueOrDefault(BackupService.KeyLastUtc),
+            lastOkUtc = kv.GetValueOrDefault(BackupService.KeyLastOk),
+            lastResult = kv.GetValueOrDefault(BackupService.KeyLastResult),
+            files
+        });
+    }
+
+    [HttpPut("backup")]
+    [Authorize(Policy = Policies.DeveloperOnly)]
+    public async Task<IActionResult> SetBackup(BackupSettingsRequest req, CancellationToken ct)
+    {
+        var folder = req.CopyFolder?.Trim() ?? "";
+        if (folder.Length > 0)
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                var test = Path.Combine(folder, ".fueltrack-write-test");
+                await System.IO.File.WriteAllTextAsync(test, "ok", ct);
+                System.IO.File.Delete(test);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { message = $"The server cannot write to that folder: {ex.Message} Use a folder the server PC can reach (e.g. D:\\Backups or \\\\fileserver\\share\\FuelTrack)." });
+            }
+        }
+        var s = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == BackupService.KeyCopyFolder, ct);
+        if (s is null) db.AppSettings.Add(new AppSetting { Key = BackupService.KeyCopyFolder, Value = folder });
+        else s.Value = folder;
+        audit.Log(User.UserId(), "BackupFolderSet", "Backup", null, folder);
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    [HttpPost("backup/run")]
+    [Authorize(Policy = Policies.DeveloperOnly)]
+    public async Task<IActionResult> RunBackup([FromServices] BackupService backup, CancellationToken ct)
+    {
+        var (ok, message) = await backup.RunAsync(ct);
+        return ok ? Ok(new { message }) : BadRequest(new { message });
     }
 
     // ----- Rules / thresholds -----

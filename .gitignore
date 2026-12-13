@@ -3,3 +3,6 @@ obj/
 *.user
 .vs/
 appsettings.*.local.json
+*.jks
+*.keystore
+key.properties

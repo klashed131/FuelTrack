@@ -8,6 +8,8 @@ class ArPattern {
 
 /// Phrases that contain numbers or names.
 final arPatterns = <ArPattern>[
+  ArPattern(r'^I, (.*), have read this notice and agree that my location is recorded during work trips\.$',
+      (m) => 'أنا ${m[1]}، قرأت هذا الإشعار وأوافق على تسجيل موقعي أثناء رحلات العمل.'),
   ArPattern(r"^You haven't moved for (\d+) minutes\. If you have arrived and finished, open FuelTrack and stop the trip\.$",
       (m) => 'لم تتحرك منذ ${m[1]} دقائق. إذا وصلت وانتهيت، افتح FuelTrack وأنهِ الرحلة.'),
   ArPattern(r'^(\d+) trips · ([\d.,]+) km · ([\d.,]+) L$', (m) => '${m[1]} رحلة · ${m[2]} كم · ${m[3]} لتر'),
@@ -58,6 +60,26 @@ String _ago(String s) {
 String _ar(String s) => arDict[s] ?? s;
 
 const arDict = <String, String>{
+  // v0.7 — consent, Android
+  'Location tracking notice': 'إشعار تتبّع الموقع',
+  'Before your first trip, please read how FuelTrack uses your location.': 'قبل رحلتك الأولى، يرجى قراءة كيفية استخدام FuelTrack لموقعك.',
+  'Your location is recorded only while a work trip is running — from when you press Start until you press Stop.': 'يُسجَّل موقعك فقط أثناء رحلة العمل — من لحظة الضغط على "ابدأ" حتى الضغط على "إنهاء".',
+  'Nothing is recorded when no trip is running, even if the app is open.': 'لا يُسجَّل أي شيء عند عدم وجود رحلة، حتى لو كان التطبيق مفتوحاً.',
+  'For each trip we keep the route, distance, speed, stops and the odometer photos.': 'نحتفظ لكل رحلة بالمسار والمسافة والسرعة والتوقفات وصور العداد.',
+  'Fuel receipt photos and amounts are kept to check fuel card use.': 'نحتفظ بصور فواتير الوقود ومبالغها للتحقق من استخدام بطاقة الوقود.',
+  'Your direct manager, procurement and the system admin can see your trips and bills. Nobody else.': 'يمكن لمديرك المباشر وقسم المشتريات ومسؤول النظام فقط رؤية رحلاتك وفواتيرك. لا أحد غيرهم.',
+  "The data is kept on Tarahum's own server and used only to manage the fuel cards and work travel.": 'تُحفظ البيانات على خادم تراحم الخاص وتُستخدم فقط لإدارة بطاقات الوقود وتنقلات العمل.',
+  'Questions about this notice: contact HR or the procurement department.': 'للاستفسار عن هذا الإشعار: تواصل مع الموارد البشرية أو قسم المشتريات.',
+  'Accept and continue': 'موافق ومتابعة', 'Saving…': 'جارٍ الحفظ…',
+  "Not now (trips can't be recorded)": 'ليس الآن (لا يمكن تسجيل الرحلات)',
+  'Please accept the location notice to record trips.': 'يرجى الموافقة على إشعار الموقع لتسجيل الرحلات.',
+  'On Android, a "FuelTrack is recording your trip" notification stays visible while a trip is running.': 'على أندرويد، يبقى إشعار "FuelTrack يسجّل رحلتك" ظاهراً أثناء الرحلة.',
+  'FuelTrack is recording your trip': 'FuelTrack يسجّل رحلتك',
+  'Your route is recorded until you stop the trip.': 'يُسجَّل مسارك حتى تنهي الرحلة.',
+  'Turn on Location in the phone settings.': 'فعّل الموقع من إعدادات الهاتف.',
+  'FuelTrack needs location access to record trips. Open Settings → Apps → FuelTrack → Permissions → Location → "Allow only while using the app".': 'يحتاج FuelTrack إلى الوصول للموقع لتسجيل الرحلات. افتح الإعدادات ← التطبيقات ← FuelTrack ← الأذونات ← الموقع ← "السماح فقط أثناء استخدام التطبيق".',
+  'Camera access is off. Open Settings → Apps → FuelTrack → Permissions → Camera.': 'الوصول إلى الكاميرا متوقف. افتح الإعدادات ← التطبيقات ← FuelTrack ← الأذونات ← الكاميرا.',
+  'Too many wrong passwords.': 'محاولات خاطئة كثيرة.',
   // connection / errors
   '(blocked by Cloudflare)': '(محظور من Cloudflare)', 'no answer within 12 s': 'لا رد خلال 12 ثانية', 'No answer from': 'لا رد من',
   'Could not connect to': 'تعذّر الاتصال بـ', 'Login failed (': 'فشل تسجيل الدخول (', 'Server error (': 'خطأ في الخادم (', 'Upload failed (': 'فشل الرفع (',

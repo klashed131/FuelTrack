@@ -72,7 +72,7 @@ class _CameraPageState extends State<CameraPage> {
       setState(() => _cam = c);
     } on CameraException catch (e) {
       setState(() => _error = e.code == 'CameraAccessDenied'
-          ? 'Camera access is off. Open iPhone Settings → FuelTrack → Camera.'
+          ? (Platform.isAndroid ? 'Camera access is off. Open Settings → Apps → FuelTrack → Permissions → Camera.' : 'Camera access is off. Open iPhone Settings → FuelTrack → Camera.')
           : 'Camera error: ${e.description}');
     }
   }

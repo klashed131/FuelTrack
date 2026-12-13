@@ -1,5 +1,5 @@
 name: ft_vision
-description: Apple Vision text recognition used by FuelTrack to read odometers and receipts.
+description: On-device text recognition (Apple Vision on iPhone, Google ML Kit on Android) used by FuelTrack to read odometers and receipts.
 version: 0.1.0
 publish_to: none
 
@@ -15,4 +15,7 @@ flutter:
   plugin:
     platforms:
       ios:
+        pluginClass: FtVisionPlugin
+      android:
+        package: ae.tarahum.ft_vision
         pluginClass: FtVisionPlugin

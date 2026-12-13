@@ -8,6 +8,7 @@ import '../db.dart';
 import '../sync.dart';
 import '../trip_service.dart';
 import 'camera_page.dart';
+import 'consent_page.dart';
 import 'approvals_page.dart';
 import 'car_setup_page.dart';
 import 'live_trip_page.dart';
@@ -43,6 +44,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _timer = Timer.periodic(const Duration(minutes: 15), (_) => _sync(quiet: true));
     // new requests / decisions show up within about 2 minutes while the app is open
     _inboxTimer = Timer.periodic(const Duration(minutes: 2), (_) => AppState.I.refreshInbox());
+    // Drivers see the location notice once, right after signing in
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Future.delayed(const Duration(milliseconds: 600));
+      if (mounted && AppState.I.me?['isDriver'] == true && TripService.I.active == null) await Consent.ensure(context);
+    });
   }
 
   @override
@@ -73,6 +79,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() => _syncing = true);
     try {
       final msg = await SyncService.run(quiet: quiet);
+      unawaited(Consent.sendPending());
       if (msg != null && mounted) snack(context, msg);
     } catch (e) {
       if (!quiet && mounted) snack(context, e.toString(), error: true);
@@ -110,6 +117,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const CarSetupPage()));
       if (ok != true) return;
     }
+    if (!await Consent.ensure(context)) {
+      if (mounted) snack(context, 'Please accept the location notice to record trips.', error: true);
+      return;
+    }
+    if (!mounted) return;
     final v = AppState.I.vehicles.length == 1 ? AppState.I.vehicles.first : await _pickVehicle();
     if (v == null || !mounted) return;
     final perm = await TripService.ensurePermission();
