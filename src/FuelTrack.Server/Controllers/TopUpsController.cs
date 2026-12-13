@@ -49,8 +49,9 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
     }
 
     [HttpPost]
-    public async Task<IActionResult> Submit(TopUpSubmit req, CancellationToken ct)
+    public async Task<IActionResult> Submit(TopUpSubmit req, [FromServices] AgreementService agreements, CancellationToken ct)
     {
+        if (await agreements.MustSignAsync(User.UserId(), ct)) return BadRequest(new { message = "Please sign the staff agreement first." });
         var card = await MyCardAsync(req.FuelCardId, ct);
         if (card is null) return NotFound(new { message = "This card is not assigned to you." });
         if (req.Id is Guid existing && await db.TopUpRequests.AnyAsync(t => t.Id == existing, ct))
@@ -102,17 +103,26 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
 
         string? Name(Guid? id) => id is Guid g && people.TryGetValue(g, out var p) ? p.FullName : null;
         var managers = await db.Employees.AsNoTracking().Where(x => empIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.ManagerId, ct);
+        var claimCars = items.Where(i => i.ClaimVehicleId != null).Select(i => i.ClaimVehicleId!.Value).Distinct().ToList();
+        var plates = await db.Vehicles.AsNoTracking().Where(v => claimCars.Contains(v.Id)).ToDictionaryAsync(v => v.Id, v => v.PlateNumber, ct);
+        var yearAgo = DateTime.UtcNow.AddMonths(-12);
+        var claimHistory = await db.TopUpRequests.AsNoTracking()
+            .Where(t => empIds.Contains(t.EmployeeId) && t.Kind == RequestKind.Reimbursement && t.CreatedUtc >= yearAgo)
+            .Select(t => new { t.Id, t.EmployeeId, t.CreatedUtc, t.RequestedAmountAed, t.Status, t.ClaimReason }).ToListAsync(ct);
         var me = User.UserId(); var role = User.Role();
         var canAct = new Dictionary<Guid, bool>();
         foreach (var t in items) canAct[t.Id] = (await topUps.CanActAsync(t, me, role, ct)).can;
 
         return Ok(items.Select(t =>
         {
-            var extra = t.ReceiptsTotalAed - t.ExpectedCostAed;
+            var account = t.FuelInCarLitres != null;
+            var extra = account ? t.NonWorkAed ?? 0 : t.ReceiptsTotalAed - t.ExpectedCostAed;
             var reasons = new List<object>();
-            if (t.VariancePct > s.SpendVarianceThresholdPct && extra > s.MinVarianceAed)
+            if (account && extra > s.MinVarianceAed)
+                reasons.Add(new { kind = "overspend", text = $"About {t.NonWorkLitres:0.#} L of card fuel (≈ {extra:0} AED) since the last top-up seems to have been used for non-work driving (estimate)." });
+            else if (!account && t.VariancePct > s.SpendVarianceThresholdPct && extra > s.MinVarianceAed)
                 reasons.Add(new { kind = "overspend", text = $"Fuel bought is {extra:0} AED ({t.VariancePct:0}%) more than the logged trips need. The limit is {s.SpendVarianceThresholdPct:0}%." });
-            if (t.TripsCount == 0 && t.ReceiptsTotalAed > s.MinVarianceAed)
+            if (!account && t.TripsCount == 0 && t.ReceiptsTotalAed > s.MinVarianceAed)
                 reasons.Add(new { kind = "notrips", text = $"{t.ReceiptsTotalAed:0} AED of fuel was bought but no trips were logged." });
             if (t.LastTopUpAed > 0 && t.EstimatedCardBalanceAed > t.LastTopUpAed * (decimal)(s.EarlyTopUpRemainingPct / 100) && t.EstimatedCardBalanceAed > s.MinVarianceAed)
                 reasons.Add(new { kind = "early", text = $"The card should still have about {t.EstimatedCardBalanceAed:0} AED from the last top-up." });
@@ -123,15 +133,31 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
             // While waiting for the employee's reply, show the stage that asked as the current one
             var ownRequest = t.ProcurementManagerUtc == null && (t.ProcurementManagerNote ?? "").StartsWith("Requested by the procurement manager");
             var at = t.Status == TopUpStatus.InfoRequested ? t.InfoReturnStatus ?? TopUpStatus.PendingApproval : t.Status;
+            var isClaim = t.Kind == RequestKind.Reimbursement;
             return new
             {
+                kind = t.Kind.ToString(),
+                claim = !isClaim ? null : new
+                {
+                    receiptUtc = t.ClaimReceiptUtc, station = t.ClaimStation, receiptNumber = t.ClaimReceiptNumber, litres = t.ClaimLitres,
+                    pricePerLitre = t.ClaimPricePerLitre, fuelGrade = t.ClaimFuelGrade, plate = t.ClaimPlate,
+                    registeredPlate = t.ClaimVehicleId is Guid cv ? plates.GetValueOrDefault(cv) : null, plateMatches = t.ClaimPlateMatches,
+                    reason = t.ClaimReason, termsAcceptedUtc = t.ClaimTermsAcceptedUtc,
+                    daysAfterPurchase = t.ClaimReceiptUtc is DateTime ru ? (int)Math.Floor((t.CreatedUtc - ru).TotalDays) : (int?)null,
+                    historyCount = t.ClaimHistoryCount, historyAed = t.ClaimHistoryAed,
+                    history = claimHistory.Where(h => h.EmployeeId == t.EmployeeId && h.Id != t.Id && h.CreatedUtc < t.CreatedUtc)
+                        .OrderByDescending(h => h.CreatedUtc).Take(10)
+                        .Select(h => new { h.Id, h.CreatedUtc, amountAed = h.RequestedAmountAed, status = h.Status.ToString(), reason = h.ClaimReason }),
+                    processed = t.ReimbursedUtc is null ? null : new { by = Name(t.ReimbursedById), utc = t.ReimbursedUtc, note = t.ReimbursedNote },
+                },
                 t.Id, t.EmployeeId, employee = p?.FullName, employeeNo = p?.EmployeeNo, department = p?.Department,
                 t.FuelCardId, cardLast4 = cards.GetValueOrDefault(t.FuelCardId),
                 t.RequestedAmountAed, t.CreatedUtc, t.Status, t.PeriodStartUtc, t.PeriodEndUtc,
                 figures = new
                 {
                     t.LastTopUpAed, t.ReceiptsTotalAed, t.ReceiptsLitres, t.TripsCount, t.TripsKm, t.ExpectedLitres,
-                    t.ExpectedCostAed, differenceAed = extra, t.VariancePct, t.EstimatedCardBalanceAed, t.OpenFlagsCount
+                    t.ExpectedCostAed, differenceAed = extra, t.VariancePct, t.EstimatedCardBalanceAed, t.OpenFlagsCount,
+                    t.FuelInCarLitres, t.WorkKmLeft, t.NonWorkLitres, t.NonWorkAed
                 },
                 t.RequiresJustification, reasons, t.Justification,
                 findings = flags.Where(f => f.EmployeeId == t.EmployeeId).Take(6)
@@ -147,7 +173,10 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
                                 note = (string?)"The requester is the procurement manager, so the direct manager's approval is final.", state = "done" }
                         : new { key = "procurementManager", label = "Procurement manager", who = Name(t.ProcurementManagerById), utc = t.ProcurementManagerUtc, note = t.ProcurementManagerNote,
                           state = t.ProcurementManagerUtc != null ? "done" : at == TopUpStatus.ManagerApproved ? "current" : "waiting" },
-                    new { key = "processed", label = "Processed by procurement", who = Name(load?.RecordedById), utc = load?.TopUpUtc, note = load?.Notes,
+                    isClaim
+                        ? new { key = "processed", label = "Processed for payment with salary", who = Name(t.ReimbursedById), utc = t.ReimbursedUtc, note = t.ReimbursedNote,
+                                state = t.ReimbursedUtc != null ? "done" : at == TopUpStatus.Approved ? "current" : "waiting" }
+                        : new { key = "processed", label = "Processed by procurement", who = Name(load?.RecordedById), utc = load?.TopUpUtc, note = load?.Notes,
                           state = load != null ? "done" : at == TopUpStatus.Approved ? "current" : "waiting" },
                 },
                 infoRequest = t.InfoRequestedUtc is null ? null : new { by = Name(t.InfoRequestedById), utc = t.InfoRequestedUtc, note = t.InfoRequestNote, open = t.Status == TopUpStatus.InfoRequested },
@@ -190,6 +219,7 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
         var r = await db.TopUpRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (r is null) return NotFound();
         if (r.Status != TopUpStatus.Approved) return BadRequest(new { message = "Only fully approved requests can be processed." });
+        if (r.Kind != RequestKind.TopUp) return BadRequest(new { message = "This is a fuel reimbursement: mark it processed instead of loading the card." });
         var (can, why) = await topUps.CanActAsync(r, User.UserId(), User.Role(), ct);
         if (!can) return BadRequest(new { message = why });
         var amount = req.AmountAed is > 0 ? req.AmountAed.Value : r.RequestedAmountAed;

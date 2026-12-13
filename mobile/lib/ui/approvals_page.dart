@@ -1,5 +1,7 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
+import 'package:flutter/widgets.dart' as w;
 import '../i18n.dart';
 import 'package:intl/intl.dart';
 import '../api.dart';
@@ -81,6 +83,7 @@ class _ApprovalsPageState extends State<ApprovalsPage> {
                     Text('${aed(t['requestedAmountAed'])} AED · ${_when(t['createdUtc'])}', style: const TextStyle(color: Brand.ink2)),
                     const SizedBox(height: 6),
                     Wrap(spacing: 6, children: [
+                      if (t['kind'] == 'Reimbursement') _chip('Fuel reimbursement', Brand.warn),
                       _chip(_statusLabel[t['status']] ?? '${t['status']}', Brand.primary),
                       t['requiresJustification'] == true ? _chip('Above limits', Brand.warn) : _chip('Within limits', Brand.ok),
                     ]),
@@ -113,12 +116,14 @@ class ApprovalDetailPage extends StatelessWidget {
     final status = t['status'] as String?;
     final canAct = t['canAct'] == true;
     final diff = (f['differenceAed'] as num?) ?? 0;
+    final claim = t['kind'] == 'Reimbursement' && t['claim'] is Map ? Map<String, dynamic>.from(t['claim']) : null;
     return Scaffold(
       appBar: AppBar(title: Text('${t['employee']}')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 120), children: [
         Text('${aed(t['requestedAmountAed'])} AED', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
-        Text('Card ••${t['cardLast4'] ?? ''} · requested ${_when(t['createdUtc'])}', style: const TextStyle(color: Brand.ink2)),
+        Text('${claim != null ? tr('Fuel reimbursement') : 'Card ••${t['cardLast4'] ?? ''}'} · requested ${_when(t['createdUtc'])}', style: const TextStyle(color: Brand.ink2)),
         const SizedBox(height: 14),
+        if (claim != null) ...[_claim(context, claim), const SizedBox(height: 14)],
         // Timeline
         Panel(child: Column(children: [
           for (final s in stages)
@@ -169,7 +174,12 @@ class ApprovalDetailPage extends StatelessWidget {
         ],
         if ((t['documents'] as List? ?? const []).isNotEmpty) ...[
           _title('Documents'),
-          Text('${(t['documents'] as List).length} document(s) attached — open the web portal to view them.', style: const TextStyle(color: Brand.ink2)),
+          for (final d in (t['documents'] as List).cast<Map>())
+            ListTile(
+              contentPadding: EdgeInsets.zero, leading: const Icon(Icons.attach_file),
+              title: w.Text('${d['name']}'), trailing: const Icon(Icons.open_in_new, size: 18),
+              onTap: () => _openDoc(context, '${d['name']}'),
+            ),
         ],
         if (t['loaded'] != null) ...[
           const SizedBox(height: 12),
@@ -186,7 +196,7 @@ class ApprovalDetailPage extends StatelessWidget {
                 style: OutlinedButton.styleFrom(foregroundColor: Brand.bad), child: const Text('Reject'))),
             const SizedBox(width: 8),
             Expanded(flex: 2, child: FilledButton(
-              onPressed: () => status == 'Approved' ? _process(context) : _act(context, 'Approve'),
+              onPressed: () => status == 'Approved' ? (claim != null ? _processClaim(context) : _process(context)) : _act(context, 'Approve'),
               style: FilledButton.styleFrom(backgroundColor: Brand.ok, minimumSize: const Size.fromHeight(50)),
               child: Text(status == 'Approved' ? 'Mark processed' : 'Approve'),
             )),
@@ -194,6 +204,78 @@ class ApprovalDetailPage extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Widget _claim(BuildContext context, Map<String, dynamic> c) {
+    final hist = (c['history'] as List? ?? const []).cast<Map>();
+    final days = c['daysAfterPurchase'] as num?;
+    Widget row(String l, Object? v, {Color? color}) => Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Row(children: [
+          SizedBox(width: 130, child: Text(l, style: const TextStyle(color: Brand.ink2, fontSize: 13))),
+          Expanded(child: w.Text('${v ?? '—'}', style: TextStyle(fontWeight: FontWeight.w600, color: color))),
+        ]));
+    return Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        _chip(tr('Fuel reimbursement'), Brand.warn),
+        const Spacer(),
+        TextButton.icon(onPressed: () => _openDoc(context, 'Fuel invoice.jpg'), icon: const Icon(Icons.receipt_long, size: 18), label: const Text('Invoice')),
+      ]),
+      row('Invoice date', _when(c['receiptUtc'])),
+      row('Claimed after', days == null ? null : '${days.toInt()} ${tr('days')}', color: days != null && days > 30 ? Brand.bad : null),
+      row('Station', c['station']),
+      row('Invoice no.', c['receiptNumber']),
+      row('Litres', (c['litres'] as num?)?.toStringAsFixed(2)),
+      row('Plate on invoice', c['plate'], color: c['plateMatches'] == false ? Brand.bad : Brand.ok),
+      row('Registered car', c['registeredPlate']),
+      const SizedBox(height: 8),
+      Text('Reason given', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+      w.Text('${c['reason'] ?? ''}', style: const TextStyle(height: 1.4)),
+      const SizedBox(height: 10),
+      _box('${tr('Claims in the last 12 months')}: ${c['historyCount'] ?? 0} · ${aed(c['historyAed'] as num?)} AED',
+          ((c['historyCount'] as num?) ?? 0) >= 3 ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC),
+          ((c['historyCount'] as num?) ?? 0) >= 3 ? const Color(0xFF7F1D1D) : Brand.ink),
+      for (final h in hist.take(5))
+        Padding(padding: const EdgeInsets.only(top: 6), child: w.Text('• ${_when(h['createdUtc'])} · ${aed(h['amountAed'] as num?)} AED · ${tr('${h['status']}')}'
+            '${h['reason'] == null ? '' : ' — ${h['reason']}'}', style: const TextStyle(fontSize: 13, color: Brand.ink2))),
+      if (c['processed'] != null) ...[
+        const SizedBox(height: 10),
+        _box('✅ ${tr('Processed for payment')} · ${c['processed']['by'] ?? ''} · ${_when(c['processed']['utc'])}', const Color(0xFFECFDF5), const Color(0xFF065F46)),
+      ],
+    ]));
+  }
+
+  Future<void> _openDoc(BuildContext context, String name) async {
+    try {
+      final b = await Api.bytes('/api/topups/${t['id']}/documents/${Uri.encodeComponent(name)}');
+      if (!context.mounted) return;
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => Scaffold(
+        appBar: AppBar(title: w.Text(name)),
+        backgroundColor: Colors.black,
+        body: InteractiveViewer(maxScale: 6, child: Center(child: Image.memory(Uint8List.fromList(b)))),
+      )));
+    } catch (e) {
+      if (context.mounted) snack(context, e.toString(), error: true);
+    }
+  }
+
+  Future<void> _processClaim(BuildContext context) async {
+    final note = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Mark processed for payment'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('The approved amount will be paid with the employee’s next salary.', style: TextStyle(color: Brand.ink2)),
+        const SizedBox(height: 10),
+        TextField(controller: note, decoration: InputDecoration(labelText: tr('Note (optional)'))),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Processed'))],
+    ));
+    if (ok != true || !context.mounted) return;
+    try {
+      await Api.post('/api/reimbursements/${t['id']}/processed', {'note': note.text.trim().isEmpty ? null : note.text.trim()});
+      if (context.mounted) { snack(context, 'Recorded — the employee has been notified'); Navigator.pop(context); }
+    } catch (e) {
+      if (context.mounted) snack(context, e.toString(), error: true);
+    }
   }
 
   Widget _title(String s) => Padding(padding: const EdgeInsets.fromLTRB(0, 16, 0, 8),

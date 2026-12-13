@@ -15,6 +15,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<OdometerReading> OdometerReadings => Set<OdometerReading>();
     public DbSet<FuelReceipt> FuelReceipts => Set<FuelReceipt>();
     public DbSet<TopUpRequest> TopUpRequests => Set<TopUpRequest>();
+    public DbSet<AgreementVersion> AgreementVersions => Set<AgreementVersion>();
+    public DbSet<AgreementSignature> AgreementSignatures => Set<AgreementSignature>();
+    public DbSet<AllowanceApproval> AllowanceApprovals => Set<AllowanceApproval>();
     public DbSet<Flag> Flags => Set<Flag>();
     public DbSet<FuelPrice> FuelPrices => Set<FuelPrice>();
     public DbSet<Notification> Notifications => Set<Notification>();
@@ -102,7 +105,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.HasOne(x => x.Employee).WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
             foreach (var p in new[] { nameof(TopUpRequest.RequestedAmountAed), nameof(TopUpRequest.LastTopUpAed),
-                         nameof(TopUpRequest.ReceiptsTotalAed), nameof(TopUpRequest.ExpectedCostAed), nameof(TopUpRequest.EstimatedCardBalanceAed) })
+                         nameof(TopUpRequest.ReceiptsTotalAed), nameof(TopUpRequest.ExpectedCostAed), nameof(TopUpRequest.EstimatedCardBalanceAed),
+                         nameof(TopUpRequest.NonWorkAed), nameof(TopUpRequest.ClaimHistoryAed) })
                 e.Property(p).HasPrecision(10, 2);
             e.HasIndex(x => new { x.Status, x.CreatedUtc });
         });

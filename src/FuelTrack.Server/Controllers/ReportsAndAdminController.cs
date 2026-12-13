@@ -41,7 +41,7 @@ public class ReportsController(ReportService reports, AccessService access) : Co
     /// Only people the user may see are included (staff: own; manager: team; office: everyone).
     /// </summary>
     [HttpGet("table")]
-    public async Task<IActionResult> Table([FromServices] AppDbContext db, [FromServices] CardStatusService cards,
+    public async Task<IActionResult> Table([FromServices] AppDbContext db, [FromServices] CardStatusService cards, [FromServices] FuelAccountService fuel,
         [FromQuery] string type, [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] Guid? employeeId,
         [FromQuery] string? status, [FromQuery] string? department, CancellationToken ct)
     {
@@ -189,8 +189,10 @@ public class ReportsController(ReportService reports, AccessService access) : Co
                 var flags = await db.Flags.AsNoTracking().Where(x => ids.Contains(x.EmployeeId) && x.CreatedUtc >= f && x.CreatedUtc < t && x.Severity != FlagSeverity.Info)
                     .GroupBy(x => x.EmployeeId).Select(g => new { g.Key, Open = g.Count(x => x.Status == FlagStatus.Open), Ok = g.Count(x => x.Status != FlagStatus.Open), Critical = g.Count(x => x.Severity == FlagSeverity.Critical) })
                     .ToDictionaryAsync(x => x.Key, ct);
+                var accounts = await fuel.ForEmployeesAsync(names.Keys.ToList(), f, t, ct);
                 var rows = names.Select(kv =>
                 {
+                    var acc = accounts.GetValueOrDefault(kv.Key);
                     trips.TryGetValue(kv.Key, out var tr); bills.TryGetValue(kv.Key, out var bi);
                     tops.TryGetValue(kv.Key, out var to); flags.TryGetValue(kv.Key, out var fl);
                     var need = tr?.Aed ?? 0; var spent = bi?.Aed ?? 0;
@@ -200,7 +202,8 @@ public class ReportsController(ReportService reports, AccessService access) : Co
                         Trips = tr?.N ?? 0, Km = Math.Round(tr?.Km ?? 0, 1), TripLitres = Math.Round(tr?.L ?? 0, 1), TripsCostAed = need,
                         Bills = bi?.N ?? 0, BillLitres = Math.Round(bi?.L ?? 0, 1), BillsAed = spent,
                         TopUps = to?.N ?? 0, TopUpsAed = to?.Aed ?? 0,
-                        DifferenceAed = spent - need, VariancePct = need > 0 ? (double?)Math.Round((double)((spent - need) / need * 100), 0) : null,
+                        DifferenceAed = acc?.NonWorkAed ?? 0, NonWorkLitres = acc?.NonWorkLitres ?? 0, FuelInCarLitres = acc?.InCarLitres, WorkKmLeft = acc?.WorkKmLeft,
+                        VariancePct = acc is { FilledLitres: > 0 } ? (double?)Math.Round(acc.NonWorkLitres / acc.FilledLitres * 100, 0) : null,
                         MaxSpeedKmh = tr?.MaxSpeed, OpenFindings = fl?.Open ?? 0, ResolvedFindings = fl?.Ok ?? 0, CriticalFindings = fl?.Critical ?? 0,
                         Result = (fl?.Critical ?? 0) > 0 ? "Needs attention" : (fl?.Open ?? 0) > 0 ? "Review recommended" : (tr is null && bi is null && to is null) ? "No activity" : "All clear"
                     };

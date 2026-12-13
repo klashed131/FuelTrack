@@ -35,6 +35,10 @@ public class Employee : Entity
     public DateTime? LockedUntilUtc { get; set; }
     /// <summary>When the employee accepted the location-tracking notice in the app (null = not yet).</summary>
     public DateTime? LocationConsentUtc { get; set; }
+    /// <summary>Employee does not drive for work (chose "I don't use my car for work" at first sign-in).</summary>
+    public bool NoCarForWork { get; set; }
+    public DateTime? TourAppDoneUtc { get; set; }
+    public DateTime? TourWebDoneUtc { get; set; }
     public string? LocationConsentVersion { get; set; }
     public List<Vehicle> Vehicles { get; set; } = new();
 }
@@ -66,6 +70,9 @@ public class Vehicle : Entity
     public double OdoRegionW { get; set; }
     public double OdoRegionH { get; set; }
     public string? OdometerReferencePhoto { get; set; }
+    /// <summary>Photo of the registration card (Mulkiya), relative to the storage root.</summary>
+    public string? RegistrationCardPath { get; set; }
+    public DateTime? RegistrationCardUtc { get; set; }
     public bool IsActive { get; set; } = true;
 }
 
@@ -140,6 +147,8 @@ public class Trip : Entity
     public string? ReviewNote { get; set; }
     /// <summary>Trip added later by the employee (forgot to record it): no GPS, counts only after the manager approves.</summary>
     public bool IsManual { get; set; }
+    /// <summary>Month (yyyy-MM) whose approved vehicle-use allowance included this trip; null = not paid yet.</summary>
+    public string? AllowanceMonth { get; set; }
     public string? ManualReason { get; set; }
     public double? ManualKm { get; set; }
     public Guid? ReviewedById { get; set; }
@@ -261,6 +270,82 @@ public class TopUpRequest : Entity
     public Guid? DecidedById { get; set; }
     public DateTime? DecidedUtc { get; set; }
     public string? DecisionNote { get; set; }
+
+    // ----- Fuel reimbursement (fuel paid personally) uses the same approval chain -----
+    public RequestKind Kind { get; set; } = RequestKind.TopUp;
+    // Fuel account at the time of the request (Tarahum fuel in the car, card fuel used for non-work driving)
+    public double? FuelInCarLitres { get; set; }
+    public double? WorkKmLeft { get; set; }
+    public double? NonWorkLitres { get; set; }
+    public decimal? NonWorkAed { get; set; }
+    public Guid? ClaimVehicleId { get; set; }
+    public DateTime? ClaimReceiptUtc { get; set; }
+    public string? ClaimStation { get; set; }
+    public string? ClaimReceiptNumber { get; set; }
+    public double? ClaimLitres { get; set; }
+    public decimal? ClaimPricePerLitre { get; set; }
+    public string? ClaimFuelGrade { get; set; }
+    public string? ClaimPlate { get; set; }
+    public bool ClaimPlateMatches { get; set; }
+    public string? ClaimOcrText { get; set; }
+    public string? ClaimReason { get; set; }
+    public DateTime? ClaimTermsAcceptedUtc { get; set; }
+    public int ClaimHistoryCount { get; set; }
+    public decimal ClaimHistoryAed { get; set; }
+    public Guid? ReimbursedById { get; set; }
+    public DateTime? ReimbursedUtc { get; set; }
+    public string? ReimbursedNote { get; set; }
+}
+
+/// <summary>A published version of the staff agreement (text in English and Arabic).</summary>
+public class AgreementVersion : Entity
+{
+    public int VersionNo { get; set; }
+    public string Title { get; set; } = "";
+    public string BodyEn { get; set; } = "";
+    public string BodyAr { get; set; } = "";
+    /// <summary>One statement per line; {version} and {card} are filled in when shown.</summary>
+    public string StatementsEn { get; set; } = "";
+    public string StatementsAr { get; set; } = "";
+    public DateTime PublishedUtc { get; set; }
+    public Guid? PublishedById { get; set; }
+    public bool IsCurrent { get; set; }
+}
+
+/// <summary>An employee's signed copy of an agreement version (the official record).</summary>
+public class AgreementSignature : Entity
+{
+    public Guid EmployeeId { get; set; }
+    public Guid AgreementVersionId { get; set; }
+    public int VersionNo { get; set; }
+    public string ReferenceNo { get; set; } = "";
+    public string Language { get; set; } = "en";
+    public DateTime SignedUtc { get; set; }
+    public string SignaturePath { get; set; } = "";
+    public string? Device { get; set; }
+    public string? IpAddress { get; set; }
+    /// <summary>JSON of everything signed: employee, car, card, statements, declaration.</summary>
+    public string SnapshotJson { get; set; } = "";
+    /// <summary>SHA-256 of the signed content + signature image, printed on the form to detect changes.</summary>
+    public string Sha256 { get; set; } = "";
+    public string FormPath { get; set; } = "";
+    public string? PdfPath { get; set; }
+    public Guid? HrAckById { get; set; }
+    public DateTime? HrAckUtc { get; set; }
+}
+
+/// <summary>Monthly vehicle-use allowance approved for an employee (AED 10 per qualifying trip).</summary>
+public class AllowanceApproval : Entity
+{
+    public Guid EmployeeId { get; set; }
+    public string Month { get; set; } = "";
+    public int Trips { get; set; }
+    public decimal AmountAed { get; set; }
+    public Guid ApprovedById { get; set; }
+    public DateTime ApprovedUtc { get; set; }
+    public string? Note { get; set; }
+    public Guid? PaidById { get; set; }
+    public DateTime? PaidUtc { get; set; }
 }
 
 public class Flag : Entity

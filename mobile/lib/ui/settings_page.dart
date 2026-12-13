@@ -7,6 +7,7 @@ import '../db.dart';
 import '../trip_service.dart';
 import 'car_setup_page.dart';
 import 'login_page.dart';
+import 'onboarding_page.dart';
 import 'theme.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -72,6 +73,11 @@ class _SettingsPageState extends State<SettingsPage> {
           ]),
         ),
         const SizedBox(height: 16),
+        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tour_outlined), title: const Text('Show the app tour again'),
+            onTap: () { Navigator.pop(context); Future.delayed(const Duration(milliseconds: 400), () { if (homeContext?.mounted == true) AppTour.start(homeContext!); }); }),
+        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.description_outlined), title: const Text('My signed agreement'),
+            subtitle: const Text('Opens in the web portal'),
+            onTap: () { final u = Api.baseUrl; if (u != null) launchUrl(Uri.parse('$u/#/mydash'), mode: LaunchMode.externalApplication); }),
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.open_in_browser), title: const Text('Open web portal'),
             subtitle: const Text('Requests, documents and reports in the browser'),
             onTap: () { if (Api.baseUrl != null) launchUrl(Uri.parse(Api.baseUrl!), mode: LaunchMode.externalApplication); }),

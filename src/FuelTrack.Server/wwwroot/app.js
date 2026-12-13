@@ -26,7 +26,7 @@ function saveAuth(tokens) {
   authStore().setItem('ft_access', S.access); authStore().setItem('ft_refresh', S.refresh);
 }
 function logout() {
-  S.access = S.refresh = S.me = null; S.people = null;
+  S.access = S.refresh = S.me = null; S.people = null; S.onb = null; S.tourShown = false;
   ['ft_access', 'ft_refresh', 'ft_me'].forEach((k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); });
   location.hash = '#/login';
   route();
@@ -122,6 +122,15 @@ function statusChip(s) {
 }
 
 // ----- UI helpers -----
+/** Fuel account tiles: Tarahum fuel in the car (with a gauge) and card fuel used for non-work driving. */
+function fuelTiles(a) {
+  const pctFull = a.tankLitres ? Math.max(0, Math.min(100, (a.inCarLitres / a.tankLitres) * 100)) : 0;
+  return `<div class="tile"><div class="label">Tarahum fuel in car (est.)</div><div class="value">${n1(a.inCarLitres)} <small>L</small></div>
+      <div class="gauge"><span style="width:${pctFull.toFixed(0)}%"></span></div>
+      <div class="sub">≈ ${n0(a.workKmLeft)} km of work driving · full tank ${n0(a.tankLitres)} L ≈ ${n0(a.fullTankRangeKm)} km at ${n1(a.lPer100Km)} L/100 km</div></div>
+    <div class="tile ${a.nonWorkAed > 50 ? 'bad' : 'ok'}"><div class="label">Non-work fuel (est.)</div><div class="value">${n1(a.nonWorkLitres)} <small>L</small></div>
+      <div class="sub">${aed(a.nonWorkAed)} AED of card fuel used outside work trips</div></div>`;
+}
 function toast(msg, kind = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind; el.textContent = msg;
@@ -193,7 +202,7 @@ const isRole = (...roles) => S.me && roles.includes(S.me.role);
 const OFFICE = ['Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManager', 'Developer'];
 const isDev = () => isRole('Developer') || !!(S.me && S.me.isSuperUser);   // super user: system settings
 const isAdmin = () => isRole('Admin') || isDev();                            // everyone's data + setup
-const canApprove = () => isRole('Manager', 'Finance', 'Admin');           // review trips & bills
+const canApprove = () => isRole('Manager', 'Finance', 'Admin', 'ProcurementManager', 'Procurement') || isDev();           // review trips & bills
 const isOffice = () => isRole(...OFFICE);                                 // sees other people's data
 const isFinance = () => isRole('Finance', 'Admin', 'Developer', 'Procurement', 'ProcurementManager'); // full staff list & setup
 
@@ -271,6 +280,8 @@ function parseHash() {
 
 async function route() {
   if (!S.access || !S.me) return renderLogin();
+  // First sign-in: agreement, then car registration (onboarding.js)
+  if (typeof onboardingGate === 'function' && !S.me.mustChangePassword && await onboardingGate()) return;
   const { page, id, q } = parseHash();
   const home = isOffice() ? 'overview' : 'me';
   const fn = ROUTES[page];
@@ -280,6 +291,7 @@ async function route() {
   const content = $('#content');
   content.innerHTML = '<div class="loading"><span class="spin"></span> Loading…</div>';
   try { await fn(content, id, q); } catch (e) { content.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
+  if (typeof afterRender === 'function') afterRender();
 }
 window.addEventListener('hashchange', route);
 
@@ -351,7 +363,7 @@ function changePassword(forced = false) {
       if (f.newPassword !== f.repeat) throw new Error('The two new passwords do not match.');
       await api('/api/auth/change-password', { method: 'POST', body: { currentPassword: f.currentPassword, newPassword: f.newPassword } });
       S.me.mustChangePassword = false; authStore().setItem('ft_me', JSON.stringify(S.me));
-      toast('Password changed', 'ok'); close();
+      toast('Password changed', 'ok'); close(); route();
     } },
   ]);
 }
@@ -445,12 +457,12 @@ async function pageOverview(el, _id, q) {
       <div class="tile"><div class="label">Drivers</div><div class="value">${t.drivers}</div></div>
       <div class="tile"><div class="label">Trips</div><div class="value">${n0(t.trips)}</div><div class="sub">${n0(t.km)} km</div></div>
       <div class="tile"><div class="label">Fuel the trips need</div><div class="value">${aed(t.expectedCostAed)}</div><div class="sub">AED</div></div>
-      <div class="tile"><div class="label">Fuel bills</div><div class="value">${aed(t.receiptsAed)}</div><div class="sub">AED · ${variance == null ? '—' : (variance > 0 ? '+' : '') + variance.toFixed(0) + '% vs trips'}</div></div>
+      <div class="tile"><div class="label">Fuel bills</div><div class="value">${aed(t.receiptsAed)}</div><div class="sub">AED · ${n0(t.receipts ?? 0)} bills</div></div>
       <div class="tile"><div class="label">Card top-ups</div><div class="value">${aed(t.topUpsAed)}</div><div class="sub">AED</div></div>
       <div class="tile ${t.needsAttention ? 'bad' : 'ok'}"><div class="label">Needs attention</div><div class="value">${t.needsAttention}</div><div class="sub">${t.reviewRecommended} to review</div></div>
     </div>
     <div class="card"><h2>Drivers</h2><div class="table-wrap"><table>
-      <thead><tr><th>Driver</th><th>Department</th><th class="num">Trips</th><th class="num">Km</th><th class="num">Trips need (AED)</th><th class="num">Bills (AED)</th><th class="num">Difference</th><th class="num">Top-ups</th><th class="num">Findings</th><th>Status</th></tr></thead>
+      <thead><tr><th>Driver</th><th>Department</th><th class="num">Trips</th><th class="num">Km</th><th class="num">Trips need (AED)</th><th class="num">Bills (AED)</th><th class="num">Non-work fuel</th><th class="num">Top-ups</th><th class="num">Findings</th><th>Status</th></tr></thead>
       <tbody>${o.rows.length ? o.rows.map((r) => `<tr class="click" data-id="${r.employeeId}">
         <td><b>${esc(r.name)}</b><div class="small muted">${esc(r.employeeNo)}</div></td><td>${esc(r.department || '—')}</td>
         <td class="num">${r.trips}</td><td class="num">${n1(r.km)}</td><td class="num">${aed(r.expectedCostAed)}</td><td class="num">${aed(r.receiptsAed)}</td>
@@ -495,7 +507,7 @@ async function pageDriver(el, id, q) {
       <div class="tile"><div class="label">Trips</div><div class="value">${s.trips}</div><div class="sub">${n1(s.km)} km</div></div>
       <div class="tile"><div class="label">Trips need</div><div class="value">${n1(s.expectedLitres)} L</div><div class="sub">${aed(s.expectedCostAed)} AED</div></div>
       <div class="tile"><div class="label">Fuel bills</div><div class="value">${n1(s.receiptLitres)} L</div><div class="sub">${aed(s.receiptsAed)} AED · ${s.receipts} bills</div></div>
-      <div class="tile ${variance > 15 ? 'bad' : 'ok'}"><div class="label">Difference</div><div class="value">${variance == null ? '—' : (variance > 0 ? '+' : '') + variance.toFixed(0) + '%'}</div><div class="sub">bills vs trips</div></div>
+      ${s.account ? fuelTiles(s.account) : `<div class="tile ${variance > 15 ? 'bad' : 'ok'}"><div class="label">Difference</div><div class="value">${variance == null ? '—' : (variance > 0 ? '+' : '') + variance.toFixed(0) + '%'}</div><div class="sub">bills vs trips</div></div>`}
       <div class="tile"><div class="label">Top-ups</div><div class="value">${aed(s.topUpsAed)}</div><div class="sub">AED</div></div>
       <div class="tile"><div class="label">Car consumption</div><div class="value">${s.carLearnedLPer100 ? n1(s.carLearnedLPer100) : n1(s.carRatedLPer100)}</div><div class="sub">L/100 km ${s.carLearnedLPer100 ? '(learned)' : '(rated × city)'}</div></div>
     </div>
@@ -769,6 +781,35 @@ async function pageTopUps(el, _id, q) {
   if (openId) { const c = $(`[data-req="${openId}"]`, el); if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); c.classList.add('focus'); } }
 }
 
+/** Fuel reimbursement: the invoice photo, what was read from it, the reason, signature and the employee's claim history. */
+function claimSection(t) {
+  const c = t.claim;
+  const invoice = t.documents.find((d) => /fuel invoice/i.test(d.name));
+  const sign = t.documents.find((d) => /signature/i.test(d.name));
+  return `<h3 class="sec">Fuel paid personally</h3>
+    <div class="claim">
+      <div class="claim-photo">${invoice ? `<img data-docimg="${t.id}" data-name="${esc(invoice.name)}" alt="Fuel invoice">` : '<div class="muted">No invoice photo</div>'}</div>
+      <div>
+        <dl class="kv small">
+          <dt>Invoice date</dt><dd>${fmtDT(c.receiptUtc)} <span class="muted">(claimed ${c.daysAfterPurchase ?? '—'} days later, limit 30)</span></dd>
+          <dt>Station</dt><dd>${esc(c.station || '—')}</dd>
+          <dt>Invoice no.</dt><dd>${esc(c.receiptNumber || '—')}</dd>
+          <dt>Fuel</dt><dd>${esc(GRADES[c.fuelGrade] || c.fuelGrade || '—')} · ${c.litres ? n1(c.litres) + ' L' : '—'}${c.pricePerLitre ? ' × ' + Number(c.pricePerLitre).toFixed(2) : ''}</dd>
+          <dt>Plate on invoice</dt><dd>${esc(c.plate || '—')} ${c.plateMatches ? `<span class="chip ok">matches ${esc(c.registeredPlate || '')}</span>` : '<span class="chip bad">does not match</span>'}</dd>
+          <dt>Reason card not used</dt><dd>${esc(c.reason || '—')}</dd>
+          <dt>Terms accepted</dt><dd>${c.termsAcceptedUtc ? fmtDT(c.termsAcceptedUtc) : '—'}</dd>
+          <dt>Signature</dt><dd>${sign ? `<img class="claim-sign" data-docimg="${t.id}" data-name="${esc(sign.name)}" alt="Signature">` : '—'}</dd>
+        </dl>
+        <div class="${c.historyCount >= 2 ? 'notice warn' : 'notice'}" style="margin-top:8px">
+          <b>${c.historyCount === 0 ? 'First reimbursement claim in 12 months.' : `${c.historyCount} earlier claim${c.historyCount === 1 ? '' : 's'} in 12 months (${aed(c.historyAed)} AED).`}</b>
+          ${c.historyCount >= 2 ? '<br>Reimbursement should be an exception: top-ups are not being requested in time.' : ''}
+          ${c.history.length ? `<ul class="small">${c.history.map((h) => `<li>${fmtDT(h.createdUtc)} · ${aed(h.amountAed)} AED · ${esc(h.status)}${h.reason ? ' · “' + esc(h.reason) + '”' : ''}</li>`).join('')}</ul>` : ''}
+        </div>
+        ${c.processed ? `<div class="ok-box" style="margin-top:8px">✅ Processed for payment with salary by ${esc(c.processed.by || '')} on ${fmtDT(c.processed.utc)}</div>` : ''}
+      </div>
+    </div>`;
+}
+
 function topUpCard(t) {
   const f = t.figures;
   const over = f.variancePct != null && t.reasons.some((r) => r.kind === 'overspend');
@@ -783,7 +824,7 @@ function topUpCard(t) {
   const actions = [];
   if (t.canAct && t.status === 'Approved') {
     actions.push(`<button class="sm" data-act="RequestInfo" data-id="${t.id}">Ask employee</button>`, `<button class="sm danger" data-act="Reject" data-id="${t.id}">Reject</button>`,
-      `<button class="sm success" data-load="${t.id}">Mark as processed</button>`);
+      t.kind === 'Reimbursement' ? `<button class="sm success" data-reimb="${t.id}">Mark processed for payment</button>` : `<button class="sm success" data-load="${t.id}">Mark as processed</button>`);
   } else if (t.canAct) {
     actions.push(`<button class="sm" data-act="RequestInfo" data-id="${t.id}">Ask employee</button>`, `<button class="sm danger" data-act="Reject" data-id="${t.id}">Reject</button>`,
       `<button class="sm success" data-act="Approve" data-id="${t.id}">Approve</button>`);
@@ -793,7 +834,7 @@ function topUpCard(t) {
 
   return `<div class="card topup" data-req="${t.id}">
     <div class="t-head">
-      <div><h2>${esc(t.employee)} <span class="muted" style="font-weight:500">· ${aed(t.requestedAmountAed)} AED</span></h2>
+      <div><h2>${t.kind === 'Reimbursement' ? '<span class="chip warn">Fuel reimbursement</span> ' : ''}${esc(t.employee)} <span class="muted" style="font-weight:500">· ${aed(t.requestedAmountAed)} AED</span></h2>
         <div class="small muted">${esc(t.employeeNo || '')}${t.department ? ' · ' + esc(t.department) : ''} · Card ••${esc(t.cardLast4 || '')} · requested ${fmtDT(t.createdUtc)}</div></div>
       <div class="chips">${statusChip(t.status)} ${t.requiresJustification ? '<span class="chip warn">Above limits</span>' : '<span class="chip ok">Within limits</span>'}</div>
       <div class="spacer"></div><div class="actions">${actions.join('')}</div>
@@ -801,12 +842,16 @@ function topUpCard(t) {
     ${timeline}
     ${waiting ? `<div class="notice warn" style="margin-top:12px">⏳ ${waiting}.</div>` : ''}
     ${t.rejected ? `<div class="notice bad" style="margin-top:12px"><b>Rejected by ${esc(t.rejected.by || '')}</b> · ${fmtDT(t.rejected.utc)}${t.rejected.note ? `<br>${esc(t.rejected.note)}` : ''}</div>` : ''}
+    ${t.claim ? claimSection(t) : ''}
     <h3 class="sec">Since the last top-up${t.periodStartUtc ? ` <span class="muted small">(${fmtDate(t.periodStartUtc)} → ${fmtDate(t.periodEndUtc)})</span>` : ''}</h3>
     <div class="minis">
       ${tile('Last top-up', aed(f.lastTopUpAed) + ' <small>AED</small>')}
       ${tile('Fuel bills', aed(f.receiptsTotalAed) + ' <small>AED</small>', n1(f.receiptsLitres) + ' L')}
       ${tile('Trips need', aed(f.expectedCostAed) + ' <small>AED</small>', `${f.tripsCount} trips · ${n0(f.tripsKm)} km · ${n1(f.expectedLitres)} L`)}
-      ${tile('Difference', (f.differenceAed > 0 ? '+' : '') + aed(f.differenceAed) + ' <small>AED</small>', f.variancePct == null ? '' : (f.variancePct > 0 ? '+' : '') + Number(f.variancePct).toFixed(0) + '%', over ? 'bad' : 'ok')}
+      ${f.fuelInCarLitres != null
+        ? tile('Tarahum fuel in car (est.)', n1(f.fuelInCarLitres) + ' <small>L</small>', `≈ ${n0(f.workKmLeft)} km of work driving`)
+          + tile('Non-work fuel (est.)', n1(f.nonWorkLitres) + ' <small>L</small>', aed(f.nonWorkAed) + ' AED since last top-up', over ? 'bad' : 'ok')
+        : tile('Difference', (f.differenceAed > 0 ? '+' : '') + aed(f.differenceAed) + ' <small>AED</small>', f.variancePct == null ? '' : (f.variancePct > 0 ? '+' : '') + Number(f.variancePct).toFixed(0) + '%', over ? 'bad' : 'ok')}
       ${tile('Card balance', aed(f.estimatedCardBalanceAed) + ' <small>AED</small>', 'estimated')}
       ${tile('Open findings', f.openFlagsCount, f.openFlagsCount ? 'need explanation' : 'none', f.openFlagsCount ? 'warn' : 'ok')}
     </div>
@@ -835,6 +880,20 @@ function wireTopUpCards(el, all) {
   const byId = Object.fromEntries(all.map((t) => [t.id, t]));
   $$('[data-act]', el).forEach((b) => b.onclick = () => decideTopUp(byId[b.dataset.id], b.dataset.act));
   $$('[data-load]', el).forEach((b) => b.onclick = () => markLoaded(byId[b.dataset.load]));
+  $$('[data-reimb]', el).forEach((b) => b.onclick = () => modal('Mark processed for payment', `
+      <p class="muted">The claim goes to finance to be paid with the employee's next salary.</p>${field('Note (optional)', '<textarea name="note"></textarea>', 'full')}`,
+    [{ label: 'Cancel' }, { label: 'Mark processed', cls: 'success', onClick: async (m, close) => {
+      await api(`/api/reimbursements/${b.dataset.reimb}/processed`, { method: 'POST', body: { note: readForm(m).note || null } });
+      close(); toast('Processed', 'ok'); route();
+    } }]));
+  // Invoice photo and signature shown inline (they need the sign-in token, so they are fetched)
+  $$('[data-docimg]', el).forEach(async (img) => {
+    try {
+      const r = await api(`/api/topups/${img.dataset.docimg}/documents/${encodeURIComponent(img.dataset.name)}`, { raw: true });
+      img.src = URL.createObjectURL(await r.blob());
+      img.onclick = () => window.open(img.src, '_blank');
+    } catch { /* ignore */ }
+  });
   $$('[data-justify]', el).forEach((b) => b.onclick = () => justifyTopUp(byId[b.dataset.justify]));
   $$('[data-upload]', el).forEach((b) => b.onclick = () => justifyTopUp(byId[b.dataset.upload], true));
   $$('[data-doc]', el).forEach((a) => a.onclick = async (e) => {
@@ -959,7 +1018,7 @@ async function pageMe(el) {
     ${toReply.length ? `<div class="notice warn" style="margin-bottom:16px">⚠ ${toReply.length} top-up request${toReply.length > 1 ? 's need' : ' needs'} your reply. <a href="#/topups?tab=action">Open →</a></div>` : ''}
     <div class="tiles">
       <div class="tile"><div class="label">Trips this month</div><div class="value">${s ? s.trips : 0}</div><div class="sub">${s ? n1(s.km) : 0} km</div></div>
-      <div class="tile"><div class="label">Fuel your trips need</div><div class="value">${s ? aed(s.expectedCostAed) : '0.00'}</div><div class="sub">AED</div></div>
+      ${s?.account ? fuelTiles(s.account) : `<div class="tile"><div class="label">Fuel your trips need</div><div class="value">${s ? aed(s.expectedCostAed) : '0.00'}</div><div class="sub">AED</div></div>`}
       <div class="tile"><div class="label">Fuel bills</div><div class="value">${s ? aed(s.receiptsAed) : '0.00'}</div><div class="sub">AED · ${s ? s.receipts : 0} bills</div></div>
       <div class="tile ${real.length ? 'warn' : 'ok'}"><div class="label">Items to explain</div><div class="value">${real.length}</div><div class="sub">${real.length ? 'see below' : 'all good'}</div></div>
     </div>
@@ -1442,7 +1501,8 @@ const RPT_COLS = {
     ['Trips', (r) => r.trips, 'num', (r) => r.trips, 'sum'], ['Km', (r) => n1(r.km), 'num', (r) => r.km, 'sum'],
     ['Trips need (AED)', (r) => aed(r.tripsCostAed), 'num', (r) => r.tripsCostAed, 'sum'],
     ['Bills', (r) => r.bills, 'num', (r) => r.bills, 'sum'], ['Bills (AED)', (r) => aed(r.billsAed), 'num', (r) => r.billsAed, 'sum'],
-    ['Difference', (r) => `<span class="${r.differenceAed > 0 ? 'pos' : 'neg'}">${aed(r.differenceAed)}</span>${r.variancePct != null ? `<div class="small muted">${r.variancePct > 0 ? '+' : ''}${r.variancePct}%</div>` : ''}`, 'num', (r) => r.differenceAed, 'sum'],
+    ['Tarahum fuel in car (L)', (r) => (r.fuelInCarLitres == null ? '—' : `${n1(r.fuelInCarLitres)}<div class="small muted">≈ ${n0(r.workKmLeft)} km</div>`), 'num', (r) => r.fuelInCarLitres],
+    ['Non-work fuel (AED)', (r) => `<span class="${r.differenceAed > 0 ? 'pos' : 'neg'}">${aed(r.differenceAed)}</span>${r.nonWorkLitres ? `<div class="small muted">${n1(r.nonWorkLitres)} L</div>` : ''}`, 'num', (r) => r.differenceAed, 'sum'],
     ['Top-ups (AED)', (r) => aed(r.topUpsAed), 'num', (r) => r.topUpsAed, 'sum'],
     ['Top speed', (r) => (r.maxSpeedKmh ? n0(r.maxSpeedKmh) + ' km/h' : '—'), 'num', (r) => r.maxSpeedKmh],
     ['Open findings', (r) => (r.openFindings ? `<span class="chip warn">${r.openFindings}</span>` : '—'), 'num', (r) => r.openFindings, 'sum'],

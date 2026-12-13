@@ -1,4 +1,5 @@
 using System.Text;
+using FuelTrack.Core.Calc;
 using FuelTrack.Core.Domain;
 
 namespace FuelTrack.Core.Reports;
@@ -18,7 +19,8 @@ public record DriverPeriodStats(
     int OdometerEdits,
     double? CarRatedLPer100,
     double? CarLearnedLPer100,
-    IReadOnlyList<(FlagCode Code, FlagSeverity Severity, string Message)> OpenFlags);
+    IReadOnlyList<(FlagCode Code, FlagSeverity Severity, string Message)> OpenFlags,
+    FuelAccountResult? Account = null);
 
 public record DriverSummaryResult(string Status, string Text, List<string> Cautions);
 
@@ -34,10 +36,20 @@ public static class DriverSummary
             : null;
 
         var extra = s.ReceiptsAed - s.ExpectedCostAed;
-        if (variance is double v && v > varianceThresholdPct && extra > minVarianceAed)
-            cautions.Add($"Spent {extra:0} AED ({v:0}%) more on fuel than the logged trips need.");
-        if (s.Trips == 0 && s.ReceiptsAed > minVarianceAed)
-            cautions.Add("Fuel was bought but no trips were logged.");
+        if (s.Account is { } acc)
+        {
+            // Fuel account: a full tank can last weeks, so bills are not compared with one month's trips
+            variance = null;
+            if (acc.NonWorkLitres > 0 && acc.NonWorkAed > minVarianceAed / 2)
+                cautions.Add($"About {acc.NonWorkLitres:0.#} L of card fuel (≈ {acc.NonWorkAed:0} AED) seems to have been used for non-work driving (estimate).");
+        }
+        else
+        {
+            if (variance is double v && v > varianceThresholdPct && extra > minVarianceAed)
+                cautions.Add($"Spent {extra:0} AED ({v:0}%) more on fuel than the logged trips need.");
+            if (s.Trips == 0 && s.ReceiptsAed > minVarianceAed)
+                cautions.Add("Fuel was bought but no trips were logged.");
+        }
 
         if (s.OdometerReadings >= 4)
         {
@@ -68,7 +80,9 @@ public static class DriverSummary
                           $"These should use about {s.ExpectedLitres:0.#} L of fuel (≈ {s.ExpectedCostAed:0.00} AED).");
         sb.AppendLine($"Submitted {s.Receipts} fuel bill{(s.Receipts == 1 ? "" : "s")}: {s.ReceiptLitres:0.#} L for {s.ReceiptsAed:0.00} AED. " +
                       $"Card top-ups in the period: {s.TopUpsAed:0} AED.");
-        if (variance is double vv)
+        if (s.Account is { } a)
+            sb.AppendLine($"Estimated Tarahum fuel in the car: {a.InCarLitres:0.#} L, enough for about {a.WorkKmLeft:0} km of work driving (a full {a.TankLitres:0} L tank covers about {a.FullTankRangeKm:0} km at {a.LPer100Km:0.#} L/100 km).");
+        else if (variance is double vv)
             sb.AppendLine($"Fuel bought vs. trips: {(vv >= 0 ? "+" : "")}{vv:0}%.");
         sb.Append($"Status: {status}.");
         if (cautions.Count > 0)

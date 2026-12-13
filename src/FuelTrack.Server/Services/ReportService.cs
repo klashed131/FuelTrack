@@ -13,7 +13,7 @@ public record OverviewRow(
     int Receipts, decimal ReceiptsAed, decimal TopUpsAed, double? VariancePct,
     int OpenWarnings, int OpenCritical, string Status);
 
-public class ReportService(AppDbContext db, SettingsService settings)
+public class ReportService(AppDbContext db, SettingsService settings, FuelAccountService fuel)
 {
     public async Task<(DriverSummaryResult summary, DriverPeriodStats stats)> DriverAsync(Guid employeeId, DateTime fromUtc, DateTime toUtc, string label, CancellationToken ct = default)
     {
@@ -45,7 +45,8 @@ public class ReportService(AppDbContext db, SettingsService settings)
             receipts.Count, receipts.Sum(r => r.Litres), receipts.Sum(r => r.TotalAed), topUps,
             readings.Count, readings.Count(e => e),
             car is null ? null : car.RatedLPer100Km * car.CityFactor, car?.LearnedLPer100Km,
-            flags.Select(f => (f.Code, f.Severity, f.Message)).ToList());
+            flags.Select(f => (f.Code, f.Severity, f.Message)).ToList(),
+            await fuel.ForEmployeeAsync(employeeId, fromUtc, toUtc, ct));
 
         return (DriverSummary.Build(stats, s.SpendVarianceThresholdPct, s.FrequentEditPct, s.ConsumptionAbovePct, s.MinVarianceAed), stats);
     }
@@ -77,6 +78,7 @@ public class ReportService(AppDbContext db, SettingsService settings)
             .GroupBy(f => new { f.EmployeeId, f.Severity }).Select(g => new { g.Key.EmployeeId, g.Key.Severity, Count = g.Count() })
             .ToListAsync(ct);
 
+        var accounts = await fuel.ForEmployeesAsync(emps.Select(e => e.Id).ToList(), fromUtc, toUtc, ct);
         var rows = emps.Select(e =>
         {
             trips.TryGetValue(e.Id, out var t);
@@ -84,12 +86,14 @@ public class ReportService(AppDbContext db, SettingsService settings)
             topUps.TryGetValue(e.Id, out var tu);
             var cost = t?.Cost ?? 0;
             var spent = r?.Aed ?? 0;
-            double? variance = cost > 0 ? Math.Round((double)((spent - cost) / cost * 100), 1) : null;
-            var material = spent - cost > s.MinVarianceAed;
+            // Fuel account: share of the card fuel added in the period that was used for non-work driving
+            var acc = accounts.GetValueOrDefault(e.Id);
+            double? variance = acc is { FilledLitres: > 0 } ? Math.Round(acc.NonWorkLitres / acc.FilledLitres * 100, 1) : null;
+            var material = (acc?.NonWorkAed ?? 0) > s.MinVarianceAed;
             var warn = flags.Where(f => f.EmployeeId == e.Id && f.Severity == FlagSeverity.Warning).Sum(f => f.Count);
             var crit = flags.Where(f => f.EmployeeId == e.Id && f.Severity == FlagSeverity.Critical).Sum(f => f.Count);
             var status = crit > 0 ? "Needs attention"
-                : warn > 0 || (variance > s.SpendVarianceThresholdPct && material) || (cost == 0 && spent > s.MinVarianceAed) ? "Review recommended"
+                : warn > 0 || material ? "Review recommended"
                 : (t is null && r is null) ? "No activity" : "All clear";
             return new OverviewRow(e.Id, e.EmployeeNo, e.FullName, e.Department,
                 t?.Count ?? 0, Math.Round(t?.Km ?? 0, 1), Math.Round(t?.L ?? 0, 1), cost,

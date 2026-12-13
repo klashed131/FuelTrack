@@ -80,9 +80,10 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
     /// (fuel needed, top-ups) after the direct manager approves it.
     /// </summary>
     [HttpPost("manual")]
-    public async Task<IActionResult> AddManual(ManualTripRequest req, CancellationToken ct)
+    public async Task<IActionResult> AddManual(ManualTripRequest req, [FromServices] AgreementService agreements, CancellationToken ct)
     {
         var me = User.UserId();
+        if (await agreements.MustSignAsync(me, ct)) return BadRequest(new { message = "Please sign the staff agreement first." });
         var v = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == req.VehicleId && x.EmployeeId == me, ct);
         if (v is null) return BadRequest(new { message = "Choose one of your cars." });
         var start = DateTime.SpecifyKind(req.StartUtc.ToUniversalTime(), DateTimeKind.Utc);

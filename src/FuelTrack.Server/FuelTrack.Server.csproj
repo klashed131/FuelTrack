@@ -5,10 +5,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>FuelTrack.Server</RootNamespace>
-    <Version>0.7.3</Version>
+    <Version>0.8.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Agreement\*.*" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.11" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.11">
       <PrivateAssets>all</PrivateAssets>

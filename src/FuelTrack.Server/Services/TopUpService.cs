@@ -11,7 +11,7 @@ namespace FuelTrack.Server.Services;
 /// Any stage can send the request back to the employee for more explanation / documents; when the employee
 /// answers, it returns to the same stage. Anyone in the chain can reject. Nobody can act on their own request.
 /// </summary>
-public class TopUpService(AppDbContext db, SettingsService settings, AuditService audit)
+public class TopUpService(AppDbContext db, SettingsService settings, AuditService audit, FuelAccountService fuel)
 {
     public enum Action { Approve, Reject, RequestInfo }
 
@@ -48,7 +48,8 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
             receiptsSince.Sum(r => r.TotalAed), receiptsSince.Sum(r => r.Litres), receiptsSince.Count,
             trips.Count, trips.Sum(t => t.FinalDistanceKm ?? 0),
             trips.Sum(t => t.EstimatedLitres ?? 0), trips.Sum(t => t.EstimatedCostAed ?? 0),
-            openFlags);
+            openFlags,
+            await fuel.ForEmployeeAsync(employeeId, since, null, ct));
 
         return (TopUpJustifier.Build(input, s), input, since);
     }
@@ -67,6 +68,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
             TripsCount = x.TripsSinceCount, TripsKm = x.TripsSinceKm, ExpectedLitres = x.ExpectedLitres,
             ExpectedCostAed = x.ExpectedCostAed, VariancePct = j.VariancePct, EstimatedCardBalanceAed = j.EstimatedCardBalanceAed,
             OpenFlagsCount = x.OpenFlags, RequiresJustification = j.RequiresJustification,
+            FuelInCarLitres = x.Account?.InCarLitres, WorkKmLeft = x.Account?.WorkKmLeft, NonWorkLitres = x.Account?.NonWorkLitres, NonWorkAed = x.Account?.NonWorkAed,
             Justification = justification?.Trim(), JustifiedUtc = hasText ? DateTime.UtcNow : null, SummaryText = j.SummaryText,
         };
         db.TopUpRequests.Add(req);
@@ -74,7 +76,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
         if (j.RequiresJustification && !hasText)
         {
             req.Status = TopUpStatus.PendingJustification;
-            audit.Notify(employeeId, null, "Explanation needed",
+            Note(req, employeeId, null, "Explanation needed",
                 "Your top-up request is above the limits. Please add an explanation (and documents if you have them) so it can go to your manager.", $"/topups/{req.Id}");
         }
         else await SendToFirstStageAsync(req, ct);
@@ -95,7 +97,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
         {
             req.Status = back;
             if (req.InfoRequestedById is Guid asker)
-                audit.Notify(asker, null, "Employee replied", $"An explanation was added to the top-up request. It is back with you.", $"/topups/{req.Id}");
+                Note(req, asker, null, "Employee replied", $"An explanation was added to the top-up request. It is back with you.", $"/topups/{req.Id}");
         }
         else await SendToFirstStageAsync(req, ct);
 
@@ -135,7 +137,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
             req.InfoReturnStatus = stage;
             req.InfoRequestedById = userId; req.InfoRequestedUtc = DateTime.UtcNow; req.InfoRequestNote = note;
             req.Status = TopUpStatus.InfoRequested;
-            audit.Notify(req.EmployeeId, null, "More information needed",
+            Note(req, req.EmployeeId, null, "More information needed",
                 $"{actor} asks: {note ?? "please add more explanation or documents"}. Open the request to reply or upload documents.", $"/topups/{req.Id}");
             audit.Log(userId, "TopUpInfoRequested", nameof(TopUpRequest), req.Id, note);
             return;
@@ -145,7 +147,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
         {
             req.Status = TopUpStatus.Rejected;
             req.DecidedById = userId; req.DecidedUtc = DateTime.UtcNow; req.DecisionNote = note;
-            audit.Notify(req.EmployeeId, null, "Top-up rejected", $"{actor} rejected your top-up request.{(note is null ? "" : " Reason: " + note)}", $"/topups/{req.Id}");
+            Note(req, req.EmployeeId, null, "Top-up rejected", $"{actor} rejected your top-up request.{(note is null ? "" : " Reason: " + note)}", $"/topups/{req.Id}");
             audit.Log(userId, "TopUpRejected", nameof(TopUpRequest), req.Id, note);
             return;
         }
@@ -160,8 +162,8 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
             req.ProcurementManagerNote = "Same person as the direct manager - approved in one step.";
             req.Status = TopUpStatus.Approved;
             req.DecidedById = userId; req.DecidedUtc = DateTime.UtcNow; req.DecisionNote = note;
-            audit.Notify(req.EmployeeId, null, "Top-up approved", $"Your top-up of {req.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{req.Id}");
-            audit.Notify(null, UserRole.Procurement, "Top-up ready to process",
+            Note(req, req.EmployeeId, null, "Top-up approved", $"Your top-up of {req.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{req.Id}");
+            Note(req, null, UserRole.Procurement, "Top-up ready to process",
                 $"{emp.FullName}: {req.RequestedAmountAed:0} AED fully approved. Please load the card and mark it as processed.", $"/topups/{req.Id}");
         }
         else if (stage == TopUpStatus.PendingApproval && !await OtherProcurementManagerAsync(req.EmployeeId, userId, ct))
@@ -171,16 +173,16 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
             req.ProcurementManagerNote = "Requested by the procurement manager - the direct manager's approval is final.";
             req.Status = TopUpStatus.Approved;
             req.DecidedById = userId; req.DecidedUtc = DateTime.UtcNow; req.DecisionNote = note;
-            audit.Notify(req.EmployeeId, null, "Top-up approved", $"Your top-up of {req.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{req.Id}");
-            audit.Notify(null, UserRole.Procurement, "Top-up ready to process",
+            Note(req, req.EmployeeId, null, "Top-up approved", $"Your top-up of {req.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{req.Id}");
+            Note(req, null, UserRole.Procurement, "Top-up ready to process",
                 $"{emp.FullName}: {req.RequestedAmountAed:0} AED fully approved. Please load the card and mark it as processed.", $"/topups/{req.Id}");
         }
         else if (stage == TopUpStatus.PendingApproval)
         {
             req.ManagerById = userId; req.ManagerUtc = DateTime.UtcNow; req.ManagerNote = note;
             req.Status = TopUpStatus.ManagerApproved;
-            audit.Notify(req.EmployeeId, null, "Approved by your manager", $"{actor} approved your top-up. It is now with the procurement manager.", $"/topups/{req.Id}");
-            audit.Notify(null, UserRole.ProcurementManager, "Top-up waiting for your approval",
+            Note(req, req.EmployeeId, null, "Approved by your manager", $"{actor} approved your top-up. It is now with the procurement manager.", $"/topups/{req.Id}");
+            Note(req, null, UserRole.ProcurementManager, "Top-up waiting for your approval",
                 $"{emp.FullName}: {req.RequestedAmountAed:0} AED, approved by {actor}.", $"/topups/{req.Id}");
         }
         else if (stage == TopUpStatus.ManagerApproved)
@@ -188,8 +190,8 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
             req.ProcurementManagerById = userId; req.ProcurementManagerUtc = DateTime.UtcNow; req.ProcurementManagerNote = note;
             req.Status = TopUpStatus.Approved;
             req.DecidedById = userId; req.DecidedUtc = DateTime.UtcNow; req.DecisionNote = note;
-            audit.Notify(req.EmployeeId, null, "Top-up approved", $"Your top-up of {req.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{req.Id}");
-            audit.Notify(null, UserRole.Procurement, "Top-up ready to process",
+            Note(req, req.EmployeeId, null, "Top-up approved", $"Your top-up of {req.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{req.Id}");
+            Note(req, null, UserRole.Procurement, "Top-up ready to process",
                 $"{emp.FullName}: {req.RequestedAmountAed:0} AED fully approved. Please load the card and mark it as processed.", $"/topups/{req.Id}");
         }
         audit.Log(userId, "TopUpApproved", nameof(TopUpRequest), req.Id, $"stage {stage}: {note}");
@@ -231,8 +233,8 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
             r.Status = TopUpStatus.Approved;
             r.ProcurementManagerNote = "Requested by the procurement manager - the direct manager's approval is final.";
             r.DecidedUtc = DateTime.UtcNow; r.UpdatedUtc = DateTime.UtcNow;
-            audit.Notify(r.EmployeeId, null, "Top-up approved", $"Your top-up of {r.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{r.Id}");
-            audit.Notify(null, UserRole.Procurement, "Top-up ready to process",
+            Note(r, r.EmployeeId, null, "Top-up approved", $"Your top-up of {r.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{r.Id}");
+            Note(r, null, UserRole.Procurement, "Top-up ready to process",
                 $"{emp.FullName}: {r.RequestedAmountAed:0} AED fully approved. Please load the card and mark it as processed.", $"/topups/{r.Id}");
             n++;
         }
@@ -241,21 +243,36 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
     }
 
     /// <summary>Goes to the direct manager, or straight to the procurement manager if the employee has no manager.</summary>
-    private async Task SendToFirstStageAsync(TopUpRequest req, CancellationToken ct)
+    /// <summary>Notification wording follows the request kind (top-up or fuel reimbursement).</summary>
+    private void Note(TopUpRequest req, Guid? to, UserRole? role, string title, string body, string? link = null)
+    {
+        if (req.Kind == RequestKind.Reimbursement) { title = Re(title); body = Re(body); }
+        audit.Notify(to, role, title, body, link);
+    }
+
+    private static string Re(string s) => s
+        .Replace("Procurement will load your card.", "It will be paid with your next salary.")
+        .Replace("Top-up", "Fuel reimbursement").Replace("top-up request", "fuel reimbursement claim")
+        .Replace("your top-up", "your fuel reimbursement").Replace("top-up", "fuel reimbursement")
+        .Replace(" requests ", " claims ");
+
+    public async Task SendToFirstStageAsync(TopUpRequest req, CancellationToken ct)
     {
         var emp = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == req.EmployeeId, ct);
-        var body = $"{emp.FullName} requests {req.RequestedAmountAed:0} AED. " +
-                   (req.RequiresJustification ? "Above limits — explanation provided, please review." : "Within limits.");
+        var body = req.Kind == RequestKind.Reimbursement
+            ? $"{emp.FullName} claims {req.RequestedAmountAed:0.00} AED for fuel paid personally ({req.ClaimHistoryCount} earlier claim{(req.ClaimHistoryCount == 1 ? "" : "s")} in the last 12 months)."
+            : $"{emp.FullName} requests {req.RequestedAmountAed:0} AED. " +
+              (req.RequiresJustification ? "Above limits — explanation provided, please review." : "Within limits.");
         if (emp.ManagerId is Guid m)
         {
             req.Status = TopUpStatus.PendingApproval;
-            audit.Notify(m, null, "Top-up waiting for your approval", body, $"/topups/{req.Id}");
+            Note(req, m, null, "Top-up waiting for your approval", body, $"/topups/{req.Id}");
         }
         else
         {
             req.Status = TopUpStatus.ManagerApproved;
             req.ManagerNote = "No direct manager set — sent straight to the procurement manager.";
-            audit.Notify(null, UserRole.ProcurementManager, "Top-up waiting for your approval", body, $"/topups/{req.Id}");
+            Note(req, null, UserRole.ProcurementManager, "Top-up waiting for your approval", body, $"/topups/{req.Id}");
         }
     }
 }

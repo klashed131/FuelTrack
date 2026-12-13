@@ -198,6 +198,16 @@ class Api {
     return jsonDecode(r.body);
   }
 
+  /// Downloads a file (e.g. an invoice photo) with the sign-in token.
+  static Future<List<int>> bytes(String path) async {
+    if (baseUrl == null && !await findServer()) throw ApiException('Server not reachable.');
+    Future<http.Response> go() => _http.get(Uri.parse('$baseUrl$path'), headers: _headers).timeout(const Duration(seconds: 60));
+    var r = await go();
+    if (r.statusCode == 401 && await _tryRefresh()) r = await go();
+    if (r.statusCode >= 400) throw ApiException('Download failed (${r.statusCode})', r.statusCode);
+    return r.bodyBytes;
+  }
+
   /// Uploads a photo or document (multipart).
   static Future<void> upload(String path, String filePath, {String field = 'file'}) async {
     if (baseUrl == null && !await findServer()) throw ApiException('Server not reachable.');

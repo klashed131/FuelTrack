@@ -14,6 +14,10 @@ import 'car_setup_page.dart';
 import 'live_trip_page.dart';
 import 'missed_trip_page.dart';
 import 'notifications_page.dart';
+import 'onboarding_page.dart';
+import '../i18n.dart';
+import 'reimbursement_page.dart';
+import '../api.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
 import 'trip_map.dart';
@@ -33,6 +37,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   List<Map<String, Object?>> _recent = [];
   Timer? _timer, _inboxTimer;
   bool _syncing = false;
+  Map<String, dynamic>? _fuel, _allow;
+
+  Future<void> _loadExtras() async {
+    try {
+      final f = await Api.get('/api/fuel-account');
+      final a = await Api.get('/api/allowance/mine').catchError((_) => null);
+      if (!mounted) return;
+      setState(() {
+        _fuel = f is Map && f['hasCar'] == true ? Map<String, dynamic>.from(f['account'] as Map) : null;
+        _allow = a is Map ? Map<String, dynamic>.from(a) : null;
+      });
+    } catch (_) {}
+  }
 
   @override
   void initState() {
@@ -48,7 +65,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // Drivers see the location notice once, right after signing in
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await Future.delayed(const Duration(milliseconds: 600));
-      if (mounted && AppState.I.me?['isDriver'] == true && TripService.I.active == null) await Consent.ensure(context);
+      if (mounted && TripService.I.active == null) await Onboarding.ensure(context);
+      if (mounted) _loadExtras();
     });
   }
 
@@ -87,6 +105,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } finally {
       await AppState.I.refreshPending();
       await _loadRecent();
+      unawaited(_loadExtras());
       if (mounted) setState(() => _syncing = false);
     }
   }
@@ -118,6 +137,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const CarSetupPage()));
       if (ok != true) return;
     }
+    await Onboarding.ensure(context, showTour: false);
+    if (!mounted) return;
     if (!await Consent.ensure(context)) {
       if (mounted) snack(context, 'Please accept the location notice to record trips.', error: true);
       return;
@@ -173,6 +194,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    homeContext = context;
     final s = AppState.I, t = TripService.I;
     final card = s.cards.isEmpty ? null : s.cards.first;
     final status = s.cardStatus.isEmpty ? null : s.cardStatus.first;
@@ -181,10 +203,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         toolbarHeight: 64,
         title: Image.asset('assets/brand/logo.png', height: 36),
         actions: [
-          const NotificationBell(),
+          KeyedSubtree(key: AppTour.keys['bell'], child: const NotificationBell()),
           IconButton(icon: _syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
               onPressed: () => _sync()),
-          IconButton(icon: const Icon(Icons.settings_outlined),
+          IconButton(key: AppTour.keys['settings'], icon: const Icon(Icons.settings_outlined),
               onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsPage()))),
         ],
       ),
@@ -199,19 +221,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               Text(DateFormat('EEEE, d MMMM').format(DateTime.now()), style: const TextStyle(color: Brand.ink2)),
             ]),
           ),
-          if (t.running) _runningCard(t) else _startCard(),
+          KeyedSubtree(key: AppTour.keys['start'], child: t.running ? _runningCard(t) : _startCard()),
           const SizedBox(height: 14),
+          if (_fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: _fuelCard(_fuel!)), const SizedBox(height: 14)],
           if (status != null) ...[_usageCard(s, status), const SizedBox(height: 14)],
           Row(children: [
-            Expanded(child: _tile(Icons.credit_card, 'Card & top-ups', card == null ? '—' : '${aed(s.balance(status) ?? (card['estimatedBalanceAed'] as num?))} AED',
+            Expanded(child: KeyedSubtree(key: AppTour.keys['card'], child: _tile(Icons.credit_card, 'Card & top-ups', card == null ? '—' : '${aed(s.balance(status) ?? (card['estimatedBalanceAed'] as num?))} AED',
                 card == null ? 'No card assigned' : 'Request a top-up',
-                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RequestsPage())))),
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RequestsPage()))))),
             const SizedBox(width: 12),
-            Expanded(child: _tile(Icons.receipt_long, 'Fuel bill', 'Add bill', 'Photo of receipt', () async {
+            Expanded(child: KeyedSubtree(key: AppTour.keys['bill'], child: _tile(Icons.receipt_long, 'Fuel bill', 'Add bill', 'Photo of receipt', () async {
               await Navigator.push(context, MaterialPageRoute(builder: (_) => const ReceiptPage()));
               await AppState.I.refreshPending();
               _sync(quiet: true);
-            })),
+            }))),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: KeyedSubtree(key: AppTour.keys['claim'], child: _tile(Icons.request_quote_outlined, 'Fuel reimbursement', 'Claim',
+                'Fuel you paid yourself', () async {
+              final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const ReimbursementPage()));
+              if (ok == true) _sync(quiet: true);
+            }))),
+            const SizedBox(width: 12),
+            Expanded(child: _tile(Icons.payments_outlined, 'Vehicle allowance',
+                _allow == null ? '—' : '${aed(_allow!['amountAed'] as num?)} AED',
+                _allow == null ? 'AED 10 per work trip' : '${_allow!['trips']} ${tr('trips this month')}', () {})),
           ]),
           if (isOfficeRole(s.me?['role'] as String?)) ...[
             const SizedBox(height: 14),
@@ -259,6 +294,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Row(children: [
             const Expanded(child: SectionTitle('Recent trips')),
             TextButton.icon(
+              key: AppTour.keys['missed'],
               onPressed: TripService.I.active != null ? null : () async {
                 final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const MissedTripPage()));
                 if (ok == true) _sync(quiet: true);
@@ -272,6 +308,38 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ]),
       ),
     );
+  }
+
+  /// Estimated Tarahum fuel in the car and the work kilometres it still covers.
+  Widget _fuelCard(Map<String, dynamic> a) {
+    double n(String k) => (a[k] as num?)?.toDouble() ?? 0;
+    final tank = n('tankLitres'), inCar = n('inCarLitres');
+    final pct = tank <= 0 ? 0.0 : (inCar / tank).clamp(0.0, 1.0);
+    final color = pct < .15 ? Brand.bad : pct < .35 ? Brand.warn : Brand.ok;
+    return Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        const Icon(Icons.local_gas_station_outlined, color: Brand.primary),
+        const SizedBox(width: 8),
+        const Expanded(child: Text('Tarahum fuel in your car', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
+        Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(color: const Color(0xFFEEF2F7), borderRadius: BorderRadius.circular(99)),
+            child: const Text('estimate', style: TextStyle(fontSize: 11, color: Brand.ink2))),
+      ]),
+      const SizedBox(height: 12),
+      Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        Text('${inCar.toStringAsFixed(0)} L', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+        const SizedBox(width: 10),
+        Expanded(child: Padding(padding: const EdgeInsets.only(bottom: 5),
+            child: Text('≈ ${n('workKmLeft').toStringAsFixed(0)} ${tr('km of work driving left')}', style: const TextStyle(color: Brand.ink2)))),
+      ]),
+      const SizedBox(height: 8),
+      ClipRRect(borderRadius: BorderRadius.circular(99),
+          child: LinearProgressIndicator(value: pct, minHeight: 10, color: color, backgroundColor: const Color(0xFFE2E8F0))),
+      const SizedBox(height: 8),
+      Text('${tr('A full')} ${tank.toStringAsFixed(0)} L ${tr('tank covers about')} ${n('fullTankRangeKm').toStringAsFixed(0)} km '
+          '(${n('lPer100Km').toStringAsFixed(1)} L/100 km). ${tr('Your actual driving may differ.')}',
+          style: const TextStyle(color: Brand.ink2, fontSize: 12.5)),
+    ]));
   }
 
   String _greeting() {

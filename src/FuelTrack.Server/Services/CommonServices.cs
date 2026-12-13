@@ -96,6 +96,9 @@ public class FileStorage(IConfiguration config)
 
     public string FullPath(string relative) => Path.Combine(Root, "photos", relative);
 
+    /// <summary>A path under the storage root, e.g. Under("documents", "agreements").</summary>
+    public string Under(params string[] parts) => Path.Combine(new[] { Root }.Concat(parts).ToArray());
+
     public bool Exists(string kind, Guid id) => File.Exists(FullPath(RelativePath(kind, id)));
 
     // ----- top-up supporting documents: <root>/documents/topups/<request id>/<file> -----

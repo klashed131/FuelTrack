@@ -71,6 +71,10 @@ public static class ArabicText
     };
     private static readonly (Regex re, string ar)[] Rules = new (string, string)[]
     {
+        (@"^About (?<a>[\d.]+) L of card fuel \(≈ (?<b>\d+) AED\) seems to have been used for non-work driving \(estimate\)\.$", "يبدو أن نحو ${a} لتر من وقود البطاقة (≈ ${b} درهم) استُخدم في قيادة لغير العمل (تقديري)."),
+        (@"^About (?<a>[\d.]+) L of card fuel \(≈ (?<b>\d+) AED\) since the last top-up seems to have been used for non-work driving \(estimate\)\.$", "يبدو أن نحو ${a} لتر من وقود البطاقة (≈ ${b} درهم) منذ آخر تعبئة استُخدم في قيادة لغير العمل (تقديري)."),
+        (@"^About (?<a>[\d.]+) L of card fuel \(≈ (?<b>\d+) AED\) since the last top-up seems to have been used for non-work driving: the car holds (?<c>\d+) L and work trips used about (?<d>[\d.]+) L \(estimate\)\.$", "يبدو أن نحو ${a} لتر من وقود البطاقة (≈ ${b} درهم) منذ آخر تعبئة استُخدم في قيادة لغير العمل: سعة خزان السيارة ${c} لتر واستهلكت رحلات العمل نحو ${d} لتر (تقديري)."),
+        (@"^Estimated Tarahum fuel in the car: (?<a>[\d.]+) L, enough for about (?<b>\d+) km of work driving \(a full (?<c>\d+) L tank covers about (?<d>\d+) km at (?<e>[\d.]+) L/100 km\)\.$", "الوقود التقديري لتراحم في السيارة: ${a} لتر، يكفي لنحو ${b} كم من قيادة العمل (الخزان الممتلئ ${c} لتر يكفي لنحو ${d} كم بمعدل ${e} لتر/100 كم)."),
         (@"^Added later without GPS \((?<a>[\d.]+) km\)\. Reason: (?<b>.*)\. Counts as work only after the manager approves it\.$", "أضيفت لاحقاً بدون GPS (${a} كم). السبب: ${b}. تُحتسب كعمل فقط بعد اعتماد المدير."),
         (@"^Added later without GPS\. Reason: (?<a>.*)\.$", "أضيفت لاحقاً بدون GPS. السبب: ${a}."),
         (@"^(?<a>.+) added a trip later: (?<b>.+), (?<c>[\d.]+) km on (?<d>.+)\. Please approve or reject it\.$", "أضاف ${a} رحلة لاحقاً: ${b}، ${c} كم بتاريخ ${d}. يرجى اعتمادها أو رفضها."),

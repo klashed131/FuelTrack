@@ -24,6 +24,8 @@ public enum ReceiptStatus { Submitted = 0, Verified = 1, Rejected = 2 }
 /// Approval chain: PendingApproval (direct manager) → ManagerApproved (procurement manager) → Approved (ready to process) → ToppedUp (card loaded).
 /// PendingJustification / InfoRequested = waiting for the employee to explain or upload documents.
 /// </summary>
+public enum RequestKind { TopUp = 0, Reimbursement = 1 }
+
 public enum TopUpStatus { PendingJustification = 0, PendingApproval = 1, Approved = 2, Rejected = 3, InfoRequested = 4, ToppedUp = 5, ManagerApproved = 6 }
 
 public enum FlagSeverity { Info = 0, Warning = 1, Critical = 2 }

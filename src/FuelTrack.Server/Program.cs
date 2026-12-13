@@ -52,6 +52,8 @@ builder.Services.AddScoped<TripProcessor>();
 builder.Services.AddScoped<ReceiptProcessor>();
 builder.Services.AddScoped<FuelUsageService>();
 builder.Services.AddScoped<TopUpService>();
+builder.Services.AddScoped<AgreementService>();
+builder.Services.AddScoped<FuelAccountService>();
 builder.Services.AddScoped<ReportService>();
 builder.Services.AddScoped<DemoDataService>();
 builder.Services.AddScoped<CardStatusService>();
@@ -95,6 +97,20 @@ using (var scope = app.Services.CreateScope())
     if (db.Database.GetMigrations().Any()) db.Database.Migrate();   // normal path once migrations exist
     else db.Database.EnsureCreated();                                // first run before any migration was added
     await Seed.RunAsync(db, app.Configuration, scope.ServiceProvider.GetRequiredService<IPasswordHasher<Employee>>());
+
+    // One-time: re-check recent fuel bills with the current receipt reader (fixes findings made by older versions)
+    const string recheckKey = "Maint.RecheckReceipts.v0.8";
+    if (!await db.AppSettings.AnyAsync(x => x.Key == recheckKey))
+    {
+        var rp = scope.ServiceProvider.GetRequiredService<ReceiptProcessor>();
+        var since = DateTime.UtcNow.AddDays(-120);
+        foreach (var r in await db.FuelReceipts.Where(r => r.CreatedUtc >= since).ToListAsync())
+        {
+            try { await rp.ProcessAsync(r); } catch (Exception ex) { app.Logger.LogWarning(ex, "Recheck of receipt {Id} failed", r.Id); }
+        }
+        db.AppSettings.Add(new AppSetting { Key = recheckKey, Value = DateTime.UtcNow.ToString("o") });
+        await db.SaveChangesAsync();
+    }
 }
 
 // Web dashboard (wwwroot) at http://<server>:5080/

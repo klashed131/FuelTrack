@@ -29,6 +29,8 @@ public record RuleSettings
     public double EarlyTopUpRemainingPct { get; init; } = 25;
     /// <summary>Ignore money differences smaller than this, even if the % is high (AED).</summary>
     public decimal MinVarianceAed { get; init; } = 50m;
+    /// <summary>Fuel account: card fuel may exceed one tank by this much before it counts as non-work use (%).</summary>
+    public double FuelAccountTolerancePct { get; init; } = 10;
     /// <summary>Odometer vs GPS differences smaller than this are never flagged (km).</summary>
     public double MinOdometerGapKm { get; init; } = 3;
     /// <summary>Fills smaller than this are not checked for "no trips around fill" (litres).</summary>

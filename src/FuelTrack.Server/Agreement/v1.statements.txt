@@ -1,0 +1,17 @@
+I have read and understood this agreement (version {version}) and agree to comply with it.
+I consent to Tarahum recording and keeping my location during work trips, and the other personal data in clause 7.2, for the purposes stated, and I know I may withdraw this consent under clause 7.6.
+The car and registration card I have registered in FuelTrack are correct, and I will update them before using a different car for work.
+I have received fuel card no. {card} and will use and return it as section 4 requires.
+I understand that requesting top-ups in time is my responsibility, and that fuel I pay personally is reimbursed only under clauses 4.9 to 4.14.
+I have no conflict of interest under section 8, other than the declaration below.
+I understand that misuse may lead to recovery of amounts and disciplinary action under section 10.
+I agree to sign this agreement electronically, and my electronic signature has the same effect as my handwritten signature.
+===
+لقد قرأت هذه الاتفاقية (الإصدار {version}) وفهمتها وأوافق على الالتزام بها.
+أوافق على قيام تراحم بتسجيل موقعي والاحتفاظ به أثناء رحلات العمل، وكذلك البيانات الشخصية الأخرى الواردة في البند 7.2، للأغراض المذكورة، وأعلم أنه يحق لي سحب هذه الموافقة وفق البند 7.6.
+السيارة وبطاقة تسجيلها المسجلتان في FuelTrack صحيحتان، وسأقوم بتحديثهما قبل استخدام سيارة أخرى للعمل.
+استلمت بطاقة الوقود رقم {card} وسأستخدمها وأعيدها وفق ما يقتضيه القسم 4.
+أدرك أن طلب تعبئة البطاقة في الوقت المناسب مسؤوليتي، وأن الوقود الذي أدفعه شخصياً لا يُسترد إلا وفق البنود 4.9 إلى 4.14.
+ليس لدي أي تضارب في المصالح بموجب القسم 8، باستثناء ما ورد في الإقرار أدناه.
+أدرك أن سوء الاستخدام قد يؤدي إلى استرداد المبالغ واتخاذ إجراءات تأديبية وفق القسم 10.
+أوافق على توقيع هذه الاتفاقية إلكترونياً، وأن لتوقيعي الإلكتروني الأثر ذاته لتوقيعي الخطي.
