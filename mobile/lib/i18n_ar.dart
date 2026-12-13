@@ -352,4 +352,6 @@ const arDict = <String, String>{
   "Not uploaded: needed before recording trips": "لم تُرفع: مطلوبة قبل تسجيل الرحلات",
   "Replace": "استبدال",
   "Upload": "رفع",
+  "Opens the signed form": "يفتح النموذج الموقّع",
+  "You have not signed the agreement yet.": "لم توقّع الاتفاقية بعد.",
 };

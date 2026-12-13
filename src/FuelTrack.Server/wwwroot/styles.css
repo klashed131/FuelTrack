@@ -629,3 +629,30 @@ html:not([dir=rtl]) .side-logo { display: none; }
 .login-top .login-logo { margin: 0 !important; max-height: 56px; }
 /* Arabic phones: the closed menu sits off-screen to the right; don't let it widen the page */
 html, body { overflow-x: hidden; }
+
+/* ===== v0.8.5 phone top bar: everything fits on the screen; logo top right ===== */
+.side-phone { display: none; }
+@media (max-width: 900px) {
+  .topbar { gap: 6px; padding: 8px 10px; min-width: 0; }
+  .topbar > * { flex-shrink: 0; }
+  .topbar .spacer { flex: 1 1 0; min-width: 0; }
+  .topbar .user, .topbar .tb-pw, .topbar .tb-out, #tourBtn { display: none !important; }
+  .topbar .lang-switch button { padding: 5px 7px; font-size: 12px; }
+  .tb-logo { height: auto !important; max-height: 34px; max-width: 120px; object-fit: contain; display: block !important; }
+  html[dir=rtl] .tb-logo { order: -1; margin: 0; }
+  html:not([dir=rtl]) .tb-logo { margin: 0; }
+  .side-phone { display: block; margin: 8px 0 0; padding: 12px 6px 0; border-top: 1px solid rgba(255,255,255,.12); }
+  .side-me { display: flex; align-items: center; gap: 10px; color: #fff; margin-bottom: 10px; }
+  .side-me .small { color: rgba(255,255,255,.65); }
+  .side-act { display: block; width: 100%; text-align: start; margin: 4px 0; background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.14); }
+}
+@media (max-width: 360px) { .tb-logo { max-width: 96px; } }
+.grid > * { min-width: 0; }   /* wide tables scroll inside their card instead of pushing the grid wider */
+/* Laptops / tablets: the top bar shrinks instead of pushing the logo off screen */
+.topbar .tb-title { min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.topbar .tb-title > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1360px) {
+  .topbar .user > div:last-child { display: none; }
+  .tb-logo { height: auto; max-height: 38px; max-width: 150px; object-fit: contain; }
+}
+@media (max-width: 1100px) { .topbar .tb-date { display: none; } }

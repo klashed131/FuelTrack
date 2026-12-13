@@ -76,8 +76,18 @@ class _SettingsPageState extends State<SettingsPage> {
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tour_outlined), title: const Text('Show the app tour again'),
             onTap: () { Navigator.pop(context); Future.delayed(const Duration(milliseconds: 400), () { if (homeContext?.mounted == true) AppTour.start(homeContext!); }); }),
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.description_outlined), title: const Text('My signed agreement'),
-            subtitle: const Text('Opens in the web portal'),
-            onTap: () { final u = Api.baseUrl; if (u != null) launchUrl(Uri.parse('$u/#/mydash'), mode: LaunchMode.externalApplication); }),
+            subtitle: const Text('Opens the signed form'),
+            onTap: () async {
+              try {
+                final mine = await Api.get('/api/onboarding/signatures/mine');
+                if (mine is! List || mine.isEmpty) { if (context.mounted) snack(context, 'You have not signed the agreement yet.', error: true); return; }
+                final r = await Api.post('/api/onboarding/signatures/${mine.first['id']}/link');
+                final u = Api.baseUrl;
+                if (u != null && r is Map) await launchUrl(Uri.parse('$u${r['path']}'), mode: LaunchMode.externalApplication);
+              } catch (e) {
+                if (context.mounted) snack(context, e.toString(), error: true);
+              }
+            }),
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.open_in_browser), title: const Text('Open web portal'),
             subtitle: const Text('Requests, documents and reports in the browser'),
             onTap: () { if (Api.baseUrl != null) launchUrl(Uri.parse(Api.baseUrl!), mode: LaunchMode.externalApplication); }),

@@ -102,6 +102,34 @@ public class OnboardingController(AppDbContext db, AgreementService agreements, 
         return PhysicalFile(sig.FormPath, "text/html; charset=utf-8");
     }
 
+    // One-time links so the phone app can open a signed form in the phone's browser (no sign-in there)
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Guid Id, DateTime Until)> FormLinks = new();
+
+    /// <summary>A link to the signed form valid for 10 minutes, for the employee (or anyone allowed to see it).</summary>
+    [HttpPost("signatures/{id:guid}/link")]
+    public async Task<IActionResult> FormLink(Guid id, [FromServices] AccessService access, CancellationToken ct)
+    {
+        var sig = await db.AgreementSignatures.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (sig is null) return NotFound();
+        if (sig.EmployeeId != User.UserId() && !User.IsAdmin() && !await access.CanViewAsync(User, sig.EmployeeId)) return NotFound();
+        foreach (var old in FormLinks.Where(k => k.Value.Until < DateTime.UtcNow).Select(k => k.Key).ToList()) FormLinks.TryRemove(old, out _);
+        var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+        FormLinks[token] = (id, DateTime.UtcNow.AddMinutes(10));
+        return Ok(new { path = $"/api/onboarding/form/{token}" });
+    }
+
+    [AllowAnonymous]
+    [HttpGet("form/{token}")]
+    public async Task<IActionResult> FormByLink(string token, CancellationToken ct)
+    {
+        if (!FormLinks.TryGetValue(token, out var l) || l.Until < DateTime.UtcNow) return Content("This link has expired. Open the agreement again from the FuelTrack app.", "text/plain; charset=utf-8");
+        var sig = await db.AgreementSignatures.AsNoTracking().FirstOrDefaultAsync(x => x.Id == l.Id, ct);
+        if (sig is null) return NotFound();
+        if (sig.PdfPath is string pdf && System.IO.File.Exists(pdf)) return PhysicalFile(pdf, "application/pdf");   // shown in the browser, not downloaded
+        if (!System.IO.File.Exists(sig.FormPath)) return NotFound();
+        return PhysicalFile(sig.FormPath, "text/html; charset=utf-8");
+    }
+
     [HttpGet("signatures/mine")]
     public async Task<IActionResult> Mine(CancellationToken ct) =>
         Ok(await db.AgreementSignatures.AsNoTracking().Where(x => x.EmployeeId == User.UserId()).OrderByDescending(x => x.SignedUtc)

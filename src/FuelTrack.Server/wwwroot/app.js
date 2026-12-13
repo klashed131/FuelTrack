@@ -378,6 +378,10 @@ function renderShell(active) {
     <aside class="side">
       <div class="side-org"><img class="side-logo" src="img/logo-white.png" alt="${esc(S.brand.organizationName)}"><div class="app-name"><span>FuelTrack</span>Fuel &amp; trip control</div></div>
       <nav class="nav">${nav}</nav>
+      <div class="side-phone">
+        <div class="side-me"><div class="avatar">${esc(initials)}</div><div><b>${esc(S.me.fullName)}</b><div class="small">${esc(S.me.employeeNo)}</div></div></div>
+        <button class="side-act" id="pw2">Password</button><button class="side-act" id="tour2">Show the tour</button><button class="side-act" id="out2">Sign out</button>
+      </div>
       <div class="side-foot">Signed in as ${esc(ROLE_LABEL[S.me.role] || S.me.role)}<br><span class="rights-side">${esc(S.brand.copyright)}</span></div>
     </aside>
     <div class="main">
@@ -407,6 +411,9 @@ function renderShell(active) {
   closeMenu();
   $('#out').onclick = logout;
   $('#pw').onclick = () => changePassword(false);
+  $('#out2').onclick = logout;
+  $('#pw2').onclick = () => { document.body.classList.remove('menu-open'); changePassword(false); };
+  $('#tour2').onclick = () => { document.body.classList.remove('menu-open'); if (typeof startTour === 'function') startTour(); };
   $('#bell').onclick = toggleNotifications;
   refreshCounters();
 }

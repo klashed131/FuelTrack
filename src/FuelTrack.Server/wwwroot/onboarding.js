@@ -243,7 +243,8 @@ function tourSteps() {
 }
 
 function startTour() {
-  const steps = tourSteps();
+  // leave out steps for buttons that are not on screen (on phones some live in the menu)
+  const steps = tourSteps().filter((st) => !st.sel || st.sel.startsWith('.nav') || ($(st.sel) && $(st.sel).getBoundingClientRect().width > 0));
   let i = 0;
   const layer = document.createElement('div');
   layer.className = 'tour-layer';
