@@ -137,7 +137,7 @@ public class OnboardingController(AppDbContext db, AgreementService agreements, 
     {
         var sig = await db.AgreementSignatures.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (sig is null) return NotFound();
-        if (sig.EmployeeId == User.UserId()) return BadRequest(new { message = "Another person must verify your own agreement." });
+        if (sig.EmployeeId == User.UserId() && !User.IsSuper()) return BadRequest(new { message = "Another person must verify your own agreement." });
         await agreements.AcknowledgeAsync(sig, User.UserId(), ct);
         return NoContent();
     }
@@ -438,7 +438,8 @@ public class AllowanceController(AppDbContext db, AccessService access, AuditSer
     [HttpPost("approve")]
     public async Task<IActionResult> Approve(ApproveRequest req, CancellationToken ct)
     {
-        if (req.EmployeeId == User.UserId()) return BadRequest(new { message = "You cannot approve your own allowance." });
+        if (req.EmployeeId == User.UserId() && !User.IsSuper()) return BadRequest(new { message = "You cannot approve your own allowance." });
+        if (req.EmployeeId == User.UserId()) req = req with { Note = (req.Note ?? "") + " (own allowance, approved by super user)" };
         if (!await access.CanApproveAsync(User, req.EmployeeId)) return Forbid();
         if (await db.AllowanceApprovals.AnyAsync(a => a.EmployeeId == req.EmployeeId && a.Month == req.Month, ct))
             return BadRequest(new { message = "This month is already approved." });

@@ -273,7 +273,7 @@ const AR = {
   'Enter the plate number, make and model.': 'أدخل رقم اللوحة والشركة المصنّعة والطراز.',
   'Without a registered car you cannot record trips or use a fuel card. Continue?': 'بدون سيارة مسجّلة لا يمكنك تسجيل الرحلات أو استخدام بطاقة الوقود. هل تريد المتابعة؟',
   'This file is not a photo. Choose a JPG or PNG photo of the registration card.': 'هذا الملف ليس صورة. اختر صورة JPG أو PNG لبطاقة التسجيل.',
-  'Skip': 'تخطّي', 'Back': 'رجوع', 'Next': 'التالي', 'Finish': 'إنهاء', 'Show the tour': 'عرض الجولة', 'My signed agreement': 'اتفاقيتي الموقّعة',
+  'Skip': 'تخطّي', 'Back': 'رجوع', 'Next': 'التالي', 'Finish': 'إنهاء', 'Show the tour': 'عرض الجولة', 'My signed agreement': 'اتفاقيتي الموقّعة', 'Add the registration card later': 'إضافة بطاقة التسجيل لاحقاً', 'Upload registration card (needed before trips)': 'رفع بطاقة التسجيل (مطلوبة قبل الرحلات)', 'You can upload the registration card later. Trips can only be recorded after it is uploaded.': 'يمكنك رفع بطاقة التسجيل لاحقاً. لا يمكن تسجيل الرحلات إلا بعد رفعها.',
   'My dashboard: your trips, the Tarahum fuel in your car, your allowance and your requests at a glance.': 'لوحتي: رحلاتك ووقود تراحم في سيارتك وبدلك وطلباتك في لمحة واحدة.',
   'Overview: every driver you are responsible for, with anything that needs attention first.': 'نظرة عامة: كل السائقين الذين تتابعهم، مع ما يحتاج إلى انتباه أولاً.',
   'Trips: every work trip recorded in the app, with its route, distance and fuel.': 'الرحلات: كل رحلة عمل مسجّلة في التطبيق مع مسارها ومسافتها ووقودها.',

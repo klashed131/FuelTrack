@@ -27,7 +27,7 @@ function saveAuth(tokens) {
 }
 function logout() {
   S.access = S.refresh = S.me = null; S.people = null; S.onb = null; S.tourShown = false;
-  ['ft_access', 'ft_refresh', 'ft_me'].forEach((k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); });
+  ['ft_access', 'ft_refresh', 'ft_me', 'ft_card_later'].forEach((k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); });
   location.hash = '#/login';
   route();
 }

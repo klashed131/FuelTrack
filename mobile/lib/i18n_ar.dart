@@ -328,4 +328,7 @@ const arDict = <String, String>{
   "The agreement could not be loaded. Connect to the internet and try again. You must sign it before recording trips.": "تعذّر تحميل الاتفاقية. اتصل بالإنترنت وحاول مرة أخرى. يجب توقيعها قبل تسجيل الرحلات.",
   "Take a photo": "التقاط صورة",
   "Choose from photos": "اختيار من الصور",
+  "Add the registration card later": "إضافة بطاقة التسجيل لاحقاً",
+  "You can use the app, but trips can only be recorded after the registration card is uploaded.": "يمكنك استخدام التطبيق، لكن لا يمكن تسجيل الرحلات إلا بعد رفع بطاقة التسجيل.",
+  "Upload your car registration card (Mulkiya) before recording trips.": "ارفع بطاقة تسجيل سيارتك (الملكية) قبل تسجيل الرحلات.",
 };

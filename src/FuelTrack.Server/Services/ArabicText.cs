@@ -21,6 +21,8 @@ public static class ArabicText
         ["Approved by your manager"] = "تم الاعتماد من مديرك",
         ["Account locked"] = "تم قفل الحساب",
         ["Missed trip to approve"] = "رحلة فائتة بانتظار الاعتماد", ["Missed trip approved"] = "تم اعتماد الرحلة الفائتة", ["Missed trip rejected"] = "تم رفض الرحلة الفائتة",
+        ["Upload your car registration card (Mulkiya) before recording trips."] = "ارفع بطاقة تسجيل سيارتك (الملكية) قبل تسجيل الرحلات.",
+        ["Please sign the staff agreement first."] = "يرجى توقيع اتفاقية الموظفين أولاً.",
         ["Choose one of your cars."] = "اختر إحدى سياراتك.", ["The end time must be after the start time."] = "يجب أن يكون وقت النهاية بعد وقت البداية.",
         ["The trip can't be in the future."] = "لا يمكن أن تكون الرحلة في المستقبل.", ["Enter where you went and the purpose of the trip."] = "أدخل وجهتك والغرض من الرحلة.",
         ["Say briefly why the trip wasn't recorded."] = "اذكر باختصار سبب عدم تسجيل الرحلة.", ["The odometer at the end must be higher than at the start."] = "يجب أن تكون قراءة العداد في النهاية أعلى من البداية.",

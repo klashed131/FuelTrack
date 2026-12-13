@@ -134,7 +134,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _startTrip() async {
     // The staff agreement (with location consent) must be signed before any trip
-    if (!await Onboarding.ensure(context, showTour: false)) return;
+    if (!await Onboarding.ensure(context, showTour: false, forTrip: true)) return;
     if (!mounted) return;
     if (AppState.I.vehicles.isEmpty) {
       final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const CarSetupPage()));

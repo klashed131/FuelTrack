@@ -86,6 +86,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         if (await agreements.MustSignAsync(me, ct)) return BadRequest(new { message = "Please sign the staff agreement first." });
         var v = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == req.VehicleId && x.EmployeeId == me, ct);
         if (v is null) return BadRequest(new { message = "Choose one of your cars." });
+        if (v.RegistrationCardPath is null) return BadRequest(new { message = "Upload your car registration card (Mulkiya) before recording trips." });
         var start = DateTime.SpecifyKind(req.StartUtc.ToUniversalTime(), DateTimeKind.Utc);
         var end = DateTime.SpecifyKind(req.EndUtc.ToUniversalTime(), DateTimeKind.Utc);
         if (end <= start) return BadRequest(new { message = "The end time must be after the start time." });
@@ -134,7 +135,8 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         var t = await db.Trips.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (t is null) return NotFound();
         if (!await access.CanApproveAsync(User, t.EmployeeId)) return Forbid();
-        if (t.EmployeeId == User.UserId()) return BadRequest(new { message = "You cannot approve your own trip." });
+        if (t.EmployeeId == User.UserId() && !User.IsSuper()) return BadRequest(new { message = "You cannot approve your own trip." });
+        if (t.EmployeeId == User.UserId()) req = req with { Note = string.IsNullOrWhiteSpace(req.Note) ? "Own trip, reviewed by super user" : req.Note + " (own trip, reviewed by super user)" };
         if (t.Status == TripStatus.PendingApproval)
         {
             if (!req.Accept && string.IsNullOrWhiteSpace(req.Note)) return BadRequest(new { message = "Please give the reason for rejecting." });

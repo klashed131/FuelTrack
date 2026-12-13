@@ -23,10 +23,11 @@ BuildContext? homeContext;
 
 class Onboarding {
   static bool _running = false;
+  static bool _cardLater = false; // "add the registration card later" chosen in this session
 
   /// Runs any step the employee still has to do. Returns true when the employee may record trips
   /// (agreement signed, or not required for this account). Safe to call often.
-  static Future<bool> ensure(BuildContext context, {bool showTour = true}) async {
+  static Future<bool> ensure(BuildContext context, {bool showTour = true, bool forTrip = false}) async {
     if (_running) return false;
     _running = true;
     try {
@@ -51,19 +52,33 @@ class Onboarding {
         st = Map<String, dynamic>.from(await Api.get('/api/onboarding'));
       }
       await LocalDb.put('agreementSigned', true);
-      if (st['needsCar'] == true) {
+      var tripsBlocked = false;
+      if (st['needsCar'] == true && st['noCarForWork'] != true) {
         if (!context.mounted) return false;
-        final ok = await Navigator.push<bool>(context, MaterialPageRoute(fullscreenDialog: true,
-            builder: (_) => CarOnboardingPage(car: st['car'] == null ? null : Map<String, dynamic>.from(st['car']))));
-        if (ok != true) return false;
-        didSteps = true;
+        if (forTrip || !_cardLater) {
+          final r = await Navigator.push<Object?>(context, MaterialPageRoute(fullscreenDialog: true,
+              builder: (_) => CarOnboardingPage(car: st['car'] == null ? null : Map<String, dynamic>.from(st['car']), allowLater: true)));
+          if (r == true) {
+            didSteps = true;
+          } else {
+            _cardLater = true;
+            tripsBlocked = true;
+            if (r != 'later') return false;
+          }
+        } else {
+          tripsBlocked = true;
+        }
+      }
+      if (tripsBlocked && forTrip) {
+        if (context.mounted) snack(context, 'Upload your car registration card (Mulkiya) before recording trips.', error: true);
+        return false;
       }
       if (didSteps) await AppState.I.pull().catchError((_) {});
       if (showTour && st['tourAppDone'] != true && context.mounted) {
         await Navigator.push(context, MaterialPageRoute(fullscreenDialog: true, builder: (_) => const WelcomePage()));
         if (context.mounted) await AppTour.start(context);
       }
-      return true;
+      return !tripsBlocked;
     } catch (_) {
       return false;
     } finally {
@@ -395,7 +410,8 @@ Future<String> photoDataUrl(String path) async {
 
 class CarOnboardingPage extends StatefulWidget {
   final Map<String, dynamic>? car;
-  const CarOnboardingPage({super.key, this.car});
+  final bool allowLater;
+  const CarOnboardingPage({super.key, this.car, this.allowLater = false});
   @override
   State<CarOnboardingPage> createState() => _CarOnboardingPageState();
 }
@@ -505,6 +521,15 @@ class _CarOnboardingPageState extends State<CarOnboardingPage> {
               child: Text(_busy ? 'Saving…' : 'Save and continue'),
             ),
             const SizedBox(height: 6),
+            if (widget.allowLater)
+              OutlinedButton(
+                onPressed: () => Navigator.pop(context, 'later'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                child: const Text('Add the registration card later'),
+              ),
+            if (widget.allowLater)
+              const Padding(padding: EdgeInsets.only(top: 6), child: Text('You can use the app, but trips can only be recorded after the registration card is uploaded.',
+                  textAlign: TextAlign.center, style: TextStyle(color: Brand.ink2, fontSize: 12.5))),
             TextButton(onPressed: _noCar, child: const Text("I don't use my car for Tarahum work")),
           ]),
         ),

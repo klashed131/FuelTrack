@@ -34,7 +34,7 @@ async function onboardingGate() {
   if (S.onb === null) S.onb = await api('/api/onboarding').catch(() => false);
   if (!S.onb) return false;
   if (S.onb.needsAgreement) { renderAgreement(); return true; }
-  if (S.onb.needsCar) { renderCarSetup(); return true; }
+  if (S.onb.needsCar && !S.onb.noCarForWork && !sessionStorage.getItem('ft_card_later')) { renderCarSetup(); return true; }
   return false;
 }
 async function refreshOnboarding() { S.onb = null; await onboardingGate() || route(); }
@@ -158,6 +158,7 @@ async function renderCarSetup() {
     </div>
     <div class="onb-actions">
       <button class="ghost" id="noCar">I don't use my car for Tarahum work</button>
+      <button id="cardLater">Add the registration card later</button>
       <button class="primary" id="saveCar">Save and continue</button></div>`);
   const fillModels = () => {
     const list = cat[$('#make')?.value] || [];
@@ -178,6 +179,20 @@ async function renderCarSetup() {
   $('#noCar').onclick = async () => {
     if (!confirm(tr('Without a registered car you cannot record trips or use a fuel card. Continue?'))) return;
     try { await api('/api/onboarding/no-car', { method: 'POST', body: { noCar: true } }); await refreshOnboarding(); } catch (e) { fail(e); }
+  };
+  $('#cardLater').onclick = async () => {
+    // Save the car details if they were typed, then continue; trips stay blocked in the app until the card is uploaded
+    try {
+      const plate = $('#plate').value.trim(), make = $('#make').value.trim(), model = $('#model').value.trim();
+      if (!car?.id && plate && make && model) {
+        await api('/api/vehicles', { method: 'POST', body: {
+          plateNumber: plate, make, model, year: Number($('#year').value) || null, fuelGrade: $('#grade').value,
+          tankCapacityLitres: Number($('#tank').value) || 60, ratedLPer100Km: Number($('#l100').value) || 9, cityFactor: null } });
+      }
+    } catch (e) { fail(e); return; }
+    sessionStorage.setItem('ft_card_later', '1');
+    toast('You can upload the registration card later. Trips can only be recorded after it is uploaded.', 'ok');
+    route();
   };
   $('#saveCar').onclick = async () => {
     const b = $('#saveCar');
@@ -281,6 +296,17 @@ function afterRender() {
     $('#bell').before(b);
   }
   if (S.onb && !S.onb.tourWebDone && !S.tourShown) { S.tourShown = true; setTimeout(startTour, 500); }
+  // Registration card postponed: a reminder button on My dashboard
+  if (S.onb?.needsCar && !S.onb.noCarForWork && (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'me') === 'me' && !$('#addCard')) {
+    const host = $('#content .page-head');
+    if (host) {
+      const b = document.createElement('button');
+      b.id = 'addCard'; b.className = 'primary sm'; b.style.margin = '8px 8px 0 0';
+      b.textContent = tr('Upload registration card (needed before trips)');
+      b.onclick = () => { sessionStorage.removeItem('ft_card_later'); renderCarSetup(); };
+      host.after(b);
+    }
+  }
   // "My signed agreement" on My dashboard
   const sig = S.onb?.signature;
   const page = (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) || 'me';

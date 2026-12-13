@@ -20,6 +20,8 @@ public static class ClaimsExtensions
     public static UserRole Role(this ClaimsPrincipal u) => Enum.Parse<UserRole>(u.FindFirstValue(ClaimTypes.Role) ?? nameof(UserRole.Employee));
     public static bool SeesEveryone(this ClaimsPrincipal u) => u.Role() is UserRole.Admin or UserRole.Developer or UserRole.Finance or UserRole.Procurement or UserRole.ProcurementManager;
     public static bool IsAdmin(this ClaimsPrincipal u) => u.Role() is UserRole.Admin or UserRole.Developer;
+    /// <summary>Super user (developer role or the super-user flag): may act on anything, including their own items (logged).</summary>
+    public static bool IsSuper(this ClaimsPrincipal u) => u.IsInRole(nameof(UserRole.Developer));
 }
 
 /// <summary>Who may see / act on whose data.</summary>
@@ -48,6 +50,7 @@ public class AccessService(AppDbContext db)
     /// Procurement can see everything but does not approve (they load the card after approval).</summary>
     public async Task<bool> CanApproveAsync(ClaimsPrincipal u, Guid employeeId)
     {
+        if (u.IsSuper()) return true;
         if (u.UserId() == employeeId) return false;
         if (u.Role() is UserRole.Admin or UserRole.Developer or UserRole.Finance) return true;
         if (u.Role() != UserRole.Manager) return false;
