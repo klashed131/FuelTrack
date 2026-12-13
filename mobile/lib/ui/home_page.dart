@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 import 'package:sqflite/sqflite.dart';
 import '../app_state.dart';
 import '../db.dart';

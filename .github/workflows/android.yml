@@ -48,6 +48,23 @@ jobs:
             --notes "FuelTrack.apk: open this page on the Android phone, download FuelTrack.apk and install it (allow 'Install unknown apps' for the browser when asked). New builds install over the old one and keep the data. Commit ${{ github.sha }}." \
             --prerelease
 
+      - name: Add FuelTrack.apk to the iPhone + server release of the same commit
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # One place to download everything: wait (up to 20 min) for the iPhone build of this commit, then attach the APK to it
+          for i in $(seq 1 40); do
+            TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=20" --jq '[.[] | select(.tag_name|startswith("ios-build-")) | select(.body|contains("${{ github.sha }}"))][0].tag_name // ""')
+            if [ -n "$TAG" ]; then
+              gh release upload "$TAG" mobile/build/FuelTrack.apk --clobber -R "${{ github.repository }}"
+              gh release edit "$TAG" -R "${{ github.repository }}" --title "FuelTrack build $(echo $TAG | sed 's/ios-build-//') (iPhone + Android app + Windows server files)"
+              echo "Added FuelTrack.apk to $TAG"; exit 0
+            fi
+            sleep 30
+          done
+          echo "No iPhone release for this commit; the APK is in android-build-${{ github.run_number }}"
+
       - name: Save build log
         if: always()
         shell: bash
