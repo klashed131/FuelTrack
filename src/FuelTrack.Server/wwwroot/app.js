@@ -393,7 +393,7 @@ function renderShell(active) {
         <button class="sm tb-pw" id="pw">Password</button><button class="sm tb-out" id="out">Sign out</button>
       </div>
       <div class="side-shade" id="shade"></div>
-      <div class="print-only print-head">${brandLogo('print-logo')}<b>${esc(S.brand.organizationName)}</b> · FuelTrack report</div>
+      <div class="print-only print-head"><div class="ph-text"><b>${esc(S.brand.organizationName)}</b> · FuelTrack report</div>${brandLogo('print-logo')}</div><img class="print-only print-wm" src="img/emblem.png" alt="">
       <div class="content" id="content"></div>
       <footer class="app-foot">${esc(S.brand.copyright)} · FuelTrack, developed by ${DEVELOPER}</footer>
     </div></div>`;

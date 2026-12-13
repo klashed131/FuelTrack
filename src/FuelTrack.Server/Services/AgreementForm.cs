@@ -45,10 +45,10 @@ public static class AgreementForm
 @page { size: A4; margin: 16mm 14mm 18mm; }
 * { box-sizing: border-box; }
 body { font-family: "Segoe UI", "Noto Naskh Arabic", "Arial", sans-serif; color: #0f1f3d; font-size: 10.5pt; line-height: 1.5; margin: 0; }
-.wm { position: fixed; top: 28%; left: 15%; width: 70%; opacity: .06; z-index: -1; }
-.head { display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid #c4a46b; padding-bottom: 8px; margin-bottom: 12px; }
+.wm { position: fixed; top: 50%; left: 50%; width: 62%; transform: translate(-50%, -50%); opacity: .07; z-index: -1; }
+.head { display: flex; direction: ltr; flex-direction: row-reverse; align-items: center; justify-content: space-between; border-bottom: 3px solid #c4a46b; padding-bottom: 8px; margin-bottom: 12px; }
 .head img { height: 62px; }
-.head .meta { text-align: end; font-size: 9pt; color: #44506a; }
+.head .meta { text-align: left; font-size: 9pt; color: #44506a; }
 h1 { font-size: 15pt; margin: 4px 0 2px; color: #0b3a78; }
 h2 { font-size: 11.5pt; margin: 14px 0 4px; color: #0b3a78; page-break-after: avoid; }
 p { margin: 4px 0; }
@@ -70,7 +70,7 @@ ul.st li { margin: 4px 0; }
 <button class="print" onclick="window.print()">{{L("Print / Save as PDF", "طباعة / حفظ PDF")}}</button>
 <div class="head">
   {{(logo.Length > 0 ? $"<img src=\"{logo}\" alt=\"Tarahum Charity Foundation\">" : "<b>Tarahum Charity Foundation</b>")}}
-  <div class="meta">{{L("Reference", "المرجع")}}: <b>{{E(sig.ReferenceNo)}}</b><br>{{L("Version", "الإصدار")}} {{sig.VersionNo}}.0 · {{L("Signed", "تاريخ التوقيع")}} {{E(signedLocal)}}</div>
+  <div class="meta" dir="{{(ar ? "rtl" : "ltr")}}">{{L("Reference", "المرجع")}}: <b>{{E(sig.ReferenceNo)}}</b><br>{{L("Version", "الإصدار")}} {{sig.VersionNo}}.0 · {{L("Signed", "تاريخ التوقيع")}} {{E(signedLocal)}}</div>
 </div>
 <h1>{{(ar ? AgreementService.FormTitleAr : AgreementService.FormTitleEn)}}</h1>
 <table>
