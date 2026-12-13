@@ -152,7 +152,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
 
         if (amount is > 0) req.RequestedAmountAed = amount.Value;
         var actorRole = await db.Employees.AsNoTracking().Where(e => e.Id == userId).Select(e => e.Role).FirstAsync(ct);
-        if (stage == TopUpStatus.PendingApproval && actorRole == UserRole.ProcurementManager)
+        if (stage == TopUpStatus.PendingApproval && actorRole is UserRole.ProcurementManager or UserRole.Admin)
         {
             // The direct manager is also the procurement manager: one approval covers both steps.
             req.ManagerById = userId; req.ManagerUtc = DateTime.UtcNow; req.ManagerNote = note;

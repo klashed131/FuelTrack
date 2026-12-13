@@ -1007,7 +1007,8 @@ async function pageEmployees(el, _id, q) {
       ${field('Manager (approves their top-ups)', `<select name="managerId" data-type="nullable"><option value="">— none —</option>${managers.filter((m) => m.id !== e.id).map((m) => opt(m.id, m.fullName, e.managerId)).join('')}</select>`)}
       ${field(isNew ? 'First password (they change it on first login)' : 'Reset password (leave empty to keep)', '<input name="newPassword" data-type="nullable" type="text" autocomplete="off">')}
       <label class="check full"><input type="checkbox" name="isDriver" ${e.isDriver ? 'checked' : ''}> Uses the app / drives for work</label>
-      <label class="check full"><input type="checkbox" name="isActive" ${e.isActive ? 'checked' : ''}> Active</label></div>`,
+      <label class="check full"><input type="checkbox" name="isActive" ${e.isActive ? 'checked' : ''}> Active</label></div>
+      ${isRole('Admin') ? '' : '<div class="notice warn" style="margin-top:14px">Only the Admin account can change employee details. Sign in as admin to edit.</div>'}`,
     isRole('Admin') ? [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
       if (isNew) await api('/api/admin/employees', { method: 'POST', body: f });

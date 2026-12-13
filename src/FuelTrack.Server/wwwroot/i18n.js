@@ -240,6 +240,7 @@ const AR = {
   'Direct manager': 'المدير المباشر', 'Procurement manager': 'مدير المشتريات', 'Above limits': 'فوق الحدود', 'Employee ID': 'الرقم الوظيفي',
   '[resolved]': '[تمت المعالجة]', 'ManualLoad': 'تعبئة مسجلة', 'Rejected': 'مرفوض', 'Open': 'مفتوحة', 'Resolved': 'تمت المعالجة',
 
+  'Only the Admin account can change employee details. Sign in as admin to edit.': 'يمكن لحساب مسؤول النظام فقط تعديل بيانات الموظفين. سجّل الدخول كمسؤول للتعديل.',
   // ---- team & live (new pages)
   'My team': 'فريقي', 'Team': 'الفريق',
 };
