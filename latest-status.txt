@@ -1,1 +1,1 @@
-build 23: failure (commit d2060e5a80d6eb636b27246f2909fd0ef34a0da9)
+build 24: success (commit 12519aa7c82c8928785ac424a6b6a735596685a1)
