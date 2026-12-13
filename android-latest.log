@@ -172,8 +172,10 @@ Try `flutter pub outdated` for more information.
 Analyzing mobile...                                             
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/home/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/home/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
+  error • The getter 'ltr' isn't defined for the type 'TextDirection' • lib/ui/home_page.dart:205:40 • undefined_getter
 
-1 issue found. (ran in 11.3s)
+2 issues found. (ran in 10.4s)
+!! analyzer reported errors (see above)
 == Build
 
 Running Gradle task 'assembleRelease'...                        
@@ -204,12 +206,24 @@ Preparing "Install Android SDK Platform 33 (revision 3)".
 Installing Android SDK Platform 33 in /usr/local/lib/android/sdk/platforms/android-33
 "Install Android SDK Platform 33 (revision 3)" complete.
 "Install Android SDK Platform 33 (revision 3)" finished.
-Font asset "MaterialIcons-Regular.otf" was tree-shaken, reducing it from 1645184 to 10320 bytes (99.4% reduction). Tree-shaking can be disabled by providing the --no-tree-shake-icons flag when building your app.
-Generating lint files for backported methods only (compile API B)
-Generating lint files for com.tools.android:desugar_jdk_libs:1.2.2 (compile API R)
-Caught exception: Already watching path: /home/runner/work/FuelTrack/FuelTrack/mobile/android
-Generating lint files for com.tools.android:desugar_jdk_libs_configuration:2.0.4 (compile API R)
-Running Gradle task 'assembleRelease'...                          311.4s
-✓ Built build/app/outputs/flutter-apk/app-release.apk (106.0MB)
--rw-r--r-- 1 runner runner 105963274 Dec 13 20:52 build/FuelTrack.apk
-== BUILD OK
+lib/ui/home_page.dart:205:40: Error: Member not found: 'ltr'.
+          textDirection: TextDirection.ltr,
+                                       ^^^
+Target kernel_snapshot_program failed: Exception
+
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileFlutterBuildRelease'.
+> Process 'command '/opt/hostedtoolcache/flutter/stable-3.24.5-x64/flutter/bin/flutter'' finished with non-zero exit value 1
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 2m 14s
+Running Gradle task 'assembleRelease'...                          134.8s
+Gradle task assembleRelease failed with exit code 1
