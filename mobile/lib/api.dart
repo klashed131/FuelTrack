@@ -37,10 +37,18 @@ class Api {
 
   static bool get loggedIn => _access != null;
 
+  /// Permanent internet address of the office server (Cloudflare tunnel) - works from anywhere.
+  static const permanentUrl = 'https://app.tarahumdrive.com';
+
   static String normalize(String url) {
     var u = url.trim();
     if (u.isEmpty) return u;
-    if (!u.startsWith('http://') && !u.startsWith('https://')) u = 'http://$u';
+    if (!u.startsWith('http://') && !u.startsWith('https://')) {
+      // Office PC address (IP, .local or a plain name) -> http on port 5080; an internet name -> https
+      final host = u.split('/').first.split(':').first;
+      final local = RegExp(r'^\d+\.\d+\.\d+\.\d+$').hasMatch(host) || !host.contains('.') || host.endsWith('.local');
+      u = local ? 'http://$u' : 'https://$u';
+    }
     if (u.endsWith('/')) u = u.substring(0, u.length - 1);
     if (RegExp(r'^http://[^/:]+$').hasMatch(u)) u = '$u:5080';
     return u;
@@ -53,7 +61,7 @@ class Api {
 
   /// Finds a server address that answers (office first, then internet).
   static Future<bool> findServer() async {
-    final candidates = <String>{if (baseUrl != null) baseUrl!, ...addresses}.toList();
+    final candidates = <String>{if (baseUrl != null) baseUrl!, ...addresses, permanentUrl}.toList();
     if (candidates.isEmpty) return false;
     // Try every address at the same time and use the first one that answers.
     final done = Completer<String?>();

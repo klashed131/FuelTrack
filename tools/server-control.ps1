@@ -12,6 +12,12 @@ $LogsDir     = Join-Path $Root 'logs'
 $TunnelLog   = Join-Path $LogsDir 'remote-access.log'
 $TunnelPid   = Join-Path $Root 'remote-access.pid'
 $TunnelUrlF  = Join-Path $Root 'remote-access.url'
+# Permanent remote access (named Cloudflare tunnel, runs as its own Windows service)
+$PermHost    = 'app.tarahumdrive.com'
+$PermSvcName = 'FuelTrackRemoteAccess'
+$PermName    = 'fueltrack'
+$CfDir       = Join-Path $Root 'cloudflared'
+$SetupLog    = Join-Path $LogsDir 'remote-access-setup.log'
 New-Item -ItemType Directory -Force -Path $Root, $ToolsDir, $LogsDir | Out-Null
 Set-Location $Root
 try {
@@ -73,10 +79,56 @@ function Get-TunnelUrl {
     return $null
 }
 
+function Get-PermSvc { Get-Service -Name $PermSvcName -ErrorAction SilentlyContinue }
+function Test-Url([string]$url, [int]$ms = 3000) {
+    try {
+        $req = [System.Net.HttpWebRequest]::Create($url); $req.Timeout = $ms; $req.ReadWriteTimeout = $ms
+        $res = $req.GetResponse(); $ok = ([int]$res.StatusCode -eq 200); $res.Close(); return $ok
+    } catch { return $false }
+}
+# internet check of the permanent address, at most every 30 seconds (keeps the window responsive)
+$script:permOk = $false; $script:permChecked = [DateTime]::MinValue
+function Test-PermOk {
+    if (((Get-Date) - $script:permChecked).TotalSeconds -ge 30 -or -not $script:permOk) {
+        if (((Get-Date) - $script:permChecked).TotalSeconds -ge 8) {
+            $script:permOk = Test-Url "https://$PermHost/api/health" 3000; $script:permChecked = Get-Date
+        }
+    }
+    return $script:permOk
+}
+function Write-SetupLog([string]$t) { Add-Content -Path $SetupLog -Value ("{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $t) -Encoding UTF8 }
+# Runs cloudflared and returns @{ Code; Out (stdout); Err (stderr) } while keeping the window responsive
+function Invoke-Cf([string]$exe, [string[]]$cfArgs, [int]$timeout = 120) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = ($cfArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    Write-SetupLog "> cloudflared $($psi.Arguments)"
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+    $end = (Get-Date).AddSeconds($timeout)
+    while (-not $p.HasExited -and (Get-Date) -lt $end) { Wait-Ui 300 }
+    if (-not $p.HasExited) { try { $p.Kill() } catch { }; Write-SetupLog 'timed out'; return @{ Code = -1; Out = ''; Err = 'timed out' } }
+    $p.WaitForExit()
+    $r = @{ Code = $p.ExitCode; Out = $o.Result; Err = $e.Result }
+    Write-SetupLog ("exit {0}`n{1}`n{2}" -f $r.Code, $r.Out, $r.Err)
+    return $r
+}
+function Ensure-Cloudflared {
+    $target = Join-Path $ToolsDir 'cloudflared.exe'
+    if (Test-Path $target) { return $target }
+    $cf = Find-Cloudflared
+    if ($cf) { Copy-Item $cf $target -Force; return $target }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $target
+    return $target
+}
+
 # ---------- window
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'FuelTrack Server Control'
-$form.ClientSize = New-Object System.Drawing.Size(560, 640)
+$form.ClientSize = New-Object System.Drawing.Size(560, 690)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
@@ -155,7 +207,7 @@ $btnRestart = New-Btn $card1 'Restart' 350 124 150 46 $Blue
 $btnDash    = New-Btn $card1 'Open dashboard' 20 180 480 36 (C '#EEF3FF') $Blue
 
 # --- remote access card
-$card2 = New-Card 392 176
+$card2 = New-Card 392 222
 New-Label $card2 'REMOTE ACCESS (use the app / dashboard outside the office)' 20 16 480 18 8.5 ([System.Drawing.FontStyle]::Bold) $Ink2 | Out-Null
 $lblTunnel = New-Label $card2 'Off' 20 40 480 26 12.5 ([System.Drawing.FontStyle]::Bold)
 $lnkUrl = New-Object System.Windows.Forms.LinkLabel
@@ -164,11 +216,12 @@ $card2.Controls.Add($lnkUrl)
 $btnTunnelOn  = New-Btn $card2 'Turn on'   20  112 150 44 $Navy2
 $btnTunnelOff = New-Btn $card2 'Turn off'  185 112 150 44 (C '#E5E9F2') $Ink
 $btnCopy      = New-Btn $card2 'Copy link' 350 112 150 44 $Gold $Navy
+$btnPerm      = New-Btn $card2 "Set up permanent address  ($PermHost)" 20 166 480 38 (C '#EEF3FF') $Blue
 
 # --- footer
-$btnLogs    = New-Btn $form 'Logs'    20  584 100 32 (C '#E5E9F2') $Ink
-$btnBackups = New-Btn $form 'Backups' 128 584 100 32 (C '#E5E9F2') $Ink
-$foot = New-Label $form ([char]0x00A9 + ' 2026 Faraz Moula. All rights reserved.') 240 590 300 22 8.5 ([System.Drawing.FontStyle]::Regular) $Ink2
+$btnLogs    = New-Btn $form 'Logs'    20  634 100 32 (C '#E5E9F2') $Ink
+$btnBackups = New-Btn $form 'Backups' 128 634 100 32 (C '#E5E9F2') $Ink
+$foot = New-Label $form ([char]0x00A9 + ' 2026 Faraz Moula. All rights reserved.') 240 640 300 22 8.5 ([System.Drawing.FontStyle]::Regular) $Ink2
 $foot.TextAlign = 'MiddleRight'
 
 $tip = New-Object System.Windows.Forms.ToolTip
@@ -201,6 +254,23 @@ function Refresh-Status {
     }
     $btnDash.Enabled = [bool]$h
 
+    $perm = Get-PermSvc
+    $btnPerm.Visible = -not $perm
+    if ($perm) {
+        $url = "https://$PermHost"
+        $lnkUrl.Text = $url
+        if ($perm.Status -eq 'Running') {
+            if (-not $h) { $lblTunnel.Text = 'On - waiting for the server'; $lblTunnel.ForeColor = $Amber }
+            elseif (Test-PermOk) { $lblTunnel.Text = 'On - permanent address'; $lblTunnel.ForeColor = $Green }
+            else { $lblTunnel.Text = 'Connecting...'; $lblTunnel.ForeColor = $Amber }
+            $btnTunnelOn.Enabled = $false; $btnTunnelOff.Enabled = $true
+        } else {
+            $lblTunnel.Text = 'Off (permanent address is set up)'; $lblTunnel.ForeColor = $Ink2
+            $btnTunnelOn.Enabled = $true; $btnTunnelOff.Enabled = $false
+        }
+        $btnCopy.Enabled = $true
+        return
+    }
     $tp = Get-TunnelProcess
     $other = Get-Process -Name cloudflared -ErrorAction SilentlyContinue | Where-Object { -not $tp -or $_.Id -ne $tp.Id }
     if ($tp) {
@@ -247,6 +317,10 @@ $btnLogs.Add_Click({ Start-Process explorer.exe $LogsDir })
 $btnBackups.Add_Click({ $p = Join-Path $Root 'backups'; New-Item -ItemType Directory -Force -Path $p | Out-Null; Start-Process explorer.exe $p })
 
 $btnTunnelOn.Add_Click({
+    if (Get-PermSvc) {
+        try { Start-Service -Name $PermSvcName -ErrorAction Stop } catch { Fail "Could not start remote access: $($_.Exception.Message)" }
+        Wait-Ui 3000; Refresh-Status; return
+    }
     $cf = Find-Cloudflared
     if (-not $cf) {
         $r = [System.Windows.Forms.MessageBox]::Show($form, "Remote access needs Cloudflare's small 'cloudflared' program (free). Download it now?", 'FuelTrack', 'YesNo', 'Question')
@@ -272,6 +346,11 @@ $btnTunnelOn.Add_Click({
     } else { Fail 'Could not get a link from Cloudflare. Check the internet connection and try again.' }
 })
 $btnTunnelOff.Add_Click({
+    if (Get-PermSvc) {
+        $r = [System.Windows.Forms.MessageBox]::Show($form, "Turn off remote access?`n`nPhones outside the office will not be able to send trips until it is turned on again. (Office Wi-Fi keeps working.)", 'FuelTrack', 'YesNo', 'Question')
+        if ($r -eq 'Yes') { try { Stop-Service -Name $PermSvcName -Force -ErrorAction Stop } catch { Fail "Could not stop: $($_.Exception.Message)" } }
+        Refresh-Status; return
+    }
     $tp = Get-TunnelProcess
     if ($tp) { Stop-Process -Id $tp.Id -Force -ErrorAction SilentlyContinue }
     else {
@@ -280,6 +359,118 @@ $btnTunnelOff.Add_Click({
     }
     Remove-Item $TunnelPid, $TunnelUrlF -ErrorAction SilentlyContinue
     Refresh-Status
+})
+
+$btnPerm.Add_Click({
+    $msg = "This sets up the permanent address:`n`n    https://$PermHost`n`n" +
+           "1. A browser opens the Cloudflare sign-in page.`n" +
+           "2. Sign in, click 'tarahumdrive.com', then click 'Authorize'.`n" +
+           "3. Come back to this window - it finishes by itself (about 1 minute).`n`n" +
+           "After this, remote access starts by itself with Windows and the address never changes.`n`nContinue?"
+    $r = [System.Windows.Forms.MessageBox]::Show($form, $msg, 'FuelTrack - permanent address', 'YesNo', 'Information')
+    if ($r -ne 'Yes') { return }
+    $timer.Stop(); $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    $btnPerm.Enabled = $false
+    function Say([string]$t) { $lblTunnel.Text = $t; $lblTunnel.ForeColor = $Amber; Write-SetupLog "== $t"; Wait-Ui 50 }
+    try {
+        New-Item -ItemType Directory -Force -Path $CfDir | Out-Null
+        Say 'Getting cloudflared...'
+        $cf = Ensure-Cloudflared
+
+        # 1. Sign in to Cloudflare (once): saves cert.pem in the user profile
+        $cert = Join-Path $env:USERPROFILE '.cloudflared\cert.pem'
+        if (-not (Test-Path $cert)) {
+            Say 'Waiting for you to sign in to Cloudflare in the browser...'
+            $lnkUrl.Text = 'If no browser opened, open https://dash.cloudflare.com and try again.'
+            $loginLog = Join-Path $LogsDir 'cloudflare-login.log'
+            Remove-Item $loginLog, "$loginLog.out" -ErrorAction SilentlyContinue
+            $lp = Start-Process -FilePath $cf -ArgumentList @('tunnel', 'login') -WindowStyle Hidden -RedirectStandardError $loginLog -RedirectStandardOutput "$loginLog.out" -PassThru
+            $end = (Get-Date).AddMinutes(10); $shown = $false
+            while (-not $lp.HasExited -and (Get-Date) -lt $end -and -not (Test-Path $cert)) {
+                if (-not $shown -and (Test-Path $loginLog)) {
+                    $m = [regex]::Match((Get-Content $loginLog -Raw -ErrorAction SilentlyContinue), 'https://dash\.cloudflare\.com/argotunnel\S+')
+                    if ($m.Success) { $lnkUrl.Text = $m.Value; $shown = $true; Say 'Sign in to Cloudflare in the browser (or click the link below)...' }
+                }
+                Wait-Ui 500
+            }
+            Wait-Ui 2000
+            if (-not $lp.HasExited) { try { $lp.Kill() } catch { } }
+            if (-not (Test-Path $cert)) { throw "Cloudflare sign-in was not completed. Press the button again and click 'Authorize' in the browser." }
+        }
+        Copy-Item $cert (Join-Path $CfDir 'cert.pem') -Force
+
+        # 2. Tunnel (create once, re-use afterwards)
+        Say 'Creating the tunnel...'
+        function Find-Tunnel {
+            $l = Invoke-Cf $cf @('tunnel', '--origincert', (Join-Path $CfDir 'cert.pem'), 'list', '--output', 'json') 90
+            if ($l.Code -ne 0 -or -not $l.Out.Trim()) { return $null }
+            return @($l.Out | ConvertFrom-Json) | Where-Object { $_.name -eq $PermName } | Select-Object -First 1
+        }
+        $t = Find-Tunnel
+        if (-not $t) {
+            $c = Invoke-Cf $cf @('tunnel', '--origincert', (Join-Path $CfDir 'cert.pem'), 'create', $PermName) 90
+            if ($c.Code -ne 0) { throw "Cloudflare could not create the tunnel: $($c.Err.Trim())" }
+            $t = Find-Tunnel
+        }
+        if (-not $t) { throw 'The tunnel was created but could not be found. Press the button again.' }
+        $id = $t.id
+        $cred = Join-Path $CfDir "$id.json"
+        $profileCred = Join-Path $env:USERPROFILE ".cloudflared\$id.json"
+        if (Test-Path $profileCred) { Copy-Item $profileCred $cred -Force }
+        if (-not (Test-Path $cred)) {
+            $tk = Invoke-Cf $cf @('tunnel', '--origincert', (Join-Path $CfDir 'cert.pem'), 'token', '--cred-file', $cred, $PermName) 90
+            if (-not (Test-Path $cred)) { throw "Could not get the tunnel key from Cloudflare: $($tk.Err.Trim())" }
+        }
+
+        # 3. Address app.tarahumdrive.com -> this tunnel
+        Say "Pointing $PermHost to this server..."
+        $d = Invoke-Cf $cf @('tunnel', '--origincert', (Join-Path $CfDir 'cert.pem'), 'route', 'dns', '--overwrite-dns', $PermName, $PermHost) 90
+        if ($d.Code -ne 0) { throw "Cloudflare could not set the address: $($d.Err.Trim())" }
+
+        # 4. Settings file
+        $cfg = Join-Path $CfDir 'config.yml'
+        $yaml = @(
+            "tunnel: $id",
+            "credentials-file: '$cred'",
+            "logfile: '$(Join-Path $LogsDir 'remote-access-permanent.log')'",
+            'ingress:',
+            "  - hostname: $PermHost",
+            "    service: http://127.0.0.1:$Port",
+            '  - service: http_status:404'
+        ) -join "`r`n"
+        [IO.File]::WriteAllText($cfg, $yaml, (New-Object Text.UTF8Encoding($false)))
+
+        # 5. Windows service (starts with Windows, restarts if it stops)
+        Say 'Installing remote access as a Windows service...'
+        $old = Get-PermSvc
+        if ($old) { Stop-Service $PermSvcName -Force -ErrorAction SilentlyContinue; & sc.exe delete $PermSvcName | Out-Null; Wait-Ui 1500 }
+        $bin = "`"$cf`" tunnel --no-autoupdate --config `"$cfg`" run"
+        New-Service -Name $PermSvcName -DisplayName 'FuelTrack Remote Access' -BinaryPathName $bin -StartupType Automatic -Description "Permanent internet address https://$PermHost for FuelTrack (Cloudflare tunnel)" | Out-Null
+        & sc.exe failure $PermSvcName reset= 86400 actions= restart/5000/restart/10000/restart/60000 | Out-Null
+
+        # the temporary link is no longer needed
+        $tp = Get-TunnelProcess; if ($tp) { Stop-Process -Id $tp.Id -Force -ErrorAction SilentlyContinue }
+        Remove-Item $TunnelPid, $TunnelUrlF -ErrorAction SilentlyContinue
+        Start-Service $PermSvcName
+
+        # 6. Check it from the internet
+        Say "Checking https://$PermHost ..."
+        $ok = $false; $end = (Get-Date).AddSeconds(120)
+        while ((Get-Date) -lt $end -and -not $ok) { $ok = Test-Url "https://$PermHost/api/health" 4000; if (-not $ok) { Wait-Ui 3000 } }
+        $form.Cursor = [System.Windows.Forms.Cursors]::Default
+        if ($ok) {
+            [System.Windows.Forms.Clipboard]::SetText("https://$PermHost")
+            [System.Windows.Forms.MessageBox]::Show($form, "Done! FuelTrack can now be reached from anywhere at:`n`n    https://$PermHost`n`nIt starts by itself with Windows and never changes.`nThe FuelTrack app uses this address automatically.", 'FuelTrack', 'OK', 'Information') | Out-Null
+        } else {
+            [System.Windows.Forms.MessageBox]::Show($form, "Everything is set up. The new address can take a few minutes to work the first time.`n`nTry https://$PermHost in a browser in 5 minutes.", 'FuelTrack', 'OK', 'Information') | Out-Null
+        }
+    } catch {
+        Write-SetupLog "ERROR $($_.Exception.Message)"
+        $form.Cursor = [System.Windows.Forms.Cursors]::Default
+        Fail ("Setup did not finish: " + $_.Exception.Message + "`n`nDetails are in logs\remote-access-setup.log")
+    }
+    $btnPerm.Enabled = $true
+    $timer.Start(); Refresh-Status
 })
 
 $timer = New-Object System.Windows.Forms.Timer
