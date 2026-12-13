@@ -82,15 +82,73 @@ Try `flutter pub outdated` for more information.
 Analyzing mobile...                                             
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/Users/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/Users/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
+  error • The getter 'ltr' isn't defined for the type 'TextDirection' • lib/ui/home_page.dart:205:40 • undefined_getter
 
-1 issue found. (ran in 7.9s)
+2 issues found. (ran in 7.9s)
+!! analyzer reported errors (see above)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                           1,506ms
-Running Xcode build...                                          
-Xcode build done.                                           59.4s
-✓ Built build/ios/iphoneos/Runner.app (30.0MB)
-== Package .ipa
--rw-r--r--  1 runner  staff  11822753 Dec 13 20:48 build/FuelTrack.ipa
-== BUILD OK
+Running pod install...                                             620ms
+CocoaPods' output:
+↳
+      Preparing
+
+    Analyzing dependencies
+
+    Inspecting targets to integrate
+      Using `ARCHS` setting to build architectures of target `Pods-Runner`: (``)
+      Using `ARCHS` setting to build architectures of target `Pods-RunnerTests`: (``)
+
+    Fetching external sources
+    -> Fetching podspec for `Flutter` from `Flutter`
+    -> Fetching podspec for `camera_avfoundation` from `.symlinks/plugins/camera_avfoundation/ios`
+    -> Fetching podspec for `flutter_local_notifications` from `.symlinks/plugins/flutter_local_notifications/ios`
+    -> Fetching podspec for `flutter_secure_storage` from `.symlinks/plugins/flutter_secure_storage/ios`
+    -> Fetching podspec for `ft_vision` from `.symlinks/plugins/ft_vision/ios`
+    -> Fetching podspec for `geocoding_ios` from `.symlinks/plugins/geocoding_ios/ios`
+    -> Fetching podspec for `geolocator_apple` from `.symlinks/plugins/geolocator_apple/darwin`
+    -> Fetching podspec for `path_provider_foundation` from `.symlinks/plugins/path_provider_foundation/darwin`
+    -> Fetching podspec for `sqflite_darwin` from `.symlinks/plugins/sqflite_darwin/darwin`
+    -> Fetching podspec for `url_launcher_ios` from `.symlinks/plugins/url_launcher_ios/ios`
+
+    Resolving dependencies of `Podfile`
+
+    Cloning spec repo `trunk` from `https://cdn.cocoapods.org/`
+      $ /opt/homebrew/bin/git clone https://cdn.cocoapods.org/ -- trunk
+    [!] Unable to add a source with url `https://cdn.cocoapods.org/` named `trunk`.
+    (/opt/homebrew/bin/git clone https://cdn.cocoapods.org/ -- trunk
+
+    Cloning into 'trunk'...
+    fatal: repository 'https://cdn.cocoapods.org/' not found
+    )
+    You can try adding it manually in `/Users/runner/.cocoapods/repos` or via `pod repo add`.
+
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/sources_manager.rb:55:in 'Pod::Source::Manager#create_source_with_url'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/sources_manager.rb:22:in 'Pod::Source::Manager#find_or_create_source_with_url'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/installer/analyzer.rb:179:in 'block in Pod::Installer::Analyzer#sources'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/installer/analyzer.rb:178:in 'Array#map'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/installer/analyzer.rb:178:in 'Pod::Installer::Analyzer#sources'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/installer/analyzer.rb:1081:in 'block in Pod::Installer::Analyzer#resolve_dependencies'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/user_interface.rb:64:in 'Pod::UserInterface.section'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/installer/analyzer.rb:1080:in 'Pod::Installer::Analyzer#resolve_dependencies'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/installer/analyzer.rb:125:in 'Pod::Installer::Analyzer#analyze'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/installer.rb:422:in 'Pod::Installer#analyze'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/installer.rb:244:in 'block in Pod::Installer#resolve_dependencies'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/user_interface.rb:64:in 'Pod::UserInterface.section'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/installer.rb:243:in 'Pod::Installer#resolve_dependencies'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/installer.rb:162:in 'Pod::Installer#install!'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/command/install.rb:52:in 'Pod::Command::Install#run'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/claide-1.1.0/lib/claide/command.rb:334:in 'CLAide::Command.run'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/lib/cocoapods/command.rb:52:in 'Pod::Command.run'
+    /opt/homebrew/lib/ruby/gems/3.4.0/gems/cocoapods-1.17.0/bin/pod:55:in '<top (required)>'
+    /opt/homebrew/lib/ruby/site_ruby/3.4.0/rubygems.rb:306:in 'Kernel#load'
+    /opt/homebrew/lib/ruby/site_ruby/3.4.0/rubygems.rb:306:in 'Gem.activate_and_load_bin_path'
+    /opt/homebrew/lib/ruby/gems/3.4.0/bin/pod:25:in '<main>'
+
+Error output from CocoaPods:
+↳
+      Cloning into 'trunk'...
+      fatal: repository 'https://cdn.cocoapods.org/' not found
+
+Error running pod install
