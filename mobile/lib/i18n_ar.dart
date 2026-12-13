@@ -8,6 +8,9 @@ class ArPattern {
 
 /// Phrases that contain numbers or names.
 final arPatterns = <ArPattern>[
+  ArPattern(r'^Approved in (\d{4}-\d{2})$', (m) => 'اعتُمدت في ${m[1]}'),
+  ArPattern(r'^Shorter than (\d+) km \(([\d.]+) km\)$', (m) => 'أقصر من ${m[1]} كم (${m[2]} كم)'),
+  ArPattern(r'^More than (\d+) trips that day$', (m) => 'أكثر من ${m[1]} رحلات في ذلك اليوم'),
   ArPattern(r'^Version (\d+)\.0 · Please read the agreement, tick each statement and sign at the end\.$',
       (m) => 'الإصدار ${m[1]}.0 · يرجى قراءة الاتفاقية، ووضع علامة على كل إقرار، ثم التوقيع في النهاية.'),
   ArPattern(r'^This receipt is for vehicle (.+), which is not your registered car\. It will be flagged for checking\.$',
@@ -331,4 +334,16 @@ const arDict = <String, String>{
   "Add the registration card later": "إضافة بطاقة التسجيل لاحقاً",
   "You can use the app, but trips can only be recorded after the registration card is uploaded.": "يمكنك استخدام التطبيق، لكن لا يمكن تسجيل الرحلات إلا بعد رفع بطاقة التسجيل.",
   "Upload your car registration card (Mulkiya) before recording trips.": "ارفع بطاقة تسجيل سيارتك (الملكية) قبل تسجيل الرحلات.",
+  "Eligible": "مستحقة",
+  "Not eligible": "غير مستحقة",
+  "Waiting": "بانتظار",
+  "eligible trips": "رحلات مستحقة",
+  "No trips this month.": "لا توجد رحلات هذا الشهر.",
+  "Earlier eligible trips not yet approved": "رحلات سابقة مستحقة لم تُعتمد بعد",
+  "Trip cancelled": "تم إلغاء الرحلة",
+  "Missed trip not approved by the manager": "رحلة فائتة لم يعتمدها المدير",
+  "Missed trip waiting for manager approval": "رحلة فائتة بانتظار موافقة المدير",
+  "Open finding: paid once it is resolved": "ملاحظة مفتوحة: يُدفع عند حلّها",
+  "Agreement not signed yet: counted once signed": "لم تُوقّع الاتفاقية بعد: تُحتسب عند التوقيع",
+  "AED 10 for each work trip of at least 2 km (max 4 a day), approved monthly by your manager and paid with salary.": "10 دراهم لكل رحلة عمل لا تقل عن 2 كم (بحد أقصى 4 يومياً)، يعتمدها مديرك شهرياً وتُدفع مع الراتب.",
 };

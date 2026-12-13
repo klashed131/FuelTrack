@@ -17,6 +17,7 @@ import 'notifications_page.dart';
 import 'onboarding_page.dart';
 import '../i18n.dart';
 import 'reimbursement_page.dart';
+import 'allowance_page.dart';
 import '../api.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
@@ -250,7 +251,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             const SizedBox(width: 12),
             Expanded(child: _tile(Icons.payments_outlined, 'Vehicle allowance',
                 _allow == null ? '—' : '${aed(_allow!['amountAed'] as num?)} AED',
-                _allow == null ? 'AED 10 per work trip' : '${_allow!['trips']} ${tr('trips this month')}', () {})),
+                _allow == null ? 'AED 10 per work trip' : '${_allow!['trips']} ${tr('eligible trips')}',
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AllowancePage())))),
           ]),
           if (isOfficeRole(s.me?['role'] as String?)) ...[
             const SizedBox(height: 14),

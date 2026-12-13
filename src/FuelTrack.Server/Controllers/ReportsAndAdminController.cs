@@ -486,7 +486,8 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         .OrderBy(e => e.FullName)
         .Select(e => new
         {
-            e.Id, e.EmployeeNo, e.FullName, e.Email, e.Phone, e.Department, e.JobTitle, e.Role, e.IsSuperUser, e.ManagerId, e.IsDriver, e.IsActive,
+            e.Id, e.EmployeeNo, e.FullName, e.Email, e.Phone, e.Department, e.JobTitle, e.Role, e.IsSuperUser, e.ManagerId, e.IsDriver, e.IsActive, e.NoCarForWork,
+            Signed = db.AgreementSignatures.Any(s => s.EmployeeId == e.Id),
             LockedUntilUtc = e.LockedUntilUtc > DateTime.UtcNow ? e.LockedUntilUtc : null, e.LocationConsentUtc,
             Vehicles = e.Vehicles.Count(v => v.IsActive),
             LastSyncUtc = db.DeviceSyncs.Where(d => d.EmployeeId == e.Id).Max(d => (DateTime?)d.LastSyncUtc)
@@ -618,6 +619,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         e.Department = r.Department; e.Role = r.Role; e.ManagerId = r.ManagerId; e.IsDriver = r.IsDriver; e.IsActive = r.IsActive;
         if (r.JobTitle is not null) e.JobTitle = string.IsNullOrWhiteSpace(r.JobTitle) ? null : r.JobTitle.Trim();
         if (r.IsSuperUser is bool su) e.IsSuperUser = su;
+        if (r.NoCarForWork is bool nc) e.NoCarForWork = nc;
         e.UpdatedUtc = DateTime.UtcNow;
     }
 

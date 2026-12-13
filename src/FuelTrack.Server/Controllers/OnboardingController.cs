@@ -355,39 +355,72 @@ public class AllowanceController(AppDbContext db, AccessService access, AuditSer
         return (startLocal.AddHours(-4), startLocal.AddMonths(1).AddHours(-4));   // UAE time
     }
 
+    public record TripCheck(Guid Id, Guid EmployeeId, DateTime StartUtc, double Km, string? Purpose, bool Manual,
+        string State, string Reason, string? PaidMonth);   // State: eligible | waiting | not_eligible | paid
+
     /// <summary>
-    /// Qualifying trips not yet paid, up to the end of the month: completed (or approved missed) trips of at least 2 km,
-    /// made after the employee signed the agreement, with no open finding; at most 4 a day.
-    /// Trips with open findings are counted separately as "waiting".
+    /// Checks every recorded trip of these employees (all past trips, not only this month) against the allowance rules
+    /// and gives each one a state and a plain reason. Eligible = completed or approved missed trip, at least 2 km,
+    /// no open finding, max 4 paid trips a day, employee has signed the agreement (earlier trips count once signed).
     /// </summary>
+    private async Task<List<TripCheck>> CheckTripsAsync(List<Guid> employeeIds, DateTime? fromUtc, DateTime endUtc, CancellationToken ct)
+    {
+        var signed = await db.AgreementSignatures.AsNoTracking().Where(s => employeeIds.Contains(s.EmployeeId))
+            .Select(s => s.EmployeeId).Distinct().ToListAsync(ct);
+        var trips = await db.Trips.AsNoTracking()
+            .Where(t => employeeIds.Contains(t.EmployeeId) && t.StartUtc < endUtc && t.Status != TripStatus.Active)
+            .Select(t => new { t.Id, t.EmployeeId, t.StartUtc, t.Status, km = t.FinalDistanceKm ?? 0, t.Purpose, t.IsManual, t.AllowanceMonth,
+                open = db.Flags.Any(f => f.TripId == t.Id && f.Status == FlagStatus.Open && f.Severity != FlagSeverity.Info) })
+            .OrderBy(t => t.StartUtc).ToListAsync(ct);
+        var list = new List<TripCheck>();
+        foreach (var day in trips.GroupBy(t => (t.EmployeeId, t.StartUtc.AddHours(4).Date)))
+        {
+            var counted = 0;
+            foreach (var t in day)
+            {
+                string state, reason;
+                if (t.AllowanceMonth is not null) { state = "paid"; reason = $"Approved in {t.AllowanceMonth}"; counted++; }
+                else if (t.Status == TripStatus.Cancelled) { state = "not_eligible"; reason = t.IsManual ? "Missed trip not approved by the manager" : "Trip cancelled"; }
+                else if (t.Status == TripStatus.PendingApproval) { state = "waiting"; reason = "Missed trip waiting for manager approval"; }
+                else if (t.km < MinKm) { state = "not_eligible"; reason = $"Shorter than {MinKm:0} km ({t.km:0.0} km)"; }
+                else if (t.open) { state = "waiting"; reason = "Open finding: paid once it is resolved"; }
+                else if (counted >= MaxPerDay) { state = "not_eligible"; reason = $"More than {MaxPerDay} trips that day"; }
+                else if (!signed.Contains(t.EmployeeId)) { state = "waiting"; reason = "Agreement not signed yet: counted once signed"; }
+                else { state = "eligible"; reason = "Eligible"; counted++; }
+                list.Add(new TripCheck(t.Id, t.EmployeeId, t.StartUtc, t.km, t.Purpose, t.IsManual, state, reason, t.AllowanceMonth));
+            }
+        }
+        return fromUtc is DateTime f ? list.Where(x => x.StartUtc >= f).ToList() : list;
+    }
+
+    /// <summary>Eligible, unpaid trips up to the end of the month (older months included) and the number waiting.</summary>
     private async Task<Dictionary<Guid, (List<Guid> trips, int waiting)>> QualifyingAsync(List<Guid> employeeIds, DateTime endUtc, CancellationToken ct)
     {
-        var firstSigned = await db.AgreementSignatures.AsNoTracking().Where(s => employeeIds.Contains(s.EmployeeId))
-            .GroupBy(s => s.EmployeeId).Select(g => new { g.Key, first = g.Min(s => s.SignedUtc) }).ToDictionaryAsync(x => x.Key, x => x.first, ct);
-        var trips = await db.Trips.AsNoTracking()
-            .Where(t => employeeIds.Contains(t.EmployeeId) && t.StartUtc < endUtc && t.AllowanceMonth == null &&
-                        (t.Status == TripStatus.Completed || t.Status == TripStatus.AutoEnded) && t.FinalDistanceKm >= MinKm)
-            .Select(t => new { t.Id, t.EmployeeId, t.StartUtc,
-                open = db.Flags.Any(f => f.TripId == t.Id && f.Status == FlagStatus.Open && f.Severity != FlagSeverity.Info) })
-            .ToListAsync(ct);
-        var result = new Dictionary<Guid, (List<Guid>, int)>();
-        foreach (var g in trips.GroupBy(t => t.EmployeeId))
+        var all = await CheckTripsAsync(employeeIds, null, endUtc, ct);
+        return all.GroupBy(x => x.EmployeeId).ToDictionary(g => g.Key,
+            g => (g.Where(x => x.State == "eligible").Select(x => x.Id).ToList(), g.Count(x => x.State == "waiting")));
+    }
+
+    /// <summary>Every trip of one employee in a month with its allowance state and reason.</summary>
+    [HttpGet("trips")]
+    public async Task<IActionResult> Trips([FromQuery] Guid? employeeId, [FromQuery] string? month, CancellationToken ct)
+    {
+        var id = employeeId ?? User.UserId();
+        if (id != User.UserId() && !await access.CanViewAsync(User, id)) return NotFound();
+        var m = string.IsNullOrWhiteSpace(month) ? DateTime.UtcNow.AddHours(4).ToString("yyyy-MM") : month!;
+        var (start, end) = MonthRange(m);
+        var all = await CheckTripsAsync(new List<Guid> { id }, null, end, ct);
+        var inMonth = all.Where(x => x.StartUtc >= start).OrderByDescending(x => x.StartUtc).ToList();
+        var olderUnpaid = all.Where(x => x.StartUtc < start && x.State == "eligible").OrderByDescending(x => x.StartUtc).ToList();
+        object Row(TripCheck x) => new { x.Id, x.StartUtc, km = Math.Round(x.Km, 1), x.Purpose, manual = x.Manual, state = x.State, reason = x.Reason,
+            amountAed = x.State is "eligible" or "paid" ? PerTrip : 0m };
+        return Ok(new
         {
-            if (!firstSigned.TryGetValue(g.Key, out var signed)) { result[g.Key] = (new List<Guid>(), 0); continue; }
-            var ok = new List<Guid>();
-            var waiting = 0;
-            foreach (var day in g.Where(t => t.StartUtc >= signed).GroupBy(t => t.StartUtc.AddHours(4).Date))
-            {
-                var n = 0;
-                foreach (var t in day.OrderBy(t => t.StartUtc))
-                {
-                    if (t.open) { waiting++; continue; }
-                    if (n++ < MaxPerDay) ok.Add(t.Id);
-                }
-            }
-            result[g.Key] = (ok, waiting);
-        }
-        return result;
+            month = m, perTripAed = PerTrip,
+            eligible = inMonth.Count(x => x.State == "eligible") + olderUnpaid.Count, waiting = inMonth.Count(x => x.State == "waiting"),
+            notEligible = inMonth.Count(x => x.State == "not_eligible"), paid = inMonth.Count(x => x.State == "paid"),
+            trips = inMonth.Select(Row), olderUnpaid = olderUnpaid.Select(Row),
+        });
     }
 
     /// <summary>Allowance for a month for everyone the user can see (or just themselves).</summary>
@@ -395,12 +428,15 @@ public class AllowanceController(AppDbContext db, AccessService access, AuditSer
     public async Task<IActionResult> Month([FromQuery] string? month, CancellationToken ct)
     {
         var m = string.IsNullOrWhiteSpace(month) ? DateTime.UtcNow.AddHours(4).ToString("yyyy-MM") : month!;
-        var (_, end) = MonthRange(m);
+        var (mStart, end) = MonthRange(m);
         var ids = await access.VisibleEmployeeIds(User).ToListAsync(ct);
         var people = await db.Employees.AsNoTracking().Where(e => ids.Contains(e.Id) && e.IsActive && (e.IsDriver || db.Trips.Any(t => t.EmployeeId == e.Id)))
             .Select(e => new { e.Id, e.FullName, e.EmployeeNo, e.Department, e.ManagerId }).ToListAsync(ct);
         var pids = people.Select(p => p.Id).ToList();
-        var q = await QualifyingAsync(pids, end, ct);
+        var checks = await CheckTripsAsync(pids, null, end, ct);
+        var q = checks.GroupBy(x => x.EmployeeId).ToDictionary(g => g.Key,
+            g => (g.Where(x => x.State == "eligible").Select(x => x.Id).ToList(), g.Count(x => x.State == "waiting" && x.StartUtc >= mStart)));
+        var notEligible = checks.Where(x => x.State == "not_eligible" && x.StartUtc >= mStart).GroupBy(x => x.EmployeeId).ToDictionary(g => g.Key, g => g.Count());
         var approvals = await db.AllowanceApprovals.AsNoTracking().Where(a => a.Month == m && pids.Contains(a.EmployeeId)).ToListAsync(ct);
         var names = await db.Employees.AsNoTracking().Select(e => new { e.Id, e.FullName }).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
         var me = User.UserId();
@@ -409,14 +445,15 @@ public class AllowanceController(AppDbContext db, AccessService access, AuditSer
         {
             var (trips, waiting) = q.GetValueOrDefault(p.Id, (new List<Guid>(), 0));
             var a = approvals.FirstOrDefault(x => x.EmployeeId == p.Id);
-            if (a is null && trips.Count == 0 && waiting == 0) continue;
+            var ne = notEligible.GetValueOrDefault(p.Id);
+            if (a is null && trips.Count == 0 && waiting == 0 && ne == 0) continue;
             rows.Add(new
             {
                 employeeId = p.Id, employee = p.FullName, employeeNo = p.EmployeeNo, department = p.Department,
-                trips = a?.Trips ?? trips.Count, amountAed = a?.AmountAed ?? trips.Count * PerTrip, waiting,
+                trips = a?.Trips ?? trips.Count, amountAed = a?.AmountAed ?? trips.Count * PerTrip, waiting, notEligible = ne,
                 approved = a is null ? null : new { by = names.GetValueOrDefault(a.ApprovedById), utc = a.ApprovedUtc, a.Note,
                     paidUtc = a.PaidUtc, paidBy = a.PaidById is Guid pb ? names.GetValueOrDefault(pb) : null },
-                canApprove = a is null && trips.Count > 0 && p.Id != me && await access.CanApproveAsync(User, p.Id),
+                canApprove = a is null && trips.Count > 0 && (p.Id != me || User.IsSuper()) && await access.CanApproveAsync(User, p.Id),
             });
         }
         return Ok(new { month = m, perTripAed = PerTrip, rows });

@@ -89,7 +89,7 @@ public record ResolveFlagRequest(bool Dismiss, string? Note);
 
 // ---------- Admin ----------
 public record EmployeeUpsert(string EmployeeNo, string FullName, string? Email, string? Phone, string? Department,
-    UserRole Role, Guid? ManagerId, bool IsDriver, bool IsActive, string? NewPassword, string? JobTitle = null, bool? IsSuperUser = null);
+    UserRole Role, Guid? ManagerId, bool IsDriver, bool IsActive, string? NewPassword, string? JobTitle = null, bool? IsSuperUser = null, bool? NoCarForWork = null);
 
 /// <summary>Live position from the phone during a trip; Stop = trip ended.</summary>
 public record LivePing(Guid? TripId, double Lat, double Lng, double? SpeedKmh, bool Stop = false);

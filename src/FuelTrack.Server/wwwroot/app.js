@@ -757,8 +757,15 @@ function cardUsageHtml(c) {
 // =====================================================================
 const OPEN_TOPUP = ['PendingJustification', 'PendingApproval', 'InfoRequested', 'ManagerApproved', 'Approved'];
 
-async function pageTopUps(el, _id, q) {
-  const all = await api('/api/topups');
+async function pageTopUps(el, _id, q, kind = 'TopUp') {
+  const claims = kind === 'Reimbursement', base = claims ? 'reimbursements' : 'topups';
+  const raw = await api('/api/topups');
+  const all = raw.filter((t) => (t.kind || 'TopUp') === kind);
+  const oid = q.get('open');
+  if (oid && !all.some((t) => t.id === oid)) {
+    const other = raw.find((t) => t.id === oid);
+    if (other) { location.hash = `#/${other.kind === 'Reimbursement' ? 'reimbursements' : 'topups'}?open=${oid}`; return; }
+  }
   const needsMe = (t) => t.canAct || (t.isMine && ['PendingJustification', 'InfoRequested'].includes(t.status));
   const tabs = [
     ['action', 'Needs my action', all.filter(needsMe)],
@@ -770,14 +777,17 @@ async function pageTopUps(el, _id, q) {
   const openId = q.get('open');
   let tab = q.get('tab') || (openId ? 'all' : (tabs[0][2].length ? 'action' : 'progress'));
   const list = (tabs.find((t) => t[0] === tab) || tabs[4])[2];
-  const cardsMine = isRole('Admin', 'Developer', 'Finance') && !S.me.isDriver ? [] : await myCards();
+  const cardsMine = claims || (isRole('Admin', 'Developer', 'Finance') && !S.me.isDriver) ? [] : await myCards();
   el.innerHTML = `
-    <div class="page-head"><div><h1>Top-up requests</h1><div class="muted">Staff → Direct manager → Procurement manager → Processed by procurement</div></div>
-      <div class="spacer"></div>${cardsMine.length ? '<button class="primary" id="newReq">+ Request a top-up</button>' : ''}</div>
+    <div class="page-head"><div><h1>${claims ? 'Fuel reimbursements' : 'Top-up requests'}</h1><div class="muted">${claims
+        ? 'Fuel paid by staff with their own money · claimed within 30 days with the tax invoice · same approvals as top-ups, then paid with salary'
+        : 'Staff → Direct manager → Procurement manager → Processed by procurement'}</div></div>
+      <div class="spacer"></div>${cardsMine.length ? '<button class="primary" id="newReq">+ Request a top-up</button>' : ''}${claims ? '<button class="primary" id="newClaim">+ New reimbursement claim</button>' : ''}</div>
     <div class="tabs" style="margin-bottom:16px">${tabs.map(([k, l, items]) => `<button data-tab="${k}" class="${k === tab ? 'active' : ''}">${l}${items.length && k !== 'all' ? ` <span class="count">${items.length}</span>` : ''}</button>`).join('')}</div>
     <div id="tlist">${list.length ? list.map(topUpCard).join('') : '<div class="card empty">Nothing here.</div>'}</div>`;
-  $$('[data-tab]', el).forEach((b) => b.onclick = () => (location.hash = '#/topups?tab=' + b.dataset.tab));
+  $$('[data-tab]', el).forEach((b) => b.onclick = () => (location.hash = `#/${base}?tab=` + b.dataset.tab));
   if ($('#newReq')) $('#newReq').onclick = () => requestTopUp(cardsMine);
+  if ($('#newClaim')) $('#newClaim').onclick = () => newClaim();
   wireTopUpCards(el, all);
   if (openId) { const c = $(`[data-req="${openId}"]`, el); if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); c.classList.add('focus'); } }
 }
@@ -1089,9 +1099,16 @@ async function pageEmployees(el, _id, q) {
       : '<tr><td colspan="9" class="empty">No employees.</td></tr>'}</tbody></table></div></div>`;
   $$('[data-f]', el).forEach((b) => b.onclick = () => (location.hash = '#/employees?f=' + b.dataset.f));
   const managers = list.filter((e) => e.role !== 'Employee' && e.isActive);
-  const edit = (e) => {
+  const uniq = (k) => [...new Set(list.map((x) => (x[k] || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  // Drop-down of the values already used, plus "Other…" to type a new one
+  const pick = (name, label, values, cur) => field(label, `<select data-pick="${name}"><option value="">— none —</option>${values.map((v) => opt(v, v, cur)).join('')}
+      ${cur && !values.includes(cur) ? opt(cur, cur, cur) : ''}<option value="__other">Other (type new)…</option></select>
+      <input name="${name}" data-type="nullable" value="${esc(cur || '')}" hidden>`);
+  const edit = async (e) => {
     const isNew = !e;
     e = e || { role: 'Employee', isActive: true, isDriver: true };
+    const cards = isAdmin() ? await api('/api/admin/cards').catch(() => []) : [];
+    const myCard = cards.find((c) => c.assignedEmployeeId === e.id && c.isActive);
     modal(isNew ? 'Add employee' : 'Edit ' + e.fullName, `<div class="form">
       ${e.lockedUntilUtc ? `<div class="notice warn full">Locked after 5 wrong passwords until ${fmtDT(e.lockedUntilUtc)}. Press Save to unlock now (reset the password too if they forgot it).</div>` : ''}
       ${e.locationConsentUtc ? `<div class="notice full">Accepted the location-tracking notice on ${fmtDT(e.locationConsentUtc)}.</div>` : ''}
@@ -1099,22 +1116,41 @@ async function pageEmployees(el, _id, q) {
       ${field('Employee number (used to log in)', `<input name="employeeNo" value="${esc(e.employeeNo || '')}">`)}
       ${field('Email', `<input name="email" data-type="nullable" value="${esc(e.email || '')}">`)}
       ${field('Mobile', `<input name="phone" data-type="nullable" value="${esc(e.phone || '')}">`)}
-      ${field('Department', `<input name="department" data-type="nullable" value="${esc(e.department || '')}">`)}
-      ${field('Job position', `<input name="jobTitle" value="${esc(e.jobTitle || '')}">`)}
+      ${pick('department', 'Department', uniq('department'), e.department)}
+      ${pick('jobTitle', 'Job position', uniq('jobTitle'), e.jobTitle)}
       ${field('Role', `<select name="role">${ROLES.filter((r) => r !== 'Developer' || isDev() || e.role === 'Developer').map((r) => opt(r, ROLE_LABEL[r], e.role)).join('')}</select>`)}
       ${field('Manager (approves their top-ups)', `<select name="managerId" data-type="nullable"><option value="">— none —</option>${managers.filter((m) => m.id !== e.id).map((m) => opt(m.id, m.fullName, e.managerId)).join('')}</select>`)}
       ${field(isNew ? 'First password (they change it on first login)' : 'Reset password (leave empty to keep)', '<input name="newPassword" data-type="nullable" type="text" autocomplete="off">')}
+      ${isAdmin() ? field('Fuel card', `<select name="cardId" data-type="nullable"><option value="">— no card —</option>${cards.filter((c) => c.isActive && (!c.assignedEmployeeId || c.assignedEmployeeId === e.id)).map((c) => opt(c.id, `${c.provider} ••${c.cardLast4}${c.label ? ' · ' + c.label : ''}`, myCard?.id)).join('')}</select>`) : ''}
+      ${!isNew ? `<div class="field"><label>Staff agreement</label><div style="padding:8px 0">${e.signed ? '<span class="chip ok">Signed</span>' : '<span class="chip warn">Not signed yet</span>'}</div></div>` : ''}
       <label class="check full"><input type="checkbox" name="isDriver" ${e.isDriver ? 'checked' : ''}> Uses the app / drives for work</label>
+      <label class="check full"><input type="checkbox" name="noCarForWork" ${e.noCarForWork ? 'checked' : ''}> Does not use own car for Tarahum work (no car registration needed)</label>
       ${isDev() ? `<label class="check full"><input type="checkbox" name="isSuperUser" ${e.isSuperUser ? 'checked' : ''}> Super user (developer access: settings, branding, system) — keeps the role above for approvals</label>` : ''}
       <label class="check full"><input type="checkbox" name="isActive" ${e.isActive ? 'checked' : ''}> Active</label></div>
       ${isAdmin() ? '' : '<div class="notice warn" style="margin-top:14px">Only the Admin account can change employee details. Sign in as admin to edit.</div>'}`,
     isAdmin() && ((e.role !== 'Developer' && !e.isSuperUser) || isDev()) ? [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
-      if (isNew) await api('/api/admin/employees', { method: 'POST', body: f });
+      const cardId = f.cardId; delete f.cardId;
+      let id = e.id;
+      if (isNew) { const r = await api('/api/admin/employees', { method: 'POST', body: f }); id = r?.id || r; }
       else await api('/api/admin/employees/' + e.id, { method: 'PUT', body: f });
+      // fuel card: move it to this employee (and free the old one)
+      if (isAdmin() && id && typeof id === 'string' && (cardId || null) !== (myCard?.id || null)) {
+        const put = (c, who) => api('/api/admin/cards/' + c.id, { method: 'PUT', body: { provider: c.provider, cardLast4: c.cardLast4, label: c.label || null,
+          assignedEmployeeId: who, standardTopUpAed: c.standardTopUpAed, isActive: c.isActive } });
+        if (myCard) await put(myCard, null);
+        const nc = cards.find((c) => c.id === cardId);
+        if (nc) await put(nc, id);
+      }
       close(); toast('Saved', 'ok'); route();
     } }] : [{ label: 'Close' }]);
   };
+  document.addEventListener('change', (ev) => {
+    const sel = ev.target.closest?.('select[data-pick]'); if (!sel) return;
+    const inp = sel.parentElement.querySelector(`input[name="${sel.dataset.pick}"]`);
+    if (sel.value === '__other') { inp.hidden = false; inp.value = ''; inp.placeholder = tr('Type the new value'); inp.focus(); }
+    else { inp.hidden = true; inp.value = sel.value; }
+  });
   if ($('#add')) $('#add').onclick = () => edit(null);
   if ($('#imp')) $('#imp').onclick = () => importEmployees(list);
   $$('tr[data-id]', el).forEach((tr) => tr.onclick = () => edit(byId[tr.dataset.id]));

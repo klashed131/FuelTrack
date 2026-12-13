@@ -336,14 +336,36 @@ async function pageAllowance(el, _id, q) {
     ${me ? `<div class="tiles"><div class="tile"><div class="label">This month so far</div><div class="value">${me.trips}</div><div class="sub">qualifying trips · AED ${aed(me.amountAed)}</div></div>
       ${me.waiting ? `<div class="tile warn"><div class="label">Waiting</div><div class="value">${me.waiting}</div><div class="sub">trips with an open finding</div></div>` : ''}</div>` : ''}
     <div class="card"><div class="table-wrap"><table>
-      <thead><tr><th>Employee</th><th>Department</th><th class="num">Trips</th><th class="num">Amount (AED)</th><th class="num">Waiting</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Employee</th><th>Department</th><th class="num">Eligible trips</th><th class="num">Amount (AED)</th><th class="num">Waiting</th><th class="num">Not eligible</th><th>Status</th><th></th></tr></thead>
       <tbody>${data.rows.length ? data.rows.map((r) => `<tr>
         <td><b>${esc(r.employee)}</b><div class="small muted">${esc(r.employeeNo)}</div></td><td>${esc(r.department || '—')}</td>
-        <td class="num">${r.trips}</td><td class="num">${aed(r.amountAed)}</td><td class="num">${r.waiting || '—'}</td>
+        <td class="num">${r.trips}</td><td class="num">${aed(r.amountAed)}</td><td class="num">${r.waiting || '—'}</td><td class="num">${r.notEligible || '—'}</td>
         <td>${r.approved ? `<span class="chip ok">Approved</span> <span class="small muted">${esc(r.approved.by || '')} · ${fmtDT(r.approved.utc)}</span>${r.approved.paidUtc ? ' <span class="chip info">Paid</span>' : ''}` : '<span class="chip warn">Not approved</span>'}</td>
-        <td>${r.canApprove ? `<button class="sm success" data-approve="${r.employeeId}">Approve</button>` : ''}</td></tr>`).join('')
-        : '<tr><td colspan="7" class="empty">No qualifying trips for this month.</td></tr>'}</tbody>
-      ${data.rows.length ? `<tfoot><tr><th colspan="3">Total</th><th class="num">${aed(total)}</th><th colspan="3"></th></tr></tfoot>` : ''}</table></div></div>`;
+        <td class="row-actions"><button class="sm" data-trips="${r.employeeId}" data-name="${esc(r.employee)}">Trips</button>
+          ${r.canApprove ? `<button class="sm success" data-approve="${r.employeeId}">Approve</button>` : ''}</td></tr>`).join('')
+        : '<tr><td colspan="8" class="empty">No trips for this month.</td></tr>'}</tbody>
+      ${data.rows.length ? `<tfoot><tr><th colspan="3">Total</th><th class="num">${aed(total)}</th><th colspan="4"></th></tr></tfoot>` : ''}</table></div></div>
+    <div id="tripChecks"></div>`;
+  const showTrips = async (empId, name) => {
+    const box = $('#tripChecks');
+    box.innerHTML = '<div class="card"><div class="loading"><span class="spin"></span> Loading…</div></div>';
+    try {
+      const d = await api(`/api/allowance/trips?month=${month}${empId ? `&employeeId=${empId}` : ''}`);
+      const chip = (st) => ({ eligible: '<span class="chip ok">Eligible</span>', paid: '<span class="chip info">Approved</span>',
+        waiting: '<span class="chip warn">Waiting</span>', not_eligible: '<span class="chip bad">Not eligible</span>' })[st] || esc(st);
+      const row = (t) => `<tr><td>${fmtDT(t.startUtc)}</td><td>${esc(t.purpose || '—')}${t.manual ? ' <span class="small muted">(added later)</span>' : ''}</td>
+        <td class="num">${t.km}</td><td>${chip(t.state)}</td><td>${esc(tr(t.reason))}</td><td class="num">${t.amountAed ? aed(t.amountAed) : '—'}</td>
+        <td><a href="#/trip/${t.id}">open</a></td></tr>`;
+      box.innerHTML = `<div class="card"><h2 class="card-title">${esc(name || '')} · ${monthLabel(month)}</h2>
+        <div class="muted small" style="margin:-4px 0 10px">${d.eligible} eligible (not yet approved) · ${d.waiting} waiting · ${d.notEligible} not eligible · ${d.paid} already approved</div>
+        <div class="table-wrap"><table><thead><tr><th>Date</th><th>Purpose</th><th class="num">km</th><th>Allowance</th><th>Reason</th><th class="num">AED</th><th></th></tr></thead>
+        <tbody>${d.trips.length ? d.trips.map(row).join('') : '<tr><td colspan="7" class="empty">No trips this month.</td></tr>'}
+        ${d.olderUnpaid.length ? `<tr><th colspan="7">Earlier eligible trips not yet approved (included in this month's approval)</th></tr>${d.olderUnpaid.map(row).join('')}` : ''}</tbody></table></div></div>`;
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) { box.innerHTML = ''; fail(e); }
+  };
+  $$('[data-trips]', el).forEach((b) => b.onclick = () => showTrips(b.dataset.trips, b.dataset.name));
+  if (!isOffice()) showTrips(null, S.me.fullName);
   $('#m').onchange = (e) => { location.hash = `#/allowance?month=${e.target.value}`; };
   $$('[data-approve]', el).forEach((b) => b.onclick = async () => {
     b.disabled = true;
@@ -404,7 +426,53 @@ async function pageAgreements(el) {
   };
 }
 
+// ---------- fuel reimbursement claim (website) ----------
+async function newClaim() {
+  const st = await api('/api/onboarding').catch(() => null);
+  const car = st?.car;
+  if (!car) { toast('Register your car first (My dashboard).', 'error'); return; }
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  modal('New fuel reimbursement claim', `
+    <div class="notice warn">Only for fuel for your registered car (<b data-noi18n>${esc(car.plateNumber)}</b>) that you paid with your own money because the card could not be used.
+      Claim within 30 days with the original tax invoice from ENOC or another licensed UAE fuel station. The plate on the invoice must match your car.</div>
+    <div class="form" style="margin-top:12px">
+      <div class="upload-box full"><b>Tax invoice photo</b><input type="file" id="inv" accept="image/*"><img id="invPrev" style="max-height:160px;display:none;margin-top:8px;border-radius:8px"></div>
+      ${field('Invoice date and time', `<input type="datetime-local" name="when" value="${today}" max="${today}">`)}
+      ${field('Plate number on the invoice', `<input name="plate" value="${esc(car.plateNumber)}">`)}
+      ${field('Station', '<input name="station" data-type="nullable">')}
+      ${field('Invoice / transaction number', '<input name="receiptNumber" data-type="nullable">')}
+      ${field('Litres', '<input name="litres" type="number" step="0.01" data-type="number">')}
+      ${field('Price per litre', '<input name="pricePerLitre" type="number" step="0.01" data-type="number">')}
+      ${field('Total incl. VAT (AED)', '<input name="totalAed" type="number" step="0.01" data-type="number">')}
+      ${field('Why was the fuel card not used?', '<textarea name="reason" rows="2"></textarea>', 'full')}
+      <label class="check full"><input type="checkbox" name="terms"> I confirm this fuel was for my registered car for Tarahum work, the invoice is original and not claimed before, and I accept clauses 4.9 to 4.14 of the agreement. Repeated claims are recorded and may be refused.</label>
+      <div class="full"><div style="display:flex;align-items:center"><b>Your signature</b><span class="spacer" style="flex:1"></span><button type="button" class="sm ghost" id="clr">Clear</button></div>
+        <canvas id="csig" style="width:100%;height:150px;border:2px dashed #b7c4dc;border-radius:12px;background:#fff;touch-action:none"></canvas></div>
+    </div>`,
+  [{ label: 'Cancel' }, { label: 'Submit for approval', cls: 'primary', onClick: async (m, close) => {
+    const f = readForm(m);
+    const file = $('#inv', m).files[0];
+    if (!file) throw new Error('Take a photo of the fuel tax invoice.');
+    if (!f.totalAed) throw new Error('Enter the total amount.');
+    if (!f.reason || f.reason.length < 5) throw new Error('Explain why the fuel card was not used.');
+    if (!f.terms) throw new Error('Accept the terms to continue.');
+    if (pad.isEmpty()) throw new Error('Please sign inside the box.');
+    const photo = await shrinkImage(file, 1600);
+    await api('/api/reimbursements', { method: 'POST', body: {
+      clientId: crypto.randomUUID ? crypto.randomUUID() : null, receiptUtc: new Date(f.when).toISOString(), station: f.station, receiptNumber: f.receiptNumber,
+      litres: f.litres, pricePerLitre: f.pricePerLitre, totalAed: f.totalAed, fuelGrade: null, plate: f.plate, ocrText: null,
+      reason: f.reason, acceptTerms: true, photo, signature: pad.png() } });
+    close(); toast('Claim sent for approval. You will be notified of each step.', 'ok'); route();
+  } }], { wide: true });
+  const pad = signaturePad($('#csig'));
+  $('#clr').onclick = () => pad.clear && pad.clear();
+  $('#inv').onchange = (e) => { const fl = e.target.files[0]; if (fl) { const im = $('#invPrev'); im.src = URL.createObjectURL(fl); im.style.display = 'block'; } };
+}
+
 // ---------- register pages ----------
+ROUTES.reimbursements = (el, id, q) => pageTopUps(el, id, q, 'Reimbursement');
+NAV.splice(NAV.findIndex((n) => n.id === 'topups') + 1, 0, { id: 'reimbursements', label: 'Fuel reimbursements' });
+ICON.reimbursements = '<path d="M4 3h12l4 4v14H4z"/><path d="M8 12h8M8 16h5M12 6v3"/>';
 ROUTES.allowance = pageAllowance;
 ROUTES.agreements = pageAgreements;
 NAV.splice(NAV.findIndex((n) => n.id === 'findings'), 0, { id: 'allowance', label: 'Vehicle allowance' });
