@@ -15,6 +15,7 @@ Downloading packages...
   camera_platform_interface 2.10.0 (2.15.1 available)
   camera_web 0.3.5 (0.3.6 available)
   characters 1.3.0 (1.4.1 available)
+  clock 1.1.1 (1.1.3 available)
   collection 1.18.0 (1.19.1 available)
   cross_file 0.3.4+2 (0.4.0 available)
   dbus 0.7.12 (0.8.1 available)
@@ -46,6 +47,7 @@ Downloading packages...
   material_color_utilities 0.11.1 (0.13.1 available)
   meta 1.15.0 (1.19.0 available)
   mgrs_dart 2.0.0 (3.0.0 available)
+  path 1.9.0 (1.9.1 available)
   path_provider 2.1.5 (2.1.6 available)
   path_provider_android 2.2.15 (2.3.1 available)
   path_provider_foundation 2.4.1 (2.6.0 available)
@@ -74,21 +76,32 @@ Downloading packages...
   win32 5.10.1 (6.4.0 available)
   xml 6.5.0 (7.2.0 available)
 Got dependencies!
-64 packages have newer versions incompatible with dependency constraints.
+66 packages have newer versions incompatible with dependency constraints.
 Try `flutter pub outdated` for more information.
 == Code check (all problems are listed here)
 Analyzing mobile...                                             
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/Users/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/Users/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
+warning • Unused import: '../i18n.dart' • lib/ui/camera_page.dart:6:8 • unused_import
+warning • Unused import: '../i18n.dart' • lib/ui/car_picker.dart:4:8 • unused_import
+warning • Unused import: '../i18n.dart' • lib/ui/home_page.dart:4:8 • unused_import
+warning • Unused import: '../i18n.dart' • lib/ui/live_trip_page.dart:3:8 • unused_import
+warning • Unused import: 't.dart' • lib/ui/odometer_capture.dart:2:8 • unused_import
+warning • Unused import: '../i18n.dart' • lib/ui/odometer_capture.dart:3:8 • unused_import
+warning • The member 'notifyListeners' can only be used within 'package:flutter/src/foundation/change_notifier.dart' or a test • lib/ui/receipt_page.dart:175:18 • invalid_use_of_visible_for_testing_member
+warning • The member 'notifyListeners' can only be used within instance members of subclasses of 'package:flutter/src/foundation/change_notifier.dart' • lib/ui/receipt_page.dart:175:18 • invalid_use_of_protected_member
+warning • Unused import: '../i18n.dart' • lib/ui/settings_page.dart:3:8 • unused_import
+warning • Unused import: '../i18n.dart' • lib/ui/trip_detail_page.dart:3:8 • unused_import
+warning • Unused import: '../i18n.dart' • lib/ui/trip_map.dart:3:8 • unused_import
 
-1 issue found. (ran in 7.9s)
+12 issues found. (ran in 9.5s)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                           1,402ms
+Running pod install...                                           1,342ms
 Running Xcode build...                                          
-Xcode build done.                                           61.6s
-✓ Built build/ios/iphoneos/Runner.app (28.8MB)
+Xcode build done.                                           59.6s
+✓ Built build/ios/iphoneos/Runner.app (29.8MB)
 == Package .ipa
--rw-r--r--  1 runner  staff  11327384 Dec 13 14:32 build/FuelTrack.ipa
+-rw-r--r--  1 runner  staff  11722874 Dec 13 15:19 build/FuelTrack.ipa
 == BUILD OK
