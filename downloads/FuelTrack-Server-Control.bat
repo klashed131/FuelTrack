@@ -24,6 +24,16 @@ $TunnelPid   = Join-Path $Root 'remote-access.pid'
 $TunnelUrlF  = Join-Path $Root 'remote-access.url'
 New-Item -ItemType Directory -Force -Path $Root, $ToolsDir, $LogsDir | Out-Null
 Set-Location $Root
+try {
+    $installed = Join-Path $Root 'FuelTrack Server Control.bat'
+    if ($env:FT_SELF -and (Test-Path $env:FT_SELF) -and ((Resolve-Path $env:FT_SELF).Path -ne $installed)) {
+        Copy-Item -LiteralPath $env:FT_SELF -Destination $installed -Force
+        $sh = New-Object -ComObject WScript.Shell
+        $lnk = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'FuelTrack Server Control.lnk'))
+        $lnk.TargetPath = $installed; $lnk.WorkingDirectory = $Root; $lnk.Description = 'Start, stop or restart the FuelTrack server'
+        $lnk.IconLocation = "$env:SystemRoot\System32\imageres.dll,109"; $lnk.Save()
+    }
+} catch { }
 
 # ---------- colours (Tarahum navy / gold, FuelTrack blue)
 function C([string]$hex) { [System.Drawing.ColorTranslator]::FromHtml($hex) }
@@ -33,8 +43,18 @@ $FontUI = 'Segoe UI'
 
 # ---------- helpers
 function Get-Svc { Get-Service -Name $ServiceName -ErrorAction SilentlyContinue }
+# Health check: straight to 127.0.0.1 (not "localhost", which tries IPv6 first and is slow on Windows)
+# and without the Windows proxy settings.
 function Get-Health {
-    try { return Invoke-RestMethod -Uri "http://localhost:$Port/api/health" -TimeoutSec 2 } catch { return $null }
+    try {
+        $req = [System.Net.HttpWebRequest]::Create("http://127.0.0.1:$Port/api/health")
+        $req.Proxy = $null; $req.Timeout = 4000; $req.ReadWriteTimeout = 4000
+        $res = $req.GetResponse()
+        try { $body = (New-Object IO.StreamReader($res.GetResponseStream())).ReadToEnd() } finally { $res.Close() }
+        $obj = $body | ConvertFrom-Json
+        if (-not $obj) { $obj = [pscustomobject]@{ version = '?' } }
+        return $obj
+    } catch { return $null }
 }
 function Wait-Ui([int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 } }
 function Wait-Healthy([int]$seconds) {

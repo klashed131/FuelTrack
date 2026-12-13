@@ -63,7 +63,7 @@ function Copy-Tree([string]$from, [string]$to, [string[]]$extra) {
 function Wait-Healthy([int]$seconds) {
     $until = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $until) {
-        try { return Invoke-RestMethod -Uri "http://localhost:$Port/api/health" -TimeoutSec 3 } catch { Start-Sleep -Seconds 2 }
+        try { return Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 5 } catch { Start-Sleep -Seconds 2 }
     }
     return $null
 }
