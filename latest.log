@@ -97,14 +97,14 @@ warning • The include file 'package:flutter_lints/flutter.yaml' in '/Users/run
 warning • Unused import: 'package:ft_vision/ft_vision.dart' • lib/ui/receipt_page.dart:6:8 • unused_import
 warning • Unused import: 'camera_page.dart' • lib/ui/receipt_page.dart:11:8 • unused_import
 
-3 issues found. (ran in 8.4s)
+3 issues found. (ran in 7.7s)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                           1,377ms
+Running pod install...                                           1,299ms
 Running Xcode build...                                          
-Xcode build done.                                           64.3s
+Xcode build done.                                           55.5s
 ✓ Built build/ios/iphoneos/Runner.app (30.2MB)
 == Package .ipa
--rw-r--r--  1 runner  staff  11869477 Dec 13 21:48 build/FuelTrack.ipa
+-rw-r--r--  1 runner  staff  11876659 Dec 13 21:56 build/FuelTrack.ipa
 == BUILD OK
