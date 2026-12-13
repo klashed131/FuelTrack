@@ -70,7 +70,7 @@ const arDict = <String, String>{
   'Your direct manager, procurement and the system admin can see your trips and bills. Nobody else.': 'يمكن لمديرك المباشر وقسم المشتريات ومسؤول النظام فقط رؤية رحلاتك وفواتيرك. لا أحد غيرهم.',
   "The data is kept on Tarahum's own server and used only to manage the fuel cards and work travel.": 'تُحفظ البيانات على خادم تراحم الخاص وتُستخدم فقط لإدارة بطاقات الوقود وتنقلات العمل.',
   'Questions about this notice: contact HR or the procurement department.': 'للاستفسار عن هذا الإشعار: تواصل مع الموارد البشرية أو قسم المشتريات.',
-  'Accept and continue': 'موافق ومتابعة', 'Saving…': 'جارٍ الحفظ…',
+  'Accept and continue': 'موافق ومتابعة',
   "Not now (trips can't be recorded)": 'ليس الآن (لا يمكن تسجيل الرحلات)',
   'Please accept the location notice to record trips.': 'يرجى الموافقة على إشعار الموقع لتسجيل الرحلات.',
   'On Android, a "FuelTrack is recording your trip" notification stays visible while a trip is running.': 'على أندرويد، يبقى إشعار "FuelTrack يسجّل رحلتك" ظاهراً أثناء الرحلة.',

@@ -35,3 +35,7 @@ flutter:
   assets:
     - assets/car_catalog.json
     - assets/brand/
+
+# geolocator_android 4.6.2 needs a newer Flutter than the one used for the builds
+dependency_overrides:
+  geolocator_android: 4.6.1
