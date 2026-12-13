@@ -37,9 +37,8 @@ class TripMap extends StatelessWidget {
       ),
       children: [
         TileLayer(
-          urlTemplate: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-          subdomains: const ['a', 'b', 'c', 'd'],
-          retinaMode: RetinaMode.isHighDensity(context),
+          // OpenStreetMap standard streets (free, no key; identifies the app as their policy asks)
+          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
           userAgentPackageName: 'ae.tarahum.fueltrack',
           maxZoom: 19,
         ),
@@ -60,7 +59,7 @@ class TripMap extends StatelessWidget {
         const Align(
           alignment: Alignment.bottomLeft,
           child: Padding(padding: EdgeInsets.all(4),
-              child: Text('© OpenStreetMap contributors © CARTO', style: TextStyle(fontSize: 9, color: Colors.black54))),
+              child: Text('© OpenStreetMap contributors', style: TextStyle(fontSize: 9, color: Colors.black54))),
         ),
       ],
     );

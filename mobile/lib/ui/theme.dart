@@ -120,7 +120,7 @@ class BrandWatermark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final w = MediaQuery.of(context).size.width;
-    return Stack(children: [
+    return Stack(fit: StackFit.expand, children: [
       child,
       Positioned(right: -w * .18, bottom: -w * .12, width: w * .8, height: w * .8,
           child: IgnorePointer(child: ExcludeSemantics(child: Opacity(opacity: .035, child: Image.asset('assets/brand/emblem.png'))))),
