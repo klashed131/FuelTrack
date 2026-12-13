@@ -24,7 +24,8 @@ class Api {
   /// One shared connection (kept alive between requests) with a short connect timeout,
   /// so an address that can't be reached (e.g. office Wi-Fi when you're outside) fails in seconds, not 45.
   static final http.Client _http = IOClient(HttpClient()
-    ..connectionTimeout = const Duration(seconds: 5)
+    ..userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS like Mac OS X) FuelTrack/0.5'
+    ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 30));
 
   static Future<void> load() async {
@@ -67,6 +68,9 @@ class Api {
     await _store.write(key: 'addresses', value: jsonEncode(addresses));
   }
 
+  /// Why the last connection test failed (shown in Settings), e.g. "HTTP 403" or the network error.
+  static String? lastError;
+
   /// Finds a server address that answers (office first, then internet).
   static Future<bool> findServer() async {
     final candidates = <String>{if (baseUrl != null) baseUrl!, ...addresses, permanentUrl}.toList();
@@ -75,14 +79,22 @@ class Api {
     final done = Completer<String?>();
     var left = candidates.length;
     for (final url in candidates) {
-      _http.get(Uri.parse('$url/api/health')).timeout(const Duration(seconds: 5)).then((r) {
-        if (r.statusCode == 200 && !done.isCompleted) done.complete(url);
-      }).catchError((_) {}).whenComplete(() {
+      final wait = Duration(seconds: url.startsWith('https://') ? 12 : 5);
+      _http.get(Uri.parse('$url/api/health')).timeout(wait).then((r) {
+        if (r.statusCode == 200) {
+          if (!done.isCompleted) done.complete(url);
+        } else if (url == permanentUrl) {
+          lastError = 'HTTP ${r.statusCode}${r.body.contains('cloudflare') ? ' (blocked by Cloudflare)' : ''}';
+        }
+      }).catchError((e) {
+        if (url == permanentUrl) lastError = e is TimeoutException ? 'no answer within 12 s' : e.toString();
+      }).whenComplete(() {
         if (--left == 0 && !done.isCompleted) done.complete(null);
       });
     }
     final url = await done.future;
     if (url == null) return false;
+    lastError = null;
     if (url != baseUrl) {
       baseUrl = url;
       await _store.write(key: 'baseUrl', value: url);

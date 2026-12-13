@@ -45,7 +45,9 @@ class _SettingsPageState extends State<SettingsPage> {
           padding: const EdgeInsets.all(16),
           onTap: () async {
             final ok = await Api.findServer();
-            if (context.mounted) snack(context, ok ? 'Connected to ${Api.baseUrl!.replaceFirst('https://', '')}' : 'No connection - check the internet.', error: !ok);
+            if (context.mounted) {
+              snack(context, ok ? 'Connected to ${Api.baseUrl!.replaceFirst('https://', '')}' : 'No connection: ${Api.lastError ?? 'unknown reason'}', error: !ok);
+            }
           },
           child: Row(children: [
             Container(width: 40, height: 40, decoration: BoxDecoration(color: Brand.soft, borderRadius: BorderRadius.circular(12)),
