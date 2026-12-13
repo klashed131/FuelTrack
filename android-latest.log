@@ -5,7 +5,7 @@ Engine • revision a18df97ca5
 Tools • Dart 3.5.4 • DevTools 2.37.3
 == Create Android project files
 == Configure Android
-!! No permanent signing key set - using a temporary key (uninstall the old app before installing this build).
+Signing with the permanent FuelTrack key.
 plugins {
     id "com.android.application"
     id "kotlin-android"
@@ -173,7 +173,7 @@ Analyzing mobile...
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/home/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/home/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
 
-1 issue found. (ran in 15.0s)
+1 issue found. (ran in 13.0s)
 == Build
 
 Running Gradle task 'assembleRelease'...                        
@@ -209,7 +209,7 @@ Generating lint files for backported methods only (compile API B)
 Generating lint files for com.tools.android:desugar_jdk_libs:1.2.2 (compile API R)
 Caught exception: Already watching path: /home/runner/work/FuelTrack/FuelTrack/mobile/android
 Generating lint files for com.tools.android:desugar_jdk_libs_configuration:2.0.4 (compile API R)
-Running Gradle task 'assembleRelease'...                          427.4s
+Running Gradle task 'assembleRelease'...                          386.3s
 ✓ Built build/app/outputs/flutter-apk/app-release.apk (105.3MB)
--rw-r--r-- 1 runner runner 105339407 Dec 13 16:17 build/FuelTrack.apk
+-rw-r--r-- 1 runner runner 105339393 Dec 13 16:38 build/FuelTrack.apk
 == BUILD OK
