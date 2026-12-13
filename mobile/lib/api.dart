@@ -38,7 +38,7 @@ class Api {
   static bool get loggedIn => _access != null;
 
   /// Permanent internet address of the office server (Cloudflare tunnel) - works from anywhere.
-  static const permanentUrl = 'https://app.tarahumdrive.com';
+  static const permanentUrl = 'https://tarahumdrive.com';
 
   static String normalize(String url) {
     var u = url.trim();

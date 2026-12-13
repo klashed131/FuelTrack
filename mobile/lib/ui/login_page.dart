@@ -85,7 +85,7 @@ class _LoginPageState extends State<LoginPage> {
           const Text('Sign in', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -.4)),
           const SizedBox(height: 16),
           TextField(controller: _server, keyboardType: TextInputType.url, autocorrect: false,
-              decoration: const InputDecoration(labelText: 'Server address', hintText: 'app.tarahumdrive.com', prefixIcon: Icon(Icons.dns_outlined))),
+              decoration: const InputDecoration(labelText: 'Server address', hintText: 'tarahumdrive.com', prefixIcon: Icon(Icons.dns_outlined))),
           const SizedBox(height: 12),
           TextField(controller: _user, autocorrect: false, decoration: const InputDecoration(labelText: 'Employee number', prefixIcon: Icon(Icons.badge_outlined))),
           const SizedBox(height: 12),

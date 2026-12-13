@@ -13,7 +13,8 @@ $TunnelLog   = Join-Path $LogsDir 'remote-access.log'
 $TunnelPid   = Join-Path $Root 'remote-access.pid'
 $TunnelUrlF  = Join-Path $Root 'remote-access.url'
 # Permanent remote access (named Cloudflare tunnel, runs as its own Windows service)
-$PermHost    = 'app.tarahumdrive.com'
+$PermHost    = 'tarahumdrive.com'
+$PermHostWww = 'www.tarahumdrive.com'
 $PermSvcName = 'FuelTrackRemoteAccess'
 $PermName    = 'fueltrack'
 $CfDir       = Join-Path $Root 'cloudflared'
@@ -426,6 +427,8 @@ $btnPerm.Add_Click({
         Say "Pointing $PermHost to this server..."
         $d = Invoke-Cf $cf @('tunnel', '--origincert', (Join-Path $CfDir 'cert.pem'), 'route', 'dns', '--overwrite-dns', $PermName, $PermHost) 90
         if ($d.Code -ne 0) { throw "Cloudflare could not set the address: $($d.Err.Trim())" }
+        $dw = Invoke-Cf $cf @('tunnel', '--origincert', (Join-Path $CfDir 'cert.pem'), 'route', 'dns', '--overwrite-dns', $PermName, $PermHostWww) 90
+        if ($dw.Code -ne 0) { Write-SetupLog "www address not set (not needed): $($dw.Err.Trim())" }
 
         # 4. Settings file
         $cfg = Join-Path $CfDir 'config.yml'
@@ -435,6 +438,8 @@ $btnPerm.Add_Click({
             "logfile: '$(Join-Path $LogsDir 'remote-access-permanent.log')'",
             'ingress:',
             "  - hostname: $PermHost",
+            "    service: http://127.0.0.1:$Port",
+            "  - hostname: $PermHostWww",
             "    service: http://127.0.0.1:$Port",
             '  - service: http_status:404'
         ) -join "`r`n"
