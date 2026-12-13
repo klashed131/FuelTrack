@@ -81,14 +81,14 @@ Analyzing mobile...
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/Users/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/Users/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
 
-1 issue found. (ran in 8.8s)
+1 issue found. (ran in 8.5s)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                           1,385ms
+Running pod install...                                           1,331ms
 Running Xcode build...                                          
-Xcode build done.                                           54.8s
+Xcode build done.                                           56.8s
 ✓ Built build/ios/iphoneos/Runner.app (28.8MB)
 == Package .ipa
--rw-r--r--  1 runner  staff  11328450 Dec 13 13:53 build/FuelTrack.ipa
+-rw-r--r--  1 runner  staff  11327264 Dec 13 14:10 build/FuelTrack.ipa
 == BUILD OK
