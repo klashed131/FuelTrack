@@ -61,7 +61,7 @@ ul.st li { margin: 4px 0; }
 .tick { color: #0b7a4b; font-weight: bold; }
 .sig img { max-height: 90px; max-width: 280px; }
 .hash { font-family: Consolas, monospace; font-size: 8pt; word-break: break-all; color: #44506a; }
-.foot { margin-top: 14px; font-size: 8pt; color: #6a7590; border-top: 1px solid #c9d2e3; padding-top: 6px; }
+.foot { margin-top: 8px; font-size: 8pt; color: #6a7590; border-top: 1px solid #c9d2e3; padding-top: 6px; }
 .print { position: fixed; top: 10px; inset-inline-end: 10px; padding: 8px 14px; background: #0b3a78; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
 @media print { .print { display: none; } }
 </style></head>
@@ -94,8 +94,8 @@ ul.st li { margin: 4px 0; }
 <tr><td>{{L("Received and verified by", "استلمه وتحقق منه")}}</td><td>{{hrLine}}</td></tr>
 </table>
 <p class="hash">{{L("Document security code (SHA-256)", "رمز أمان المستند (SHA-256)")}}: {{sig.Sha256}}</p>
-</div>
 <div class="foot">{{L("Signed electronically in FuelTrack. Any change to this document changes its security code.", "وُقّع إلكترونياً في FuelTrack. أي تعديل على هذا المستند يغيّر رمز الأمان الخاص به.")}} · Tarahum Charity Foundation, Dubai, UAE</div>
+</div>
 </body></html>
 """;
     }

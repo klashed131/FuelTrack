@@ -9,6 +9,7 @@ import '../app_state.dart';
 import '../db.dart';
 import '../trip_service.dart';
 import 'camera_page.dart';
+import 'onboarding_page.dart';
 import 'theme.dart';
 
 /// Reads litres, price, total, receipt number and station from the receipt text.
@@ -211,15 +212,8 @@ class _ReceiptPageState extends State<ReceiptPage> {
   }
 
   Future<void> _scan() async {
-    (String, String)? res;
-    // Apple's document scanner: finds the receipt edges, flattens it and focuses properly
-    final doc = await FtVision.scanDocument().catchError((_) => null);
-    if (doc != null) {
-      final texts = await FtVision.recognize(doc);
-      res = (doc, texts.where((t) => t.rank == 0).map((t) => t.text).join('\n'));
-    } else if (mounted && !(await FtVision.scannerSupported())) {
-      res = await Navigator.push<(String, String)>(context, MaterialPageRoute(builder: (_) => const CameraPage(mode: CameraMode.receipt, title: 'Fuel receipt')));
-    }
+    // Scan with the camera or choose a photo already on the phone
+    final res = await scanPaper(context, 'Fuel receipt');
     if (!mounted) return;
     if (res == null) { if (_photo == null) Navigator.pop(context); return; }
     final (path, text) = res;

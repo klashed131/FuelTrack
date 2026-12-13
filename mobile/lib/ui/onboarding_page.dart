@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/widgets.dart' as w;
 import 'package:ft_vision/ft_vision.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:flutter/gestures.dart';
 import 't.dart';
 import '../api.dart';
 import '../app_state.dart';
@@ -311,14 +313,26 @@ class SignaturePadState extends State<SignaturePad> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (_, c) {
         _size = Size(c.maxWidth, widget.height);
-        return GestureDetector(
-          onPanStart: (d) => setState(() => _strokes.add([d.localPosition])),
-          onPanUpdate: (d) => setState(() => _strokes.last.add(d.localPosition)),
-          child: Container(
-            height: widget.height, width: double.infinity,
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFF94A3B8), width: 1.4)),
-            child: ClipRRect(borderRadius: BorderRadius.circular(12), child: CustomPaint(painter: _SigPainter(_strokes))),
+        // The eager recognizer wins every touch inside the box, so the page stays still while signing.
+        return RawGestureDetector(
+          gestures: {
+            EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(() => EagerGestureRecognizer(), (_) {}),
+          },
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: (e) => setState(() => _strokes.add([e.localPosition])),
+            onPointerMove: (e) {
+              if (_strokes.isEmpty) return;
+              final p = e.localPosition;
+              if (p.dx < 0 || p.dy < 0 || p.dx > _size.width || p.dy > _size.height) return;
+              setState(() => _strokes.last.add(p));
+            },
+            child: Container(
+              height: widget.height, width: double.infinity,
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFF94A3B8), width: 1.4)),
+              child: ClipRRect(borderRadius: BorderRadius.circular(12), child: CustomPaint(painter: _SigPainter(_strokes))),
+            ),
           ),
         );
       });
@@ -343,8 +357,25 @@ class _SigPainter extends CustomPainter {
 
 // ---------------------------------------------------------------- paper scanner
 
-/// Photographs a paper document (receipt, registration card). Returns (photo path, recognised text) or null.
+/// Gets a paper document (receipt, registration card): scan it with the camera, or choose a photo already on the phone.
+/// Returns (photo path, recognised text) or null.
 Future<(String, String)?> scanPaper(BuildContext context, String title) async {
+  final choice = await showModalBottomSheet<String>(
+    context: context,
+    builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      ListTile(title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700))),
+      ListTile(leading: const Icon(Icons.document_scanner_outlined), title: const Text('Take a photo'), onTap: () => Navigator.pop(ctx, 'camera')),
+      ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('Choose from photos'), onTap: () => Navigator.pop(ctx, 'gallery')),
+      const SizedBox(height: 8),
+    ])),
+  );
+  if (choice == null || !context.mounted) return null;
+  if (choice == 'gallery') {
+    final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2400, maxHeight: 2400, imageQuality: 90);
+    if (x == null) return null;
+    final texts = await FtVision.recognize(x.path).catchError((_) => <VisionText>[]);
+    return (x.path, texts.where((t) => t.rank == 0).map((t) => t.text).join('\n'));
+  }
   final doc = await FtVision.scanDocument().catchError((_) => null);
   if (doc != null) {
     final texts = await FtVision.recognize(doc);
