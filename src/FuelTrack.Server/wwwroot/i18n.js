@@ -247,6 +247,14 @@ const AR = {
   'Copy folder (optional)': 'مجلد النسخة الإضافية (اختياري)', 'Save folder': 'حفظ المجلد', 'Back up now': 'نسخ احتياطي الآن', 'Backing up…': 'جارٍ النسخ…',
   'Backup folder saved': 'تم حفظ مجلد النسخ', 'not yet': 'ليس بعد',
   'The database is backed up every night at 02:00 (the last 14 days are kept). Set a copy folder on another drive, a file server or a OneDrive folder so a copy is kept off this PC — photos and receipts are copied there too.': 'تُنسخ قاعدة البيانات احتياطياً كل ليلة الساعة 02:00 (مع الاحتفاظ بآخر 14 يوماً). حدّد مجلداً على قرص آخر أو خادم ملفات أو OneDrive للاحتفاظ بنسخة خارج هذا الجهاز — وتُنسخ الصور والإيصالات إليه أيضاً.',
+  'Work vs personal use': 'استخدام العمل مقابل الاستخدام الشخصي', 'Total km (odometer)': 'إجمالي الكيلومترات (العداد)', 'Work km': 'كم العمل',
+  'Personal km': 'كم شخصي', 'Work share': 'نسبة العمل', 'Added later': 'أضيفت لاحقاً', 'Fuel bought (AED)': 'الوقود المشترى (درهم)',
+  'Fuel for work (AED)': 'وقود العمل (درهم)', 'Difference (AED)': 'الفرق (درهم)', 'Not enough odometer readings in this period': 'قراءات العداد غير كافية في هذه الفترة',
+  'Card fuel is more than the work trips needed': 'وقود البطاقة أكثر مما تحتاجه رحلات العمل', 'Added later · no GPS': 'أضيفت لاحقاً · بدون GPS',
+  'Approve as work trip': 'اعتماد كرحلة عمل', 'Reject this trip': 'رفض هذه الرحلة', 'Reject': 'رفض', 'Approve': 'اعتماد', 'Reason for rejecting': 'سبب الرفض',
+  'Added later by the driver': 'أضافها السائق لاحقاً',
+  'The trip will count as work: its fuel is included in the next top-up check.': 'ستُحتسب الرحلة كعمل: يُضاف وقودها إلى فحص التعبئة القادم.',
+  'The trip will not count. The driver sees your reason.': 'لن تُحتسب الرحلة. سيرى السائق سببك.',
   'Usage since the previous bill': 'الاستهلاك منذ الفاتورة السابقة', 'Km driven': 'المسافة المقطوعة', 'Work trips logged': 'رحلات العمل المسجلة',
   'Consumption': 'الاستهلاك', 'Shown when this and the previous bill are both full-tank fills': 'يظهر عندما تكون هذه الفاتورة والسابقة تعبئة كاملة',
   'Receipt for another vehicle': 'فاتورة لمركبة أخرى', 'Not a Tarahum card': 'ليست بطاقة تراحم', 'Photo differs from bill': 'الصورة تختلف عن الفاتورة',
@@ -260,6 +268,7 @@ const AR = {
 
 // Phrases with numbers in them: [pattern, Arabic]
 const AR_PATTERNS = [
+  [/^\+([\d,.]+) awaiting approval$/, '+$1 بانتظار الاعتماد'],
   [/^([\d,.]+) km not logged as work$/, '$1 كم غير مسجلة كعمل'],
   [/^Vehicle on receipt: (.+)$/, 'المركبة في الفاتورة: $1'],
   [/^Locked after 5 wrong passwords until (.+)\. Press Save to unlock now \(reset the password too if they forgot it\)\.$/, 'مقفل بعد 5 محاولات خاطئة حتى $1. اضغط حفظ لفتحه الآن (وأعد تعيين كلمة المرور إن نسيها).'],

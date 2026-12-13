@@ -138,6 +138,10 @@ public class Trip : Entity
     public bool MockLocationDetected { get; set; }
     public ReviewStatus ReviewStatus { get; set; } = ReviewStatus.Pending;
     public string? ReviewNote { get; set; }
+    /// <summary>Trip added later by the employee (forgot to record it): no GPS, counts only after the manager approves.</summary>
+    public bool IsManual { get; set; }
+    public string? ManualReason { get; set; }
+    public double? ManualKm { get; set; }
     public Guid? ReviewedById { get; set; }
 
     public List<TripStop> Stops { get; set; } = new();

@@ -64,12 +64,63 @@ public class ReportsController(ReportService reports, AccessService access) : Co
                     {
                         x.Id, x.EmployeeId, Employee = x.Employee!.FullName, x.Employee.EmployeeNo, Plate = x.Vehicle!.PlateNumber, x.StartUtc, x.EndUtc,
                         x.StartPlace, x.EndPlace, x.Purpose, Km = x.FinalDistanceKm, x.DistanceSource, Litres = x.EstimatedLitres, CostAed = x.EstimatedCostAed,
-                        x.MaxSpeedKmh, x.OverSpeedMinutes, x.ReviewStatus,
+                        x.MaxSpeedKmh, x.OverSpeedMinutes, x.ReviewStatus, x.Status, AddedLater = x.IsManual,
                         OpenFlags = db.Flags.Count(fl => fl.TripId == x.Id && fl.Status == FlagStatus.Open && fl.Severity != FlagSeverity.Info)
                     }).Take(5000).ToListAsync(ct));
 
             case "bills":
                 return Ok(await BillAuditAsync(db, ids, f, t, ct));
+
+            case "usage":
+            {
+                // Work vs personal use: total km from the odometer (trips + bills), work km from approved trips,
+                // fuel bought on the card vs fuel the work trips needed.
+                var empIds = await db.Employees.AsNoTracking().Where(e => ids.Contains(e.Id) && e.IsDriver).Select(e => e.Id).ToListAsync(ct);
+                var tr = await db.Trips.AsNoTracking().Where(x => empIds.Contains(x.EmployeeId) && x.Status != TripStatus.Cancelled && x.StartUtc < t)
+                    .Select(x => new { x.EmployeeId, x.VehicleId, x.StartUtc, x.Status, x.StartOdometerKm, x.EndOdometerKm, x.FinalDistanceKm, x.EstimatedCostAed, x.IsManual })
+                    .ToListAsync(ct);
+                var bl = await db.FuelReceipts.AsNoTracking().Where(x => empIds.Contains(x.EmployeeId) && x.Status != ReceiptStatus.Rejected && x.ReceiptUtc < t)
+                    .Select(x => new { x.EmployeeId, x.VehicleId, x.ReceiptUtc, x.OdometerKm, x.TotalAed, x.Litres }).ToListAsync(ct);
+                var rows = new List<(decimal diff, object row)>();
+                foreach (var id in empIds)
+                {
+                    var myTrips = tr.Where(x => x.EmployeeId == id).ToList();
+                    var myBills = bl.Where(x => x.EmployeeId == id).ToList();
+                    double totalKm = 0; var enough = false;
+                    foreach (var veh in myTrips.Select(x => x.VehicleId).Concat(myBills.Select(x => x.VehicleId)).Distinct())
+                    {
+                        var points = myTrips.Where(x => x.VehicleId == veh)
+                            .SelectMany(x => new[] { (x.StartUtc, x.StartOdometerKm), (x.StartUtc.AddMinutes(1), x.EndOdometerKm) })
+                            .Concat(myBills.Where(x => x.VehicleId == veh).Select(x => (x.ReceiptUtc, x.OdometerKm)))
+                            .Where(p => p.Item2 is > 0).Select(p => (utc: p.Item1, km: p.Item2!.Value)).OrderBy(p => p.utc).ToList();
+                        var before = points.LastOrDefault(p => p.utc < f);
+                        var inside = points.Where(p => p.utc >= f).ToList();
+                        if (before.km > 0) inside.Insert(0, before);
+                        if (inside.Count >= 2) { totalKm += Math.Max(0, inside.Max(p => p.km) - inside.Min(p => p.km)); enough = true; }
+                    }
+                    var period = myTrips.Where(x => x.StartUtc >= f).ToList();
+                    var workKm = period.Where(x => x.Status is TripStatus.Completed or TripStatus.AutoEnded).Sum(x => x.FinalDistanceKm ?? 0);
+                    var pendingKm = period.Where(x => x.Status == TripStatus.PendingApproval).Sum(x => x.FinalDistanceKm ?? 0);
+                    var addedLater = period.Count(x => x.IsManual);
+                    var needed = period.Where(x => x.Status is TripStatus.Completed or TripStatus.AutoEnded).Sum(x => x.EstimatedCostAed ?? 0);
+                    var bought = myBills.Where(x => x.ReceiptUtc >= f).Sum(x => x.TotalAed);
+                    if (period.Count == 0 && bought == 0) continue;
+                    var personalKm = enough ? Math.Max(0, totalKm - workKm - pendingKm) : (double?)null;
+                    rows.Add((bought - needed, new
+                    {
+                        EmployeeId = id, Employee = N(id), EmployeeNo = No(id),
+                        TotalKm = enough ? Math.Round(totalKm, 0) : (double?)null,
+                        WorkKm = Math.Round(workKm, 1), PendingKm = Math.Round(pendingKm, 1), PersonalKm = personalKm is double pk ? Math.Round(pk, 0) : (double?)null,
+                        WorkSharePct = enough && totalKm > 0 ? Math.Round(Math.Min(100, workKm / totalKm * 100), 0) : (double?)null,
+                        AddedLater = addedLater,
+                        FuelBoughtAed = bought, FuelForWorkAed = Math.Round(needed, 2), DifferenceAed = Math.Round(bought - needed, 2),
+                        Note = !enough ? "Not enough odometer readings in this period"
+                             : bought > needed * 1.15m && bought - needed > 20 ? "Card fuel is more than the work trips needed"
+                             : "OK"
+                    }));
+                }
+                return Ok(rows.OrderByDescending(r => r.diff).Select(r => r.row));
+            }
 
             case "findings":
             {

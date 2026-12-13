@@ -47,6 +47,8 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
 
         // 4. Distance + fuel + cost
         var decision = FuelCalculator.DecideDistance(trip.GpsDistanceKm, trip.OdometerDistanceKm, s.OdometerGpsTolerancePct, s.MinOdometerGapKm);
+        if (trip.IsManual && decision.FinalKm is null && trip.ManualKm is double mk)
+            decision = decision with { FinalKm = mk, Source = DistanceSource.None };   // km typed by the employee
         trip.FinalDistanceKm = decision.FinalKm;
         trip.DistanceSource = decision.Source;
         var price = await prices.GetAsync(trip.StartUtc, vehicle.FuelGrade);
@@ -70,6 +72,15 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         var lowest = readings.Count == 0 ? OcrConfidenceLevel.High : readings.Min(r => r.OcrConfidence);
         var results = FlagRules.CheckTrip(new TripCheckInput(trip, decision.Mismatch, decision.DifferencePct, prevEnd,
             startR?.WasEdited ?? false, endR?.WasEdited ?? false, lowest), s);
+        if (trip.IsManual)
+        {
+            // added later: no GPS checks possible; GPS-gap style findings don't apply
+            results.RemoveAll(f => f.Code is FlagCode.GpsGap or FlagCode.OdometerGpsMismatch or FlagCode.LowOcrConfidence);
+            results.Add(trip.Status == TripStatus.PendingApproval
+                ? new FlagResult(FlagCode.ManualTrip, FlagSeverity.Warning,
+                    $"Added later without GPS ({trip.FinalDistanceKm:0.#} km). Reason: {trip.ManualReason ?? "-"}. Counts as work only after the manager approves it.")
+                : new FlagResult(FlagCode.ManualTrip, FlagSeverity.Info, $"Added later without GPS. Reason: {trip.ManualReason ?? "-"}."));
+        }
 
         var flags = await ReplaceFlagsAsync(trip.EmployeeId, results, tripId: trip.Id, ct: ct);
 

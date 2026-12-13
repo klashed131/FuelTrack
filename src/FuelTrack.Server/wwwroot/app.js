@@ -572,7 +572,11 @@ async function pageTrip(el, id) {
     <div class="page-head"><div><h1>${esc(t.employee)} · ${esc(t.vehicle.plateNumber)}</h1>
       <div class="muted">${fmtDate(t.startUtc)}, ${fmtTime(t.startUtc)}–${fmtTime(t.endUtc)} · ${esc(t.purpose || 'No purpose given')}${t.clientOrProject ? ' · ' + esc(t.clientOrProject) : ''}</div></div>
       ${statusChip(t.status)} ${statusChip(t.reviewStatus)}<div class="spacer"></div>
-      ${canApprove() && t.reviewStatus !== 'Reviewed' ? '<button id="query" class="danger">Query driver</button><button id="accept" class="success">Mark as reviewed</button>' : ''}</div>
+      ${t.isManual ? '<span class="chip warn">Added later · no GPS</span>' : ''}
+      ${canApprove() && t.employeeId !== S.me.id && t.status === 'PendingApproval' ? '<button id="query" class="danger">Reject</button><button id="accept" class="success">Approve as work trip</button>'
+        : canApprove() && t.reviewStatus !== 'Reviewed' && t.status !== 'PendingApproval' && t.status !== 'Cancelled' ? '<button id="query" class="danger">Query driver</button><button id="accept" class="success">Mark as reviewed</button>' : ''}</div>
+    ${t.isManual ? `<div class="notice ${t.status === 'PendingApproval' ? 'warn' : ''}" style="margin-bottom:14px"><b>Added later by the driver</b> — there is no GPS route, so the km were typed in.
+      Reason given: “${esc(t.manualReason || '—')}”. ${t.status === 'PendingApproval' ? 'It does not count as work (fuel, top-ups) until you approve it.' : t.status === 'Cancelled' ? 'Rejected — not counted.' : 'Approved — counted as a work trip.'}</div>` : ''}
     <div class="tiles">
       <div class="tile"><div class="label">Distance used</div><div class="value">${n1(t.finalDistanceKm)} km</div><div class="sub">from ${t.distanceSource === 'Odometer' ? 'odometer' : t.distanceSource === 'Gps' ? 'GPS' : '—'}</div></div>
       <div class="tile"><div class="label">Odometer</div><div class="value">${n1(t.odometerDistanceKm)} km</div><div class="sub">${n0(t.startOdometerKm)} → ${n0(t.endOdometerKm)}</div></div>
@@ -598,10 +602,12 @@ async function pageTrip(el, id) {
       </dl></div>`).join('')}</div>` : '<div class="muted">No odometer photos for this trip.</div>'}</div>`;
   loadPhotos(el);
   drawMap(d.track, t);
-  const review = (accept) => modal(accept ? 'Mark trip as reviewed' : 'Query this trip', `
-      <p class="muted">${accept ? 'This closes the open findings on this trip and locks it.' : 'The trip stays flagged. Your note is saved with the trip.'}</p>
-      ${field('Note', `<textarea name="note" placeholder="${accept ? 'Optional note' : 'What should the driver explain?'}"></textarea>`)}`,
-    [{ label: 'Cancel' }, { label: accept ? 'Mark as reviewed' : 'Save query', cls: accept ? 'success' : 'primary', onClick: async (m, close) => {
+  const manual = t.status === 'PendingApproval';
+  const review = (accept) => modal(manual ? (accept ? 'Approve as work trip' : 'Reject this trip') : accept ? 'Mark trip as reviewed' : 'Query this trip', `
+      <p class="muted">${manual ? (accept ? 'The trip will count as work: its fuel is included in the next top-up check.' : 'The trip will not count. The driver sees your reason.')
+        : accept ? 'This closes the open findings on this trip and locks it.' : 'The trip stays flagged. Your note is saved with the trip.'}</p>
+      ${field('Note', `<textarea name="note" placeholder="${accept ? 'Optional note' : manual ? 'Reason for rejecting' : 'What should the driver explain?'}"></textarea>`)}`,
+    [{ label: 'Cancel' }, { label: manual ? (accept ? 'Approve' : 'Reject') : accept ? 'Mark as reviewed' : 'Save query', cls: accept ? 'success' : manual ? 'danger' : 'primary', onClick: async (m, close) => {
       await api(`/api/trips/${id}/review`, { method: 'POST', body: { note: readForm(m).note || null, accept } });
       close(); toast('Saved', 'ok'); route();
     } }]);
@@ -1397,7 +1403,7 @@ setInterval(() => { if (S.access && $('#bell')) refreshCounters(); }, 60000);
 // Reports: any period, all staff or one person; view, Excel (CSV), print/PDF, bills pack for accounts
 // =====================================================================
 const REPORT_TYPES = [
-  ['summary', 'Staff summary'], ['trips', 'Trips'], ['bills', 'Fuel bills (audit)'], ['findings', 'Findings'],
+  ['summary', 'Staff summary'], ['usage', 'Work vs personal use'], ['trips', 'Trips'], ['bills', 'Fuel bills (audit)'], ['findings', 'Findings'],
   ['topups', 'Top-up history'], ['cards', 'Card balances'],
 ];
 const PERIODS = [
@@ -1443,6 +1449,19 @@ const RPT_COLS = {
     ['Resolved (OK)', (r) => r.resolvedFindings || '—', 'num', (r) => r.resolvedFindings, 'sum'],
     ['Result', (r) => statusChip(r.result), '', (r) => r.result],
   ],
+  usage: [
+    ['Employee', (r) => `<b>${esc(r.employee)}</b><div class="small muted">${esc(r.employeeNo)}</div>`, '', (r) => r.employee],
+    ['Employee ID', null, 'csv', (r) => r.employeeNo],
+    ['Total km (odometer)', (r) => (r.totalKm == null ? '—' : n0(r.totalKm)), 'num', (r) => r.totalKm, 'sum'],
+    ['Work km', (r) => n1(r.workKm) + (r.pendingKm ? `<div class="small muted">+${n1(r.pendingKm)} awaiting approval</div>` : ''), 'num', (r) => r.workKm, 'sum'],
+    ['Personal km', (r) => (r.personalKm == null ? '—' : n0(r.personalKm)), 'num', (r) => r.personalKm, 'sum'],
+    ['Work share', (r) => (r.workSharePct == null ? '—' : r.workSharePct + '%'), 'num', (r) => r.workSharePct],
+    ['Added later', (r) => r.addedLater || '—', 'num', (r) => r.addedLater, 'sum'],
+    ['Fuel bought (AED)', (r) => aed(r.fuelBoughtAed), 'num', (r) => r.fuelBoughtAed, 'sum'],
+    ['Fuel for work (AED)', (r) => aed(r.fuelForWorkAed), 'num', (r) => r.fuelForWorkAed, 'sum'],
+    ['Difference (AED)', (r) => `<span class="${r.differenceAed > 0 ? 'pos' : 'neg'}">${aed(r.differenceAed)}</span>`, 'num', (r) => r.differenceAed, 'sum'],
+    ['Result', (r) => (r.note === 'OK' ? '<span class="chip ok">OK</span>' : `<span class="chip ${r.note.startsWith('Card') ? 'warn' : 'info'}">${esc(r.note)}</span>`), '', (r) => r.note],
+  ],
   trips: [
     ['Date', (r) => `${fmtDate(r.startUtc)}<div class="small muted">${fmtTime(r.startUtc)}–${fmtTime(r.endUtc)}</div>`, 'nowrap', (r) => fmtDT(r.startUtc)],
     ['Employee', (r) => `${esc(r.employee)}<div class="small muted">${esc(r.employeeNo)}</div>`, '', (r) => r.employee],
@@ -1452,7 +1471,7 @@ const RPT_COLS = {
     ['Litres', (r) => n1(r.litres), 'num', (r) => r.litres, 'sum'], ['Cost (AED)', (r) => aed(r.costAed), 'num', (r) => r.costAed, 'sum'],
     ['Top speed', (r) => (r.maxSpeedKmh ? n0(r.maxSpeedKmh) : '—'), 'num', (r) => r.maxSpeedKmh],
     ['Findings', (r) => (r.openFlags ? `<span class="chip warn">${r.openFlags}</span>` : '—'), 'num', (r) => r.openFlags, 'sum'],
-    ['Status', (r) => statusChip(r.reviewStatus), '', (r) => r.reviewStatus],
+    ['Status', (r) => (r.addedLater ? `<span class="chip warn">Added later</span> ` : '') + statusChip(r.status === 'PendingApproval' || r.status === 'Cancelled' ? r.status : r.reviewStatus), '', (r) => (r.addedLater ? 'Added later · ' : '') + (r.status === 'PendingApproval' || r.status === 'Cancelled' ? r.status : r.reviewStatus)],
   ],
   bills: [
     ['Date', (r) => fmtDT(r.receiptUtc), 'nowrap', (r) => fmtDT(r.receiptUtc)],

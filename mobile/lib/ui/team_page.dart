@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 't.dart';
 import '../api.dart';
+import '../app_state.dart';
 import '../i18n.dart';
 import '../geo.dart';
 import 'approvals_page.dart';
@@ -283,14 +284,44 @@ class _ServerTripPageState extends State<ServerTripPage> {
   Map<String, dynamic>? _d;
   String? _error;
 
+  bool _busy = false;
+
   @override
   void initState() {
     super.initState();
+    _load();
+  }
+
+  void _load() {
     Api.get('/api/trips/${widget.tripId}').then((v) {
       if (mounted) setState(() => _d = Map<String, dynamic>.from(v as Map));
     }).catchError((e) {
       if (mounted) setState(() => _error = '$e');
     });
+  }
+
+  /// Missed trip added later by the driver: approve (counts as work) or reject (with a reason).
+  Future<void> _decide(bool accept) async {
+    final note = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      title: Text(accept ? 'Approve as work trip' : 'Reject this trip'),
+      content: TextField(controller: note, decoration: InputDecoration(labelText: tr(accept ? 'Note (optional)' : 'Reason for rejecting'))),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(accept ? 'Approve' : 'Reject')),
+      ],
+    ));
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      await Api.post('/api/trips/${widget.tripId}/review', {'accept': accept, 'note': note.text.trim().isEmpty ? null : note.text.trim()});
+      if (mounted) snack(context, accept ? 'Approved' : 'Rejected');
+      _load();
+    } on ApiException catch (e) {
+      if (mounted) snack(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -341,6 +372,25 @@ class _ServerTripPageState extends State<ServerTripPage> {
           const SizedBox(width: 10),
           Expanded(child: _fig(t['avgSpeedKmh'] == null ? '—' : '${(t['avgSpeedKmh'] as num).round()} km/h', 'Average while moving')),
         ]),
+        if (t['isManual'] == true) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: Brand.warn.withOpacity(.08), borderRadius: BorderRadius.circular(12)),
+            child: Text(t['status'] == 'PendingApproval'
+                ? 'Added later by the driver, without GPS. It counts as work only after approval.'
+                : t['status'] == 'Cancelled' ? 'Added later by the driver — rejected.' : 'Added later by the driver — approved.',
+                style: const TextStyle(color: Brand.warn)),
+          ),
+          if (t['status'] == 'PendingApproval' && t['employeeId'] != AppState.I.me?['id']) ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(child: OutlinedButton(onPressed: _busy ? null : () => _decide(false), child: const Text('Reject'))),
+              const SizedBox(width: 10),
+              Expanded(child: FilledButton(onPressed: _busy ? null : () => _decide(true), child: const Text('Approve'))),
+            ]),
+          ],
+        ],
         if (flags.isNotEmpty) ...[
           const SizedBox(height: 16),
           const SectionTitle('Findings'),

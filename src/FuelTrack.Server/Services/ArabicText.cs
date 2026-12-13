@@ -20,6 +20,14 @@ public static class ArabicText
         ["Within limits."] = "ضمن الحدود.",
         ["Approved by your manager"] = "تم الاعتماد من مديرك",
         ["Account locked"] = "تم قفل الحساب",
+        ["Missed trip to approve"] = "رحلة فائتة بانتظار الاعتماد", ["Missed trip approved"] = "تم اعتماد الرحلة الفائتة", ["Missed trip rejected"] = "تم رفض الرحلة الفائتة",
+        ["Choose one of your cars."] = "اختر إحدى سياراتك.", ["The end time must be after the start time."] = "يجب أن يكون وقت النهاية بعد وقت البداية.",
+        ["The trip can't be in the future."] = "لا يمكن أن تكون الرحلة في المستقبل.", ["Enter where you went and the purpose of the trip."] = "أدخل وجهتك والغرض من الرحلة.",
+        ["Say briefly why the trip wasn't recorded."] = "اذكر باختصار سبب عدم تسجيل الرحلة.", ["The odometer at the end must be higher than at the start."] = "يجب أن تكون قراءة العداد في النهاية أعلى من البداية.",
+        ["Enter the distance in km (or the odometer at start and end)."] = "أدخل المسافة بالكيلومتر (أو قراءة العداد في البداية والنهاية).",
+        ["That distance isn't possible in that time - check the km and the times."] = "هذه المسافة غير ممكنة في هذا الوقت — تحقق من الكيلومترات والأوقات.",
+        ["You already have a trip at that time."] = "لديك رحلة أخرى في هذا الوقت.", ["You cannot approve your own trip."] = "لا يمكنك اعتماد رحلتك الخاصة.",
+        ["Please give the reason for rejecting."] = "يرجى ذكر سبب الرفض.",
         ["Wrong username or password."] = "اسم المستخدم أو كلمة المرور غير صحيحة.",
         ["Daily backup failed"] = "فشل النسخ الاحتياطي اليومي",
         ["Data received"] = "تم استلام البيانات",
@@ -63,6 +71,12 @@ public static class ArabicText
     };
     private static readonly (Regex re, string ar)[] Rules = new (string, string)[]
     {
+        (@"^Added later without GPS \((?<a>[\d.]+) km\)\. Reason: (?<b>.*)\. Counts as work only after the manager approves it\.$", "أضيفت لاحقاً بدون GPS (${a} كم). السبب: ${b}. تُحتسب كعمل فقط بعد اعتماد المدير."),
+        (@"^Added later without GPS\. Reason: (?<a>.*)\.$", "أضيفت لاحقاً بدون GPS. السبب: ${a}."),
+        (@"^(?<a>.+) added a trip later: (?<b>.+), (?<c>[\d.]+) km on (?<d>.+)\. Please approve or reject it\.$", "أضاف ${a} رحلة لاحقاً: ${b}، ${c} كم بتاريخ ${d}. يرجى اعتمادها أو رفضها."),
+        (@"^Your trip to (?<a>.+) \((?<b>[\d.]+) km\) was approved as a work trip\.$", "تم اعتماد رحلتك إلى ${a} (${b} كم) كرحلة عمل."),
+        (@"^Your trip to (?<a>.+) was not approved: (?<b>.*)$", "لم تُعتمد رحلتك إلى ${a}: ${b}"),
+        (@"^Missed trips can be added up to (?<a>\d+) days later\. Ask your manager about older trips\.$", "يمكن إضافة الرحلات الفائتة خلال ${a} أيام. اسأل مديرك عن الرحلات الأقدم."),
         (@"^Since the previous bill on (?<a>.+?): (?<b>\d+) km driven in (?<c>[\d.]+) days, (?<d>\d+) km logged as work trips, (?<e>[\d.]+) L/100 km \(normal for this car about (?<f>[\d.]+)\)\.$", "منذ الفاتورة السابقة بتاريخ ${a}: قُطعت ${b} كم خلال ${c} يوم، منها ${d} كم مسجلة كرحلات عمل، بمعدل ${e} لتر/100 كم (المعتاد لهذه السيارة نحو ${f})."),
         (@"^Since the previous bill on (?<a>.+?): (?<b>\d+) km driven in (?<c>[\d.]+) days, (?<d>\d+) km logged as work trips\.$", "منذ الفاتورة السابقة بتاريخ ${a}: قُطعت ${b} كم خلال ${c} يوم، منها ${d} كم مسجلة كرحلات عمل."),
         (@"^Odometer (?<a>\d+) km is lower than (?<b>\d+) km on the previous bill \((?<c>.+)\)\.$", "قراءة العداد ${a} كم أقل من ${b} كم في الفاتورة السابقة (${c})."),

@@ -64,6 +64,18 @@ String _ar(String s) => arDict[s] ?? s;
 
 const arDict = <String, String>{
   // v0.7 — consent, Android
+  'Add missed trip': 'إضافة رحلة فائتة', 'Approve as work trip': 'اعتماد كرحلة عمل', 'Reject this trip': 'رفض هذه الرحلة', 'Reason for rejecting': 'سبب الرفض',
+  'Added later by the driver, without GPS. It counts as work only after approval.': 'أضافها السائق لاحقاً بدون GPS. تُحتسب كعمل فقط بعد الاعتماد.',
+  'Added later by the driver — rejected.': 'أضافها السائق لاحقاً — مرفوضة.', 'Added later by the driver — approved.': 'أضافها السائق لاحقاً — معتمدة.', 'Add a missed trip': 'إضافة رحلة فائتة',
+  'Forgot to press Start? Add the trip here within 7 days. Your manager checks it, and it counts as work once approved.': 'نسيت الضغط على "ابدأ"؟ أضف الرحلة هنا خلال 7 أيام. سيتحقق منها مديرك، وتُحتسب كعمل بعد الاعتماد.',
+  'Car': 'السيارة', 'Date': 'التاريخ', 'From (optional)': 'من (اختياري)', 'e.g. Office': 'مثال: المكتب',
+  'To (where you went)': 'إلى (وجهتك)', 'Purpose': 'الغرض', 'e.g. Family visit, donation delivery': 'مثال: زيارة أسرة، توصيل تبرعات',
+  'Distance (km, there and back)': 'المسافة (كم، ذهاباً وإياباً)', "Why wasn't it recorded?": 'لماذا لم تُسجَّل؟', 'e.g. Forgot to press Start': 'مثال: نسيت الضغط على ابدأ',
+  'Send for approval': 'إرسال للاعتماد', 'Sending…': 'جارٍ الإرسال…', 'Add your car first.': 'أضف سيارتك أولاً.',
+  'Enter where you went and the purpose of the trip.': 'أدخل وجهتك والغرض من الرحلة.', 'Enter the distance in km.': 'أدخل المسافة بالكيلومتر.',
+  "Say briefly why the trip wasn't recorded.": 'اذكر باختصار سبب عدم تسجيل الرحلة.',
+  'Sent to your manager. It counts as a work trip once approved.': 'أُرسلت إلى مديرك. تُحتسب رحلة عمل بعد الاعتماد.',
+  'No connection. Try again when you are online.': 'لا يوجد اتصال. حاول مرة أخرى عند الاتصال بالإنترنت.',
   'Litres × price = total on the receipt ✓': 'اللترات × السعر = الإجمالي في الفاتورة ✓',
   'Location tracking notice': 'إشعار تتبّع الموقع',
   'Before your first trip, please read how FuelTrack uses your location.': 'قبل رحلتك الأولى، يرجى قراءة كيفية استخدام FuelTrack لموقعك.',

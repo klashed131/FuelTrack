@@ -34,7 +34,7 @@ public class FuelUsageService(AppDbContext db)
             .ToDictionaryAsync(v => v.Id, ct);
         var minUtc = bills.Count == 0 ? DateTime.UtcNow : bills.Min(b => b.ReceiptUtc);
         var trips = await db.Trips.AsNoTracking()
-            .Where(t => vehicleIds.Contains(t.VehicleId) && t.StartUtc >= minUtc.AddDays(-1) && t.Status != TripStatus.Cancelled)
+            .Where(t => vehicleIds.Contains(t.VehicleId) && t.StartUtc >= minUtc.AddDays(-1) && (t.Status == TripStatus.Completed || t.Status == TripStatus.AutoEnded))
             .Select(t => new { t.VehicleId, t.StartUtc, Km = t.FinalDistanceKm ?? 0 })
             .ToListAsync(ct);
 

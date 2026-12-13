@@ -8,7 +8,7 @@ public enum FuelGrade { EPlus91 = 91, Special95 = 95, Super98 = 98, Diesel = 1 }
 
 public enum OdometerDisplayType { DigitalSegment = 0, DigitalTft = 1, Mechanical = 2 }
 
-public enum TripStatus { Active = 0, Completed = 1, AutoEnded = 2, Cancelled = 3 }
+public enum TripStatus { Active = 0, Completed = 1, AutoEnded = 2, Cancelled = 3, PendingApproval = 4 }   // 4 = added later, waits for the manager
 
 public enum DistanceSource { None = 0, Gps = 1, Odometer = 2 }
 
@@ -63,5 +63,6 @@ public enum FlagCode
     // Receipt (added v0.7.2 - kept at the end so stored values don't change)
     ReceiptVehicleMismatch,
     ReceiptCustomerMismatch,
-    ReceiptDetailsMismatch
+    ReceiptDetailsMismatch,
+    ManualTrip
 }

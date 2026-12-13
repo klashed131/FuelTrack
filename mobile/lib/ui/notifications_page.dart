@@ -49,6 +49,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
     Widget? page;
     if (link.startsWith('/topups')) {
       page = office ? const ApprovalsPage() : const RequestsPage();
+    } else if (link.startsWith('/trips/') && link.length > 8) {
+      page = ServerTripPage(tripId: link.substring(7), title: '${n['title']}');
     } else if ((link.startsWith('/findings') || link.startsWith('/driver')) && office) {
       page = const TeamPage();
     }

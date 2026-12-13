@@ -12,6 +12,7 @@ import 'consent_page.dart';
 import 'approvals_page.dart';
 import 'car_setup_page.dart';
 import 'live_trip_page.dart';
+import 'missed_trip_page.dart';
 import 'notifications_page.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
@@ -255,7 +256,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ]))),
           ],
           const SizedBox(height: 18),
-          const SectionTitle('Recent trips'),
+          Row(children: [
+            const Expanded(child: SectionTitle('Recent trips')),
+            TextButton.icon(
+              onPressed: TripService.I.active != null ? null : () async {
+                final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const MissedTripPage()));
+                if (ok == true) _sync(quiet: true);
+              },
+              icon: const Icon(Icons.add_road, size: 18),
+              label: const Text('Add missed trip'),
+            ),
+          ]),
           if (_recent.isEmpty) const Panel(child: Text('No trips yet. Tap “Start trip” before you drive for work.', style: TextStyle(color: Brand.ink2))),
           for (final r in _recent) _tripRow(r),
         ]),

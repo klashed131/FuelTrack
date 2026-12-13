@@ -62,7 +62,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
                 t.StartOdometerKm, t.EndOdometerKm, t.GpsDistanceKm, t.OdometerDistanceKm, t.ExpectedRouteKm, t.FinalDistanceKm, t.DistanceSource,
                 t.LPer100KmUsed, t.EstimatedLitres, t.FuelPriceAed, t.EstimatedCostAed, t.GpsGapMinutes, t.IdleAlertsCount, t.MockLocationDetected,
                 t.MaxSpeedKmh, t.AvgSpeedKmh, t.OverSpeedMinutes,
-                t.ReviewStatus, t.ReviewNote,
+                t.ReviewStatus, t.ReviewNote, t.IsManual, t.ManualReason,
                 Stops = t.Stops.OrderBy(s => s.ArrivedUtc).Select(s => new { s.Lat, s.Lng, s.PlaceName, s.ArrivedUtc, s.LeftUtc, s.Note })
             },
             track, readings,
@@ -70,13 +70,86 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         });
     }
 
-    /// <summary>Manager/Finance marks a trip as reviewed (locks it from further phone edits).</summary>
+    public record ManualTripRequest(Guid VehicleId, DateTime StartUtc, DateTime EndUtc, string? StartPlace, string? EndPlace,
+        string? Purpose, double? Km, double? StartOdometerKm, double? EndOdometerKm, string? Reason);
+
+    public const int ManualTripMaxDays = 7;
+
+    /// <summary>
+    /// A work trip the employee forgot to record. No GPS, so it is marked "added later" and only counts as work
+    /// (fuel needed, top-ups) after the direct manager approves it.
+    /// </summary>
+    [HttpPost("manual")]
+    public async Task<IActionResult> AddManual(ManualTripRequest req, CancellationToken ct)
+    {
+        var me = User.UserId();
+        var v = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == req.VehicleId && x.EmployeeId == me, ct);
+        if (v is null) return BadRequest(new { message = "Choose one of your cars." });
+        var start = DateTime.SpecifyKind(req.StartUtc.ToUniversalTime(), DateTimeKind.Utc);
+        var end = DateTime.SpecifyKind(req.EndUtc.ToUniversalTime(), DateTimeKind.Utc);
+        if (end <= start) return BadRequest(new { message = "The end time must be after the start time." });
+        if (end > DateTime.UtcNow.AddMinutes(10)) return BadRequest(new { message = "The trip can't be in the future." });
+        if (start < DateTime.UtcNow.AddDays(-ManualTripMaxDays))
+            return BadRequest(new { message = $"Missed trips can be added up to {ManualTripMaxDays} days later. Ask your manager about older trips." });
+        if (string.IsNullOrWhiteSpace(req.Purpose) || string.IsNullOrWhiteSpace(req.EndPlace))
+            return BadRequest(new { message = "Enter where you went and the purpose of the trip." });
+        if (string.IsNullOrWhiteSpace(req.Reason)) return BadRequest(new { message = "Say briefly why the trip wasn't recorded." });
+        double? km = req.StartOdometerKm is double a && req.EndOdometerKm is double b ? b - a : req.Km;
+        if (req.StartOdometerKm is double a2 && req.EndOdometerKm is double b2 && b2 <= a2)
+            return BadRequest(new { message = "The odometer at the end must be higher than at the start." });
+        if (km is not double k || k < 0.5 || k > 1000) return BadRequest(new { message = "Enter the distance in km (or the odometer at start and end)." });
+        if (k / Math.Max(0.1, (end - start).TotalHours) > 150)
+            return BadRequest(new { message = "That distance isn't possible in that time - check the km and the times." });
+        var overlap = await db.Trips.AnyAsync(t => t.EmployeeId == me && t.Status != TripStatus.Cancelled &&
+            t.StartUtc < end && (t.EndUtc ?? t.StartUtc) > start, ct);
+        if (overlap) return BadRequest(new { message = "You already have a trip at that time." });
+
+        var trip = new Trip
+        {
+            EmployeeId = me, VehicleId = v.Id, Purpose = req.Purpose!.Trim(), Status = TripStatus.PendingApproval,
+            StartUtc = start, EndUtc = end, StartPlace = req.StartPlace?.Trim(), EndPlace = req.EndPlace!.Trim(),
+            StartOdometerKm = req.StartOdometerKm, EndOdometerKm = req.EndOdometerKm,
+            IsManual = true, ManualReason = req.Reason!.Trim(), ManualKm = Math.Round(k, 1),
+        };
+        db.Trips.Add(trip);
+        await processor.ProcessAsync(trip, ct);
+        var emp = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == me, ct);
+        audit.Log(me, "ManualTripAdded", nameof(Trip), trip.Id, $"{k:0.#} km, {trip.ManualReason}");
+        if (emp.ManagerId is Guid m)
+            audit.Notify(m, null, "Missed trip to approve",
+                $"{emp.FullName} added a trip later: {trip.EndPlace}, {k:0.#} km on {start.AddHours(4):d MMM}. Please approve or reject it.", $"/trips/{trip.Id}");
+        else
+            audit.Notify(null, UserRole.Admin, "Missed trip to approve",
+                $"{emp.FullName} added a trip later: {trip.EndPlace}, {k:0.#} km on {start.AddHours(4):d MMM}. Please approve or reject it.", $"/trips/{trip.Id}");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { trip.Id, km = trip.FinalDistanceKm, costAed = trip.EstimatedCostAed });
+    }
+
+    /// <summary>Manager/Finance marks a trip as reviewed (locks it from further phone edits).
+    /// For a trip added later: accept = approved as work trip, not accepted = rejected (not counted).</summary>
     [HttpPost("{id:guid}/review")]
     public async Task<IActionResult> Review(Guid id, ReviewRequest req, CancellationToken ct)
     {
         var t = await db.Trips.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (t is null) return NotFound();
         if (!await access.CanApproveAsync(User, t.EmployeeId)) return Forbid();
+        if (t.EmployeeId == User.UserId()) return BadRequest(new { message = "You cannot approve your own trip." });
+        if (t.Status == TripStatus.PendingApproval)
+        {
+            if (!req.Accept && string.IsNullOrWhiteSpace(req.Note)) return BadRequest(new { message = "Please give the reason for rejecting." });
+            t.Status = req.Accept ? TripStatus.Completed : TripStatus.Cancelled;
+            t.ReviewStatus = req.Accept ? ReviewStatus.Reviewed : ReviewStatus.Flagged;
+            t.ReviewNote = req.Note; t.ReviewedById = User.UserId(); t.UpdatedUtc = DateTime.UtcNow;
+            if (req.Accept) await processor.ProcessAsync(t, ct);
+            foreach (var f in await db.Flags.Where(f => f.TripId == id && f.Status == FlagStatus.Open).ToListAsync(ct))
+            { f.Status = FlagStatus.Resolved; f.ResolvedById = User.UserId(); f.ResolutionNote = req.Note ?? (req.Accept ? "Approved as work trip" : "Rejected"); }
+            audit.Notify(t.EmployeeId, null, req.Accept ? "Missed trip approved" : "Missed trip rejected",
+                req.Accept ? $"Your trip to {t.EndPlace} ({t.FinalDistanceKm:0.#} km) was approved as a work trip."
+                           : $"Your trip to {t.EndPlace} was not approved: {req.Note}", $"/trips/{t.Id}");
+            audit.Log(User.UserId(), req.Accept ? "ManualTripApproved" : "ManualTripRejected", nameof(Trip), id, req.Note);
+            await db.SaveChangesAsync(ct);
+            return NoContent();
+        }
         t.ReviewStatus = req.Accept ? ReviewStatus.Reviewed : ReviewStatus.Flagged;
         t.ReviewNote = req.Note; t.ReviewedById = User.UserId(); t.UpdatedUtc = DateTime.UtcNow;
         if (req.Accept)
