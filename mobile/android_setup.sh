@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepares the generated Android project for FuelTrack (run in the cloud build after `flutter create`).
-# (c) 2026 Faraz Moula. All rights reserved.
+# (c) 2026 Faraz Moula. All rights reserved. Signed with the permanent key from GitHub secrets.
 set -euo pipefail
 A=android/app
 M=$A/src/main/AndroidManifest.xml
