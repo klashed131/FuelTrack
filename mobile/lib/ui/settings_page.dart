@@ -15,7 +15,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  late final _addr = TextEditingController(text: Api.addresses.join('\n'));
 
   @override
   Widget build(BuildContext context) {
@@ -42,18 +41,23 @@ class _SettingsPageState extends State<SettingsPage> {
           OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CarSetupPage())),
               icon: const Icon(Icons.add), label: const Text('Set up my car')),
         const SizedBox(height: 16),
-        const Text('Server addresses', style: TextStyle(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        const Text('One per line. The office address first, then the internet address. Your admin can also set these on the server.',
-            style: TextStyle(color: Brand.ink2, fontSize: 13)),
-        const SizedBox(height: 8),
-        TextField(controller: _addr, maxLines: 3, autocorrect: false, keyboardType: TextInputType.url),
-        const SizedBox(height: 8),
-        OutlinedButton(onPressed: () async {
-          await Api.saveAddresses(_addr.text.split('\n'));
-          final ok = await Api.findServer();
-          if (context.mounted) snack(context, ok ? 'Connected to ${Api.baseUrl}' : 'No server answered.', error: !ok);
-        }, child: const Text('Save & test connection')),
+        Panel(
+          padding: const EdgeInsets.all(16),
+          onTap: () async {
+            final ok = await Api.findServer();
+            if (context.mounted) snack(context, ok ? 'Connected to ${Api.baseUrl!.replaceFirst('https://', '')}' : 'No connection - check the internet.', error: !ok);
+          },
+          child: Row(children: [
+            Container(width: 40, height: 40, decoration: BoxDecoration(color: Brand.soft, borderRadius: BorderRadius.circular(12)),
+                child: const Icon(Icons.cloud_done_outlined, color: Brand.primary)),
+            const SizedBox(width: 12),
+            const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Server', style: TextStyle(color: Brand.ink2, fontSize: 12)),
+              Text('tarahumdrive.com', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+              Text('Tap to test the connection', style: TextStyle(color: Brand.ink2, fontSize: 12)),
+            ])),
+          ]),
+        ),
         const SizedBox(height: 16),
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.open_in_browser), title: const Text('Open web portal'),
             subtitle: const Text('Requests, documents and reports in the browser'),
@@ -74,7 +78,7 @@ class _SettingsPageState extends State<SettingsPage> {
               if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false);
             }),
         const SizedBox(height: 30),
-        Text('FuelTrack v0.3 · ${s.organization}\n$copyright\nDeveloped by $developer',
+        Text('FuelTrack v0.5 · ${s.organization}\n$copyright\nDeveloped by $developer',
             textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontSize: 12, height: 1.5)),
       ]),
     );

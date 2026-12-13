@@ -33,7 +33,15 @@ class Api {
     baseUrl = await _store.read(key: 'baseUrl');
     final a = await _store.read(key: 'addresses');
     addresses = a == null ? [] : List<String>.from(jsonDecode(a));
+    // One address for everyone: move phones off old temporary links / office IPs to tarahumdrive.com
+    if (baseUrl != permanentUrl) {
+      baseUrl = permanentUrl;
+      await _store.write(key: 'baseUrl', value: permanentUrl);
+    }
+    await saveAddresses(addresses);
   }
+
+  static bool _keep(String u) => u.isNotEmpty && !u.contains('trycloudflare.com');
 
   static bool get loggedIn => _access != null;
 
@@ -55,7 +63,7 @@ class Api {
   }
 
   static Future<void> saveAddresses(List<String> list) async {
-    addresses = list.map(normalize).where((e) => e.isNotEmpty).toSet().toList();
+    addresses = {permanentUrl, ...list.map(normalize).where(_keep)}.toList();
     await _store.write(key: 'addresses', value: jsonEncode(addresses));
   }
 
