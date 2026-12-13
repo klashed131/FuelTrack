@@ -23,6 +23,15 @@ public class SyncController(
     AppDbContext db, TripProcessor tripProcessor, ReceiptProcessor receiptProcessor,
     SettingsService settings, FileStorage files, AuditService audit) : ControllerBase
 {
+    /// <summary>Phone's position while a trip is running (about once a minute). Not stored in the database.</summary>
+    [HttpPost("live")]
+    public IActionResult Live([FromBody] LivePing p, [FromServices] LivePositions live)
+    {
+        if (p.Stop) live.Clear(User.UserId());
+        else live.Set(new LivePosition(User.UserId(), p.TripId, p.Lat, p.Lng, p.SpeedKmh, DateTime.UtcNow));
+        return NoContent();
+    }
+
     [HttpPost("push")]
     public async Task<ActionResult<SyncPushResult>> Push(SyncPush push, CancellationToken ct)
     {

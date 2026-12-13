@@ -18,6 +18,8 @@ public class Employee : Entity
     public string? Email { get; set; }
     public string? Phone { get; set; }
     public string? Department { get; set; }
+    /// <summary>Job position from HR (e.g. "Social Researcher").</summary>
+    public string? JobTitle { get; set; }
     public UserRole Role { get; set; } = UserRole.Employee;
     public Guid? ManagerId { get; set; }
     public Employee? Manager { get; set; }

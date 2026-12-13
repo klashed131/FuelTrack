@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:camera/camera.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 't.dart';
+import '../i18n.dart';
 import 'package:flutter/services.dart';
 import 'package:ft_vision/ft_vision.dart';
 import 'package:path/path.dart' as p;
@@ -271,7 +273,7 @@ class _ConfirmReadingState extends State<ConfirmReadingPage> {
           keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w700, letterSpacing: 2, fontFeatures: [FontFeature.tabularFigures()]),
           textAlign: TextAlign.center,
-          decoration: const InputDecoration(suffixText: 'km', border: OutlineInputBorder()),
+          decoration: InputDecoration(suffixText: 'km', border: OutlineInputBorder()),
         ),
         if (r.expected != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Expected about ${r.expected!.toStringAsFixed(0)} km', textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2))),
         const SizedBox(height: 24),

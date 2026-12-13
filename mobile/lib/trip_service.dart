@@ -6,7 +6,9 @@ import 'package:geolocator/geolocator.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:uuid/uuid.dart';
+import 'api.dart';
 import 'app_state.dart';
+import 'i18n.dart';
 import 'db.dart';
 import 'geo.dart';
 
@@ -27,14 +29,14 @@ class Notify {
   static const _details = NotificationDetails(
       iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true, interruptionLevel: InterruptionLevel.timeSensitive));
 
-  static Future<void> show(int id, String title, String body) => plugin.show(id, title, body, _details);
+  static Future<void> show(int id, String title, String body) => plugin.show(id, tr(title), tr(body), _details);
 
   /// Re-armed every time the car moves. If the car stops moving, it fires after [minutes].
   static Future<void> armIdle(int minutes) async {
     await plugin.cancel(idleId);
     await plugin.zonedSchedule(
-      idleId, 'Still on your trip?',
-      'You haven\'t moved for $minutes minutes. If you have arrived and finished, open FuelTrack and stop the trip.',
+      idleId, tr('Still on your trip?'),
+      tr('You haven\'t moved for $minutes minutes. If you have arrived and finished, open FuelTrack and stop the trip.'),
       tz.TZDateTime.now(tz.UTC).add(Duration(minutes: minutes)), _details,
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -193,6 +195,7 @@ class TripService extends ChangeNotifier {
       }
     }
     await _addPoint(p);
+    _sendLive(p);
     // Re-arm the idle alarm at most every 30 s (it was being reset on every GPS update).
     final now = DateTime.now();
     if (_lastArm == null || now.difference(_lastArm!).inSeconds >= 30) {
@@ -201,7 +204,17 @@ class TripService extends ChangeNotifier {
     }
   }
 
-  DateTime? _lastArm, _lastNotify;
+  DateTime? _lastArm, _lastNotify, _lastLive;
+
+  /// Tells the office where the car is while a trip runs (managers see it in "My team"). Fire and forget.
+  void _sendLive(Position p) {
+    final now = DateTime.now();
+    if (_lastLive != null && now.difference(_lastLive!).inSeconds < 60) return;
+    _lastLive = now;
+    Api.post('/api/sync/live', {
+      'tripId': active?['id'], 'lat': p.latitude, 'lng': p.longitude, 'speedKmh': p.speed >= 0 ? p.speed * 3.6 : null,
+    }).catchError((_) => null);
+  }
   Timer? _pendingNotify;
   final TrackMeter _meter = TrackMeter();
 
@@ -277,6 +290,7 @@ class TripService extends ChangeNotifier {
     await _sub?.cancel();
     _sub = null;
     await Notify.cancelIdle();
+    _stopLive();
     final d = await LocalDb.db;
     final id = active!['id'] as String;
     if (at != null) await _addPoint(at);
@@ -337,7 +351,13 @@ class TripService extends ChangeNotifier {
   }
 
   /// Cancel a trip started by mistake (nothing is sent to the server).
+  void _stopLive() {
+    _lastLive = null;
+    Api.post('/api/sync/live', {'lat': 0, 'lng': 0, 'stop': true}).catchError((_) => null);
+  }
+
   Future<void> cancel() async {
+    _stopLive();
     await _sub?.cancel();
     _sub = null;
     await Notify.cancelIdle();

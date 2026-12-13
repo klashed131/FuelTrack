@@ -1,5 +1,7 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 't.dart';
+import '../i18n.dart';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import '../app_state.dart';
@@ -10,6 +12,8 @@ import 'camera_page.dart';
 import 'approvals_page.dart';
 import 'car_setup_page.dart';
 import 'live_trip_page.dart';
+import 'notifications_page.dart';
+import 'team_page.dart';
 import 'trip_detail_page.dart';
 import 'trip_map.dart';
 import 'odometer_capture.dart';
@@ -26,7 +30,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   List<Map<String, Object?>> _recent = [];
-  Timer? _timer;
+  Timer? _timer, _inboxTimer;
   bool _syncing = false;
 
   @override
@@ -38,6 +42,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _loadRecent();
     _sync(quiet: true);
     _timer = Timer.periodic(const Duration(minutes: 15), (_) => _sync(quiet: true));
+    // new requests / decisions show up within about 2 minutes while the app is open
+    _inboxTimer = Timer.periodic(const Duration(minutes: 2), (_) => AppState.I.refreshInbox());
   }
 
   @override
@@ -46,12 +52,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     TripService.I.removeListener(_refresh);
     AppState.I.removeListener(_refresh);
     _timer?.cancel();
+    _inboxTimer?.cancel();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _sync(quiet: true);
+    if (state == AppLifecycleState.resumed) { _sync(quiet: true); AppState.I.refreshInbox(); }
   }
 
   void _refresh() { if (mounted) setState(() {}); }
@@ -162,6 +169,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         toolbarHeight: 64,
         title: Image.asset('assets/brand/logo.png', height: 36),
         actions: [
+          const NotificationBell(),
           IconButton(icon: _syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
               onPressed: () => _sync()),
           IconButton(icon: const Icon(Icons.settings_outlined),
@@ -183,7 +191,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const SizedBox(height: 14),
           if (status != null) ...[_usageCard(s, status), const SizedBox(height: 14)],
           Row(children: [
-            Expanded(child: _tile(Icons.credit_card, 'Card & top-ups', card == null ? '—' : '${aed((status?['balanceAed'] ?? card['estimatedBalanceAed']) as num?)} AED',
+            Expanded(child: _tile(Icons.credit_card, 'Card & top-ups', card == null ? '—' : '${aed(s.balance(status) ?? (card['estimatedBalanceAed'] as num?))} AED',
                 card == null ? 'No card assigned' : 'Request a top-up',
                 () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RequestsPage())))),
             const SizedBox(width: 12),
@@ -204,6 +212,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Approvals', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
                   Text('Top-up requests waiting for you', style: TextStyle(color: Brand.ink2, fontSize: 13)),
+                ])),
+                Icon(Icons.chevron_right),
+              ]),
+            ),
+            const SizedBox(height: 10),
+            Panel(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TeamPage())),
+              child: const Row(children: [
+                Icon(Icons.groups_outlined, color: Brand.primary),
+                SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('My team', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  Text('Card balances, fuel used, locations and trips', style: TextStyle(color: Brand.ink2, fontSize: 13)),
                 ])),
                 Icon(Icons.chevron_right),
               ]),
@@ -326,7 +348,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: const Text('Low balance', style: TextStyle(color: Colors.white, fontSize: 12))),
           ]),
           const SizedBox(height: 6),
-          Text('${aed(c['balanceAed'] as num?)} AED', style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
+          Text('${aed(s.balance(c))} AED', style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
           const Text('card balance (top-ups minus fuel bills)', style: TextStyle(color: Colors.white60, fontSize: 12)),
           const SizedBox(height: 12),
           ClipRRect(borderRadius: BorderRadius.circular(99), child: LinearProgressIndicator(value: pct, minHeight: 6,

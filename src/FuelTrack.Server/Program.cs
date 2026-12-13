@@ -33,7 +33,7 @@ builder.Services.AddAuthentication(BearerTokenDefaults.AuthenticationScheme)
     .AddBearerToken(o =>
     {
         o.BearerTokenExpiration = TimeSpan.FromHours(12);
-        o.RefreshTokenExpiration = TimeSpan.FromDays(30); // staff stay signed in on their phone
+        o.RefreshTokenExpiration = TimeSpan.FromDays(90); // "Remember me": staff stay signed in (renewed each time they use it)
     });
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy(Policies.Approver, p => p.RequireRole(nameof(UserRole.Manager), nameof(UserRole.Finance), nameof(UserRole.Admin)))
@@ -53,6 +53,7 @@ builder.Services.AddScoped<TopUpService>();
 builder.Services.AddScoped<ReportService>();
 builder.Services.AddScoped<DemoDataService>();
 builder.Services.AddScoped<CardStatusService>();
+builder.Services.AddSingleton<LivePositions>();
 builder.Services.AddSingleton<FileStorage>();
 builder.Services.AddHttpClient<RouteService>(c => c.Timeout = TimeSpan.FromSeconds(8));
 builder.Services.AddHttpClient("prices", c =>
@@ -63,7 +64,7 @@ builder.Services.AddHttpClient("prices", c =>
 builder.Services.AddSingleton<FuelPriceUpdater>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FuelPriceUpdater>());
 
-builder.Services.AddControllers()
+builder.Services.AddControllers(o => o.Filters.Add<FuelTrack.Server.Services.ArabicResultFilter>())
     .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>

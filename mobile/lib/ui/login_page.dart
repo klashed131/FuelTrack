@@ -1,6 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 't.dart';
+import '../i18n.dart';
 import '../api.dart';
 import '../app_state.dart';
+import '../db.dart';
 import 'home_page.dart';
 import 'theme.dart';
 
@@ -16,16 +19,18 @@ class _LoginPageState extends State<LoginPage> {
   final _pass = TextEditingController();
   bool _busy = false;
   bool _showServer = false;  // hidden: everyone uses tarahumdrive.com
+  bool _remember = true;
   String? _error;
 
   Future<void> _login() async {
     if (_server.text.trim().isEmpty || _user.text.trim().isEmpty || _pass.text.isEmpty) {
-      setState(() => _error = 'Fill in the server address, employee number and password.');
+      setState(() => _error = 'Enter your username and password.');
       return;
     }
     setState(() { _busy = true; _error = null; });
     try {
       await Api.login(_server.text, _user.text.trim(), _pass.text);
+      await LocalDb.put('remember', _remember);
       await AppState.I.pull();
       if (AppState.I.me?['mustChangePassword'] == true && mounted) await _changePassword();
       if (!mounted) return;
@@ -46,7 +51,7 @@ class _LoginPageState extends State<LoginPage> {
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         const Text('For security, set a new password (at least 8 characters).'),
         const SizedBox(height: 12),
-        TextField(controller: nw, obscureText: true, decoration: const InputDecoration(labelText: 'New password')),
+        TextField(controller: nw, obscureText: true, decoration: InputDecoration(labelText: tr('New password'))),
       ]),
       actions: [FilledButton(onPressed: () async {
         try {
@@ -72,13 +77,16 @@ class _LoginPageState extends State<LoginPage> {
             Positioned(right: -70, bottom: -90, width: 240, height: 240,
                 child: Opacity(opacity: .08, child: Image.asset('assets/brand/emblem_white.png'))),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Image.asset('assets/brand/logo_white.png', height: 58),
+              Row(children: [
+                Expanded(child: Align(alignment: AlignmentDirectional.centerStart, child: Image.asset('assets/brand/logo_white.png', height: 54))),
+                const LangSwitch(dark: true),
+              ]),
               const SizedBox(height: 34),
               const Text('FUELTRACK', style: TextStyle(color: Brand.gold2, fontWeight: FontWeight.w800, letterSpacing: 2.4, fontSize: 12)),
               const SizedBox(height: 6),
-              const Text('Fuel cards &\nwork trips', style: TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800, height: 1.1, letterSpacing: -.6)),
-              const SizedBox(height: 8),
-              const Text('Scan the odometer, drive, scan again. That\'s it.', style: TextStyle(color: Color(0xFFB9C5EA), fontSize: 15)),
+              const Text('Fleet & Fuel Management', style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800, height: 1.15, letterSpacing: -.4)),
+              const SizedBox(height: 6),
+              const Text('Tarahum Charity Foundation', style: TextStyle(color: Color(0xFFB9C5EA), fontSize: 15)),
             ]),
           ]),
         ),
@@ -87,13 +95,18 @@ class _LoginPageState extends State<LoginPage> {
           const SizedBox(height: 16),
           if (_showServer) ...[
             TextField(controller: _server, keyboardType: TextInputType.url, autocorrect: false,
-                decoration: const InputDecoration(labelText: 'Server address', hintText: 'tarahumdrive.com', prefixIcon: Icon(Icons.dns_outlined))),
+                decoration: InputDecoration(labelText: tr('Server address'), hintText: tr('tarahumdrive.com'), prefixIcon: Icon(Icons.dns_outlined))),
             const SizedBox(height: 12),
           ],
-          TextField(controller: _user, autocorrect: false, decoration: const InputDecoration(labelText: 'Employee number', prefixIcon: Icon(Icons.badge_outlined))),
+          TextField(controller: _user, autocorrect: false, textCapitalization: TextCapitalization.characters, decoration: InputDecoration(labelText: tr('Username'), hintText: tr('Your employee ID, e.g. TCF007'), prefixIcon: Icon(Icons.person_outline))),
           const SizedBox(height: 12),
           TextField(controller: _pass, obscureText: true, onSubmitted: (_) => _login(),
-              decoration: const InputDecoration(labelText: 'Password', prefixIcon: Icon(Icons.lock_outline))),
+              decoration: InputDecoration(labelText: tr('Password'), prefixIcon: Icon(Icons.lock_outline))),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading, dense: true,
+            value: _remember, onChanged: (v) => setState(() => _remember = v ?? true),
+            title: const Text('Remember me'), subtitle: const Text('Stay signed in on this phone'),
+          ),
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: const TextStyle(color: Brand.bad))),
           const SizedBox(height: 20),
           FilledButton(onPressed: _busy ? null : _login, style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),

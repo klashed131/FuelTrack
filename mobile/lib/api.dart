@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import 'i18n.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -154,6 +155,7 @@ class Api {
 
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
+        'X-Lang': AppLang.code.value,
         if (_access != null) 'Authorization': 'Bearer $_access',
       };
 

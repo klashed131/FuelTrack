@@ -1,5 +1,7 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 't.dart';
+import '../i18n.dart';
 import 'package:flutter/services.dart';
 import 'package:ft_vision/ft_vision.dart';
 import 'package:intl/intl.dart';
@@ -13,6 +15,7 @@ import 'theme.dart';
 class ReceiptParse {
   String? station, receiptNo, grade;
   double? litres, price, total;
+  DateTime? when;
 
   static double? _num(String s) => double.tryParse(s.replaceAll(',', '.'));
 
@@ -37,8 +40,28 @@ class ReceiptParse {
     final pr = RegExp(r'(\d[.,]\d{2})\s*(AED)?\s*/\s*(L|LTR)', caseSensitive: false).firstMatch(text) ??
         RegExp(r'(PRICE|RATE|UNIT)[^\d]{0,14}(\d[.,]\d{2})', caseSensitive: false).firstMatch(text);
     if (pr != null) r.price = _num(pr.groupCount >= 2 && RegExp(r'^\d').hasMatch(pr.group(2) ?? '') ? pr.group(2)! : pr.group(1)!);
-    final tot = RegExp(r'(TOTAL|AMOUNT|NET|SALE)[^\d]{0,16}(\d{1,4}[.,]\d{2})', caseSensitive: false).allMatches(text).toList();
+    final tot = RegExp(r'(TOTAL|AMOUNT|NET|SALE|PAID|CARD)[^\d]{0,16}(\d{1,4}[.,]\d{2})', caseSensitive: false).allMatches(text).toList();
     if (tot.isNotEmpty) r.total = _num(tot.last.group(2)!);
+    if (r.total == null) {
+      final aedNum = RegExp(r'AED\s*(\d{1,4}[.,]\d{2})|(\d{1,4}[.,]\d{2})\s*AED', caseSensitive: false).allMatches(text).toList();
+      if (aedNum.isNotEmpty) r.total = _num(aedNum.last.group(1) ?? aedNum.last.group(2)!);
+    }
+    if (r.total == null) {
+      // last resort: the largest money amount on the receipt
+      final all = RegExp(r'\b(\d{1,4}[.,]\d{2})\b').allMatches(text).map((m) => _num(m.group(1)!) ?? 0).where((v) => v >= 5 && v <= 2000).toList()..sort();
+      if (all.isNotEmpty) r.total = all.last;
+    }
+    // Date and time printed on the receipt (dd/mm/yyyy, dd-mm-yy ...)
+    final dm = RegExp(r'\b(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})\b').firstMatch(text);
+    if (dm != null) {
+      var y = int.parse(dm.group(3)!); if (y < 100) y += 2000;
+      final d = int.parse(dm.group(1)!), mo = int.parse(dm.group(2)!);
+      final tm = RegExp(r'\b([01]?\d|2[0-3]):([0-5]\d)\b').firstMatch(text);
+      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        final w = DateTime(y, mo, d, tm == null ? 12 : int.parse(tm.group(1)!), tm == null ? 0 : int.parse(tm.group(2)!));
+        if (w.isBefore(DateTime.now().add(const Duration(hours: 1))) && w.isAfter(DateTime.now().subtract(const Duration(days: 60)))) r.when = w;
+      }
+    }
     final no = RegExp(r'(RECEIPT|INVOICE|TRANS(ACTION)?|BILL|REF)\s*(NO|NUMBER|#)?\s*[:.#]?\s*([A-Z0-9-]{4,})', caseSensitive: false).firstMatch(text);
     if (no != null) r.receiptNo = no.group(4);
     // Fill a missing value from the other two
@@ -96,10 +119,37 @@ class _ReceiptPageState extends State<ReceiptPage> {
       if (p.litres != null) _litres.text = p.litres!.toStringAsFixed(2);
       if (p.price != null) _price.text = p.price!.toStringAsFixed(2);
       if (p.total != null) _total.text = p.total!.toStringAsFixed(2);
+      if (p.when != null) _when = p.when!;
     });
   }
 
   double? _d(TextEditingController c) => double.tryParse(c.text.replaceAll(',', '.'));
+
+  /// "Left on your card after this bill" — updates as the total is typed.
+  Widget _balanceAfter() {
+    final status = AppState.I.cardStatus.isEmpty ? null : AppState.I.cardStatus.first;
+    final now = AppState.I.balance(status);
+    if (now == null) return const SizedBox.shrink();
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _total,
+      builder: (_, v, __) {
+        final after = now - (double.tryParse(v.text.replaceAll(',', '.')) ?? 0);
+        return Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: after < 0 ? const Color(0xFFFEF2F2) : Brand.soft, borderRadius: BorderRadius.circular(12)),
+            child: Row(children: [
+              Icon(Icons.credit_card, color: after < 0 ? Brand.bad : Brand.primary, size: 20),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Left on your card after this bill', style: const TextStyle(color: Brand.ink2))),
+              Text('${aed(after)} AED', style: TextStyle(fontWeight: FontWeight.w800, color: after < 0 ? Brand.bad : Brand.ink)),
+            ]),
+          ),
+        );
+      },
+    );
+  }
 
   Future<void> _save() async {
     final litres = _d(_litres), price = _d(_price), total = _d(_total);
@@ -121,7 +171,10 @@ class _ReceiptPageState extends State<ReceiptPage> {
       'synced': 0, 'photo_synced': 0,
     });
     if (mounted) {
-      snack(context, 'Fuel bill saved. It will be sent to the office.');
+      await AppState.I.refreshUnsent();
+      AppState.I.notifyListeners();
+      if (!mounted) return;
+      snack(context, 'Fuel bill saved and taken off your card balance. It will be sent to the office.');
       Navigator.pop(context, true);
     }
   }
@@ -139,24 +192,25 @@ class _ReceiptPageState extends State<ReceiptPage> {
               const Text('Check the details read from the receipt. Tap the photo to retake it.', style: TextStyle(color: Brand.ink2, fontSize: 13)),
               const SizedBox(height: 16),
               Row(children: [
-                Expanded(child: TextField(controller: _litres, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: numFmt, decoration: const InputDecoration(labelText: 'Litres'))),
+                Expanded(child: TextField(controller: _litres, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: numFmt, decoration: InputDecoration(labelText: tr('Litres')))),
                 const SizedBox(width: 10),
-                Expanded(child: TextField(controller: _price, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: numFmt, decoration: const InputDecoration(labelText: 'AED / litre'))),
+                Expanded(child: TextField(controller: _price, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: numFmt, decoration: InputDecoration(labelText: tr('AED / litre')))),
               ]),
               const SizedBox(height: 10),
               TextField(controller: _total, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: numFmt,
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700), decoration: const InputDecoration(labelText: 'Total (AED)')),
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700), decoration: InputDecoration(labelText: tr('Total (AED)'))),
+              _balanceAfter(),
               const SizedBox(height: 10),
-              DropdownButtonFormField<String>(value: _grade, decoration: const InputDecoration(labelText: 'Fuel'),
+              DropdownButtonFormField<String>(value: _grade, decoration: InputDecoration(labelText: tr('Fuel')),
                   items: gradeNames.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
                   onChanged: (g) => setState(() => _grade = g ?? _grade)),
               const SizedBox(height: 10),
-              TextField(controller: _station, decoration: const InputDecoration(labelText: 'Station')),
+              TextField(controller: _station, decoration: InputDecoration(labelText: tr('Station'))),
               const SizedBox(height: 10),
-              TextField(controller: _no, decoration: const InputDecoration(labelText: 'Receipt number')),
+              TextField(controller: _no, decoration: InputDecoration(labelText: tr('Receipt number'))),
               const SizedBox(height: 10),
               TextField(controller: _odo, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: const InputDecoration(labelText: 'Odometer now (optional, helps learn your car’s real consumption)')),
+                  decoration: InputDecoration(labelText: tr('Odometer now (optional, helps learn your car’s real consumption)'))),
               const SizedBox(height: 6),
               SwitchListTile(contentPadding: EdgeInsets.zero, value: _full, onChanged: (v) => setState(() => _full = v), title: const Text('Filled to a full tank')),
               ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.schedule), title: Text(DateFormat('d MMM yyyy, HH:mm').format(_when)),

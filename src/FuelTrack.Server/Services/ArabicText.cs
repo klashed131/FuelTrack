@@ -1,0 +1,202 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+
+namespace FuelTrack.Server.Services;
+
+/// <summary>
+/// Arabic versions of the messages the server writes (findings, notifications, top-up checks, summaries).
+/// Used when the dashboard or app asks in Arabic (header "X-Lang: ar"). Names, numbers and notes typed by people stay as they are.
+/// (c) 2026 Faraz Moula. All rights reserved.
+/// </summary>
+public static class ArabicText
+{
+    private static readonly Dictionary<string, string> Exact = new(StringComparer.Ordinal)
+    {
+        ["A fake-GPS (mock location) app was active during this trip, so the route cannot be trusted."] = "كان تطبيق موقع مزيّف يعمل أثناء هذه الرحلة، لذلك لا يمكن الاعتماد على المسار.",
+        ["Above limits — explanation provided, please review."] = "فوق الحدود — تم تقديم توضيح، يرجى المراجعة.",
+        ["Within limits."] = "ضمن الحدود.",
+        ["Approved by your manager"] = "تم الاعتماد من مديرك",
+        ["Data received"] = "تم استلام البيانات",
+        ["Employee replied"] = "رد الموظف",
+        ["Everything checked OK."] = "تم تدقيق كل شيء بنجاح.",
+        ["Explanation needed"] = "مطلوب توضيح",
+        ["More information needed"] = "مطلوب معلومات إضافية",
+        ["Needs attention"] = "تحتاج متابعة",
+        ["Review recommended"] = "يُنصح بالمراجعة",
+        ["All clear"] = "لا ملاحظات",
+        ["No activity"] = "لا نشاط",
+        ["No direct manager set — sent straight to the procurement manager."] = "لا يوجد مدير مباشر — أُرسل مباشرة إلى مدير المشتريات.",
+        ["Receipt details were corrected by hand (photo kept for checking)."] = "تم تصحيح بيانات الفاتورة يدوياً (الصورة محفوظة للتدقيق).",
+        ["Same person as the direct manager - approved in one step."] = "نفس الشخص هو المدير المباشر — تم الاعتماد بخطوة واحدة.",
+        ["The driver did not stop the trip; it was ended automatically after the idle alerts."] = "لم يُنهِ السائق الرحلة؛ أُنهيت تلقائياً بعد تنبيهات التوقف.",
+        ["This receipt (same receipt number or same photo) was already submitted."] = "هذه الفاتورة (بنفس الرقم أو نفس الصورة) أُرسلت من قبل.",
+        ["This request is not waiting for a decision."] = "هذا الطلب لا ينتظر قراراً.",
+        ["Top-up approved"] = "تم اعتماد التعبئة",
+        ["Top-up ready to process"] = "تعبئة جاهزة للتنفيذ",
+        ["Top-up rejected"] = "تم رفض التعبئة",
+        ["Top-up waiting for your approval"] = "طلب تعبئة بانتظار اعتمادك",
+        ["Waiting for procurement to process."] = "بانتظار تنفيذ المشتريات.",
+        ["Waiting for the employee's direct manager."] = "بانتظار المدير المباشر للموظف.",
+        ["Waiting for the procurement manager."] = "بانتظار مدير المشتريات.",
+        ["You cannot act on your own request."] = "لا يمكنك اتخاذ إجراء على طلبك.",
+        ["Your top-up request is above the limits. Please add an explanation (and documents if you have them) so it can go to your manager."] = "طلب التعبئة فوق الحدود. يرجى إضافة توضيح (ومستندات إن وجدت) ليُرسل إلى مديرك.",
+        ["An explanation was added to the top-up request. It is back with you."] = "تمت إضافة توضيح إلى طلب التعبئة، وقد عاد إليك.",
+        ["Card loaded"] = "تمت تعبئة البطاقة",
+        ["Receipt verified"] = "تم التحقق من الفاتورة",
+        ["Receipt rejected"] = "تم رفض الفاتورة",
+        ["Justification required before approval"] = "مطلوب توضيح قبل الاعتماد",
+        ["Within limits — ready for approval"] = "ضمن الحدود — جاهز للاعتماد",
+        ["Last top-up: none recorded"] = "آخر تعبئة: لا يوجد",
+        ["Difference: cannot be calculated (no trip fuel expected)"] = "الفرق: لا يمكن حسابه (لا يوجد وقود متوقع للرحلات)",
+        ["Fuel was bought but no trips were logged."] = "تم شراء وقود دون تسجيل رحلات.",
+        ["No work trips were logged in this period."] = "لم تُسجّل رحلات عمل في هذه الفترة.",
+        ["please add more explanation or documents"] = "يرجى إضافة مزيد من التوضيح أو المستندات",
+    };
+
+    private static readonly (Regex re, string ar)[] Rules = new (string, string)[]
+    {
+        // findings
+        (@"^Start odometer (?<a>[\d,.]+) km is lower than the previous trip's end reading (?<b>[\d,.]+) km\.$", "قراءة العداد عند البداية ${a} كم أقل من قراءة نهاية الرحلة السابقة ${b} كم."),
+        (@"^Odometer shows (?<a>[\d.]+) km but the GPS route is (?<b>[\d.]+) km \((?<c>[+\-]?[\d.]+) km, (?<d>\d+)%\)(?: — GPS was off for (?<e>\d+) min)?\.?$", "العداد يُظهر ${a} كم بينما مسار GPS ${b} كم (${c} كم، ${d}%)"),
+        (@"^GPS was off for (?<a>\d+) min and there is no odometer reading to confirm the distance\.$", "كان GPS متوقفاً لمدة ${a} دقيقة ولا توجد قراءة عداد لتأكيد المسافة."),
+        (@"^Drove (?<a>[\d.]+) km for a route of about (?<b>[\d.]+) km \(\+(?<c>[\d.]+) km\)\.$", "قاد ${a} كم لمسار يبلغ نحو ${b} كم (+${c} كم)."),
+        (@"^Trip on a weekend \((?<a>\w+)\)\.$", "رحلة في يوم عطلة (${a})."),
+        (@"^Trip started outside work hours \((?<a>[\d:]+)\)\.$", "بدأت الرحلة خارج أوقات الدوام (${a})."),
+        (@"^(?<a>[\d.]+) L filled but this car's tank holds only (?<b>[\d.]+) L — fuel may have gone into another vehicle or container\.$", "تمت تعبئة ${a} لتر بينما سعة خزان هذه السيارة ${b} لتر فقط — ربما ذهب الوقود إلى مركبة أو وعاء آخر."),
+        (@"^Bought (?<a>.+) but the car is set up for (?<b>.+)\.$", "تم شراء ${a} بينما السيارة مسجلة على ${b}."),
+        (@"^Receipt price (?<a>[\d.]+) AED/L differs from the official (?<b>[\d.]+) AED/L \((?<c>[+\-][\d.]+) AED on this bill\)\.$", "سعر الفاتورة ${a} درهم/لتر يختلف عن السعر الرسمي ${b} درهم/لتر (${c} درهم في هذه الفاتورة)."),
+        (@"^Litres × price = (?<a>[\d.]+) AED, but the total on the bill is (?<b>[\d.]+) AED\.$", "اللترات × السعر = ${a} درهم، لكن إجمالي الفاتورة ${b} درهم."),
+        (@"^(?<a>[\d.]+) L bought, but no work trips were logged in the 10 days before or 3 days after\.$", "تم شراء ${a} لتر دون تسجيل رحلات عمل خلال 10 أيام قبلها أو 3 أيام بعدها."),
+        (@"^The receipt photo shows (?<a>[\d.]+) AED but (?<b>[\d.]+) AED was submitted\.$", "صورة الفاتورة تُظهر ${a} درهم بينما تم إدخال ${b} درهم."),
+        // top-up checks
+        (@"^Fuel bought is (?<a>[\d.]+) AED \((?<b>\d+)%\) more than the logged trips need(?: \(limit (?<c>\d+)%\)|\. The limit is (?<c2>\d+)%)\.?$", "الوقود المشترى أكثر بـ ${a} درهم (${b}%) مما تحتاجه الرحلات المسجلة (الحد ${c}${c2}%)."),
+        (@"^(?<a>[\d.]+) AED of fuel was bought but no trips were logged(?: in this period)?\.$", "تم شراء وقود بقيمة ${a} درهم دون تسجيل رحلات."),
+        (@"^The card should still have about (?<a>[\d.]+) AED(?: left)? from the last top-up\.$", "يُفترض أن يتبقى في البطاقة نحو ${a} درهم من آخر تعبئة."),
+        (@"^(?<a>\d+) (?:open )?findings? on trips or bills still need an explanation\.$", "${a} ملاحظة على الرحلات أو الفواتير لا تزال تحتاج توضيحاً."),
+        // notifications
+        (@"^(?<a>.+) asks: (?<b>.+)\. Open the request to reply or upload documents\.$", "${a} يسأل: ${b}. افتح الطلب للرد أو رفع المستندات."),
+        (@"^(?<a>.+) rejected your top-up request\.(?: Reason: (?<b>.+))?$", "رفض ${a} طلب التعبئة الخاص بك. ${b}"),
+        (@"^Your top-up of (?<a>[\d.]+) AED is fully approved\. Procurement will load your card\.$", "تم اعتماد تعبئتك بقيمة ${a} درهم بالكامل. ستقوم المشتريات بتعبئة بطاقتك."),
+        (@"^(?<a>.+): (?<b>[\d.]+) AED fully approved\. Please load the card and mark it as processed\.$", "${a}: ${b} درهم معتمدة بالكامل. يرجى تعبئة البطاقة وتعيينها كمُنفّذة."),
+        (@"^(?<a>.+) approved your top-up\. It is now with the procurement manager\.$", "اعتمد ${a} طلب التعبئة، وهو الآن لدى مدير المشتريات."),
+        (@"^(?<a>.+): (?<b>[\d.]+) AED, approved by (?<c>.+)\.$", "${a}: ${b} درهم، معتمد من ${c}."),
+        (@"^(?<a>[\d.]+) AED has been loaded on your fuel card\.$", "تمت تعبئة ${a} درهم في بطاقة الوقود الخاصة بك."),
+        (@"^(?<a>.+)'s card was loaded with (?<b>[\d.]+) AED\.$", "تمت تعبئة بطاقة ${a} بمبلغ ${b} درهم."),
+        (@"^(?<a>.+) requests (?<b>[\d.]+) AED\. Above limits — explanation provided, please review\.$", "${a} يطلب ${b} درهم. فوق الحدود — تم تقديم توضيح، يرجى المراجعة."),
+        (@"^(?<a>.+) requests (?<b>[\d.]+) AED\. Within limits\.$", "${a} يطلب ${b} درهم. ضمن الحدود."),
+        (@"^(?<a>.+) synced$", "أرسل ${a} بياناته"),
+        (@"^Received (?<a>.+?)\. Everything checked OK\.$", "تم استلام ${a}. تم تدقيق كل شيء بنجاح."),
+        (@"^Received (?<a>.+?)\. (?<b>\d+) items? need checking\.$", "تم استلام ${a}. ${b} بند يحتاج تدقيقاً."),
+        (@"^(?<a>[\d.]+) AED on (?<b>.+)$", "${a} درهم في ${b}"),
+        // top-up summary lines
+        (@"^(?<a>.+) — Card ••(?<b>\d+) — Top-up request$", "${a} — البطاقة ••${b} — طلب تعبئة"),
+        (@"^Last top-up: (?<a>[\d.]+) AED on (?<b>.+)$", "آخر تعبئة: ${a} درهم في ${b}"),
+        (@"^Receipts submitted: (?<a>[\d.]+) AED \((?<b>\d+) bills, (?<c>[\d.]+) L\)$", "الفواتير المقدمة: ${a} درهم (${b} فواتير، ${c} لتر)"),
+        (@"^Trips logged: (?<a>\d+) trips, (?<b>[\d.]+) km → expected (?<c>[\d.]+) L ≈ (?<d>[\d.]+) AED$", "الرحلات المسجلة: ${a} رحلات، ${b} كم ← المتوقع ${c} لتر ≈ ${d} درهم"),
+        (@"^Difference: (?<a>[+\-][\d.]+) AED \((?<b>[+\-]?\d+)%\)$", "الفرق: ${a} درهم (${b}%)"),
+        (@"^Estimated card balance: (?<a>[\d.\-]+) AED$", "رصيد البطاقة التقديري: ${a} درهم"),
+        (@"^Open findings: (?<a>\d+)$", "ملاحظات مفتوحة: ${a}"),
+        (@"^Result: (?<a>[⚠✅] ?)(?<b>.+)$", "النتيجة: ${a}${b}"),
+        // driver summary
+        (@"^Spent (?<a>[\d.]+) AED \((?<b>\d+)%\) more on fuel than the logged trips need\.$", "أُنفق ${a} درهم (${b}%) على الوقود أكثر مما تحتاجه الرحلات المسجلة."),
+        (@"^(?<a>\d+)% of odometer readings were corrected by hand\.$", "${a}% من قراءات العداد تم تصحيحها يدوياً."),
+        (@"^Car uses (?<a>[\d.]+) L/100 km vs\. (?<b>[\d.]+) rated — check the car or the fill-ups\.$", "تستهلك السيارة ${a} لتر/100 كم مقابل ${b} حسب المصنّع — تحقق من السيارة أو التعبئات."),
+        (@"^Made (?<a>\d+) work trips? covering (?<b>[\d.]+) km\. These should use about (?<c>[\d.]+) L of fuel \(≈ (?<d>[\d.]+) AED\)\.$", "قام بـ ${a} رحلة عمل بمسافة ${b} كم، تحتاج نحو ${c} لتر من الوقود (≈ ${d} درهم)."),
+        (@"^Submitted (?<a>\d+) fuel bills?: (?<b>[\d.]+) L for (?<c>[\d.]+) AED\. Card top-ups in the period: (?<d>[\d.]+) AED\.$", "قدّم ${a} فاتورة وقود: ${b} لتر بقيمة ${c} درهم. تعبئات البطاقة في الفترة: ${d} درهم."),
+        (@"^Fuel bought vs\. trips: (?<a>[+\-]?\d+)%\.$", "الوقود المشترى مقابل الرحلات: ${a}%."),
+        (@"^Status: (?<a>.+)\.$", "الحالة: ${a}."),
+    }.Select(r => (new Regex(r.Item1, RegexOptions.Compiled | RegexOptions.CultureInvariant), r.Item2)).ToArray();
+
+    private static readonly Dictionary<string, string> Words = new(StringComparer.Ordinal)
+    {
+        ["Monday"] = "الاثنين", ["Tuesday"] = "الثلاثاء", ["Wednesday"] = "الأربعاء", ["Thursday"] = "الخميس", ["Friday"] = "الجمعة",
+        ["Saturday"] = "السبت", ["Sunday"] = "الأحد", ["E-Plus 91"] = "إي-بلس 91", ["Special 95"] = "سبيشال 95", ["Super 98"] = "سوبر 98", ["Diesel"] = "ديزل",
+        ["a trip"] = "رحلة", ["a fuel bill"] = "فاتورة وقود", [" and "] = " و",
+        ["fuel bills"] = "فواتير وقود", ["fuel bill"] = "فاتورة وقود", ["odometer readings"] = "قراءات عداد", ["odometer reading"] = "قراءة عداد",
+        ["trips"] = "رحلات", ["trip"] = "رحلة", ["photos"] = "صور", ["photo"] = "صورة",
+        ["Jan"] = "يناير", ["Feb"] = "فبراير", ["Mar"] = "مارس", ["Apr"] = "أبريل", ["May"] = "مايو", ["Jun"] = "يونيو",
+        ["Jul"] = "يوليو", ["Aug"] = "أغسطس", ["Sep"] = "سبتمبر", ["Oct"] = "أكتوبر", ["Nov"] = "نوفمبر", ["Dec"] = "ديسمبر",
+    };
+
+    private static readonly KeyValuePair<string, string>[] WordsLongestFirst = Words.OrderByDescending(w => w.Key.Length).ToArray();
+
+    /// <summary>Arabic for one server message (each line separately); unchanged if it is not a known message.</summary>
+    public static string Translate(string text)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Any(char.IsAsciiLetter)) return text;
+        if (text.Contains('\n')) return string.Join("\n", text.Split('\n').Select(TranslateLine));
+        return TranslateLine(text);
+    }
+
+    private static string TranslateLine(string line)
+    {
+        var lead = line.Length - line.TrimStart().Length;
+        var prefix = line[..lead];
+        var core = line.Trim();
+        var bullet = "";
+        if (core.StartsWith("• ")) { bullet = "• "; core = core[2..]; }
+        if (Exact.TryGetValue(core, out var ex)) return prefix + bullet + ex;
+        foreach (var (re, ar) in Rules)
+        {
+            var m = re.Match(core);
+            if (!m.Success) continue;
+            var outp = re.Replace(core, ar).Trim();
+            foreach (var (en, a) in WordsLongestFirst) outp = Regex.Replace(outp, @"(?<![A-Za-z])" + Regex.Escape(en) + @"(?![A-Za-z])", a.Replace("$", "$$"));
+            // translate embedded known phrases (e.g. a status or verdict inside a line)
+            foreach (var (en, a) in Exact) if (en.Length > 8 && outp.Contains(en)) outp = outp.Replace(en, a);
+            return prefix + bullet + outp;
+        }
+        return line;
+    }
+
+    public static bool WantsArabic(HttpRequest req) =>
+        string.Equals(req.Headers["X-Lang"].ToString(), "ar", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(req.Query["lang"].ToString(), "ar", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>Translates server-written messages in every JSON answer when the caller asked for Arabic.</summary>
+public class ArabicResultFilter : IAsyncResultFilter
+{
+    public async Task OnResultExecutionAsync(ResultExecutingContext context, ResultExecutionDelegate next)
+    {
+        if (ArabicText.WantsArabic(context.HttpContext.Request) && context.Result is ObjectResult { Value: not null and not string } obj)
+        {
+            try
+            {
+                // same JSON settings as normal answers (names, enums), so only the message texts change
+                var opts = context.HttpContext.RequestServices
+                    .GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>>().Value.JsonSerializerOptions;
+                var node = JsonSerializer.SerializeToNode(obj.Value, obj.Value.GetType(), opts);
+                if (node is not null) { Walk(node); obj.Value = node; obj.DeclaredType = typeof(JsonNode); }
+            }
+            catch { /* keep the English answer */ }
+        }
+        await next();
+    }
+
+    private static void Walk(JsonNode node)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                foreach (var key in o.Select(p => p.Key).ToList())
+                {
+                    var v = o[key];
+                    if (v is JsonValue jv && jv.TryGetValue<string>(out var s)) { var t = ArabicText.Translate(s); if (!ReferenceEquals(t, s) && t != s) o[key] = t; }
+                    else if (v is not null) Walk(v);
+                }
+                break;
+            case JsonArray a:
+                for (var i = 0; i < a.Count; i++)
+                {
+                    var v = a[i];
+                    if (v is JsonValue jv && jv.TryGetValue<string>(out var s)) { var t = ArabicText.Translate(s); if (t != s) a[i] = t; }
+                    else if (v is not null) Walk(v);
+                }
+                break;
+        }
+    }
+}

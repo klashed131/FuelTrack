@@ -129,7 +129,12 @@ public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsServ
             prevPrice = await prices.GetExactAsync(r.ReceiptUtc.AddHours(4).AddDays(-3).AddHours(-4), grade);
 
         var results = FlagRules.CheckReceipt(new ReceiptCheckInput(r, vehicle, official, duplicate, tripsAround, prevPrice), s);
-        if (r.WasEdited)
+        // Compare what was submitted with what the receipt photo says (OCR text from the phone)
+        var read = FuelTrack.Core.Ocr.ReceiptText.Read(r.OcrRawText);
+        if (read.TotalAed is decimal ocrTotal && Math.Abs(ocrTotal - r.TotalAed) > Math.Max(1m, s.MinVarianceAed / 10m))
+            results.Add(new FlagResult(FlagCode.ReceiptEdited, FlagSeverity.Warning,
+                $"The receipt photo shows {ocrTotal:0.00} AED but {r.TotalAed:0.00} AED was submitted."));
+        else if (r.WasEdited)
             results.Add(new FlagResult(FlagCode.ReceiptEdited, FlagSeverity.Info, "Receipt details were corrected by hand (photo kept for checking)."));
 
         var flags = await trips.ReplaceFlagsAsync(r.EmployeeId, results, receiptId: r.Id, ct: ct);

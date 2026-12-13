@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 't.dart';
+import '../i18n.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../trip_service.dart';
@@ -108,7 +110,7 @@ class _CarSetupPageState extends State<CarSetupPage> {
       body: ListView(padding: const EdgeInsets.all(16), children: [
         const Text('Do this once. It helps the app read your odometer and calculate fuel correctly.', style: TextStyle(color: Brand.ink2)),
         const SizedBox(height: 16),
-        TextField(controller: _plate, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Plate number', hintText: 'DXB A 12345')),
+        TextField(controller: _plate, textCapitalization: TextCapitalization.characters, decoration: InputDecoration(labelText: tr('Plate number'), hintText: tr('DXB A 12345'))),
         const SizedBox(height: 10),
         Row(children: [
           Expanded(child: PickerField(label: 'Make', hint: 'Choose', value: _make.text, onTap: _pickMake)),
@@ -119,15 +121,15 @@ class _CarSetupPageState extends State<CarSetupPage> {
         Row(children: [
           Expanded(child: PickerField(label: 'Model year', hint: 'Choose', value: _year.text, onTap: _pickYear)),
           const SizedBox(width: 10),
-          Expanded(child: DropdownButtonFormField<String>(value: _grade, decoration: const InputDecoration(labelText: 'Fuel'),
+          Expanded(child: DropdownButtonFormField<String>(value: _grade, decoration: InputDecoration(labelText: tr('Fuel')),
               items: gradeNames.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
               onChanged: (g) => setState(() => _grade = g ?? _grade))),
         ]),
         const SizedBox(height: 10),
         Row(children: [
-          Expanded(child: TextField(controller: _tank, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Tank size (L)'))),
+          Expanded(child: TextField(controller: _tank, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: tr('Tank size (L)')))),
           const SizedBox(width: 10),
-          Expanded(child: TextField(controller: _l100, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'L per 100 km', helperText: 'Filled in from the model; edit if needed'))),
+          Expanded(child: TextField(controller: _l100, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: tr('L per 100 km'), helperText: tr('Filled in from the model; edit if needed')))),
         ]),
         const SizedBox(height: 18),
         const Text('Your odometer', style: TextStyle(fontWeight: FontWeight.w700)),

@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 't.dart';
+import '../i18n.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
 import '../app_state.dart';
@@ -26,6 +28,16 @@ class _SettingsPageState extends State<SettingsPage> {
           Text('${s.me?['fullName'] ?? ''}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           Text('${s.me?['employeeNo'] ?? ''} · ${s.organization}', style: const TextStyle(color: Brand.ink2)),
         ])),
+        const SizedBox(height: 12),
+        Panel(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(children: [
+            const Icon(Icons.translate, color: Brand.primary),
+            const SizedBox(width: 12),
+            const Expanded(child: Text('Language', style: TextStyle(fontWeight: FontWeight.w600))),
+            const LangSwitch(),
+          ]),
+        ),
         const SizedBox(height: 12),
         for (final v in s.vehicles)
           Padding(padding: const EdgeInsets.only(bottom: 8), child: Panel(
@@ -80,7 +92,7 @@ class _SettingsPageState extends State<SettingsPage> {
               if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false);
             }),
         const SizedBox(height: 30),
-        Text('FuelTrack v0.5 · ${s.organization}\n$copyright\nDeveloped by $developer',
+        Text('FuelTrack v0.6 · ${s.organization}\n$copyright\nDeveloped by $developer',
             textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontSize: 12, height: 1.5)),
       ]),
     );

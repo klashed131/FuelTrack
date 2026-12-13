@@ -151,7 +151,20 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
         }
 
         if (amount is > 0) req.RequestedAmountAed = amount.Value;
-        if (stage == TopUpStatus.PendingApproval)
+        var actorRole = await db.Employees.AsNoTracking().Where(e => e.Id == userId).Select(e => e.Role).FirstAsync(ct);
+        if (stage == TopUpStatus.PendingApproval && actorRole == UserRole.ProcurementManager)
+        {
+            // The direct manager is also the procurement manager: one approval covers both steps.
+            req.ManagerById = userId; req.ManagerUtc = DateTime.UtcNow; req.ManagerNote = note;
+            req.ProcurementManagerById = userId; req.ProcurementManagerUtc = DateTime.UtcNow;
+            req.ProcurementManagerNote = "Same person as the direct manager - approved in one step.";
+            req.Status = TopUpStatus.Approved;
+            req.DecidedById = userId; req.DecidedUtc = DateTime.UtcNow; req.DecisionNote = note;
+            audit.Notify(req.EmployeeId, null, "Top-up approved", $"Your top-up of {req.RequestedAmountAed:0} AED is fully approved. Procurement will load your card.", $"/topups/{req.Id}");
+            audit.Notify(null, UserRole.Procurement, "Top-up ready to process",
+                $"{emp.FullName}: {req.RequestedAmountAed:0} AED fully approved. Please load the card and mark it as processed.", $"/topups/{req.Id}");
+        }
+        else if (stage == TopUpStatus.PendingApproval)
         {
             req.ManagerById = userId; req.ManagerUtc = DateTime.UtcNow; req.ManagerNote = note;
             req.Status = TopUpStatus.ManagerApproved;

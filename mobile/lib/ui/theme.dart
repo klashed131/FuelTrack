@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 't.dart';
+import '../i18n.dart';
 
 class Brand {
   static const primary = Color(0xFF2563EB);
@@ -49,7 +51,7 @@ String km1(num? v) => v == null ? '—' : v.toStringAsFixed(1);
 
 void snack(BuildContext context, String msg, {bool error = false}) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg), backgroundColor: error ? Brand.bad : null, behavior: SnackBarBehavior.floating));
+      content: Text(tr(msg)), backgroundColor: error ? Brand.bad : null, behavior: SnackBarBehavior.floating));
 }
 
 /// Card with a light border used across the app.
@@ -125,5 +127,36 @@ class BrandWatermark extends StatelessWidget {
       Positioned(right: -w * .18, bottom: -w * .12, width: w * .8, height: w * .8,
           child: IgnorePointer(child: ExcludeSemantics(child: Opacity(opacity: .035, child: Image.asset('assets/brand/emblem.png'))))),
     ]);
+  }
+}
+
+
+/// "English | العربية" switch. The choice is remembered and the whole app switches (Arabic = right-to-left).
+class LangSwitch extends StatelessWidget {
+  final bool dark;
+  const LangSwitch({super.key, this.dark = false});
+  @override
+  Widget build(BuildContext context) {
+    Localizations.maybeLocaleOf(context); // rebuild when the language changes
+    Widget item(String code, String label) {
+      final on = AppLang.code.value == code;
+      return GestureDetector(
+        onTap: () => AppLang.set(code),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: on ? (dark ? Colors.white : Brand.primary) : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+              color: on ? (dark ? Brand.navy : Colors.white) : (dark ? Colors.white70 : Brand.ink2))),
+        ),
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: dark ? Colors.white12 : Brand.soft, borderRadius: BorderRadius.circular(12)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [item('en', 'English'), item('ar', 'العربية')]),
+    );
   }
 }

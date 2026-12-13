@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'api.dart';
 import 'db.dart';
+import 'trip_service.dart' show Notify;
 
 const developer = 'Faraz Moula';
 String get copyright => '© ${DateTime.now().year} Faraz Moula. All rights reserved.';
@@ -15,6 +16,9 @@ class AppState extends ChangeNotifier {
   List<Map<String, dynamic>> cards = [];
   List<Map<String, dynamic>> prices = [];
   List<Map<String, dynamic>> notifications = [];
+  /// Full notification list (mine + my role, e.g. procurement), newest first.
+  List<Map<String, dynamic>> inbox = [];
+  int get unread => inbox.where((n) => n['isRead'] != true).length;
   List<Map<String, dynamic>> cardStatus = [];   // balance & usage per card (from the server)
   Map<String, double> unsent = {'trips': 0, 'km': 0, 'litres': 0, 'cost': 0};  // trips on the phone not yet sent
   Map<String, dynamic> config = {'idleAlertMinutes': 5, 'odometerGpsTolerancePct': 15, 'serverAddresses': []};
@@ -49,6 +53,32 @@ class AppState extends ChangeNotifier {
   static List<Map<String, dynamic>> _list(dynamic v) =>
       v is List ? v.map((e) => Map<String, dynamic>.from(e as Map)).toList() : <Map<String, dynamic>>[];
 
+  /// Fetches notifications; new ones also pop up as phone notifications (not on the very first check).
+  Future<void> refreshInbox({bool alert = true}) async {
+    try {
+      final l = await Api.get('/api/notifications');
+      inbox = _list(l);
+      final saved = await LocalDb.get('seenNotes');
+      final seen = <String>{...((saved is List) ? saved.cast<String>() : const <String>[])};
+      final fresh = inbox.where((n) => n['isRead'] != true && !seen.contains(n['id'])).toList();
+      if (alert && saved is List) {
+        for (final n in fresh.take(3)) {
+          await Notify.show(500 + (n['id'].hashCode & 0xffff), '${n['title']}', '${n['body']}');
+        }
+      }
+      seen.addAll(inbox.map((n) => '${n['id']}'));
+      await LocalDb.put('seenNotes', seen.toList().reversed.take(400).toList());
+      notifyListeners();
+    } catch (_) {/* offline: keep the last list */}
+  }
+
+  Future<void> markRead(Map<String, dynamic> n) async {
+    if (n['isRead'] == true) return;
+    n['isRead'] = true;
+    notifyListeners();
+    try { await Api.post('/api/notifications/${n['id']}/read'); } catch (_) {}
+  }
+
   /// Downloads my cars, cards, prices, settings and notifications.
   Future<void> pull() async {
     // ask for everything at once instead of one after the other
@@ -78,6 +108,7 @@ class AppState extends ChangeNotifier {
         await LocalDb.put('organization', organization);
       }
     } catch (_) {}
+    await refreshInbox();
     notifyListeners();
   }
 
@@ -97,6 +128,17 @@ class AppState extends ChangeNotifier {
       'trips': ((row['n'] as num?) ?? 0).toDouble(), 'km': ((row['km'] as num?) ?? 0).toDouble(),
       'litres': ((row['l'] as num?) ?? 0).toDouble(), 'cost': ((row['c'] as num?) ?? 0).toDouble(),
     };
+    final b = await d.rawQuery('SELECT SUM(COALESCE(total,0)) t FROM receipts WHERE synced = 0');
+    unsentBillsAed = ((b.first['t'] as num?) ?? 0).toDouble();
+  }
+
+  /// Fuel bills saved on this phone but not sent yet (already taken off the balance shown).
+  double unsentBillsAed = 0;
+
+  /// Money left on the card: office figure (top-ups minus bills) minus bills not sent yet.
+  double? balance(Map<String, dynamic>? c) {
+    final b = (c?['balanceAed'] as num?)?.toDouble();
+    return b == null ? null : b - unsentBillsAed;
   }
 
   /// Usage since the last top-up and this month (server figures + trips still on the phone).

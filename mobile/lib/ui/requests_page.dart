@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 't.dart';
+import '../i18n.dart';
 import 'package:intl/intl.dart';
 import '../api.dart';
 import 'theme.dart';
@@ -73,7 +75,7 @@ class _RequestsPageState extends State<RequestsPage> {
           Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(12)),
               child: const Text('✅ Everything is within limits.', style: TextStyle(color: Color(0xFF065F46)))),
         const SizedBox(height: 12),
-        TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Amount (AED)')),
+        TextField(controller: amount, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('Amount (AED)'))),
         const SizedBox(height: 10),
         TextField(controller: text, maxLines: 3, decoration: InputDecoration(labelText: needs ? 'Your explanation (required)' : 'Note (optional)')),
         const SizedBox(height: 16),
@@ -98,7 +100,7 @@ class _RequestsPageState extends State<RequestsPage> {
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (r['infoRequest']?['note'] != null) Text('${r['infoRequest']['by']}: ${r['infoRequest']['note']}', style: const TextStyle(color: Brand.ink2)),
         const SizedBox(height: 10),
-        TextField(controller: text, maxLines: 4, decoration: const InputDecoration(labelText: 'Your explanation')),
+        TextField(controller: text, maxLines: 4, decoration: InputDecoration(labelText: tr('Your explanation'))),
         const SizedBox(height: 6),
         const Text('To upload documents, use the web portal (Settings → Open web portal).', style: TextStyle(fontSize: 12, color: Brand.ink2)),
       ]),

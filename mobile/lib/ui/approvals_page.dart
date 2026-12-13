@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 't.dart';
+import '../i18n.dart';
 import 'package:intl/intl.dart';
 import '../api.dart';
 import 'theme.dart';
@@ -215,7 +217,7 @@ class ApprovalDetailPage extends StatelessWidget {
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: Text(title),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (action == 'Approve') TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Amount (AED)')),
+        if (action == 'Approve') TextField(controller: amount, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('Amount (AED)'))),
         const SizedBox(height: 10),
         TextField(controller: note, maxLines: 3, decoration: InputDecoration(labelText: hint)),
       ]),
@@ -240,9 +242,9 @@ class ApprovalDetailPage extends StatelessWidget {
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         Text('Load the amount on ENOC card ••${t['cardLast4'] ?? ''}, then record it here.', style: const TextStyle(color: Brand.ink2)),
         const SizedBox(height: 10),
-        TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Amount loaded (AED)')),
+        TextField(controller: amount, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('Amount loaded (AED)'))),
         const SizedBox(height: 10),
-        TextField(controller: ref, decoration: const InputDecoration(labelText: 'Reference (ENOC / PO no.)')),
+        TextField(controller: ref, decoration: InputDecoration(labelText: tr('Reference (ENOC / PO no.)'))),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Processed'))],

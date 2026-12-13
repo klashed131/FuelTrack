@@ -32,7 +32,7 @@ class SyncService {
         final body = {
           'deviceId': await _deviceId(),
           'platform': Platform.isIOS ? 'iOS ${Platform.operatingSystemVersion}' : Platform.operatingSystem,
-          'appVersion': '0.5.1',
+          'appVersion': '0.6.0',
           'odometerReadings': readings.map((r) => {
                 'id': r['id'], 'vehicleId': r['vehicle_id'], 'tripId': r['trip_id'], 'kind': r['kind'],
                 'capturedUtc': _iso(r['captured_utc'] as String?), 'lat': r['lat'], 'lng': r['lng'],

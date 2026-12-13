@@ -414,3 +414,70 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--b
 .tiles { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 .side::after { width: 260px; height: 260px; right: -70px; bottom: -40px; opacity: .06; }
 .login-hero::after { width: 480px; height: 480px; right: -110px; bottom: -110px; }
+
+/* =====================================================================
+   v0.6 — sign-in, language switch, logo placement, Arabic (RTL)
+   ===================================================================== */
+.lang-switch { display: inline-flex; background: #eef1f7; border-radius: 10px; padding: 3px; gap: 2px; }
+.lang-switch button { border: 0; background: transparent; padding: 5px 11px; border-radius: 8px; font-size: 13px; color: var(--ink-2); box-shadow: none; }
+.lang-switch button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(13,23,51,.12); }
+.lang-switch button[data-lang="ar"] { font-family: "IBM Plex Sans Arabic", "Segoe UI", sans-serif; }
+.topbar .lang-switch { margin-inline-end: 6px; }
+
+/* logos sit directly on the dark blue (white version, no white box) */
+.side-logo, .side-logo.on-dark { width: 100%; max-width: 212px; background: none !important; padding: 0 !important; border-radius: 0 !important; }
+.side-org { padding: 6px 10px 22px; }
+.hero-logo, .hero-logo.on-dark { width: 320px; max-width: 78%; background: none !important; padding: 0 !important; border-radius: 0 !important; }
+
+/* sign-in: calm, professional */
+.login-hero { justify-content: space-between; }
+.hero-text { margin: auto 0; }
+.hero-text h1 { font-size: 56px; letter-spacing: -.035em; margin: 0 0 6px; }
+.hero-sub { color: #c9d3f2; font-size: 20px; font-weight: 500; margin: 0; letter-spacing: -.01em; }
+.hero-text .eyebrow { margin-bottom: 18px; }
+.login-box { gap: 4px; }
+.login-top { display: flex; justify-content: flex-end; margin-bottom: 26px; }
+.login-box .login-logo { display: none; width: 220px; margin: 0 0 18px; }
+.login-box h2 { font-size: 30px; }
+.login-box .remember { font-size: 14px; color: var(--ink-2); margin-top: -4px; }
+.login-box .rights { font-size: 12px; }
+@media (max-width: 900px) { .login-box .login-logo { display: block; } .login-hero { display: none; } }
+
+/* ---------- Arabic ---------- */
+html[lang="ar"] body, html[lang="ar"] button, html[lang="ar"] input, html[lang="ar"] select, html[lang="ar"] textarea {
+  font-family: "IBM Plex Sans Arabic", "Inter Variable", "Segoe UI", Tahoma, sans-serif; letter-spacing: 0;
+}
+html[lang="ar"] h1, html[lang="ar"] h2, html[lang="ar"] .tile .value, html[lang="ar"] .hero-text h1 { letter-spacing: 0; }
+[dir="rtl"] th, [dir="rtl"] td { text-align: right; }
+[dir="rtl"] .num, [dir="rtl"] th.num, [dir="rtl"] td.num { text-align: left; }
+[dir="rtl"] th:first-child, [dir="rtl"] td:first-child { padding-left: 12px; padding-right: 22px; }
+[dir="rtl"] th:last-child, [dir="rtl"] td:last-child { padding-right: 12px; padding-left: 22px; }
+[dir="rtl"] .nav a.active::before { left: auto; right: -14px; border-radius: 4px 0 0 4px; }
+[dir="rtl"] .nav .badge { margin-left: 0; margin-right: auto; }
+[dir="rtl"] .main::before { right: auto; left: -90px; }
+[dir="rtl"] .side::after { right: auto; left: -70px; }
+[dir="rtl"] .login-hero::after { right: auto; left: -110px; }
+[dir="rtl"] .cardbox::after { right: auto; left: -50px; }
+[dir="rtl"] .dropdown { right: auto; left: 28px; }
+[dir="rtl"] #toasts { right: auto; left: 20px; }
+[dir="rtl"] .card > h2::before { order: 0; }
+[dir="rtl"] .quote { border-left: 0; border-right: 4px solid var(--brand); border-radius: 10px 0 0 10px; }
+[dir="rtl"] .reasons li { padding: 10px 38px 10px 12px; }
+[dir="rtl"] .reasons li::before { left: auto; right: 12px; }
+[dir="rtl"] .update.unread, [dir="rtl"] .dropdown .item.unread { border-left: 0; border-right: 3px solid var(--brand); }
+[dir="rtl"] .update.unread { padding-left: 0; padding-right: 10px; }
+[dir="rtl"] .login-top { justify-content: flex-start; }
+[dir="rtl"] .app-name span::before { order: 0; }
+[dir="rtl"] .side-foot, [dir="rtl"] .app-foot { direction: rtl; }
+[dir="rtl"] input[type="number"], [dir="rtl"] input[name="employeeNo"], [dir="rtl"] input[type="password"] { direction: ltr; text-align: right; }
+[dir="rtl"] .leaflet-container { direction: ltr; }
+
+/* ---------- v0.6: reports ---------- */
+.rpt-types { display: flex; flex-wrap: wrap; gap: 8px; }
+.rpt-types button { border-radius: 999px; padding: 7px 14px; }
+.rpt-types button.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+table.rpt tfoot td { background: #f3f5fa; border-top: 2px solid var(--line); }
+table.rpt td.csv, table.rpt th.csv { display: none; }
+.rpt-print { padding: 0 0 10px; font-size: 13px; }
+@media print { .rpt-print { display: block !important; } table.rpt { font-size: 11px; } .table-wrap { overflow: visible; } }
+[dir="rtl"] td.num, [dir="rtl"] .tile .value, [dir="rtl"] .pos, [dir="rtl"] .neg, [dir="rtl"] .mini .value, [dir="rtl"] .cb-bal { unicode-bidi: plaintext; }

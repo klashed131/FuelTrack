@@ -4,10 +4,12 @@
 // =====================================================================
 // Core: state, API, formatting, UI helpers
 // =====================================================================
+// "Remember me": kept in localStorage (stays after closing the browser); otherwise sessionStorage (until the tab closes).
+const authStore = () => (localStorage.getItem('ft_remember') === '0' ? sessionStorage : localStorage);
 const S = {
-  access: localStorage.getItem('ft_access'),
-  refresh: localStorage.getItem('ft_refresh'),
-  me: JSON.parse(localStorage.getItem('ft_me') || 'null'),
+  access: authStore().getItem('ft_access'),
+  refresh: authStore().getItem('ft_refresh'),
+  me: JSON.parse(authStore().getItem('ft_me') || 'null'),
   people: null,          // cached employee list for filters
   brand: { organizationName: 'Tarahum Charity Foundation', hasLogo: false, copyright: '© ' + new Date().getFullYear() + ' Faraz Moula. All rights reserved.' },
 };
@@ -21,11 +23,11 @@ const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
 function saveAuth(tokens) {
   S.access = tokens.accessToken; S.refresh = tokens.refreshToken;
-  localStorage.setItem('ft_access', S.access); localStorage.setItem('ft_refresh', S.refresh);
+  authStore().setItem('ft_access', S.access); authStore().setItem('ft_refresh', S.refresh);
 }
 function logout() {
   S.access = S.refresh = S.me = null; S.people = null;
-  ['ft_access', 'ft_refresh', 'ft_me'].forEach((k) => localStorage.removeItem(k));
+  ['ft_access', 'ft_refresh', 'ft_me'].forEach((k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); });
   location.hash = '#/login';
   route();
 }
@@ -41,7 +43,7 @@ async function tryRefresh() {
 
 async function api(path, { method = 'GET', body, raw = false, form } = {}) {
   const send = () => {
-    const opt = { method, headers: {} };
+    const opt = { method, headers: { 'X-Lang': LANG } };
     if (S.access) opt.headers.Authorization = 'Bearer ' + S.access;
     if (form) opt.body = form;
     else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
@@ -70,9 +72,9 @@ async function api(path, { method = 'GET', body, raw = false, form } = {}) {
 
 // ----- dates (server stores UTC without "Z") -----
 const toDate = (s) => (s ? new Date(/[zZ]|[+-]\d\d:\d\d$/.test(s) ? s : s + 'Z') : null);
-const fmtDate = (s) => { const d = toDate(s); return d ? d.toLocaleDateString('en-GB', { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric' }) : '—'; };
-const fmtDT = (s) => { const d = toDate(s); return d ? d.toLocaleString('en-GB', { timeZone: TZ, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : '—'; };
-const fmtTime = (s) => { const d = toDate(s); return d ? d.toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }) : '—'; };
+const fmtDate = (s) => { const d = toDate(s); return d ? d.toLocaleDateString(LOCALE, { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric' }) : '—'; };
+const fmtDT = (s) => { const d = toDate(s); return d ? d.toLocaleString(LOCALE, { timeZone: TZ, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : '—'; };
+const fmtTime = (s) => { const d = toDate(s); return d ? d.toLocaleTimeString(LOCALE, { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }) : '—'; };
 function thisMonth() {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit' }).formatToParts(new Date());
   return `${p.find((x) => x.type === 'year').value}-${p.find((x) => x.type === 'month').value}`;
@@ -85,7 +87,7 @@ function monthRange(ym) {
   const iso = (d) => d.toISOString().slice(0, 19);
   return { from: iso(from), to: iso(to) };
 }
-const monthLabel = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }); };
+const monthLabel = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString(LOCALE, { month: 'long', year: 'numeric', timeZone: 'UTC' }); };
 
 // ----- numbers -----
 const n0 = (v) => (v == null ? '—' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 }));
@@ -212,6 +214,7 @@ async function getPeople() {
 // Icons
 // =====================================================================
 const ICON = {
+  reports: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   overview: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>',
   me: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
@@ -237,6 +240,7 @@ const NAV = [
   { id: 'bills', label: 'Fuel bills' },
   { id: 'topups', label: 'Top-up requests' },
   { id: 'findings', label: 'Findings' },
+  { id: 'reports', label: 'Reports' },
   { section: 'Setup', roles: SETUP },
   { id: 'employees', label: 'Employees', roles: SETUP },
   { id: 'cars', label: 'Cars', roles: SETUP },
@@ -250,7 +254,7 @@ const NAV = [
 // =====================================================================
 const ROUTES = {
   me: pageMe, overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
-  findings: pageFindings, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
+  findings: pageFindings, reports: pageReports, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
 };
 
 function parseHash() {
@@ -290,38 +294,38 @@ async function loadBranding() {
 function renderLogin() {
   app.innerHTML = `<div class="login2">
     <section class="login-hero">
-      ${brandLogo('hero-logo', true)}
+      <img class="hero-logo" src="img/logo-white.png" alt="${esc(S.brand.organizationName)}">
       <div class="hero-text">
-        <div class="eyebrow">FuelTrack</div>
-        <h1>Fuel cards &amp; work trips,<br>clear and accountable.</h1>
-        <p>Odometer scans, GPS routes, fuel bills and top-up approvals for every driver, in one place.</p>
-        <ul class="hero-points">
-          <li><span>${icon('trips')}</span>Every trip measured by odometer and GPS</li>
-          <li><span>${icon('cards')}</span>Card balance and usage after every top-up</li>
-          <li><span>${icon('topups')}</span>Top-ups approved step by step, with documents</li>
-        </ul>
+        <div class="eyebrow">${esc(S.brand.organizationName)}</div>
+        <h1>FuelTrack</h1>
+        <p class="hero-sub">Fleet &amp; Fuel Management Portal</p>
       </div>
-      <div class="hero-foot">${esc(S.brand.copyright)} · Developed by ${DEVELOPER}</div>
+      <div class="hero-foot">${esc(S.brand.copyright)}</div>
     </section>
     <section class="login-panel"><div class="login-box">
-      ${brandLogo('login-logo')}
-      <h2>Sign in</h2><p class="muted">Use your employee number and password.</p>
+      <div class="login-top">${langSwitch()}</div>
+      <img class="login-logo" src="img/logo.png" alt="${esc(S.brand.organizationName)}">
+      <h2>Welcome</h2><p class="muted">Sign in to continue.</p>
       <form id="lf">
-        ${field('Employee number', '<input name="employeeNo" autocomplete="username" required autofocus placeholder="e.g. 1024">')}
+        ${field('Username', '<input name="employeeNo" autocomplete="username" required autofocus autocapitalize="characters" placeholder="Your employee ID, e.g. TCF007">')}
         ${field('Password', '<input name="password" type="password" autocomplete="current-password" required placeholder="••••••••">')}
+        <label class="check remember"><input type="checkbox" id="remember" ${localStorage.getItem('ft_remember') === '0' ? '' : 'checked'}> Remember me</label>
         <button class="primary big">Sign in</button>
         <div id="lerr" class="small" style="color:var(--bad)"></div>
       </form>
-      <div class="rights">${esc(S.brand.organizationName)}</div>
+      <div class="rights">For authorised Tarahum Charity Foundation staff only.</div>
     </div></section></div>`;
+  wireLangSwitch();
   $('#lf').onsubmit = async (e) => {
     e.preventDefault();
     const btn = $('button', e.target); btn.disabled = true; $('#lerr').textContent = '';
+    localStorage.setItem('ft_remember', $('#remember').checked ? '1' : '0');
     try {
-      const tokens = await api('/api/auth/login', { method: 'POST', body: readForm(e.target) });
+      const f = readForm(e.target); delete f[''];
+      const tokens = await api('/api/auth/login', { method: 'POST', body: { employeeNo: f.employeeNo, password: f.password } });
       saveAuth(tokens);
       S.me = await api('/api/auth/me');
-      localStorage.setItem('ft_me', JSON.stringify(S.me));
+      authStore().setItem('ft_me', JSON.stringify(S.me));
       if (S.me.mustChangePassword) changePassword(true);
       if (!location.hash || location.hash === '#/login') location.hash = isOffice() ? '#/overview' : '#/me';
       route();
@@ -342,7 +346,7 @@ function changePassword(forced = false) {
       const f = readForm(m);
       if (f.newPassword !== f.repeat) throw new Error('The two new passwords do not match.');
       await api('/api/auth/change-password', { method: 'POST', body: { currentPassword: f.currentPassword, newPassword: f.newPassword } });
-      S.me.mustChangePassword = false; localStorage.setItem('ft_me', JSON.stringify(S.me));
+      S.me.mustChangePassword = false; authStore().setItem('ft_me', JSON.stringify(S.me));
       toast('Password changed', 'ok'); close();
     } },
   ]);
@@ -355,15 +359,16 @@ function renderShell(active) {
   const initials = (S.me.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
   app.innerHTML = `<div class="shell">
     <aside class="side">
-      <div class="side-org">${brandLogo('side-logo', true)}<div class="app-name"><span>FuelTrack</span>Fuel &amp; trip control</div></div>
+      <div class="side-org"><img class="side-logo" src="img/logo-white.png" alt="${esc(S.brand.organizationName)}"><div class="app-name"><span>FuelTrack</span>Fuel &amp; trip control</div></div>
       <nav class="nav">${nav}</nav>
       <div class="side-foot">Signed in as ${esc(ROLE_LABEL[S.me.role] || S.me.role)}<br><span class="rights-side">${esc(S.brand.copyright)}</span></div>
     </aside>
     <div class="main">
       <div class="topbar">
         <div class="tb-title"><div class="tb-page">${esc((NAV.find((n) => n.id === active) || {}).label || 'FuelTrack')}</div>
-          <div class="tb-date">${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
+          <div class="tb-date">${new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
         <div class="spacer"></div>
+        ${langSwitch()}
         <button class="ghost bell" id="bell" title="Notifications">${icon('bell').replace('<svg', '<svg width="20" height="20"')}<span class="dot" id="bdot" hidden></span></button>
         <div class="user"><div class="avatar">${esc(initials)}</div>
           <div><div style="font-weight:600">${esc(S.me.fullName)}</div><div class="small muted">${esc(S.me.employeeNo)}</div></div></div>
@@ -373,6 +378,7 @@ function renderShell(active) {
       <div class="content" id="content"></div>
       <footer class="app-foot">${esc(S.brand.copyright)} · FuelTrack, developed by ${DEVELOPER}</footer>
     </div></div>`;
+  wireLangSwitch(app);
   $('#out').onclick = logout;
   $('#pw').onclick = () => changePassword(false);
   $('#bell').onclick = toggleNotifications;
@@ -978,11 +984,11 @@ async function pageEmployees(el, _id, q) {
   const byId = Object.fromEntries(list.map((e) => [e.id, e]));
   el.innerHTML = `
     <div class="page-head"><div><h1>Employees</h1><div class="muted">${list.length} people · ${list.filter((e) => e.isDriver && e.isActive).length} drivers using the app</div></div>
-      <div class="spacer"></div>${isRole('Admin') ? '<button class="primary" id="add">+ Add employee</button>' : ''}</div>
+      <div class="spacer"></div>${isRole('Admin') ? '<button id="imp">Import from Excel</button><button class="primary" id="add">+ Add employee</button>' : ''}</div>
     <div class="filters"><div class="tabs">${[['', 'All'], ['drivers', 'Drivers'], ['inactive', 'Inactive']].map(([k, l]) => `<button data-f="${k}" class="${k === filter ? 'active' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Employee no.</th><th>Department</th><th>Role</th><th>Manager</th><th>Driver</th><th class="num">Cars</th><th>Last phone sync</th><th>Status</th></tr></thead>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Employee no.</th><th>Department / position</th><th>Role</th><th>Manager</th><th>Driver</th><th class="num">Cars</th><th>Last phone sync</th><th>Status</th></tr></thead>
     <tbody>${shown.length ? shown.map((e) => `<tr class="click" data-id="${e.id}"><td><b>${esc(e.fullName)}</b><div class="small muted">${esc(e.email || '')}</div></td>
-      <td>${esc(e.employeeNo)}</td><td>${esc(e.department || '—')}</td><td>${esc(ROLE_LABEL[e.role] || e.role)}</td><td>${esc(byId[e.managerId]?.fullName || '—')}</td>
+      <td>${esc(e.employeeNo)}</td><td>${esc(e.department || '—')}<div class="small muted">${esc(e.jobTitle || '')}</div></td><td>${esc(ROLE_LABEL[e.role] || e.role)}</td><td>${esc(byId[e.managerId]?.fullName || '—')}</td>
       <td>${e.isDriver ? '✔' : ''}</td><td class="num">${e.vehicles}</td><td class="small">${e.lastSyncUtc ? fmtDT(e.lastSyncUtc) : '<span class="muted">never</span>'}</td>
       <td>${e.isActive ? '<span class="chip ok">Active</span>' : '<span class="chip info">Inactive</span>'}</td></tr>`).join('')
       : '<tr><td colspan="9" class="empty">No employees.</td></tr>'}</tbody></table></div></div>`;
@@ -997,6 +1003,7 @@ async function pageEmployees(el, _id, q) {
       ${field('Email', `<input name="email" data-type="nullable" value="${esc(e.email || '')}">`)}
       ${field('Mobile', `<input name="phone" data-type="nullable" value="${esc(e.phone || '')}">`)}
       ${field('Department', `<input name="department" data-type="nullable" value="${esc(e.department || '')}">`)}
+      ${field('Job position', `<input name="jobTitle" value="${esc(e.jobTitle || '')}">`)}
       ${field('Role', `<select name="role">${ROLES.map((r) => opt(r, ROLE_LABEL[r], e.role)).join('')}</select>`)}
       ${field('Manager (approves their top-ups)', `<select name="managerId" data-type="nullable"><option value="">— none —</option>${managers.filter((m) => m.id !== e.id).map((m) => opt(m.id, m.fullName, e.managerId)).join('')}</select>`)}
       ${field(isNew ? 'First password (they change it on first login)' : 'Reset password (leave empty to keep)', '<input name="newPassword" data-type="nullable" type="text" autocomplete="off">')}
@@ -1010,7 +1017,80 @@ async function pageEmployees(el, _id, q) {
     } }] : [{ label: 'Close' }]);
   };
   if ($('#add')) $('#add').onclick = () => edit(null);
+  if ($('#imp')) $('#imp').onclick = () => importEmployees(list);
   $$('tr[data-id]', el).forEach((tr) => tr.onclick = () => edit(byId[tr.dataset.id]));
+}
+
+/** Loads SheetJS (Excel reader) once, from the CDN. */
+function loadXlsx() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    sc.onload = () => res(window.XLSX); sc.onerror = () => rej(new Error('Could not load the Excel reader. Check the internet connection.'));
+    document.head.appendChild(sc);
+  });
+}
+
+/** HR employee list (Excel) -> preview -> import. Columns are found by their header names. */
+function importEmployees(current) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.xlsx,.xls,.csv';
+  inp.onchange = async () => {
+    const file = inp.files[0]; if (!file) return;
+    try {
+      const XLSX = await loadXlsx();
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+      const pick = (r, ...names) => {
+        const k = Object.keys(r).find((h) => names.some((n) => h.trim().toLowerCase() === n));
+        return k ? String(r[k]).trim() : '';
+      };
+      const rows = raw.map((r) => ({
+        employeeNo: pick(r, 'employee id', 'employee no', 'employee number', 'staff no', 'id'),
+        fullName: pick(r, 'employee name', 'name', 'full name'),
+        department: pick(r, 'department'),
+        jobTitle: pick(r, 'job position', 'position', 'job title'),
+        managerName: pick(r, 'manager', 'direct manager', 'line manager'),
+        email: pick(r, 'work email', 'email'),
+      })).filter((r) => r.employeeNo && r.fullName);
+      if (!rows.length) throw new Error('No employees found. The file needs the columns "Employee ID" and "Employee Name".');
+      const known = new Set(current.map((e) => e.employeeNo.toUpperCase()));
+      const newCount = rows.filter((r) => !known.has(r.employeeNo.toUpperCase())).length;
+      const opts = rows.map((r) => `<option value="${esc(r.employeeNo)}">${esc(r.fullName)} (${esc(r.employeeNo)})</option>`).join('');
+      const hasNo = (no) => rows.some((r) => r.employeeNo.toUpperCase() === no);
+      const demo = await api('/api/admin/demo-data').catch(() => ({ exists: false }));
+      modal('Import employees', `
+        <p><b>${rows.length}</b> employees found in <b>${esc(file.name)}</b>: <b>${newCount}</b> new, <b>${rows.length - newCount}</b> already in FuelTrack (their details will be updated).</p>
+        <div class="form">
+          ${field('Procurement manager (2nd approval)', `<select name="procurementManagerNo"><option value="">— none —</option>${opts}</select>`)}
+          ${field('Procurement (loads the card)', `<select name="procurementNo"><option value="">— none —</option>${opts}</select>`)}
+        </div>
+        <div class="notice" style="margin-top:14px">Each person is linked to the manager named in the file, so their top-up requests go to that manager first.
+          New staff sign in with their employee ID and the first password <b>Tarahum@</b> + their first name (e.g. <b>Tarahum@Faraz</b>), and must choose their own password at first sign-in.</div>
+        ${demo.exists ? '<label class="check" style="margin-top:12px"><input type="checkbox" name="removeDemo" data-type="bool" checked> Also remove the sample (demo) data</label>' : ''}`,
+        [{ label: 'Cancel' }, { label: `Import ${rows.length} employees`, cls: 'primary', onClick: async (m, close) => {
+          const f = readForm(m);
+          if (f.removeDemo) await api('/api/admin/demo-data', { method: 'DELETE' });
+          const r = await api('/api/admin/employees/import', { method: 'POST', body: { rows, procurementManagerNo: f.procurementManagerNo || null, procurementNo: f.procurementNo || null } });
+          S.people = null;
+          close();
+          const csv = 'Employee ID,Name,First password\n' + r.newPasswords.map((p) => `${p.no},"${p.name}",${p.firstPassword}`).join('\n');
+          modal('Import finished', `
+            <p><b>${r.created}</b> added · <b>${r.updated}</b> updated · <b>${r.managers}</b> managers linked.</p>
+            ${r.notFound.length ? `<div class="notice warn">Manager not found for:<br>${r.notFound.map(esc).join('<br>')}</div>` : '<div class="ok-box">Every employee is linked to their direct manager.</div>'}
+            ${r.newPasswords.length ? '<p class="muted" style="margin-top:12px">Download the list of first passwords to give to new staff.</p>' : ''}`,
+            [...(r.newPasswords.length ? [{ label: 'Download first passwords', onClick: async () => {
+              const a = document.createElement('a');
+              a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = 'fueltrack-first-passwords.csv'; a.click();
+              return false;
+            } }] : []), { label: 'Done', cls: 'primary', onClick: async (mm, c) => { c(); route(); } }]);
+        } }]);
+      const sel = (n, v) => { const x = $(`.modal [name=${n}]`); if (x && hasNo(v)) x.value = v; };
+      sel('procurementManagerNo', 'TCF007'); sel('procurementNo', 'TCF023');
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  inp.click();
 }
 
 // =====================================================================
@@ -1161,7 +1241,7 @@ async function pagePrices(el) {
           <td class="small muted">${esc([...new Set(rows.filter((r) => r.month === m).map((r) => r.source))].join(', '))}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No prices.</td></tr>'}</tbody></table></div></div>
       <div class="card"><h2>Set a price by hand</h2><div class="form" id="pf">
         ${field('Year', `<input name="year" data-type="number" type="number" value="${now[0]}">`)}
-        ${field('Month', `<select name="month" data-type="number">${Array.from({ length: 12 }, (_, i) => opt(i + 1, new Date(Date.UTC(2000, i, 1)).toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' }), now[1])).join('')}</select>`)}
+        ${field('Month', `<select name="month" data-type="number">${Array.from({ length: 12 }, (_, i) => opt(i + 1, new Date(Date.UTC(2000, i, 1)).toLocaleString(LOCALE, { month: 'long', timeZone: 'UTC' }), now[1])).join('')}</select>`)}
         ${field('Fuel', `<select name="grade">${Object.entries(GRADES).map(([k, v]) => opt(k, v, 'Special95')).join('')}</select>`)}
         ${field('Price (AED/L)', '<input name="priceAed" data-type="number" type="number" step="0.01" placeholder="3.16">')}
         <div class="full"><button class="primary" id="save">Save price</button></div></div>
@@ -1193,7 +1273,7 @@ async function pageSettings(el) {
   const [s, demo] = await Promise.all([api('/api/admin/settings'), api('/api/admin/demo-data').catch(() => ({ exists: false }))]);
   const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   const hhmm = (t) => (t || '').slice(0, 5);
-  const num = (name, label, step = 1, hint = '') => field(label + (hint ? ` <span class="muted">${hint}</span>` : ''), `<input name="${name}" data-type="number" type="number" step="${step}" value="${s[name]}">`);
+  const num = (name, label, step = 1, hint = '') => field(label + (hint ? ` (${hint})` : ''), `<input name="${name}" data-type="number" type="number" step="${step}" value="${s[name]}">`);
   el.innerHTML = `
     <div class="page-head"><div><h1>Settings</h1><div class="muted">Limits used for findings and top-up checks</div></div></div>
     <div class="grid two">
@@ -1226,12 +1306,10 @@ async function pageSettings(el) {
             <div class="field full"><span>Logo (PNG with transparent background works best)</span><input type="file" id="logo" accept=".png,.jpg,.jpeg,.svg,.webp"></div>
             <div class="full"><button class="primary" id="saveBrand">Save branding</button></div></div>
           <p class="small muted" style="margin-top:10px">Shown on the login page, the dashboard and printed reports. The developer credit (${DEVELOPER}) is part of the software.</p></div>` : ''}
-        ${isRole('Admin') ? `<div class="card"><h2>Demo data</h2>
-          <p class="muted">Fill the dashboard with 6 sample drivers, a manager, cars, cards, this month’s trips with GPS routes, fuel bills and top-up requests, including some planted problems, so you can try every screen before the mobile app is ready.</p>
-          <p class="small muted">Demo logins (password <b>Demo@1234</b>): staff <b>DEMO-001</b>…<b>DEMO-006</b>, direct manager <b>DEMO-M01</b>, procurement manager <b>DEMO-PM1</b>, procurement <b>DEMO-P01</b>.</p>
-          ${demo.exists ? '<div class="notice" style="margin-bottom:12px">Demo data is loaded.</div><button class="danger" id="demoDel">Remove all demo data</button>'
-                       : '<button class="primary" id="demoAdd">Create demo data</button>'}</div>` : ''}
-        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.5</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
+        ${isRole('Admin') && demo.exists ? `<div class="card"><h2>Sample data</h2>
+          <p class="muted">Sample staff, cars, trips and bills from testing are still in the system. Remove them before real use. Your real staff and data are not touched.</p>
+          <button class="danger" id="demoDel">Remove sample data</button></div>` : ''}
+        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.6</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
       </div>
     </div>`;
   api('/api/health').then((h) => ($('#health').textContent = `OK · server v${h.version}`)).catch(() => ($('#health').textContent = 'not reachable'));
@@ -1256,7 +1334,7 @@ async function pageSettings(el) {
     catch (e) { fail(e); btn.disabled = false; }
   };
   if ($('#demoAdd')) $('#demoAdd').onclick = demoAction('POST', $('#demoAdd'));
-  if ($('#demoDel')) $('#demoDel').onclick = demoAction('DELETE', $('#demoDel'), 'Remove all demo staff, cars, cards, trips and bills? Your real data is not touched.');
+  if ($('#demoDel')) $('#demoDel').onclick = demoAction('DELETE', $('#demoDel'), 'Remove all sample staff, cars, cards, trips and bills? Your real data is not touched.');
 }
 
 // =====================================================================
@@ -1264,3 +1342,176 @@ async function pageSettings(el) {
 // =====================================================================
 loadBranding().then(route);
 setInterval(() => { if (S.access && $('#bell')) refreshCounters(); }, 60000);
+
+
+// =====================================================================
+// Reports: any period, all staff or one person; view, Excel (CSV), print/PDF, bills pack for accounts
+// =====================================================================
+const REPORT_TYPES = [
+  ['summary', 'Staff summary'], ['trips', 'Trips'], ['bills', 'Fuel bills (audit)'], ['findings', 'Findings'],
+  ['topups', 'Top-up history'], ['cards', 'Card balances'],
+];
+const PERIODS = [
+  ['week', 'This week'], ['lastweek', 'Last week'], ['month', 'This month'], ['lastmonth', 'Last month'],
+  ['quarter', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['custom', 'Custom dates'],
+];
+
+/** Period in UAE time -> { from, to } as UTC ISO strings and a label. */
+function periodRange(p, f, t) {
+  const now = new Date(Date.now() + 4 * 3600e3); // UAE "local" clock
+  const ymd = (y, m, d) => new Date(Date.UTC(y, m, d) - 4 * 3600e3);
+  const y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
+  const dow = (now.getUTCDay() + 6) % 7; // Monday = 0
+  let a, b;
+  switch (p) {
+    case 'week': a = ymd(y, m, d - dow); b = ymd(y, m, d - dow + 7); break;
+    case 'lastweek': a = ymd(y, m, d - dow - 7); b = ymd(y, m, d - dow); break;
+    case 'lastmonth': a = ymd(y, m - 1, 1); b = ymd(y, m, 1); break;
+    case 'quarter': a = ymd(y, m - 2, 1); b = ymd(y, m + 1, 1); break;
+    case 'year': a = ymd(y, 0, 1); b = ymd(y + 1, 0, 1); break;
+    case 'lastyear': a = ymd(y - 1, 0, 1); b = ymd(y, 0, 1); break;
+    case 'custom': {
+      const [fy, fm, fd] = (f || '').split('-').map(Number), [ty, tm, td] = (t || '').split('-').map(Number);
+      a = fy ? ymd(fy, fm - 1, fd) : ymd(y, m, 1); b = ty ? ymd(ty, tm - 1, td + 1) : ymd(y, m, d + 1); break;
+    }
+    default: a = ymd(y, m, 1); b = ymd(y, m + 1, 1);
+  }
+  const lab = `${fmtDate(a.toISOString())} – ${fmtDate(new Date(b - 1).toISOString())}`;
+  return { from: a.toISOString(), to: b.toISOString(), label: lab };
+}
+
+const RPT_COLS = {
+  summary: [
+    ['Employee', (r) => `<b>${esc(r.employee)}</b><div class="small muted">${esc(r.employeeNo)}${r.jobTitle ? ' · ' + esc(r.jobTitle) : ''}</div>`, '', (r) => r.employee],
+    ['Employee ID', null, 'csv', (r) => r.employeeNo], ['Department', (r) => esc(r.department || '—'), 'small', (r) => r.department],
+    ['Trips', (r) => r.trips, 'num', (r) => r.trips, 'sum'], ['Km', (r) => n1(r.km), 'num', (r) => r.km, 'sum'],
+    ['Trips need (AED)', (r) => aed(r.tripsCostAed), 'num', (r) => r.tripsCostAed, 'sum'],
+    ['Bills', (r) => r.bills, 'num', (r) => r.bills, 'sum'], ['Bills (AED)', (r) => aed(r.billsAed), 'num', (r) => r.billsAed, 'sum'],
+    ['Difference', (r) => `<span class="${r.differenceAed > 0 ? 'pos' : 'neg'}">${aed(r.differenceAed)}</span>${r.variancePct != null ? `<div class="small muted">${r.variancePct > 0 ? '+' : ''}${r.variancePct}%</div>` : ''}`, 'num', (r) => r.differenceAed, 'sum'],
+    ['Top-ups (AED)', (r) => aed(r.topUpsAed), 'num', (r) => r.topUpsAed, 'sum'],
+    ['Top speed', (r) => (r.maxSpeedKmh ? n0(r.maxSpeedKmh) + ' km/h' : '—'), 'num', (r) => r.maxSpeedKmh],
+    ['Open findings', (r) => (r.openFindings ? `<span class="chip warn">${r.openFindings}</span>` : '—'), 'num', (r) => r.openFindings, 'sum'],
+    ['Resolved (OK)', (r) => r.resolvedFindings || '—', 'num', (r) => r.resolvedFindings, 'sum'],
+    ['Result', (r) => statusChip(r.result), '', (r) => r.result],
+  ],
+  trips: [
+    ['Date', (r) => `${fmtDate(r.startUtc)}<div class="small muted">${fmtTime(r.startUtc)}–${fmtTime(r.endUtc)}</div>`, 'nowrap', (r) => fmtDT(r.startUtc)],
+    ['Employee', (r) => `${esc(r.employee)}<div class="small muted">${esc(r.employeeNo)}</div>`, '', (r) => r.employee],
+    ['Employee ID', null, 'csv', (r) => r.employeeNo], ['Car', (r) => esc(r.plate), 'nowrap', (r) => r.plate],
+    ['From → to', (r) => `${esc(r.startPlace || '—')} → ${esc(r.endPlace || '—')}<div class="small muted">${esc(r.purpose || '')}</div>`, '', (r) => `${r.startPlace || ''} → ${r.endPlace || ''}`],
+    ['Purpose', null, 'csv', (r) => r.purpose], ['Km', (r) => n1(r.km), 'num', (r) => r.km, 'sum'],
+    ['Litres', (r) => n1(r.litres), 'num', (r) => r.litres, 'sum'], ['Cost (AED)', (r) => aed(r.costAed), 'num', (r) => r.costAed, 'sum'],
+    ['Top speed', (r) => (r.maxSpeedKmh ? n0(r.maxSpeedKmh) : '—'), 'num', (r) => r.maxSpeedKmh],
+    ['Findings', (r) => (r.openFlags ? `<span class="chip warn">${r.openFlags}</span>` : '—'), 'num', (r) => r.openFlags, 'sum'],
+    ['Status', (r) => statusChip(r.reviewStatus), '', (r) => r.reviewStatus],
+  ],
+  bills: [
+    ['Date', (r) => fmtDT(r.receiptUtc), 'nowrap', (r) => fmtDT(r.receiptUtc)],
+    ['Employee', (r) => `${esc(r.employee)}<div class="small muted">${esc(r.employeeNo)}${r.card ? ' · ••' + esc(r.card) : ''}</div>`, '', (r) => r.employee],
+    ['Employee ID', null, 'csv', (r) => r.employeeNo], ['Card', null, 'csv', (r) => (r.card ? '••' + r.card : '')],
+    ['Station / receipt', (r) => `${esc(r.station || '—')}<div class="small muted">${esc(r.receiptNumber || '')}</div>`, '', (r) => r.station],
+    ['Receipt no.', null, 'csv', (r) => r.receiptNumber], ['Fuel', (r) => esc(GRADES[r.fuelGrade] || r.fuelGrade || '—'), 'small', (r) => GRADES[r.fuelGrade] || r.fuelGrade],
+    ['Litres', (r) => n1(r.litres), 'num', (r) => r.litres, 'sum'],
+    ['AED/L', (r) => `${aed(r.pricePerLitre)}<div class="small muted">${r.officialPrice != null ? 'official ' + aed(r.officialPrice) : ''}</div>`, 'num', (r) => r.pricePerLitre],
+    ['Official AED/L', null, 'csv', (r) => r.officialPrice], ['Total (AED)', (r) => `<b>${aed(r.totalAed)}</b>`, 'num', (r) => r.totalAed, 'sum'],
+    ['Photo check (OCR)', (r) => `<span class="chip ${r.ocrCheck === 'Matches photo' ? 'ok' : r.ocrCheck === 'Differs from photo' ? 'bad' : 'info'}">${esc(r.ocrCheck)}</span>${r.ocrTotalAed != null ? `<div class="small muted">photo: ${aed(r.ocrTotalAed)} AED</div>` : ''}`, '', (r) => r.ocrCheck],
+    ['OCR total (AED)', null, 'csv', (r) => r.ocrTotalAed],
+    ['Rule checks', (r) => `<span class="small">${esc(r.checks)}</span>`, '', (r) => r.checks],
+    ['Result', (r) => `<span class="chip ${r.result === 'OK' ? 'ok' : r.result === 'Rejected' ? 'bad' : 'warn'}">${esc(r.result)}</span>`, '', (r) => r.result],
+  ],
+  findings: [
+    ['Date', (r) => fmtDT(r.createdUtc), 'nowrap', (r) => fmtDT(r.createdUtc)],
+    ['Employee', (r) => `${esc(r.employee)}<div class="small muted">${esc(r.employeeNo)}</div>`, '', (r) => r.employee],
+    ['Employee ID', null, 'csv', (r) => r.employeeNo],
+    ['Finding', (r) => `<b>${esc(FLAG_NAMES[r.code] || r.code)}</b><div class="small">${esc(r.message)}</div>`, '', (r) => FLAG_NAMES[r.code] || r.code],
+    ['Details', null, 'csv', (r) => r.message],
+    ['Severity', (r) => `<span class="chip ${r.severity === 'Critical' ? 'bad' : r.severity === 'Warning' ? 'warn' : 'info'}">${esc(r.severity)}</span>`, '', (r) => r.severity],
+    ['Status', (r) => statusChip(r.status), '', (r) => r.status],
+    ['Resolution note', (r) => esc(r.resolutionNote || '—'), 'small', (r) => r.resolutionNote],
+  ],
+  topups: [
+    ['Date', (r) => fmtDT(r.dateUtc), 'nowrap', (r) => fmtDT(r.dateUtc)],
+    ['Employee', (r) => `${esc(r.employee)}<div class="small muted">${esc(r.employeeNo)}${r.card ? ' · ••' + esc(r.card) : ''}</div>`, '', (r) => r.employee],
+    ['Employee ID', null, 'csv', (r) => r.employeeNo], ['Card', null, 'csv', (r) => (r.card ? '••' + r.card : '')],
+    ['Requested (AED)', (r) => (r.requestedAed != null ? aed(r.requestedAed) : '—'), 'num', (r) => r.requestedAed, 'sum'],
+    ['Loaded (AED)', (r) => (r.loadedAed != null ? `<b>${aed(r.loadedAed)}</b><div class="small muted">${fmtDate(r.loadedUtc)}</div>` : '—'), 'num', (r) => r.loadedAed, 'sum'],
+    ['Status', (r) => (r.status === 'ManualLoad' ? '<span class="chip info">Recorded load</span>' : statusChip(r.status)), '', (r) => r.status],
+    ['Above limits', (r) => (r.requiresJustification ? `<span class="chip warn">${r.variancePct != null ? '+' + n0(r.variancePct) + '%' : 'Yes'}</span>` : '—'), '', (r) => (r.requiresJustification ? 'Yes' : 'No')],
+    ['Direct manager', (r) => `${esc(r.managerApproval || '—')}<div class="small muted">${r.managerUtc ? fmtDate(r.managerUtc) : ''}</div>`, '', (r) => r.managerApproval],
+    ['Procurement manager', (r) => `${esc(r.procurementApproval || '—')}<div class="small muted">${r.procurementManagerUtc ? fmtDate(r.procurementManagerUtc) : ''}</div>`, '', (r) => r.procurementApproval],
+    ['Note', (r) => `<span class="small">${esc(r.note || '')}</span>`, '', (r) => r.note],
+  ],
+  cards: [
+    ['Employee', (r) => `${esc(r.employee)}<div class="small muted">${esc(r.employeeNo || '')}</div>`, '', (r) => r.employee],
+    ['Card', (r) => `${esc(r.provider)} ••${esc(r.cardLast4)}`, '', (r) => '••' + r.cardLast4],
+    ['Last top-up', (r) => `${aed(r.lastTopUpAed)}<div class="small muted">${r.lastTopUpUtc ? fmtDate(r.lastTopUpUtc) : '—'}</div>`, 'num', (r) => r.lastTopUpAed],
+    ['Used by trips since', (r) => aed(r.tripCostSinceTopUpAed), 'num', (r) => r.tripCostSinceTopUpAed, 'sum'],
+    ['Fuel bills since', (r) => aed(r.billsSinceTopUpAed), 'num', (r) => r.billsSinceTopUpAed, 'sum'],
+    ['Card balance', (r) => `<b>${aed(r.balanceAed)}</b>`, 'num', (r) => r.balanceAed, 'sum'],
+    ['This month used', (r) => aed(r.monthCostAed), 'num', (r) => r.monthCostAed, 'sum'],
+    ['Status', (r) => (r.lowBalance ? '<span class="chip bad">Low balance</span>' : '<span class="chip ok">OK</span>'), '', (r) => (r.lowBalance ? 'Low balance' : 'OK')],
+  ],
+};
+
+async function pageReports(el, _id, q) {
+  const type = q.get('type') || 'summary', per = q.get('p') || 'month', emp = q.get('emp') || '', st = q.get('st') || '', dep = q.get('dep') || '';
+  const people = isOffice() ? await getPeople() : [];
+  const { from, to, label } = periodRange(per, q.get('f'), q.get('t'));
+  const statusOpts = type === 'findings'
+    ? [['', 'All findings'], ['open', 'Open (need checking)'], ['ok', 'Resolved (OK)'], ['critical', 'Critical only'], ['notes', 'Minor notes']]
+    : type === 'topups' ? [['', 'All top-ups'], ['ToppedUp', 'Processed'], ['PendingApproval', 'With direct manager'], ['ManagerApproved', 'With procurement manager'], ['Approved', 'Ready to process'], ['Rejected', 'Rejected']] : null;
+  const typeLabel = (REPORT_TYPES.find((x) => x[0] === type) || [])[1] || '';
+  el.innerHTML = `
+    <div class="page-head"><div><h1>Reports</h1><div class="muted">${esc(typeLabel)} · ${type === 'cards' ? 'current balances' : esc(label)}</div></div>
+      <div class="spacer"></div>
+      <button id="csv">Export to Excel (CSV)</button><button id="prt">Print / Save as PDF</button>
+      ${type === 'bills' ? '<button class="primary" id="pack">Download bills pack (photos + audit)</button>' : ''}</div>
+    <div class="card no-print">
+      <div class="rpt-types">${REPORT_TYPES.map(([k, l]) => `<button data-type="${k}" class="${k === type ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="filters" style="margin:14px 0 0">
+        ${type !== 'cards' ? `<select id="per">${PERIODS.map(([k, l]) => opt(k, l, per)).join('')}</select>` : ''}
+        ${per === 'custom' && type !== 'cards' ? `<input type="date" id="f" value="${esc(q.get('f') || '')}"><input type="date" id="t" value="${esc(q.get('t') || '')}">` : ''}
+        ${isOffice() ? `<select id="emp"><option value="">All staff</option>${people.map((p) => opt(p.id, p.name, emp)).join('')}</select>` : ''}
+        ${statusOpts ? `<select id="st">${statusOpts.map(([k, l]) => opt(k, l, st)).join('')}</select>` : ''}
+      </div>
+    </div>
+    <div class="print-only rpt-print"><b>${esc(typeLabel)}</b> · ${type === 'cards' ? '' : esc(label)}${emp ? ' · ' + esc((people.find((p) => p.id === emp) || {}).name || '') : ''}</div>
+    <div class="card" id="rpt"><div class="loading"><span class="spin"></span> Loading…</div></div>`;
+  const go = (patch) => {
+    const v = { type, p: per, emp, st, f: q.get('f') || '', t: q.get('t') || '', ...patch };
+    location.hash = '#/reports?' + new URLSearchParams(Object.entries(v).filter(([, x]) => x)).toString();
+  };
+  $$('[data-type]', el).forEach((b) => (b.onclick = () => go({ type: b.dataset.type, st: '' })));
+  if ($('#per')) $('#per').onchange = (e) => go({ p: e.target.value });
+  if ($('#f')) $('#f').onchange = (e) => go({ f: e.target.value });
+  if ($('#t')) $('#t').onchange = (e) => go({ t: e.target.value });
+  if ($('#emp')) $('#emp').onchange = (e) => go({ emp: e.target.value });
+  if ($('#st')) $('#st').onchange = (e) => go({ st: e.target.value });
+  $('#prt').onclick = () => window.print();
+  const qs = new URLSearchParams({ type, from, to, ...(emp ? { employeeId: emp } : {}), ...(st ? { status: st } : {}), ...(dep ? { department: dep } : {}) });
+  if ($('#pack')) $('#pack').onclick = async () => {
+    const b = $('#pack'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Preparing…';
+    await download('/api/reports/bills-pack?' + new URLSearchParams({ from, to, ...(emp ? { employeeId: emp } : {}) }), `FuelTrack bills ${label}.zip`);
+    b.disabled = false; b.textContent = tr('Download bills pack (photos + audit)');
+  };
+  const rows = await api('/api/reports/table?' + qs.toString());
+  const cols = RPT_COLS[type];
+  const shown = cols.filter((c) => c[1]);
+  const sums = shown.map((c) => (c[4] === 'sum' ? rows.reduce((t, r) => t + (Number(c[3](r)) || 0), 0) : null));
+  const fmtSum = (c, v) => (v == null ? '' : /AED|Difference|balance|used|since|Requested|Loaded/i.test(c[0]) ? aed(v) : /Km|Litres/.test(c[0]) ? n1(v) : n0(v));
+  $('#rpt').innerHTML = rows.length
+    ? `<div class="table-wrap"><table class="rpt"><thead><tr>${shown.map((c) => `<th class="${c[2].includes('num') ? 'num' : ''}">${c[0]}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((r) => `<tr>${shown.map((c) => `<td class="${c[2]}">${c[1](r) ?? ''}</td>`).join('')}</tr>`).join('')}</tbody>
+      ${sums.some((x) => x != null) ? `<tfoot><tr>${shown.map((c, i) => `<td class="${c[2]}">${i === 0 ? `<b>Total · ${rows.length}</b>` : sums[i] != null ? `<b>${fmtSum(c, sums[i])}</b>` : ''}</td>`).join('')}</tr></tfoot>` : ''}
+      </table></div>`
+    : '<div class="empty">Nothing in this period.</div>';
+  $('#csv').onclick = () => {
+    const csvCols = cols.filter((c) => c[3]);
+    const cell = (v) => { const x = v == null ? '' : String(v); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+    const lines = [csvCols.map((c) => cell(tr(c[0]))).join(','), ...rows.map((r) => csvCols.map((c) => cell(tr(String(c[3](r) ?? '')))).join(','))];
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = `FuelTrack ${typeLabel} ${type === 'cards' ? fmtDate(new Date().toISOString()) : label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
+    a.click();
+  };
+}

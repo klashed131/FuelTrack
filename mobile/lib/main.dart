@@ -1,8 +1,11 @@
 // FuelTrack — fuel card & trip tracking for Tarahum Charity Foundation.
 // © Faraz Moula. All rights reserved.
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'api.dart';
 import 'app_state.dart';
+import 'db.dart';
+import 'i18n.dart';
 import 'trip_service.dart';
 import 'ui/home_page.dart';
 import 'ui/login_page.dart';
@@ -12,19 +15,28 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Notify.init();
   await Api.load();
+  await AppLang.load();
   await AppState.I.loadCache();
   if (Api.loggedIn) await TripService.I.restore();
+  // "Remember me" was off: sign in again each time the app is opened (never while a trip is running)
+  if (Api.loggedIn && await LocalDb.get('remember') == false && TripService.I.active == null) await Api.logout();
   runApp(const FuelTrackApp());
 }
 
 class FuelTrackApp extends StatelessWidget {
   const FuelTrackApp({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        title: 'FuelTrack',
-        debugShowCheckedModeBanner: false,
-        theme: buildTheme(),
-        builder: (context, child) => BrandWatermark(child: child ?? const SizedBox()),
-        home: Api.loggedIn ? const HomePage() : const LoginPage(),
+  Widget build(BuildContext context) => ValueListenableBuilder<String>(
+        valueListenable: AppLang.code,
+        builder: (context, lang, _) => MaterialApp(
+          title: 'FuelTrack',
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(),
+          locale: Locale(lang),
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          builder: (context, child) => BrandWatermark(child: child ?? const SizedBox()),
+          home: Api.loggedIn ? const HomePage() : const LoginPage(),
+        ),
       );
 }

@@ -84,6 +84,9 @@ public class VehiclesController(AppDbContext db, AuditService audit) : Controlle
         var vehicle = new Vehicle { Id = id ?? Guid.NewGuid(), EmployeeId = User.UserId() };
         Apply(vehicle, v);
         db.Vehicles.Add(vehicle);
+        // Anyone who registers a car in the app is a driver from now on (shows in reports and overview)
+        var me = await db.Employees.FirstOrDefaultAsync(e => e.Id == vehicle.EmployeeId, ct);
+        if (me is not null && !me.IsDriver) me.IsDriver = true;
         audit.Log(User.UserId(), "VehicleAdded", nameof(Vehicle), vehicle.Id, vehicle.PlateNumber);
         await db.SaveChangesAsync(ct);
         return vehicle.Id;
