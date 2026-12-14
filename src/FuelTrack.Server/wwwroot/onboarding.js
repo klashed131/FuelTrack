@@ -488,9 +488,15 @@ async function appFilesCard() {
         <div class="field full"><span>Android app</span>
           <div>${i.android ? `<span class="chip ok">Available</span> ${esc(i.androidVersion || '')} · ${i.androidMb} MB · ${fmtDT(i.androidUtc)}` : '<span class="chip warn">Not uploaded yet</span>'}</div></div>
         ${field('New Android file (FuelTrack.apk from the latest GitHub release)', '<input type="file" id="apk" accept=".apk,application/vnd.android.package-archive">', 'full')}
-        ${field('Version label (optional)', '<input id="apkVer" placeholder="e.g. 0.9.1">')}
+        ${field('Version (staff see "New version available" when it is newer than theirs)', `<input id="apkVer" placeholder="e.g. 0.9.3" value="${esc(i.androidVersion || '')}">`)}
         <div class="field"><span>&nbsp;</span><button class="primary" id="upApk">Upload Android app</button></div>
         <div class="muted small full">Files over 100 MB must be uploaded from the server PC (open http://localhost:5080 there), or copied into <code data-noi18n>${esc(i.folder)}\\FuelTrack.apk</code>.</div>
+        <div class="field full" style="border-top:1px solid var(--line,#e5e7eb);padding-top:12px"><span>iPhone app (installed with AltStore)</span>
+          <div>${i.ios ? `<span class="chip ok">Available</span> <span data-noi18n>${esc(i.iosVersion || '')} (${esc(i.iosBuild || '')})</span> · ${i.iosMb} MB · ${fmtDT(i.iosUtc)}` : '<span class="chip warn">Not uploaded yet</span>'}</div></div>
+        ${field('New iPhone file (FuelTrack.ipa from the latest GitHub release). The version is read from the file.', '<input type="file" id="ipa" accept=".ipa">', 'full')}
+        <div class="field"><button class="primary" id="upIpa">Upload iPhone app</button></div>
+        <div class="field full"><span>AltStore updates list address (add once in AltStore → Sources on each iPhone)</span>
+          <div><code data-noi18n>${esc(i.source || '')}</code> <button class="sm ghost" id="copySrc">Copy</button></div></div>
         ${field('iPhone link (Apple TestFlight public link, when available)', `<input id="ipLink" value="${esc(i.iphoneLink || '')}" placeholder="https://testflight.apple.com/join/…">`, 'full')}
         ${field('iPhone note shown on the page (optional)', `<input id="ipNote" value="${esc(i.iphoneNote || '')}">`, 'full')}
         <div class="field"><button id="saveIp">Save iPhone details</button></div>
@@ -506,6 +512,19 @@ async function appFilesCard() {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || (r.status === 413 ? 'File too large for the internet route – upload from the server PC.' : 'Upload failed (' + r.status + ')'));
         toast('Android app uploaded', 'ok'); draw();
       } catch (e) { fail(e); b.disabled = false; b.textContent = tr('Upload Android app'); }
+    };
+    $('#copySrc').onclick = () => { navigator.clipboard?.writeText(i.source || ''); toast('Link copied', 'ok'); };
+    $('#upIpa').onclick = async () => {
+      const f = $('#ipa').files[0];
+      if (!f) { toast('Choose the FuelTrack.ipa file first', 'error'); return; }
+      const fd = new FormData(); fd.append('file', f);
+      const b = $('#upIpa'); b.disabled = true; b.textContent = tr('Uploading…');
+      try {
+        const r = await fetch('/api/admin/app-files/ios', { method: 'POST', body: fd, headers: { Authorization: 'Bearer ' + S.access } });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.message || (r.status === 413 ? 'File too large for the internet route – upload from the server PC.' : 'Upload failed (' + r.status + ')'));
+        toast(`${tr('iPhone app uploaded')}: ${j.version} (${j.build})`, 'ok'); draw();
+      } catch (e) { fail(e); b.disabled = false; b.textContent = tr('Upload iPhone app'); }
     };
     $('#saveIp').onclick = async () => {
       try { await api('/api/admin/app-files/iphone', { method: 'POST', body: { link: $('#ipLink').value, note: $('#ipNote').value } }); toast('Saved', 'ok'); }

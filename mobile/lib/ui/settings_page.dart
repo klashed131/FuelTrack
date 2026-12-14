@@ -1,3 +1,7 @@
+import 'dart:io';
+import 'package:intl/intl.dart' hide TextDirection;
+import '../i18n.dart';
+import '../app_update.dart';
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -106,8 +110,13 @@ class _SettingsPageState extends State<SettingsPage> {
               await LocalDb.clearAll();
               if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false);
             }),
+        if (Platform.isIOS && AppUpdate.I.expires != null)
+          ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.autorenew, color: AppUpdate.I.needsRenewal ? Brand.warn : Brand.ok),
+              title: Text('${tr('App works until')} ${DateFormat('d MMM yyyy, HH:mm').format(AppUpdate.I.expires!)}'),
+              subtitle: const Text('Renewed automatically by AltStore on the office Wi-Fi, or tap to open AltStore'),
+              onTap: AppUpdate.openAltStore),
         const SizedBox(height: 30),
-        Text('FuelTrack v0.6 · ${s.organization}\n$copyright\nDeveloped by $developer',
+        Text('FuelTrack ${AppUpdate.I.label} · ${s.organization}\n$copyright\nDeveloped by $developer',
             textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontSize: 12, height: 1.5)),
       ]),
     );

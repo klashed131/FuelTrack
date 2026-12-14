@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:sqflite/sqflite.dart';
 import 'package:ft_vision/ft_vision.dart';
+import 'app_update.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'db.dart';
@@ -32,7 +33,7 @@ class SyncService {
         final body = {
           'deviceId': await _deviceId(),
           'platform': Platform.isIOS ? 'iOS ${Platform.operatingSystemVersion}' : Platform.isAndroid ? 'Android ${Platform.operatingSystemVersion}' : Platform.operatingSystem,
-          'appVersion': '0.6.0',
+          'appVersion': AppUpdate.I.label.isEmpty ? '0.9' : AppUpdate.I.label,
           'odometerReadings': readings.map((r) => {
                 'id': r['id'], 'vehicleId': r['vehicle_id'], 'tripId': r['trip_id'], 'kind': r['kind'],
                 'capturedUtc': _iso(r['captured_utc'] as String?), 'lat': r['lat'], 'lng': r['lng'],

@@ -20,6 +20,7 @@ import 'reimbursement_page.dart';
 import 'allowance_page.dart';
 import 'my_trips_page.dart';
 import '../api.dart';
+import '../app_update.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
 import 'trip_map.dart';
@@ -58,6 +59,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     TripService.I.addListener(_refresh);
+    AppUpdate.I.check(force: true);
     AppState.I.addListener(_refresh);
     _loadRecent();
     _sync(quiet: true);
@@ -84,7 +86,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) { _sync(quiet: true); AppState.I.refreshInbox(); }
+    if (state == AppLifecycleState.resumed) { _sync(quiet: true); AppState.I.refreshInbox(); AppUpdate.I.check(); }
   }
 
   void _refresh() { if (mounted) setState(() {}); }
@@ -227,6 +229,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               Text(DateFormat('EEEE, d MMMM').format(DateTime.now()), style: const TextStyle(color: Brand.ink2)),
             ]),
           ),
+          const UpdateBanner(),
           KeyedSubtree(key: AppTour.keys['start'], child: t.running ? _runningCard(t) : _startCard()),
           const SizedBox(height: 14),
           if (_fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: _fuelCard(_fuel!)), const SizedBox(height: 14)],

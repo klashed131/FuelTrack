@@ -14,16 +14,29 @@ public class AppDownloadController(FileStorage files, IWebHostEnvironment env) :
 {
     private string Dir => files.Under("downloads");
     private string Apk => Path.Combine(Dir, "FuelTrack.apk");
+    private string Ipa => Path.Combine(Dir, "FuelTrack.ipa");
     private string MetaPath => Path.Combine(Dir, "apps.json");
 
-    public record AppMeta(string? AndroidVersion, DateTime? AndroidUtc, long? AndroidBytes, string? IphoneLink, string? IphoneNote);
+    public record AppMeta(string? AndroidVersion = null, DateTime? AndroidUtc = null, long? AndroidBytes = null, string? IphoneLink = null, string? IphoneNote = null,
+        string? IosVersion = null, string? IosBuild = null, string? IosBundleId = null, string? IosMinOs = null, DateTime? IosUtc = null, long? IosBytes = null,
+        Dictionary<string, string>? IosPrivacy = null);
 
     private AppMeta Meta()
     {
-        try { if (System.IO.File.Exists(MetaPath)) return JsonSerializer.Deserialize<AppMeta>(System.IO.File.ReadAllText(MetaPath)) ?? new(null, null, null, null, null); }
+        try { if (System.IO.File.Exists(MetaPath)) return JsonSerializer.Deserialize<AppMeta>(System.IO.File.ReadAllText(MetaPath)) ?? new(); }
         catch { }
-        return new(null, null, null, null, null);
+        return new();
     }
+
+    /// <summary>https://tarahumdrive.com when reached through the tunnel; http://… on the server PC itself.</summary>
+    private string Origin()
+    {
+        var host = Request.Host.Host;
+        var local = host == "localhost" || System.Net.IPAddress.TryParse(host, out _) || !host.Contains('.');
+        return (local ? Request.Scheme : "https") + "://" + Request.Host.Value;
+    }
+
+    private string SourceUrl => Origin() + "/app/ios-source.json";
 
     private void Save(AppMeta m)
     {
@@ -41,9 +54,22 @@ public class AppDownloadController(FileStorage files, IWebHostEnvironment env) :
         var size = hasApk ? $"{new FileInfo(Apk).Length / 1048576.0:0} MB" : "";
         var updated = hasApk ? System.IO.File.GetLastWriteTimeUtc(Apk).AddHours(4).ToString("d MMM yyyy") : "";
         var logo = System.IO.File.Exists(Path.Combine(env.WebRootPath, "img", "logo-white.png")) ? "/img/logo-white.png" : "";
+        var hasIpa = System.IO.File.Exists(Ipa);
+        var src = SourceUrl;
+        var iosMb = ((m.IosBytes ?? 0) / 1048576.0).ToString("0");
+        var iosDay = (m.IosUtc ?? DateTime.UtcNow).AddHours(4).ToString("d MMM yyyy");
         var iphone = !string.IsNullOrWhiteSpace(m.IphoneLink)
             ? $"<a class=\"btn\" href=\"{E(m.IphoneLink)}\">Download for iPhone</a><p class=\"small\">{E(m.IphoneNote ?? "Opens Apple TestFlight. Install TestFlight first if asked, then tap Install.")}</p>"
-            : $"<p class=\"muted\">{E(m.IphoneNote ?? "The iPhone app is being prepared for Apple TestFlight. Until then, please use the web portal on your iPhone, or ask for a demonstration on a test iPhone.")}</p>";
+            : hasIpa
+            ? $$$"""
+              <p class="muted">{{{E(m.IphoneNote ?? "The iPhone app is installed once at the office with AltStore (free). Bring your iPhone to the FuelTrack administrator for the first setup.")}}}</p>
+              <div class="small">Current version: <b>{{{E(m.IosVersion)}}} ({{{E(m.IosBuild)}}})</b> · {{{iosMb}}} MB · updated {{{iosDay}}}</div>
+              <ol><li><b>Updates:</b> open AltStore → <b>My Apps</b> → tap <b>Update</b> next to FuelTrack.</li>
+               <li><b>Keep it working:</b> the app must be renewed every 7 days. AltStore does this by itself on the office Wi-Fi, or open AltStore and tap <b>Refresh All</b>. FuelTrack warns you 3 days before.</li>
+               <li><b>Updates list address</b> (added in AltStore → Sources during setup):<br><code id="src">{{{E(src)}}}</code> <button class="copy" onclick="navigator.clipboard.writeText('{{{E(src)}}}');this.textContent='Copied'">Copy</button></li></ol>
+              <a class="small" href="/app/iphone.ipa">Download the iPhone file (FuelTrack.ipa, for the setup PC)</a>
+              """
+            : $"<p class=\"muted\">{E(m.IphoneNote ?? "The iPhone app will be available here shortly. Until then, please use the web portal on your iPhone.")}</p>";
         var html = $$"""
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tarahum FuelTrack – Download the app</title>
@@ -58,6 +84,8 @@ public class AppDownloadController(FileStorage files, IWebHostEnvironment env) :
  h2{margin:0 0 6px;font-size:19px} .muted{color:#475569} .small{font-size:13px;color:#64748b}
  .btn{display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;padding:13px 20px;border-radius:12px;font-weight:700;margin:8px 0}
  .btn.green{background:#059669} ol{padding-left:20px;color:#334155;line-height:1.6}
+ code{background:#eef2ff;border-radius:6px;padding:2px 6px;font-size:13px;word-break:break-all}
+ .copy{border:0;background:#1d4ed8;color:#fff;border-radius:8px;padding:3px 10px;font-size:12px;margin-left:4px;cursor:pointer}
 </style></head><body>
 <header><div class="top"><b>Tarahum FuelTrack</b>{{(logo == "" ? "" : $"<img src=\"{logo}\" alt=\"Tarahum Charity Foundation\">")}}</div>
 <h1>Download the app</h1><div class="sub">Fuel &amp; trip control for Tarahum Charity Foundation staff. Sign in with the username and password you were given.</div></header>
@@ -89,7 +117,9 @@ public class AppDownloadController(FileStorage files, IWebHostEnvironment env) :
         var m = Meta();
         var has = System.IO.File.Exists(Apk);
         return Ok(new { android = has, androidVersion = m.AndroidVersion, androidMb = has ? Math.Round(new FileInfo(Apk).Length / 1048576.0, 1) : 0,
-            androidUtc = has ? System.IO.File.GetLastWriteTimeUtc(Apk) : (DateTime?)null, m.IphoneLink, m.IphoneNote, folder = Dir });
+            androidUtc = has ? System.IO.File.GetLastWriteTimeUtc(Apk) : (DateTime?)null, m.IphoneLink, m.IphoneNote, folder = Dir,
+            ios = System.IO.File.Exists(Ipa), iosVersion = m.IosVersion, iosBuild = m.IosBuild, iosMb = Math.Round((m.IosBytes ?? 0) / 1048576.0, 1), iosUtc = m.IosUtc,
+            source = SourceUrl });
     }
 
     /// <summary>Upload a new Android app file (from the release on GitHub). Large files: upload from the server PC.</summary>
@@ -109,6 +139,90 @@ public class AppDownloadController(FileStorage files, IWebHostEnvironment env) :
         var m = Meta();
         Save(m with { AndroidVersion = string.IsNullOrWhiteSpace(version) ? m.AndroidVersion : version.Trim(), AndroidUtc = DateTime.UtcNow, AndroidBytes = file.Length });
         return Ok(new { ok = true });
+    }
+
+    [AllowAnonymous, HttpGet("/app/iphone.ipa")]
+    public IActionResult IphoneFile()
+    {
+        if (!System.IO.File.Exists(Ipa)) return NotFound("The iPhone app has not been uploaded yet.");
+        return PhysicalFile(Ipa, "application/octet-stream", "FuelTrack.ipa", enableRangeProcessing: true);
+    }
+
+    /// <summary>AltStore "source": the update list AltStore checks to offer new FuelTrack versions.</summary>
+    [AllowAnonymous, HttpGet("/app/ios-source.json")]
+    public IActionResult AltStoreSource()
+    {
+        var m = Meta();
+        var o = Origin();
+        var versions = new List<object>();
+        if (System.IO.File.Exists(Ipa) && m.IosVersion is not null)
+            versions.Add(new
+            {
+                version = m.IosVersion,
+                buildVersion = m.IosBuild ?? "1",
+                date = (m.IosUtc ?? System.IO.File.GetLastWriteTimeUtc(Ipa)).ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                localizedDescription = $"FuelTrack {m.IosVersion} (build {m.IosBuild})",
+                downloadURL = o + "/app/iphone.ipa?v=" + Uri.EscapeDataString(m.IosBuild ?? ""),
+                size = new FileInfo(Ipa).Length,
+                minOSVersion = m.IosMinOs,
+            });
+        Response.Headers.CacheControl = "no-cache";
+        return new JsonResult(new
+        {
+            name = "Tarahum FuelTrack",
+            identifier = "ae.tarahum.fueltrack.source",
+            subtitle = "Fuel & trip control for Tarahum Charity Foundation staff",
+            website = o + "/app",
+            iconURL = o + "/img/apple-touch-icon.png",
+            tintColor = "1d4ed8",
+            apps = new[]
+            {
+                new
+                {
+                    name = "Tarahum FuelTrack",
+                    bundleIdentifier = m.IosBundleId ?? "ae.tarahum.fueltrack",
+                    developerName = "Faraz Moula · Tarahum Charity Foundation",
+                    subtitle = "Trips, odometer, fuel bills and allowance",
+                    localizedDescription = "Tarahum FuelTrack records work trips with the odometer scanner and GPS, fuel bills and top-ups, reimbursements and the vehicle allowance. For authorised Tarahum Charity Foundation staff only.",
+                    iconURL = o + "/img/apple-touch-icon.png",
+                    tintColor = "1d4ed8",
+                    appPermissions = new { entitlements = Array.Empty<string>(), privacy = m.IosPrivacy ?? new Dictionary<string, string>() },
+                    versions,
+                },
+            },
+            news = Array.Empty<object>(),
+        }, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
+    }
+
+    /// <summary>Latest app versions, checked by the app to show "New version available".</summary>
+    [AllowAnonymous, HttpGet("/api/app/latest")]
+    public IActionResult Latest()
+    {
+        var m = Meta();
+        var o = Origin();
+        return Ok(new
+        {
+            android = System.IO.File.Exists(Apk) ? new { version = m.AndroidVersion, url = o + "/app/android" } : null,
+            iphone = System.IO.File.Exists(Ipa) ? new { version = m.IosVersion, build = m.IosBuild, source = SourceUrl, testflight = m.IphoneLink } : null,
+        });
+    }
+
+    /// <summary>Upload a new iPhone app file (FuelTrack.ipa from the GitHub release). Version details are read from the file.</summary>
+    [Authorize(Policy = "AdminOnly"), HttpPost("/api/admin/app-files/ios")]
+    [DisableRequestSizeLimit, RequestFormLimits(MultipartBodyLengthLimit = 400_000_000)]
+    public async Task<IActionResult> UploadIos(IFormFile file, CancellationToken ct)
+    {
+        if (file is null || file.Length < 100_000) return BadRequest(new { message = "Choose the FuelTrack.ipa file." });
+        Directory.CreateDirectory(Dir);
+        var tmp = Ipa + ".uploading";
+        await using (var s = System.IO.File.Create(tmp)) await file.CopyToAsync(s, ct);
+        var info = IpaInfo.Read(tmp);
+        if (info is null) { System.IO.File.Delete(tmp); return BadRequest(new { message = "This is not an iPhone app file (.ipa)." }); }
+        System.IO.File.Move(tmp, Ipa, overwrite: true);
+        var m = Meta();
+        Save(m with { IosVersion = info.Version, IosBuild = info.Build, IosBundleId = info.BundleId, IosMinOs = info.MinOs, IosUtc = DateTime.UtcNow,
+            IosBytes = file.Length, IosPrivacy = info.Privacy });
+        return Ok(new { ok = true, version = info.Version, build = info.Build });
     }
 
     public record IphoneReq(string? Link, string? Note);

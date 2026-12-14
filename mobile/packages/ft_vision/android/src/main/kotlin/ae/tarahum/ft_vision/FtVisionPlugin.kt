@@ -62,11 +62,20 @@ class FtVisionPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityA
         a.startActivity(i)
     }
 
+    /** Same answer as on iPhone (Android apps don't expire, so no "expires"). */
+    private fun appInfo(): Map<String, Any?> {
+        val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+        return mapOf("version" to (pi.versionName ?: ""),
+            "build" to androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(pi).toString(),
+            "bundleId" to context.packageName)
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             // Live odometer scanner: same as iPhone. (The document scanner is iPhone-only; Android uses the app camera.)
             "scannerSupported" -> result.success(activity != null)
             "scanDocument" -> result.success(null)
+            "appInfo" -> result.success(appInfo())
             "scanOdometer" -> scanOdometer(call, result)
             "recognize" -> background(result) {
                 recognize(call.argument<String>("path")!!,

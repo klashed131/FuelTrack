@@ -30,12 +30,36 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
         let out = FtVisionPlugin.shrink(path, maxSide: maxSide) ?? path
         DispatchQueue.main.async { result(out) }
       }
+    case "appInfo":
+      result(FtVisionPlugin.appInfo())
     case "scannerSupported", "scanOdometer", "scanDocument":
       // VisionKit / UIKit must be used on the main thread
       Task { @MainActor in self.handleUI(call.method, args, result) }
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  /// Version, build and — for apps installed with AltStore / Sideloadly — the date the signing runs out
+  /// (read from the embedded provisioning profile; after that date iOS will not open the app until it is renewed).
+  static func appInfo() -> [String: Any] {
+    var out: [String: Any] = [
+      "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+      "build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "",
+      "bundleId": Bundle.main.bundleIdentifier ?? "",
+    ]
+    if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+       let data = try? Data(contentsOf: url) {
+      // The profile is a signed container; the property list inside is plain text.
+      let text = String(decoding: data, as: UTF8.self)
+      if let k = text.range(of: "<key>ExpirationDate</key>"),
+         let a = text.range(of: "<date>", range: k.upperBound..<text.endIndex),
+         let b = text.range(of: "</date>", range: a.upperBound..<text.endIndex) {
+        let raw = String(text[a.upperBound..<b.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if ISO8601DateFormatter().date(from: raw) != nil { out["expires"] = raw }
+      }
+    }
+    return out
   }
 
   @MainActor

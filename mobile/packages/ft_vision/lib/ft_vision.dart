@@ -61,6 +61,16 @@ class FtVision {
     }
   }
 
+  /// The app's own version, build and (iPhone apps installed with AltStore) the date it must be renewed by.
+  static Future<Map<String, dynamic>> appInfo() async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('appInfo');
+      return r == null ? {} : Map<String, dynamic>.from(r);
+    } catch (_) {
+      return {};
+    }
+  }
+
   /// Apple's document scanner (finds the receipt edges and flattens it). Returns the photo path or null.
   static Future<String?> scanDocument() => _channel.invokeMethod<String>('scanDocument');
 }
