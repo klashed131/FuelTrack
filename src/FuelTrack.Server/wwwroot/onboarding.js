@@ -297,6 +297,7 @@ function afterRender() {
     $('#bell').before(b);
   }
   if (S.onb && !S.onb.tourWebDone && !S.tourShown) { S.tourShown = true; setTimeout(startTour, 500); }
+  if (['settings', 'employees'].includes(location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) && isAdmin() && !$('#appFiles')) appFilesCard();
   // Registration card postponed: a reminder button on My dashboard
   if (S.onb?.needsCar && !S.onb.noCarForWork && (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'me') === 'me' && !$('#addCard')) {
     const host = $('#content .page-head');
@@ -468,6 +469,50 @@ async function newClaim() {
   const pad = signaturePad($('#csig'));
   $('#clr').onclick = () => pad.clear && pad.clear();
   $('#inv').onchange = (e) => { const fl = e.target.files[0]; if (fl) { const im = $('#invPrev'); im.src = URL.createObjectURL(fl); im.style.display = 'block'; } };
+}
+
+// ---------- app downloads (Settings) ----------
+async function appFilesCard() {
+  const host = $('#content'); if (!host) return;
+  const box = document.createElement('div');
+  box.className = 'card'; box.id = 'appFiles'; box.style.marginTop = '16px';
+  host.appendChild(box);
+  const link = location.origin + '/app';
+  const draw = async () => {
+    const i = await api('/api/admin/app-files').catch(() => null);
+    if (!i) { box.remove(); return; }
+    box.innerHTML = `<h2>App downloads</h2>
+      <div class="muted small" style="margin-bottom:10px">Public page where staff and reviewers download the apps:
+        <a href="${link}" target="_blank" data-noi18n>${esc(link)}</a> <button class="sm ghost" id="copyApp">Copy link</button></div>
+      <div class="form">
+        <div class="field full"><span>Android app</span>
+          <div>${i.android ? `<span class="chip ok">Available</span> ${esc(i.androidVersion || '')} · ${i.androidMb} MB · ${fmtDT(i.androidUtc)}` : '<span class="chip warn">Not uploaded yet</span>'}</div></div>
+        ${field('New Android file (FuelTrack.apk from the latest GitHub release)', '<input type="file" id="apk" accept=".apk,application/vnd.android.package-archive">', 'full')}
+        ${field('Version label (optional)', '<input id="apkVer" placeholder="e.g. 0.9.1">')}
+        <div class="field"><span>&nbsp;</span><button class="primary" id="upApk">Upload Android app</button></div>
+        <div class="muted small full">Files over 100 MB must be uploaded from the server PC (open http://localhost:5080 there), or copied into <code data-noi18n>${esc(i.folder)}\\FuelTrack.apk</code>.</div>
+        ${field('iPhone link (Apple TestFlight public link, when available)', `<input id="ipLink" value="${esc(i.iphoneLink || '')}" placeholder="https://testflight.apple.com/join/…">`, 'full')}
+        ${field('iPhone note shown on the page (optional)', `<input id="ipNote" value="${esc(i.iphoneNote || '')}">`, 'full')}
+        <div class="field"><button id="saveIp">Save iPhone details</button></div>
+      </div>`;
+    $('#copyApp').onclick = () => { navigator.clipboard?.writeText(link); toast('Link copied', 'ok'); };
+    $('#upApk').onclick = async () => {
+      const f = $('#apk').files[0];
+      if (!f) { toast('Choose the FuelTrack.apk file first', 'error'); return; }
+      const fd = new FormData(); fd.append('file', f); fd.append('version', $('#apkVer').value || '');
+      const b = $('#upApk'); b.disabled = true; b.textContent = tr('Uploading…');
+      try {
+        const r = await fetch('/api/admin/app-files/android', { method: 'POST', body: fd, headers: { Authorization: 'Bearer ' + S.access } });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || (r.status === 413 ? 'File too large for the internet route – upload from the server PC.' : 'Upload failed (' + r.status + ')'));
+        toast('Android app uploaded', 'ok'); draw();
+      } catch (e) { fail(e); b.disabled = false; b.textContent = tr('Upload Android app'); }
+    };
+    $('#saveIp').onclick = async () => {
+      try { await api('/api/admin/app-files/iphone', { method: 'POST', body: { link: $('#ipLink').value, note: $('#ipNote').value } }); toast('Saved', 'ok'); }
+      catch (e) { fail(e); }
+    };
+  };
+  draw();
 }
 
 // ---------- register pages ----------

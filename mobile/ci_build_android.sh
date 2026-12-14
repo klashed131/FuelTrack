@@ -13,7 +13,8 @@ flutter pub get
 echo "== Code check (all problems are listed here)"
 flutter analyze --no-fatal-infos --no-fatal-warnings || echo "!! analyzer reported errors (see above)"
 echo "== Build"
-flutter build apk --release --build-number "$BUILD_NUMBER"
+# phones only (no emulator x86 code): smaller download
+flutter build apk --release --target-platform android-arm,android-arm64 --build-number "$BUILD_NUMBER"
 cp build/app/outputs/flutter-apk/app-release.apk build/FuelTrack.apk
 ls -la build/FuelTrack.apk
 echo "== BUILD OK"
