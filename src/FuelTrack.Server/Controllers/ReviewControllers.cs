@@ -57,7 +57,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         {
             trip = new
             {
-                t.Id, t.EmployeeId, Employee = t.Employee?.FullName, Vehicle = new { t.Vehicle!.Id, t.Vehicle.PlateNumber, t.Vehicle.Make, t.Vehicle.Model, t.Vehicle.FuelGrade },
+                t.Id, t.EmployeeId, Employee = t.Employee?.FullName, Vehicle = new { t.Vehicle!.Id, t.Vehicle.PlateNumber, t.Vehicle.Make, t.Vehicle.Model, t.Vehicle.FuelGrade, t.Vehicle.RatedLPer100Km, t.Vehicle.CityFactor, t.Vehicle.LearnedLPer100Km },
                 t.Purpose, Notes = t.DriverNote, t.ClientOrProject, t.Status, t.StartUtc, t.EndUtc, t.StartLat, t.StartLng, t.StartPlace, t.EndLat, t.EndLng, t.EndPlace,
                 t.StartOdometerKm, t.EndOdometerKm, t.GpsDistanceKm, t.OdometerDistanceKm, t.ExpectedRouteKm, t.FinalDistanceKm, t.DistanceSource,
                 t.LPer100KmUsed, t.EstimatedLitres, t.FuelPriceAed, t.EstimatedCostAed, t.GpsGapMinutes, t.IdleAlertsCount, t.MockLocationDetected,

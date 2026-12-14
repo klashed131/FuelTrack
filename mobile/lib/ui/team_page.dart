@@ -372,6 +372,9 @@ class _ServerTripPageState extends State<ServerTripPage> {
           const SizedBox(width: 10),
           Expanded(child: _fig(t['avgSpeedKmh'] == null ? '—' : '${(t['avgSpeedKmh'] as num).round()} km/h', 'Average while moving')),
         ]),
+        const SizedBox(height: 16),
+        const SectionTitle('How it was calculated'),
+        _calc(t),
         if (t['isManual'] == true) ...[
           const SizedBox(height: 12),
           Container(
@@ -396,6 +399,48 @@ class _ServerTripPageState extends State<ServerTripPage> {
           const SectionTitle('Findings'),
           for (final f in flags)
             Padding(padding: const EdgeInsets.only(bottom: 8), child: Panel(padding: const EdgeInsets.all(12), child: Text('${f['message']}'))),
+        ],
+      ]),
+    );
+  }
+
+  /// Every number behind the trip's fuel and cost, so anyone can check it.
+  Widget _calc(Map<String, dynamic> t) {
+    num? n(String k) => t[k] as num?;
+    final v = (t['vehicle'] as Map?) ?? const {};
+    final src = t['distanceSource'] as String?;
+    final rated = v['ratedLPer100Km'] as num?, city = v['cityFactor'] as num?, learned = v['learnedLPer100Km'] as num?;
+    final used = n('lPer100KmUsed'), price = n('fuelPriceAed');
+    String f1(num? x) => x == null ? '—' : x.toStringAsFixed(1);
+    String f2(num? x) => x == null ? '—' : x.toStringAsFixed(2);
+    final odoKm = n('odometerDistanceKm'), gpsKm = n('gpsDistanceKm');
+    final rows = <(String, String)>[
+      ('Odometer', n('startOdometerKm') == null ? '—' : '${NumberFormat('#,##0').format(n('startOdometerKm'))} → ${n('endOdometerKm') == null ? '—' : NumberFormat('#,##0').format(n('endOdometerKm'))} = ${f1(odoKm)} km'),
+      ('GPS route', gpsKm == null ? 'not recorded' : '${f1(gpsKm)} km'),
+      ('Distance used', '${f1(n('finalDistanceKm'))} km (${src == 'Odometer' ? tr('from odometer') : src == 'Gps' ? tr('from GPS') : tr('not counted')})'),
+      ('Car', '${v['make'] ?? ''} ${v['model'] ?? ''} · ${v['fuelGrade'] ?? ''}'.trim()),
+      ('Consumption', learned != null
+          ? '${f1(used)} L/100 km (${tr('learned from this car\'s fuel bills')})'
+          : '${f1(rated)} × ${f2(city)} ${tr('city driving')} = ${f1(used)} L/100 km'),
+      ('Fuel', '${f1(n('finalDistanceKm'))} km × ${f1(used)} ÷ 100 = ${f2(n('estimatedLitres'))} L'),
+      ('Price', price == null ? '—' : '${f2(price)} AED/L'),
+      ('Cost', '${f2(n('estimatedLitres'))} L × ${f2(price)} = ${f2(n('estimatedCostAed'))} AED'),
+    ];
+    return Panel(
+      padding: const EdgeInsets.all(14),
+      child: Column(children: [
+        for (final (label, value) in rows)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 110, child: Text(label, style: const TextStyle(color: Brand.ink2, fontSize: 13))),
+              Expanded(child: Text(value, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+            ]),
+          ),
+        if (learned == null) ...[
+          const Divider(height: 18),
+          const Text('The car\'s figure becomes exact once the driver submits two full-tank fuel bills: the system then measures real consumption from the bills and uses it instead of the estimate.',
+              style: TextStyle(color: Brand.ink2, fontSize: 12)),
         ],
       ]),
     );

@@ -2,7 +2,7 @@ using FuelTrack.Core.Domain;
 
 namespace FuelTrack.Core.Calc;
 
-public record DistanceDecision(double? FinalKm, DistanceSource Source, bool Mismatch, double? DifferencePct);
+public record DistanceDecision(double? FinalKm, DistanceSource Source, bool Mismatch, double? DifferencePct, bool OdometerRejected = false, double? OdometerKmh = null);
 
 public record FuelEstimate(double LPer100Km, double Litres, decimal PricePerLitre, decimal CostAed);
 
@@ -14,10 +14,26 @@ public static class FuelCalculator
     /// The confirmed odometer is the car's own record, so it wins when available.
     /// GPS is used as a cross-check, or as the distance when there is no odometer pair.
     /// </summary>
-    public static DistanceDecision DecideDistance(double? gpsKm, double? odometerKm, double tolerancePct, double minAbsKm = 3)
+    public static DistanceDecision DecideDistance(double? gpsKm, double? odometerKm, double tolerancePct, double minAbsKm = 3,
+        double? durationHours = null, bool gpsTracked = false, double maxPlausibleKmh = 160)
     {
         var hasGps = gpsKm is > 0;
         var hasOdo = odometerKm is >= 0;
+
+        // Impossible odometer distance: faster than any car on the road for the trip time, or the GPS shows the car
+        // never moved. The readings are wrong (misread or mistyped), so they are not used for fuel.
+        if (hasOdo && odometerKm!.Value > minAbsKm)
+        {
+            double? kmh = durationHours is > 0 ? odometerKm.Value / durationHours.Value : null;
+            var tooFast = kmh > maxPlausibleKmh;
+            var gpsSaysStill = gpsTracked && (gpsKm ?? 0) < 0.5;
+            if (tooFast || gpsSaysStill)
+            {
+                double? diff = hasGps ? Math.Round(Math.Abs(odometerKm.Value - gpsKm!.Value) / Math.Max(odometerKm.Value, gpsKm.Value) * 100, 1) : null;
+                return new DistanceDecision(gpsTracked ? Math.Round(gpsKm ?? 0, 2) : null, gpsTracked ? DistanceSource.Gps : DistanceSource.None,
+                    false, diff, OdometerRejected: true, OdometerKmh: kmh is double k ? Math.Round(k) : null);
+            }
+        }
 
         if (hasOdo && hasGps)
         {

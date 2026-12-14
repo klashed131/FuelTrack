@@ -112,6 +112,21 @@ using (var scope = app.Services.CreateScope())
         db.AppSettings.Add(new AppSetting { Key = recheckKey, Value = DateTime.UtcNow.ToString("o") });
         await db.SaveChangesAsync();
     }
+
+    // One-time: re-check recent trips with the impossible-odometer rule (v0.9.6), oldest first so each car's reading follows on
+    const string tripKey = "Maint.RecheckTrips.v0.9.6";
+    if (!await db.AppSettings.AnyAsync(x => x.Key == tripKey))
+    {
+        var tp = scope.ServiceProvider.GetRequiredService<TripProcessor>();
+        var since = DateTime.UtcNow.AddDays(-120);
+        foreach (var t in await db.Trips.Where(t => t.StartUtc >= since && t.EndUtc != null).OrderBy(t => t.StartUtc).ToListAsync())
+        {
+            try { await tp.ProcessAsync(t); await db.SaveChangesAsync(); }
+            catch (Exception ex) { app.Logger.LogWarning(ex, "Recheck of trip {Id} failed", t.Id); }
+        }
+        db.AppSettings.Add(new AppSetting { Key = tripKey, Value = DateTime.UtcNow.ToString("o") });
+        await db.SaveChangesAsync();
+    }
 }
 
 // Web dashboard (wwwroot) at http://<server>:5080/

@@ -100,6 +100,9 @@ public static class ArabicText
         (@"^Approved by (?<a>.+)$", "اعتمده ${a}"),
         // findings
         (@"^Start odometer (?<a>[\d,.]+) km is lower than the previous trip's end reading (?<b>[\d,.]+) km\.$", "قراءة العداد عند البداية ${a} كم أقل من قراءة نهاية الرحلة السابقة ${b} كم."),
+        (@"^The odometer readings (?<a>[\d,.]+) → (?<b>[\d,.]+) give (?<k>[\d.]+) km in (?<m>\d+) minutes \((?<s>[\d,]+) km/h\)\. The readings must be wrong, so the GPS distance \((?<g>[\d.]+) km\) is used\.$", "قراءتا العداد ${a} ← ${b} تعطيان ${k} كم خلال ${m} دقيقة (${s} كم/س). القراءتان غير صحيحتين، لذلك تُستخدم مسافة GPS (${g} كم)."),
+        (@"^The odometer readings (?<a>[\d,.]+) → (?<b>[\d,.]+) give (?<k>[\d.]+) km in (?<m>\d+) minutes \((?<s>[\d,]+) km/h\)\. The readings must be wrong, so no distance or fuel is counted until they are corrected\.$", "قراءتا العداد ${a} ← ${b} تعطيان ${k} كم خلال ${m} دقيقة (${s} كم/س). القراءتان غير صحيحتين، لذلك لا تُحتسب أي مسافة أو وقود حتى يتم تصحيحهما."),
+        (@"^The odometer readings (?<a>[\d,.]+) → (?<b>[\d,.]+) give (?<k>[\d.]+) km while GPS recorded (?<g0>[\d.]+) km\. The readings must be wrong, so the GPS distance \((?<g>[\d.]+) km\) is used\.$", "قراءتا العداد ${a} ← ${b} تعطيان ${k} كم بينما سجّل GPS ${g0} كم فقط. القراءتان غير صحيحتين، لذلك تُستخدم مسافة GPS (${g} كم)."),
         (@"^Odometer shows (?<a>[\d.]+) km but the GPS route is (?<b>[\d.]+) km \((?<c>[+\-]?[\d.]+) km, (?<d>\d+)%\)(?: — GPS was off for (?<e>\d+) min)?\.?$", "العداد يُظهر ${a} كم بينما مسار GPS ${b} كم (${c} كم، ${d}%)"),
         (@"^GPS was off for (?<a>\d+) min and there is no odometer reading to confirm the distance\.$", "كان GPS متوقفاً لمدة ${a} دقيقة ولا توجد قراءة عداد لتأكيد المسافة."),
         (@"^Drove (?<a>[\d.]+) km for a route of about (?<b>[\d.]+) km \(\+(?<c>[\d.]+) km\)\.$", "قاد ${a} كم لمسار يبلغ نحو ${b} كم (+${c} كم)."),

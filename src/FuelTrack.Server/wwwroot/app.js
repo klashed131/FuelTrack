@@ -622,6 +622,10 @@ async function pageTrip(el, id) {
       <div class="tile ${t.overSpeedMinutes > 0 ? 'warn' : ''}"><div class="label">Speed</div><div class="value">${t.maxSpeedKmh == null ? '—' : n0(t.maxSpeedKmh) + ' km/h'}</div><div class="sub">top · average ${t.avgSpeedKmh == null ? '—' : n0(t.avgSpeedKmh) + ' km/h'}${t.overSpeedMinutes > 0 ? ` · <b>${n1(t.overSpeedMinutes)} min above the limit</b>` : ''}</div></div>
       <div class="tile ${t.gpsGapMinutes >= 3 ? 'warn' : ''}"><div class="label">GPS gaps</div><div class="value">${n0(t.gpsGapMinutes)} min</div><div class="sub">${t.idleAlertsCount} idle alerts</div></div>
     </div>
+    <div class="notice" style="margin-top:12px"><b>${tr('How it was calculated')}:</b>
+      ${n1(t.finalDistanceKm)} km × ${t.vehicle.learnedLPer100Km != null ? `${n1(t.lPer100KmUsed)} L/100 km (${tr("learned from this car's fuel bills")})` : `${n1(t.vehicle.ratedLPer100Km)} × ${Number(t.vehicle.cityFactor ?? 1).toFixed(2)} ${tr('city driving')} = ${n1(t.lPer100KmUsed)} L/100 km`}
+      → ${t.estimatedLitres == null ? '—' : Number(t.estimatedLitres).toFixed(2)} L × ${t.fuelPriceAed ? Number(t.fuelPriceAed).toFixed(2) : '—'} ${tr('AED/L')} = <b>${aed(t.estimatedCostAed)} ${tr('AED')}</b>
+      <span class="small muted" data-noi18n>(${esc(t.vehicle.make || '')} ${esc(t.vehicle.model || '')})</span></div>
     <div class="grid side-r" style="margin-top:16px">
       <div class="card"><h2>Route</h2><div id="map"></div>
         <div class="small muted" style="margin-top:8px">🟢 ${esc(t.startPlace || 'Start')} → ${t.stops.map((s) => '📍 ' + esc(s.placeName || 'Stop')).join(' → ')} → 🔴 ${esc(t.endPlace || 'End')}</div></div>

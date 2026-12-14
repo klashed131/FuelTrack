@@ -46,7 +46,9 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         }
 
         // 4. Distance + fuel + cost
-        var decision = FuelCalculator.DecideDistance(trip.GpsDistanceKm, trip.OdometerDistanceKm, s.OdometerGpsTolerancePct, s.MinOdometerGapKm);
+        double? hours = trip.EndUtc is DateTime endUtc && endUtc > trip.StartUtc ? (endUtc - trip.StartUtc).TotalHours : null;
+        var decision = FuelCalculator.DecideDistance(trip.GpsDistanceKm, trip.OdometerDistanceKm, s.OdometerGpsTolerancePct, s.MinOdometerGapKm,
+            hours, gpsTracked: pts.Count >= 2 && !trip.IsManual);
         if (trip.IsManual && decision.FinalKm is null && trip.ManualKm is double mk)
             decision = decision with { FinalKm = mk, Source = DistanceSource.None };   // km typed by the employee
         trip.FinalDistanceKm = decision.FinalKm;
@@ -60,8 +62,16 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
             trip.FuelPriceAed = p;
             trip.EstimatedCostAed = est.CostAed;
         }
+        else if (decision.FinalKm is null)
+        {
+            trip.EstimatedLitres = null; trip.EstimatedCostAed = null;   // no trustworthy distance: nothing is counted
+        }
 
-        if (trip.EndOdometerKm is double end && (vehicle.LastOdometerKm is null || end > vehicle.LastOdometerKm))
+        // The car's current reading = the end reading of its most recent trip (not the highest ever, so one misread
+        // high number does not stick and make every later reading look wrong)
+        var isLatest = !await db.Trips.AsNoTracking().AnyAsync(t => t.VehicleId == trip.VehicleId && t.Id != trip.Id
+            && t.StartUtc > trip.StartUtc && t.EndOdometerKm != null, ct);
+        if (trip.EndOdometerKm is double end && !decision.OdometerRejected && (isLatest || vehicle.LastOdometerKm is null))
             vehicle.LastOdometerKm = end;
 
         // 5. Flags (re-created each time so re-syncs don't duplicate them; resolved ones are kept)
@@ -72,6 +82,17 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         var lowest = readings.Count == 0 ? OcrConfidenceLevel.High : readings.Min(r => r.OcrConfidence);
         var results = FlagRules.CheckTrip(new TripCheckInput(trip, decision.Mismatch, decision.DifferencePct, prevEnd,
             startR?.WasEdited ?? false, endR?.WasEdited ?? false, lowest), s);
+        if (decision.OdometerRejected)
+        {
+            var mins = hours is double h ? Math.Max(1, (int)Math.Round(h * 60)) : (int?)null;
+            var why = decision.OdometerKmh is double kmh && kmh > 160
+                ? $"in {mins} minutes ({kmh:N0} km/h)"
+                : $"while GPS recorded {trip.GpsDistanceKm ?? 0:0.#} km";
+            results.RemoveAll(f => f.Code == FlagCode.OdometerGpsMismatch);
+            results.Add(new FlagResult(FlagCode.ImpossibleOdometer, FlagSeverity.Critical,
+                $"The odometer readings {trip.StartOdometerKm:N0} → {trip.EndOdometerKm:N0} give {trip.OdometerDistanceKm:0.#} km {why}. " +
+                (decision.Source == DistanceSource.Gps ? $"The readings must be wrong, so the GPS distance ({trip.FinalDistanceKm:0.#} km) is used." : "The readings must be wrong, so no distance or fuel is counted until they are corrected.")));
+        }
         if (trip.IsManual)
         {
             // added later: no GPS checks possible; GPS-gap style findings don't apply

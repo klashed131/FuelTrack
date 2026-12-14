@@ -66,5 +66,7 @@ public enum FlagCode
     ReceiptVehicleMismatch,
     ReceiptCustomerMismatch,
     ReceiptDetailsMismatch,
-    ManualTrip
+    ManualTrip,
+    // added v0.9.6 (kept at the end)
+    ImpossibleOdometer
 }
