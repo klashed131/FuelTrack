@@ -18,6 +18,7 @@ import 'onboarding_page.dart';
 import '../i18n.dart';
 import 'reimbursement_page.dart';
 import 'allowance_page.dart';
+import 'my_trips_page.dart';
 import '../api.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
@@ -297,6 +298,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ]))),
           ],
           const SizedBox(height: 18),
+          Panel(
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MyTripsPage())),
+            child: Row(children: [
+              Container(width: 44, height: 44, decoration: BoxDecoration(color: Brand.primary.withOpacity(.1), borderRadius: BorderRadius.circular(12)),
+                  child: const Icon(Icons.route_outlined, color: Brand.primary)),
+              const SizedBox(width: 12),
+              const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('My trips', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                Text('All your trips · filter by date · add details', style: TextStyle(color: Brand.ink2, fontSize: 13)),
+              ])),
+              const Icon(Icons.chevron_right, color: Brand.ink2),
+            ]),
+          ),
+          const SizedBox(height: 16),
           Row(children: [
             const Expanded(child: SectionTitle('Recent trips')),
             TextButton.icon(
@@ -532,7 +547,11 @@ class SummaryPage extends StatefulWidget {
 
 class _SummaryPageState extends State<SummaryPage> {
   String? _purpose;
+  final _other = TextEditingController();
   static const purposes = ['Client meeting', 'Delivery / pickup', 'Site visit', 'Bank / government', 'Other work'];
+
+  /// "Other work" carries what the driver wrote, e.g. "Other work: donation delivery to Al Quoz".
+  String? get _result => _purpose == 'Other work' && _other.text.trim().isNotEmpty ? 'Other work: ${_other.text.trim()}' : _purpose;
 
   @override
   Widget build(BuildContext context) {
@@ -585,8 +604,13 @@ class _SummaryPageState extends State<SummaryPage> {
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (final p in purposes) ChoiceChip(label: Text(p), selected: _purpose == p, onSelected: (sel) => setState(() => _purpose = sel ? p : null)),
           ]),
+          if (_purpose == 'Other work') ...[
+            const SizedBox(height: 10),
+            TextField(controller: _other, autofocus: true, maxLines: 2, maxLength: 150,
+                decoration: InputDecoration(labelText: tr('What was the trip for?'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
+          ],
           const SizedBox(height: 28),
-          FilledButton(onPressed: () => Navigator.pop(context, _purpose), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(58)),
+          FilledButton(onPressed: () => Navigator.pop(context, _result), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(58)),
               child: const Text('Confirm trip', style: TextStyle(fontSize: 18))),
         ]),
       ),

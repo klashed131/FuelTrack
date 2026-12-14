@@ -107,6 +107,8 @@ public class Trip : Entity
     public Guid VehicleId { get; set; }
     public Vehicle? Vehicle { get; set; }
     public string? Purpose { get; set; }
+    /// <summary>Other information the driver adds about the trip (free text).</summary>
+    public string? DriverNote { get; set; }
     public string? ClientOrProject { get; set; }
     public TripStatus Status { get; set; } = TripStatus.Active;
 

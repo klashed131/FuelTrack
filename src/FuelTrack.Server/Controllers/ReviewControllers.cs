@@ -30,7 +30,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         var items = await q.OrderByDescending(t => t.StartUtc).Skip((Math.Max(1, page) - 1) * pageSize).Take(pageSize)
             .Select(t => new
             {
-                t.Id, t.EmployeeId, Employee = t.Employee!.FullName, Plate = t.Vehicle!.PlateNumber, t.Purpose, t.ClientOrProject,
+                t.Id, t.EmployeeId, Employee = t.Employee!.FullName, Plate = t.Vehicle!.PlateNumber, t.Purpose, Notes = t.DriverNote, t.ClientOrProject,
                 t.Status, t.StartUtc, t.EndUtc, t.StartPlace, t.EndPlace, t.FinalDistanceKm, t.DistanceSource,
                 t.GpsDistanceKm, t.OdometerDistanceKm, t.EstimatedLitres, t.EstimatedCostAed, t.MaxSpeedKmh, t.OverSpeedMinutes, t.ReviewStatus,
                 OpenFlags = db.Flags.Count(fl => fl.TripId == t.Id && fl.Status == FlagStatus.Open)
@@ -58,7 +58,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
             trip = new
             {
                 t.Id, t.EmployeeId, Employee = t.Employee?.FullName, Vehicle = new { t.Vehicle!.Id, t.Vehicle.PlateNumber, t.Vehicle.Make, t.Vehicle.Model, t.Vehicle.FuelGrade },
-                t.Purpose, t.ClientOrProject, t.Status, t.StartUtc, t.EndUtc, t.StartLat, t.StartLng, t.StartPlace, t.EndLat, t.EndLng, t.EndPlace,
+                t.Purpose, Notes = t.DriverNote, t.ClientOrProject, t.Status, t.StartUtc, t.EndUtc, t.StartLat, t.StartLng, t.StartPlace, t.EndLat, t.EndLng, t.EndPlace,
                 t.StartOdometerKm, t.EndOdometerKm, t.GpsDistanceKm, t.OdometerDistanceKm, t.ExpectedRouteKm, t.FinalDistanceKm, t.DistanceSource,
                 t.LPer100KmUsed, t.EstimatedLitres, t.FuelPriceAed, t.EstimatedCostAed, t.GpsGapMinutes, t.IdleAlertsCount, t.MockLocationDetected,
                 t.MaxSpeedKmh, t.AvgSpeedKmh, t.OverSpeedMinutes,
@@ -79,6 +79,22 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
     /// A work trip the employee forgot to record. No GPS, so it is marked "added later" and only counts as work
     /// (fuel needed, top-ups) after the direct manager approves it.
     /// </summary>
+    public record TripDetailsRequest(string? Purpose, string? Notes);
+
+    /// <summary>The driver adds or corrects the purpose and other information of their own trip (until it is reviewed).</summary>
+    [HttpPost("{id:guid}/details")]
+    public async Task<IActionResult> Details(Guid id, TripDetailsRequest req, CancellationToken ct)
+    {
+        var t = await db.Trips.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (t is null || (t.EmployeeId != User.UserId() && !User.IsAdmin())) return NotFound();
+        if (t.ReviewStatus == ReviewStatus.Reviewed && !User.IsAdmin()) return BadRequest(new { message = "This trip has already been reviewed and can no longer be changed." });
+        t.Purpose = string.IsNullOrWhiteSpace(req.Purpose) ? null : req.Purpose.Trim()[..Math.Min(req.Purpose.Trim().Length, 200)];
+        t.DriverNote = string.IsNullOrWhiteSpace(req.Notes) ? null : req.Notes.Trim()[..Math.Min(req.Notes.Trim().Length, 1000)];
+        audit.Log(User.UserId(), "Trip details updated", "Trip", t.Id, t.Purpose);
+        await db.SaveChangesAsync(ct);
+        return Ok(new { t.Purpose, Notes = t.DriverNote });
+    }
+
     [HttpPost("manual")]
     public async Task<IActionResult> AddManual(ManualTripRequest req, [FromServices] AgreementService agreements, CancellationToken ct)
     {

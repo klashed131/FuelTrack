@@ -552,7 +552,7 @@ function tripsTable(items, showDriver = true) {
     ${items.map((t) => `<tr class="click" data-trip="${t.id}">
       <td class="nowrap">${fmtDate(t.startUtc)}<div class="small muted">${fmtTime(t.startUtc)}–${fmtTime(t.endUtc)}</div></td>
       ${showDriver ? `<td>${esc(t.employee)}</td>` : ''}<td class="nowrap">${esc(t.plate)}</td>
-      <td>${esc(t.purpose || '—')}<div class="small muted">${esc(t.clientOrProject || t.endPlace || '')}</div></td>
+      <td>${esc(t.purpose || '—')}<div class="small muted">${esc(t.notes || t.clientOrProject || t.endPlace || '')}</div></td>
       <td class="num">${n1(t.finalDistanceKm)}</td><td class="small muted">${t.distanceSource === 'Odometer' ? 'Odometer' : t.distanceSource === 'Gps' ? 'GPS' : '—'}</td>
       <td class="num">${n1(t.estimatedLitres)}</td><td class="num">${aed(t.estimatedCostAed)}</td>
       <td class="num nowrap">${t.maxSpeedKmh == null ? '—' : `${n0(t.maxSpeedKmh)} km/h${t.overSpeedMinutes > 0 ? ' <span class="chip bad">fast</span>' : ''}`}</td>
@@ -590,7 +590,7 @@ async function pageTrip(el, id) {
   el.innerHTML = `
     <div class="crumb"><a href="#/trips">Trips</a> › Trip details</div>
     <div class="page-head"><div><h1>${esc(t.employee)} · ${esc(t.vehicle.plateNumber)}</h1>
-      <div class="muted">${fmtDate(t.startUtc)}, ${fmtTime(t.startUtc)}–${fmtTime(t.endUtc)} · ${esc(t.purpose || 'No purpose given')}${t.clientOrProject ? ' · ' + esc(t.clientOrProject) : ''}</div></div>
+      <div class="muted">${fmtDate(t.startUtc)}, ${fmtTime(t.startUtc)}–${fmtTime(t.endUtc)} · ${esc(t.purpose || 'No purpose given')}${t.clientOrProject ? ' · ' + esc(t.clientOrProject) : ''}</div>${t.notes ? `<div class="small" style="margin-top:4px"><b>Driver's note:</b> ${esc(t.notes)}</div>` : ''}</div>
       ${statusChip(t.status)} ${statusChip(t.reviewStatus)}<div class="spacer"></div>
       ${t.isManual ? '<span class="chip warn">Added later · no GPS</span>' : ''}
       ${canApprove() && t.employeeId !== S.me.id && t.status === 'PendingApproval' ? '<button id="query" class="danger">Reject</button><button id="accept" class="success">Approve as work trip</button>'

@@ -303,11 +303,8 @@ enum OdoParse {
         }
         for (v, withUnit, penalty) in found {
           let dv = Double(v)
-          if let last = lastKm, last > 0 {
-            if dv < last - 1 { continue }                       // an odometer never goes back
-            if dv > last + 20000 { continue }                   // not plausible since the last reading
-          }
           var s = Double(o.conf) * w
+          if !plausible(dv, lastKm: lastKm) { s -= 1.0 }        // lower than the last reading or far above: shown, never auto-taken
           if withUnit { s += 1.0 }
           // "km" written as a separate piece just right of (or under) the number
           if !withUnit && unitBoxes.contains(where: { u in
@@ -345,6 +342,12 @@ enum OdoParse {
       guard let t = o.texts.first?.uppercased() else { return false }
       return t.range(of: #"[0-9 ]\s*(MI|MILES)\b"#, options: .regularExpression) != nil && !t.contains("MIN")
     }
+  }
+
+  /// An odometer never goes back, and cannot jump more than 20,000 km between two readings.
+  static func plausible(_ v: Double, lastKm: Double?) -> Bool {
+    guard let last = lastKm, last > 0 else { return true }
+    return v >= last - 1 && v <= last + 20000
   }
 
   /// Text lines in an image (any orientation already upright).
@@ -411,8 +414,8 @@ enum OdoParse {
 
 // MARK: - Live odometer scanner (own camera + Apple Vision, iOS 14+)
 
-/// Reads the box about 5 times a second, alternating normal / high-contrast / inverted images,
-/// keeps a short vote and captures as soon as the same number wins a few frames in a row.
+/// Reads the box several times a second and shows what it reads. Captures by itself once the same
+/// plausible number is read twice in a row; the driver can also tap the number at any time.
 class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate {
   var minDigits = 4, maxDigits = 7
   var lastKm: Double?
@@ -420,40 +423,56 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   var titleText = "Odometer"
   var arabic = false
   var style = ""                                // DigitalSegment | DigitalTft | Mechanical
-  private var tripFrames = 0
-  private var missStreak = 0
-  private var useInverted = false
-  private var lastTop: Int?
-  private var streak = 0
-  private var hintShownAt = Date.distantPast
-  private var hintText = ""
-  private var milesSeen = false
   var completion: (([String: Any]?) -> Void)?
   private func L(_ en: String, _ ar: String) -> String { arabic ? ar : en }
 
+  // camera
   private let session = AVCaptureSession()
   private var device: AVCaptureDevice?
-  private var preview: AVCaptureVideoPreviewLayer!
+  private var preview: AVCaptureVideoPreviewLayer?
   private let output = AVCaptureVideoDataOutput()
   private let queue = DispatchQueue(label: "ft.odometer", qos: .userInitiated)
 
+  // screen
   private let box = UIView()
+  private let dim = CAShapeLayer()
+  private let corners = CAShapeLayer()
+  private let statusPill = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialDark))
+  private let statusLabel = UILabel()
+  private let readingCard = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialDark))
   private let valueLabel = UILabel()
-  private let hintLabel = UILabel()
+  private let seeingLabel = UILabel()
   private let useButton = UIButton(type: .system)
+  private let shutter = UIButton(type: .custom)
+  private let typeButton = UIButton(type: .system)
+  private let torchButton = UIButton(type: .system)
+  private let blue = UIColor(red: 0.22, green: 0.62, blue: 1.0, alpha: 1)
+  private let green = UIColor(red: 0.13, green: 0.78, blue: 0.45, alpha: 1)
 
-  // touched only on `queue`
+  // reading state (touched only on `queue`)
   private var busy = false
   private var frameNo = 0
-  private var cropRect: CGRect = .zero          // in upright frame pixels (CI coordinates, origin bottom-left)
-  private var viewSize: CGSize = .zero          // screen size and box, copied from the main thread
+  private var cropRect: CGRect = .zero          // upright frame pixels, origin bottom-left
+  private var viewSize: CGSize = .zero
   private var boxFrame: CGRect = .zero
   private var latest: CIImage?
-  private var history: [(Date, Int?, Bool)] = [] // (time, top value, unit next to it)
   private var seenTexts: [String] = []
   private var finished = false
-  private var torchOn = false
+  private var emptyFrames = 0                   // frames where Vision found no text at all in the box
+  private var useCropPath = false               // backup reading method (copy + enlarge the box)
+  private var missStreak = 0
+  private var useInverted = false
+  private var tripFrames = 0
+  private var milesSeen = false
+  private var lastTop: Int?
+  private var streak = 0
+  private var statusAt = Date.distantPast
+  private var statusText = ""
+
+  // main thread
   private var current: Int?
+  private var didFinish = false
+  private var torchOn = false
   private var zoomStart: CGFloat = 1
 
   override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
@@ -462,7 +481,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     super.viewDidLoad()
     view.backgroundColor = .black
     setupCamera()
-    buildOverlay()
+    buildScreen()
     view.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:))))
     view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(onTapFocus(_:))))
   }
@@ -475,9 +494,32 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     preview?.frame = view.bounds
-    updateCrop()
+    // dark surround with a clear window over the box
+    let path = UIBezierPath(rect: view.bounds)
+    path.append(UIBezierPath(roundedRect: box.frame, cornerRadius: 18))
+    dim.path = path.cgPath
+    dim.frame = view.bounds
+    corners.frame = box.frame
+    corners.path = cornerPath(box.bounds).cgPath
+    let size = view.bounds.size, frame = box.frame
+    queue.async { self.viewSize = size; self.boxFrame = frame; self.cropRect = .zero }
     focus(at: CGPoint(x: box.frame.midX, y: box.frame.midY))
   }
+
+  private func cornerPath(_ r: CGRect) -> UIBezierPath {
+    let p = UIBezierPath(), l: CGFloat = 28, k: CGFloat = 18
+    p.move(to: CGPoint(x: r.minX, y: r.minY + l)); p.addLine(to: CGPoint(x: r.minX, y: r.minY + k))
+    p.addQuadCurve(to: CGPoint(x: r.minX + k, y: r.minY), controlPoint: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.minX + l, y: r.minY))
+    p.move(to: CGPoint(x: r.maxX - l, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX - k, y: r.minY))
+    p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY + k), controlPoint: CGPoint(x: r.maxX, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.minY + l))
+    p.move(to: CGPoint(x: r.maxX, y: r.maxY - l)); p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - k))
+    p.addQuadCurve(to: CGPoint(x: r.maxX - k, y: r.maxY), controlPoint: CGPoint(x: r.maxX, y: r.maxY)); p.addLine(to: CGPoint(x: r.maxX - l, y: r.maxY))
+    p.move(to: CGPoint(x: r.minX + l, y: r.maxY)); p.addLine(to: CGPoint(x: r.minX + k, y: r.maxY))
+    p.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY - k), controlPoint: CGPoint(x: r.minX, y: r.maxY)); p.addLine(to: CGPoint(x: r.minX, y: r.maxY - l))
+    return p
+  }
+
+  // MARK: camera
 
   private func setupCamera() {
     let types: [AVCaptureDevice.DeviceType] = [.builtInTripleCamera, .builtInDualWideCamera, .builtInWideAngleCamera]
@@ -495,7 +537,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     session.commitConfiguration()
 
     try? d.lockForConfiguration()
-    // Start on the main lens slightly zoomed in; the phone switches to macro by itself when held close
+    // main lens slightly zoomed in; the iPhone switches to macro by itself when held close
     let switchOver = (d.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue).map { CGFloat($0) } ?? 1
     d.videoZoomFactor = min(d.activeFormat.videoMaxZoomFactor, switchOver * 1.3)
     zoomStart = d.videoZoomFactor
@@ -505,16 +547,11 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
     d.unlockForConfiguration()
 
-    preview = AVCaptureVideoPreviewLayer(session: session)
-    preview.videoGravity = .resizeAspectFill
-    preview.frame = view.bounds
-    view.layer.addSublayer(preview)
-  }
-
-  private func updateCrop() {
-    guard preview != nil, box.frame.width > 0 else { return }
-    let size = view.bounds.size, frame = box.frame
-    queue.async { self.viewSize = size; self.boxFrame = frame; self.cropRect = .zero }
+    let pv = AVCaptureVideoPreviewLayer(session: session)
+    pv.videoGravity = .resizeAspectFill
+    pv.frame = view.bounds
+    view.layer.addSublayer(pv)
+    preview = pv
   }
 
   /// Box on screen → rectangle in the upright camera frame (with a margin). The preview fills the screen (aspect fill).
@@ -522,9 +559,10 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     let W = view.width, H = view.height, fw = frame.width, fh = frame.height
     let s = max(W / fw, H / fh)
     let offX = (W - fw * s) / 2, offY = (H - fh * s) / 2
-    let b = b0.insetBy(dx: -b0.width * 0.06, dy: -b0.height * 0.35)
+    let b = b0.insetBy(dx: -b0.width * 0.06, dy: -b0.height * 0.3)
     let x = (b.minX - offX) / s, yTop = (b.minY - offY) / s
     return CGRect(x: x, y: fh - yTop - b.height / s, width: b.width / s, height: b.height / s)
+      .intersection(CGRect(x: 0, y: 0, width: fw, height: fh))
   }
 
   private func focus(at p: CGPoint) {
@@ -545,7 +583,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     try? d.lockForConfiguration(); d.videoZoomFactor = z; d.unlockForConfiguration()
   }
 
-  // MARK: frames
+  // MARK: reading (camera queue)
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
     guard !finished, !busy, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
@@ -556,194 +594,253 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     }
     guard cropRect.width > 10 else { return }
     busy = true
+    defer { busy = false }
     frameNo += 1
-    let fs = img.extent.size
-    let roi = CGRect(x: cropRect.minX / fs.width, y: cropRect.minY / fs.height,
-                     width: cropRect.width / fs.width, height: cropRect.height / fs.height)
-      .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-    // Normal image every frame. Every 4th frame (only while nothing is found) try the inverted image –
-    // and if that is what reads this display, keep using it.
-    let probe = useInverted || (missStreak >= 3 && frameNo % 4 == 0)
+
     var obs: [OdoObs] = []
-    if probe, let cg = OdoParse.variant(OdoParse.crop(img, cropRect), 2) {
-      obs = OdoParse.observe(cg)
-    } else if roi.width > 0.02 {
+    let probeInverted = useInverted || (missStreak >= 4 && frameNo % 4 == 0)
+    if probeInverted || useCropPath {
+      // backup method: copy the box, enlarge it, and (if needed) invert it for light digits on dark screens
+      if let cg = OdoParse.variant(OdoParse.crop(img, cropRect), probeInverted ? 2 : 0) { obs = OdoParse.observe(cg) }
+    } else {
+      let fs = img.extent.size
+      let roi = CGRect(x: cropRect.minX / fs.width, y: cropRect.minY / fs.height, width: cropRect.width / fs.width, height: cropRect.height / fs.height)
       obs = OdoParse.observe(buffer: pb, roi: roi)
+      // if the fast method sees nothing at all for a while, switch to the backup method for good
+      emptyFrames = obs.isEmpty ? emptyFrames + 1 : 0
+      if emptyFrames >= 5 { useCropPath = true }
     }
+
     let scores = OdoParse.score(obs, minDigits: minDigits, maxDigits: maxDigits, lastKm: lastKm, expected: expectedKm, style: style)
-    let top = scores.max { $0.value < $1.value }
-    if top == nil { missStreak += 1 } else { missStreak = 0; if probe { useInverted = true } }
+    let top = scores.max { $0.value < $1.value }?.key
+    if top == nil { missStreak += 1 } else { missStreak = 0; if probeInverted { useInverted = true } }
     if OdoParse.showsMiles(obs) { milesSeen = true }
     tripFrames = (top == nil && OdoParse.tripShowing(obs)) ? tripFrames + 1 : 0
-    if tripFrames >= 6 {
-      hint(L("This is the trip meter. Press the ODO/TRIP button until the total (ODO) shows.",
-             "هذا عداد الرحلة. اضغط زر ODO/TRIP حتى يظهر العداد الكلي (ODO)."), important: true)
-    }
-    var unit = false
-    if let tv = top?.key {
-      for o in obs {
-        guard let first = o.texts.first else { continue }
-        for (n, u) in OdoParse.numbers(first, minDigits: minDigits, maxDigits: maxDigits) where n == tv && u { unit = true }
-      }
-    }
     for o in obs { if let t = o.texts.first, !seenTexts.contains(t) { seenTexts.append(t) } }
     if seenTexts.count > 60 { seenTexts.removeFirst(seenTexts.count - 60) }
-    let now = Date()
-    history.append((now, top?.key, unit))
-    history.removeAll { now.timeIntervalSince($0.0) > 2.5 }
-    decide()
-    busy = false
-  }
 
-  /// Messages stay on screen at least 2.5 s so they can be read (an important one may replace a normal one).
-  private func hint(_ text: String, important: Bool = false) {
-    let now = Date()
-    guard text != hintText, important || now.timeIntervalSince(hintShownAt) > 2.5 else { return }
-    hintText = text
-    hintShownAt = now
-    DispatchQueue.main.async { self.hintLabel.text = text }
-  }
-
-  /// Same number in 2 readings in a row → done (about a third of a second). With "km" beside it and
-  /// matching last reading + GPS, one clear reading is enough.
-  private func decide() {
-    let last = history.last
-    let v = last?.1
-    if let v = v { streak = (v == lastTop) ? streak + 1 : 1 } else { streak = 0 }
-    lastTop = v ?? lastTop
-    guard let value = v else {
-      if tripFrames >= 6 { return }
-      hint(seenTexts.isEmpty
-           ? L("Point at the odometer and keep the numbers inside the box", "وجّه الكاميرا إلى العداد واجعل الأرقام داخل المربع")
-           : L("Move closer so the odometer numbers fill the box", "اقترب حتى تملأ أرقام العداد المربع"))
-      return
+    // "km" written in the same piece of text as the winning number
+    var unit = false
+    if let tv = top {
+      for o in obs { if let f = o.texts.first { for (n, u) in OdoParse.numbers(f, minDigits: minDigits, maxDigits: maxDigits + 1) where n == tv && u { unit = true } } }
     }
-    var sure = streak >= 2
-    if !sure, last?.2 == true, let e = expectedKm, abs(Double(value) - e) <= OdoParse.tolerance(expected: e, lastKm: lastKm) { sure = true }
-    DispatchQueue.main.async {
-      if self.current != value {
-        self.current = value
-        self.valueLabel.text = self.L("\(value) km", "\(value) كم")
-        self.useButton.setTitle(self.L("Use \(value)", "استخدم \(value)"), for: .normal)
+    let seeing = obs.compactMap { $0.texts.first }.joined(separator: "  ")
+    decide(top, unit: unit, seeing: seeing)
+  }
+
+  private func decide(_ v: Int?, unit: Bool, seeing: String) {
+    if let v = v { streak = (v == lastTop) ? streak + 1 : 1; lastTop = v } else { streak = 0 }
+    let plausible = v.map { OdoParse.plausible(Double($0), lastKm: lastKm) } ?? false
+    var sure = false
+    if let v = v, plausible {
+      sure = streak >= 2
+      if !sure, unit, let e = expectedKm, abs(Double(v) - e) <= OdoParse.tolerance(expected: e, lastKm: lastKm) { sure = true }
+    }
+    // status line (each message stays ≥ 2 s so it can be read)
+    if v == nil {
+      if tripFrames >= 6 {
+        status(L("Trip meter showing – press the ODO/TRIP button until ODO shows", "عداد الرحلة ظاهر – اضغط ODO/TRIP حتى يظهر ODO"), important: true)
+      } else {
+        status(seeing.isEmpty ? L("Point the box at the odometer numbers", "وجّه المربع إلى أرقام العداد")
+                              : L("Looking for the odometer number…", "جارٍ البحث عن رقم العداد…"))
       }
+    } else if !plausible, let last = lastKm {
+      status(L("Different from this car's last reading (\(Int(last)) km). Tap the number if it is right.",
+               "يختلف عن آخر قراءة لهذه السيارة (\(Int(last)) كم). اضغط الرقم إذا كان صحيحاً."), important: true)
+    } else {
+      status(L("Got it – hold still", "تمت القراءة – ثبّت الهاتف"), important: true)
     }
-    if sure { DispatchQueue.main.async { self.finish(value: value, steady: true) } }
+    DispatchQueue.main.async {
+      self.seeingLabel.text = seeing.isEmpty ? " " : self.L("Seeing: ", "المقروء: ") + seeing
+      if let v = v, self.current != v {
+        self.current = v
+        self.showValue(v, plausible: plausible)
+      }
+      if sure, let v = v { self.finish(value: v, steady: true) }
+    }
   }
 
-  // MARK: UI
+  private func status(_ text: String, important: Bool = false) {
+    let now = Date()
+    guard text != statusText, important || now.timeIntervalSince(statusAt) > 2 else { return }
+    statusText = text
+    statusAt = now
+    DispatchQueue.main.async { self.statusLabel.text = text }
+  }
 
-  private func buildOverlay() {
-    let blue = UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 1)
-    box.layer.borderColor = blue.cgColor
-    box.layer.borderWidth = 3
-    box.layer.cornerRadius = 14
+  // MARK: screen
+
+  private func showValue(_ v: Int, plausible: Bool) {
+    valueLabel.text = "\(v)"
+    valueLabel.textColor = plausible ? .white : UIColor(red: 1, green: 0.8, blue: 0.4, alpha: 1)
+    useButton.isHidden = false
+    useButton.setTitle(L("Use \(v) km", "استخدم \(v) كم"), for: .normal)
+    corners.strokeColor = (plausible ? green : UIColor.systemYellow).cgColor
+    UISelectionFeedbackGenerator().selectionChanged()
+  }
+
+  private func buildScreen() {
+    dim.fillRule = .evenOdd
+    dim.fillColor = UIColor(white: 0, alpha: 0.55).cgColor
+    view.layer.addSublayer(dim)
+    corners.strokeColor = UIColor.white.cgColor
+    corners.fillColor = UIColor.clear.cgColor
+    corners.lineWidth = 5
+    corners.lineCap = .round
+    view.layer.addSublayer(corners)
+
     box.isUserInteractionEnabled = false
     box.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(box)
 
-    let title = UILabel()
-    title.text = titleText
-    title.textColor = .white
-    title.font = .systemFont(ofSize: 18, weight: .bold)
-
+    // top bar
     let cancel = UIButton(type: .system)
-    cancel.setTitle(self.L("Cancel", "إلغاء"), for: .normal)
+    cancel.setTitle(L("Cancel", "إلغاء"), for: .normal)
     cancel.tintColor = .white
     cancel.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
     cancel.addTarget(self, action: #selector(onCancel), for: .touchUpInside)
+    let title = UILabel()
+    title.text = titleText
+    title.textColor = .white
+    title.font = .systemFont(ofSize: 17, weight: .bold)
+    torchButton.setImage(UIImage(systemName: "flashlight.off.fill"), for: .normal)
+    torchButton.tintColor = .white
+    torchButton.addTarget(self, action: #selector(onTorch), for: .touchUpInside)
 
-    let torch = UIButton(type: .system)
-    torch.setImage(UIImage(systemName: "flashlight.off.fill"), for: .normal)
-    torch.tintColor = .white
-    torch.addTarget(self, action: #selector(onTorch(_:)), for: .touchUpInside)
+    // status pill under the box
+    statusPill.layer.cornerRadius = 18
+    statusPill.clipsToBounds = true
+    statusLabel.textColor = .white
+    statusLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+    statusLabel.numberOfLines = 2
+    statusLabel.textAlignment = .center
+    statusLabel.text = L("Point the box at the odometer numbers", "وجّه المربع إلى أرقام العداد")
+    statusLabel.translatesAutoresizingMaskIntoConstraints = false
+    statusPill.contentView.addSubview(statusLabel)
 
-    hintLabel.text = self.L("Point at the odometer and keep the numbers inside the box", "وجّه الكاميرا إلى العداد واجعل الأرقام داخل المربع")
-    hintLabel.textColor = .white
-    hintLabel.numberOfLines = 2
-    hintLabel.textAlignment = .center
-    hintLabel.font = .systemFont(ofSize: 15, weight: .medium)
-    hintLabel.layer.shadowColor = UIColor.black.cgColor
-    hintLabel.layer.shadowOpacity = 0.8
-    hintLabel.layer.shadowRadius = 3
-    hintLabel.layer.shadowOffset = .zero
+    // live reading card at the bottom
+    readingCard.layer.cornerRadius = 26
+    readingCard.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+    readingCard.clipsToBounds = true
+    let caption = UILabel()
+    caption.text = L("ODOMETER READING", "قراءة العداد")
+    caption.textColor = UIColor(white: 1, alpha: 0.6)
+    caption.font = .systemFont(ofSize: 12, weight: .bold)
+    valueLabel.text = "– – – – – –"
+    valueLabel.textColor = UIColor(white: 1, alpha: 0.35)
+    valueLabel.font = .monospacedDigitSystemFont(ofSize: 46, weight: .heavy)
+    valueLabel.adjustsFontSizeToFitWidth = true
+    valueLabel.minimumScaleFactor = 0.5
+    let kmLabel = UILabel()
+    kmLabel.text = L("km", "كم")
+    kmLabel.textColor = UIColor(white: 1, alpha: 0.6)
+    kmLabel.font = .systemFont(ofSize: 20, weight: .semibold)
+    seeingLabel.text = " "
+    seeingLabel.textColor = UIColor(white: 1, alpha: 0.55)
+    seeingLabel.font = .systemFont(ofSize: 12)
+    seeingLabel.lineBreakMode = .byTruncatingTail
 
-    let tip = UILabel()
-    tip.text = style == "Mechanical"
-      ? self.L("Fit all the number drums in the box (the coloured last drum is tenths, it is ignored). Pinch to zoom, tap to focus.",
-               "اجعل كل أسطوانات الأرقام داخل المربع (الأسطوانة الملوّنة الأخيرة هي الأعشار ويتم تجاهلها). قرّب بإصبعين، واضغط للتركيز.")
-      : self.L("Show ODO (not TRIP A/B) and include the “km” next to the numbers. Pinch to zoom, tap to focus.",
-               "اعرض ODO (وليس TRIP A/B) واجعل «km» بجانب الأرقام. قرّب بإصبعين، واضغط للتركيز.")
-    tip.textColor = UIColor(white: 1, alpha: 0.75)
-    tip.numberOfLines = 2
-    tip.textAlignment = .center
-    tip.font = .systemFont(ofSize: 13)
-
-    valueLabel.text = " "
-    valueLabel.textColor = .white
-    valueLabel.textAlignment = .center
-    valueLabel.font = .monospacedDigitSystemFont(ofSize: 40, weight: .bold)
-
-    useButton.setTitle(self.L("Take photo", "التقاط صورة"), for: .normal)
-    useButton.backgroundColor = blue
+    useButton.isHidden = true
+    useButton.backgroundColor = green
     useButton.tintColor = .white
-    useButton.titleLabel?.font = .systemFont(ofSize: 18, weight: .semibold)
-    useButton.layer.cornerRadius = 14
+    useButton.titleLabel?.font = .systemFont(ofSize: 19, weight: .bold)
+    useButton.layer.cornerRadius = 16
     useButton.addTarget(self, action: #selector(onUse), for: .touchUpInside)
 
-    let type = UIButton(type: .system)
-    type.setTitle(self.L("Can't read it? Type the number", "لا يمكن قراءته؟ اكتب الرقم"), for: .normal)
-    type.tintColor = UIColor(white: 1, alpha: 0.8)
-    type.addTarget(self, action: #selector(onManual), for: .touchUpInside)
+    shutter.backgroundColor = .white
+    shutter.layer.cornerRadius = 34
+    shutter.layer.borderColor = UIColor(white: 1, alpha: 0.35).cgColor
+    shutter.layer.borderWidth = 6
+    shutter.setImage(UIImage(systemName: "camera.fill"), for: .normal)
+    shutter.tintColor = .black
+    shutter.addTarget(self, action: #selector(onShutter), for: .touchUpInside)
 
-    let panel = UIView()
-    panel.backgroundColor = UIColor(white: 0, alpha: 0.55)
+    typeButton.setTitle(L("Type it", "اكتبه"), for: .normal)
+    typeButton.setImage(UIImage(systemName: "keyboard"), for: .normal)
+    typeButton.tintColor = .white
+    typeButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+    typeButton.addTarget(self, action: #selector(onManual), for: .touchUpInside)
 
-    for v in [panel, title, cancel, torch, hintLabel, tip, valueLabel, useButton, type] as [UIView] {
+    let tips = UILabel()
+    tips.text = style == "Mechanical"
+      ? L("Fit all the number drums in the box · pinch to zoom · tap to focus", "اجعل كل الأسطوانات داخل المربع · قرّب بإصبعين · اضغط للتركيز")
+      : L("Show ODO (not TRIP) · pinch to zoom · tap to focus", "اعرض ODO (وليس TRIP) · قرّب بإصبعين · اضغط للتركيز")
+    tips.textColor = UIColor(white: 1, alpha: 0.6)
+    tips.font = .systemFont(ofSize: 12)
+    tips.textAlignment = .center
+    tips.numberOfLines = 2
+
+    let numberRow = UIStackView(arrangedSubviews: [valueLabel, kmLabel])
+    numberRow.axis = .horizontal
+    numberRow.alignment = .lastBaseline
+    numberRow.spacing = 8
+
+    for v in [cancel, title, torchButton, statusPill, tips, readingCard] as [UIView] {
       v.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(v)
     }
+    for v in [caption, numberRow, seeingLabel, useButton, shutter, typeButton] as [UIView] {
+      v.translatesAutoresizingMaskIntoConstraints = false
+      readingCard.contentView.addSubview(v)
+    }
     let g = view.safeAreaLayoutGuide
+    let c = readingCard.contentView
     NSLayoutConstraint.activate([
-      cancel.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+      cancel.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
       cancel.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
       title.centerYAnchor.constraint(equalTo: cancel.centerYAnchor),
       title.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      torch.centerYAnchor.constraint(equalTo: cancel.centerYAnchor),
-      torch.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+      torchButton.centerYAnchor.constraint(equalTo: cancel.centerYAnchor),
+      torchButton.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+      torchButton.widthAnchor.constraint(equalToConstant: 44),
+      torchButton.heightAnchor.constraint(equalToConstant: 44),
 
       box.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      box.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -60),
-      box.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.86),
-      box.heightAnchor.constraint(equalToConstant: 130),
+      box.topAnchor.constraint(equalTo: g.topAnchor, constant: 110),
+      box.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.88),
+      box.heightAnchor.constraint(equalToConstant: 128),
 
-      hintLabel.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 14),
-      hintLabel.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 24),
-      hintLabel.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -24),
-      tip.topAnchor.constraint(equalTo: hintLabel.bottomAnchor, constant: 6),
-      tip.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 24),
-      tip.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -24),
+      statusPill.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 16),
+      statusPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+      statusPill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.9),
+      statusLabel.topAnchor.constraint(equalTo: statusPill.contentView.topAnchor, constant: 9),
+      statusLabel.bottomAnchor.constraint(equalTo: statusPill.contentView.bottomAnchor, constant: -9),
+      statusLabel.leadingAnchor.constraint(equalTo: statusPill.contentView.leadingAnchor, constant: 16),
+      statusLabel.trailingAnchor.constraint(equalTo: statusPill.contentView.trailingAnchor, constant: -16),
+      tips.topAnchor.constraint(equalTo: statusPill.bottomAnchor, constant: 10),
+      tips.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 24),
+      tips.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -24),
 
-      panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-      panel.topAnchor.constraint(equalTo: valueLabel.topAnchor, constant: -16),
-
-      type.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -8),
-      type.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      useButton.bottomAnchor.constraint(equalTo: type.topAnchor, constant: -8),
-      useButton.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 24),
-      useButton.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -24),
-      useButton.heightAnchor.constraint(equalToConstant: 54),
-      valueLabel.bottomAnchor.constraint(equalTo: useButton.topAnchor, constant: -10),
-      valueLabel.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
-      valueLabel.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+      readingCard.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      readingCard.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      readingCard.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      caption.topAnchor.constraint(equalTo: c.topAnchor, constant: 18),
+      caption.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 24),
+      numberRow.topAnchor.constraint(equalTo: caption.bottomAnchor, constant: 2),
+      numberRow.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 24),
+      numberRow.trailingAnchor.constraint(lessThanOrEqualTo: c.trailingAnchor, constant: -24),
+      seeingLabel.topAnchor.constraint(equalTo: numberRow.bottomAnchor, constant: 2),
+      seeingLabel.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 24),
+      seeingLabel.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -24),
+      useButton.topAnchor.constraint(equalTo: seeingLabel.bottomAnchor, constant: 14),
+      useButton.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 20),
+      useButton.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -20),
+      useButton.heightAnchor.constraint(equalToConstant: 56),
+      shutter.topAnchor.constraint(equalTo: useButton.bottomAnchor, constant: 14),
+      shutter.centerXAnchor.constraint(equalTo: c.centerXAnchor),
+      shutter.widthAnchor.constraint(equalToConstant: 68),
+      shutter.heightAnchor.constraint(equalToConstant: 68),
+      shutter.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -10),
+      typeButton.centerYAnchor.constraint(equalTo: shutter.centerYAnchor),
+      typeButton.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 24),
     ])
   }
 
   // MARK: actions
 
-  /// "Use 84354" when a reading is shown, otherwise self.L("Take photo", "التقاط صورة") (the current frame is then read every way possible)
-  @objc private func onUse() { finish(value: current, steady: false) }
+  @objc private func onUse() { if let v = current { finish(value: v, steady: false) } }
+  /// Shutter: the number on screen if there is one, otherwise one quick read of the current picture.
+  @objc private func onShutter() { finish(value: current, steady: false) }
   @objc private func onManual() { finish(value: nil, steady: false, readPhoto: false) }
   @objc private func onCancel() {
     queue.async { self.finished = true }
@@ -752,10 +849,10 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     dismiss(animated: true) { self.completion?(nil) }
   }
 
-  @objc private func onTorch(_ sender: UIButton) {
+  @objc private func onTorch() {
     torchOn.toggle()
     setTorch(torchOn)
-    sender.setImage(UIImage(systemName: torchOn ? "flashlight.on.fill" : "flashlight.off.fill"), for: .normal)
+    torchButton.setImage(UIImage(systemName: torchOn ? "flashlight.on.fill" : "flashlight.off.fill"), for: .normal)
   }
 
   private func setTorch(_ on: Bool) {
@@ -765,14 +862,14 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     d.unlockForConfiguration()
   }
 
-  private var didFinish = false
-
   private func finish(value: Int?, steady: Bool, readPhoto: Bool = true) {
     guard !didFinish else { return }
     didFinish = true
     UINotificationFeedbackGenerator().notificationOccurred(.success)
-    hintLabel.text = value == nil && readPhoto ? self.L("Reading the photo…", "جارٍ قراءة الصورة…") : self.L("Got it", "تم")
+    corners.strokeColor = green.cgColor
+    statusLabel.text = value == nil && readPhoto ? L("Reading the photo…", "جارٍ قراءة الصورة…") : L("Got it", "تم")
     useButton.isEnabled = false
+    shutter.isEnabled = false
     queue.async {
       self.finished = true
       let frame = self.latest
@@ -786,13 +883,13 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
           var obs: [OdoObs] = []
           if crop.width > 10 {
             let area = OdoParse.crop(f, crop)
-            for k in [0, 2] { if let cg = OdoParse.variant(area, k) { obs += OdoParse.observe(cg) } }
+            for k in [0, 2] { if let c = OdoParse.variant(area, k) { obs += OdoParse.observe(c) } }
           }
-          if obs.isEmpty, let cg = OdoParse.variant(OdoParse.crop(f, f.extent), 0) { obs = OdoParse.observe(cg) }
+          if obs.isEmpty, let c = OdoParse.variant(OdoParse.crop(f, f.extent), 0) { obs = OdoParse.observe(c) }
           photoTexts = obs.compactMap { $0.texts.first }
           let scores = OdoParse.score(obs, minDigits: self.minDigits, maxDigits: self.maxDigits, lastKm: self.lastKm, expected: self.expectedKm, style: self.style)
-          if OdoParse.showsMiles(obs) { self.milesSeen = true }
           finalValue = scores.max { $0.value < $1.value }?.key
+          if OdoParse.showsMiles(obs) { self.milesSeen = true }
         }
       }
       var res: [String: Any] = ["texts": self.seenTexts + photoTexts, "steady": steady, "miles": self.milesSeen]
