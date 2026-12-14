@@ -7,9 +7,15 @@
 const LANG = localStorage.getItem('ft_lang') === 'ar' ? 'ar' : 'en';
 document.documentElement.lang = LANG;
 document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr';
+document.documentElement.setAttribute('translate', 'no');
+document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'January': 'يناير', 'February': 'فبراير', 'March': 'مارس', 'April': 'أبريل', 'May': 'مايو', 'June': 'يونيو', 'July': 'يوليو',
+  'August': 'أغسطس', 'September': 'سبتمبر', 'October': 'أكتوبر', 'November': 'نوفمبر', 'December': 'ديسمبر',
+  'none': 'لا يوجد', 'estimated': 'تقديري', 'ToppedUp': 'تمت التعبئة', 'Seed': 'أولي',
+  'Files over 100 MB must be uploaded from the server PC (open http://localhost:5080 there), or copied into': 'الملفات الأكبر من 100 ميغابايت تُرفع من جهاز الخادم (افتح http://localhost:5080 هناك)، أو تُنسخ إلى',
   // ---- general
   'Loading…': 'جارٍ التحميل…', 'Cancel': 'إلغاء', 'Save': 'حفظ', 'Close': 'إغلاق', 'Done': 'تم', 'Edit': 'تعديل', 'Open': 'فتح',
   'Open →': 'فتح ←', 'Saved': 'تم الحفظ', 'Submit': 'إرسال', 'Upload': 'رفع', 'Uploaded': 'تم الرفع', 'Import': 'استيراد',
@@ -353,7 +359,21 @@ const AR_PATTERNS = [
   [/^(\d+) trips?$/, '$1 رحلة'],
   [/^(\d+) min$/, '$1 د'],
   [/^Approve as (.+)$/, 'اعتماد بصفة $1'],
+  [/^⚠ (\d+) top-up requests? needs? your reply\.$/, '⚠ $1 طلب تعبئة بانتظار ردّك.'],
+  [/^Open (.+)’s monthly report →$/, 'فتح التقرير الشهري لـ $1 ←'],
+  [/^ENOC card — (.+)$/, 'بطاقة إينوك — $1'],
+  [/^Processed by procurement$/, 'تمت المعالجة من المشتريات'],
+  [/^([\d.]+) L filled but (?:the|this) car's tank holds only ([\d.]+) L(.*)$/, (m) => `تمت تعبئة ${m[1]} لتر بينما سعة خزان السيارة ${m[2]} لتر فقط${m[3] ? ' — قد يكون الوقود ذهب إلى مركبة أو وعاء آخر.' : '.'}`],
+  [/^Odometer shows ([\d.]+) km but (?:GPS recorded|the GPS route is) ([\d.]+) km(?: \((\d+)% difference\))?\.?$/, (m) => `العداد يُظهر ${m[1]} كم بينما سجّل GPS ${m[2]} كم${m[3] ? ` (فرق ${m[3]}%)` : ''}.`],
+  [/^Fuel bought is ([\d.,]+) AED \((\d+)%\) more than the logged trips need(?:\. The limit is | \(limit )(\d+)%\)?\.$/, 'الوقود المشترى أكثر بـ $1 درهم ($2%) مما تحتاجه الرحلات المسجلة. الحد المسموح $3%.'],
+  [/^The card should still have about ([\d.,]+) AED(?: left)? from the last top-up\.$/, 'يُفترض أن يتبقى في البطاقة نحو $1 درهم من آخر تعبئة.'],
+  [/^(\d+) findings? on trips or bills still needs? an explanation\.$/, '$1 ملاحظة على الرحلات أو الفواتير ما زالت بحاجة إلى توضيح.'],
+  [/^(.+) requests ([\d.,]+) AED\.$/, '$1 يطلب $2 درهم.'],
+  [/^Public page where staff and reviewers download the apps:$/, 'الصفحة العامة التي ينزّل منها الموظفون والمراجعون التطبيقات:'],
 ];
+
+// Words that stay in English inside Arabic text (product and technical names)
+const _keepLatin = /\b(FuelTrack|Tarahum|ENOC|GPS|Excel|CSV|PDF|AED|km|AltStore|TestFlight|GitHub|Android|iPhone|iOS|Wi-Fi|Mulkiya|Sources|Refresh|All|My|Apps|Update|OCR|ID|VIP|L)\b/g;
 
 const _arKeys = Object.keys(AR).filter((k) => k.length > 1 && /[A-Za-z]/.test(k)).sort((a, b) => b.length - a.length);
 const _arRe = {};
@@ -366,7 +386,7 @@ function tr(text) {
   const core = str.trim();
   if (!core || !/[A-Za-z]/.test(core)) return str;
   if (Object.prototype.hasOwnProperty.call(AR, core)) return str.replace(core, AR[core]);
-  for (const [re, to] of AR_PATTERNS) if (re.test(core)) return str.replace(core, core.replace(re, to));
+  for (const [re, to] of AR_PATTERNS) if (re.test(core)) return str.replace(core, typeof to === 'function' ? to(core.match(re)) : core.replace(re, to));
   // known phrases inside longer text (longest first, whole words only)
   let out = core;
   for (const k of _arKeys) {
@@ -375,6 +395,8 @@ function tr(text) {
     out = out.replace(re, (m, pre) => pre + AR[k]);
     if (!/[A-Za-z]{3}/.test(out)) break;
   }
+  // Never show half-translated sentences ("needs ردّك"): if ordinary English words are left, keep the whole sentence in English
+  if (/\b[a-z][a-z'’]{2,}\b/.test(out.replace(_keepLatin, ''))) return str;
   return out === core ? str : str.replace(core, out);
 }
 

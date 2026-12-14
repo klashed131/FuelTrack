@@ -39,7 +39,7 @@ public static class AgreementForm
         var emblem = DataUri(webRoot, "img/emblem.png", "image/png");
         return $$"""
 <!DOCTYPE html>
-<html lang="{{(ar ? "ar" : "en")}}" dir="{{(ar ? "rtl" : "ltr")}}">
+<html lang="{{(ar ? "ar" : "en")}}" dir="{{(ar ? "rtl" : "ltr")}}" translate="no" class="notranslate">
 <head><meta charset="utf-8"><title>{{E(sig.ReferenceNo)}} · {{E(Str(emp, "FullName"))}}</title>
 <style>
 @page { size: A4; margin: 16mm 14mm 18mm; }

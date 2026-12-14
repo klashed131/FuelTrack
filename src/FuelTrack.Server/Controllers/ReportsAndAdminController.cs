@@ -524,6 +524,8 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
             return StatusCode(403, new { message = "Only a developer (super user) can change a developer account or give developer access." });
         if (req.ManagerId == id) return BadRequest(new { message = "An employee cannot be their own manager." });
         Apply(e, req);
+        if (string.Equals(e.EmployeeNo, "admin", StringComparison.OrdinalIgnoreCase))
+        { e.Role = UserRole.Developer; e.IsSuperUser = true; e.IsActive = true; }   // the built-in admin always keeps full access
         if (e.LockedUntilUtc != null || e.FailedLogins > 0)
         {
             e.LockedUntilUtc = null; e.FailedLogins = 0;   // saving the employee unlocks the account
@@ -602,10 +604,10 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
 
         // Approval roles
         static bool Special(UserRole r) => r is UserRole.Admin or UserRole.Developer or UserRole.Finance or UserRole.Procurement or UserRole.ProcurementManager;
-        foreach (var m in managers) if (!Special(m.Role)) m.Role = UserRole.Manager;
-        if (!string.IsNullOrWhiteSpace(req.ProcurementManagerNo) && byNo.TryGetValue(req.ProcurementManagerNo.Trim().ToUpperInvariant(), out var pm))
+        foreach (var m in managers) if (!Special(m.Role) && !m.IsSuperUser) m.Role = UserRole.Manager;
+        if (!string.IsNullOrWhiteSpace(req.ProcurementManagerNo) && byNo.TryGetValue(req.ProcurementManagerNo.Trim().ToUpperInvariant(), out var pm) && pm.Role != UserRole.Developer)
             pm.Role = UserRole.ProcurementManager;
-        if (!string.IsNullOrWhiteSpace(req.ProcurementNo) && byNo.TryGetValue(req.ProcurementNo.Trim().ToUpperInvariant(), out var pr))
+        if (!string.IsNullOrWhiteSpace(req.ProcurementNo) && byNo.TryGetValue(req.ProcurementNo.Trim().ToUpperInvariant(), out var pr) && pr.Role != UserRole.Developer)
             pr.Role = UserRole.Procurement;
 
         audit.Log(User.UserId(), "EmployeesImported", nameof(Employee), null, $"{created} new, {updated} updated");

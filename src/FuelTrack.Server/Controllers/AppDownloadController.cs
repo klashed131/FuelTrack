@@ -71,7 +71,7 @@ public class AppDownloadController(FileStorage files, IWebHostEnvironment env) :
               """
             : $"<p class=\"muted\">{E(m.IphoneNote ?? "The iPhone app will be available here shortly. Until then, please use the web portal on your iPhone.")}</p>";
         var html = $$"""
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!DOCTYPE html><html lang="en" translate="no" class="notranslate"><head><meta charset="utf-8"><meta name="google" content="notranslate"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tarahum FuelTrack – Download the app</title>
 <style>
  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f3f5fa;color:#0f172a}

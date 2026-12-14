@@ -405,16 +405,31 @@ function renderShell(active) {
     </div></div>`;
   wireLangSwitch(app);
   // Phone: the menu slides in from the side
-  const closeMenu = () => document.body.classList.remove('menu-open');
-  $('#menuBtn').onclick = () => document.body.classList.toggle('menu-open');
+  // iPhone Safari ignores overflow:hidden on the page, so the page is pinned in place while the menu is open
+  const setMenu = (open) => {
+    const b = document.body, was = b.classList.contains('menu-open');
+    if (open === was) return;
+    if (open) {
+      b.dataset.scrollY = String(window.scrollY);
+      b.style.position = 'fixed'; b.style.top = `-${window.scrollY}px`; b.style.left = '0'; b.style.right = '0';
+      b.classList.add('menu-open'); document.documentElement.classList.add('menu-open');
+      const side = $('.side'); if (side) side.scrollTop = 0;
+    } else {
+      b.classList.remove('menu-open'); document.documentElement.classList.remove('menu-open');
+      b.style.position = ''; b.style.top = ''; b.style.left = ''; b.style.right = '';
+      window.scrollTo(0, +(b.dataset.scrollY || 0));
+    }
+  };
+  const closeMenu = () => setMenu(false);
+  $('#menuBtn').onclick = () => setMenu(!document.body.classList.contains('menu-open'));
   $('#shade').onclick = closeMenu;
   $$('.nav a', app).forEach((a) => a.addEventListener('click', closeMenu));
   closeMenu();
   $('#out').onclick = logout;
   $('#pw').onclick = () => changePassword(false);
   $('#out2').onclick = logout;
-  $('#pw2').onclick = () => { document.body.classList.remove('menu-open'); changePassword(false); };
-  $('#tour2').onclick = () => { document.body.classList.remove('menu-open'); if (typeof startTour === 'function') startTour(); };
+  $('#pw2').onclick = () => { closeMenu(); changePassword(false); };
+  $('#tour2').onclick = () => { closeMenu(); if (typeof startTour === 'function') startTour(); };
   $('#bell').onclick = toggleNotifications;
   refreshCounters();
 }
@@ -822,7 +837,7 @@ function claimSection(t) {
         <div class="${c.historyCount >= 2 ? 'notice warn' : 'notice'}" style="margin-top:8px">
           <b>${c.historyCount === 0 ? 'First reimbursement claim in 12 months.' : `${c.historyCount} earlier claim${c.historyCount === 1 ? '' : 's'} in 12 months (${aed(c.historyAed)} AED).`}</b>
           ${c.historyCount >= 2 ? '<br>Reimbursement should be an exception: top-ups are not being requested in time.' : ''}
-          ${c.history.length ? `<ul class="small">${c.history.map((h) => `<li>${fmtDT(h.createdUtc)} · ${aed(h.amountAed)} AED · ${esc(h.status)}${h.reason ? ' · “' + esc(h.reason) + '”' : ''}</li>`).join('')}</ul>` : ''}
+          ${c.history.length ? `<ul class="small">${c.history.map((h) => `<li>${fmtDT(h.createdUtc)} · ${aed(h.amountAed)} ${tr('AED')} · ${tr(h.status)}${h.reason ? ` · <span data-noi18n>“${esc(tr(h.reason))}”</span>` : ''}</li>`).join('')}</ul>` : ''}
         </div>
         ${c.processed ? `<div class="ok-box" style="margin-top:8px">✅ Processed for payment with salary by ${esc(c.processed.by || '')} on ${fmtDT(c.processed.utc)}</div>` : ''}
       </div>

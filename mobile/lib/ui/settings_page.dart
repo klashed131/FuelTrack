@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:intl/intl.dart' hide TextDirection;
 import '../i18n.dart';
 import '../app_update.dart';
+import 'portal_page.dart';
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -94,7 +95,7 @@ class _SettingsPageState extends State<SettingsPage> {
             }),
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.open_in_browser), title: const Text('Open web portal'),
             subtitle: const Text('Requests, documents and reports in the browser'),
-            onTap: () { if (Api.baseUrl != null) launchUrl(Uri.parse(Api.baseUrl!), mode: LaunchMode.externalApplication); }),
+            onTap: () { if (Api.baseUrl != null) Navigator.push(context, MaterialPageRoute(builder: (_) => const PortalPage(route: 'me', title: 'Web portal'))); }),
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.logout, color: Brand.bad), title: const Text('Sign out', style: TextStyle(color: Brand.bad)),
             onTap: () async {
               if (TripService.I.running) { snack(context, 'Stop the running trip first.', error: true); return; }

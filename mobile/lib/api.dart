@@ -46,6 +46,8 @@ class Api {
   static bool _keep(String u) => u.isNotEmpty && !u.contains('trycloudflare.com');
 
   static bool get loggedIn => _access != null;
+  /// (access, refresh) — handed to the portal opened inside the app.
+  static (String?, String?) get tokens => (_access, _refresh);
 
   /// Permanent internet address of the office server (Cloudflare tunnel) - works from anywhere.
   static const permanentUrl = 'https://tarahumdrive.com';

@@ -21,6 +21,7 @@ import 'allowance_page.dart';
 import 'my_trips_page.dart';
 import '../api.dart';
 import '../app_update.dart';
+import 'portal_page.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
 import 'trip_map.dart';
@@ -269,6 +270,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Approvals', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
                   Text('Top-up requests waiting for you', style: TextStyle(color: Brand.ink2, fontSize: 13)),
+                ])),
+                Icon(Icons.chevron_right),
+              ]),
+            ),
+            const SizedBox(height: 10),
+            Panel(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ManagementPage())),
+              child: const Row(children: [
+                Icon(Icons.admin_panel_settings_outlined, color: Brand.primary),
+                SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Management', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  Text('Everything in the portal: employees, cars, cards, findings, reports, settings', style: TextStyle(color: Brand.ink2, fontSize: 13)),
                 ])),
                 Icon(Icons.chevron_right),
               ]),

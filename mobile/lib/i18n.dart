@@ -35,6 +35,8 @@ final List<String> _keys = (arDict.keys.where((k) => k.length > 1 && RegExp('[A-
   ..sort((a, b) => b.length.compareTo(a.length)));
 final Map<String, RegExp> _keyRe = {};
 
+final _keepLatin = RegExp(r'\b(FuelTrack|Tarahum|ENOC|GPS|Excel|CSV|PDF|AED|km|AltStore|TestFlight|Android|iPhone|iOS|Wi-Fi|Mulkiya|OCR|ID|L)\b');
+
 /// English text -> Arabic when Arabic is selected (exact phrase, then known phrases inside longer text).
 String tr(String s) {
   if (!AppLang.isAr || s.isEmpty) return s;
@@ -62,7 +64,9 @@ String tr(String s) {
         t = t.replaceAllMapped(re, (m) => '${m[1]}${arDict[k]}');
         if (!RegExp('[A-Za-z]{3}').hasMatch(t)) break;
       }
-      out = s.replaceFirst(core, t);
+      // never show a half-translated sentence: if ordinary English words remain, keep the whole sentence in English
+      final rest = t.replaceAll(_keepLatin, '');
+      out = RegExp(r"\b[a-z][a-z'’]{2,}\b").hasMatch(rest) ? s : s.replaceFirst(core, t);
     }
   }
   if (_memo.length < 4000) _memo[s] = out;

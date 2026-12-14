@@ -656,3 +656,13 @@ html, body { overflow-x: hidden; }
   .tb-logo { height: auto; max-height: 38px; max-width: 150px; object-fit: contain; }
 }
 @media (max-width: 1100px) { .topbar .tb-date { display: none; } }
+
+/* ===== v0.9.5: the side menu scrolls on its own (Sign out always reachable); the page behind stays still ===== */
+.side { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.side::after { bottom: 0; }
+@media (max-width: 900px) {
+  .side { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  html.menu-open, body.menu-open { overflow: hidden; height: 100%; }
+  body.menu-open .main { touch-action: none; }
+  .side-shade { touch-action: none; }
+}
