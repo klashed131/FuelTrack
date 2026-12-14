@@ -5,10 +5,12 @@ import 'package:flutter/widgets.dart' as w;
 import '../i18n.dart';
 import 'package:intl/intl.dart';
 import '../api.dart';
+import '../app_state.dart';
 import 'theme.dart';
 
 const _office = {'Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManager', 'Developer'};
-bool isOfficeRole(String? role) => _office.contains(role);
+/// Office staff, or a super user (full access everywhere, whatever their job role).
+bool isOfficeRole(String? role) => _office.contains(role) || AppState.I.me?['isSuperUser'] == true;
 
 const _statusLabel = {
   'PendingJustification': 'Explanation needed',

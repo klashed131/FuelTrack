@@ -191,7 +191,7 @@ class Api {
         throw ApiException('Server not reachable. Your data is saved on the phone and will be sent later.');
       }
     }
-    if (r.statusCode == 401 && await _tryRefresh()) r = await go();
+    if ((r.statusCode == 401 || r.statusCode == 403) && await _tryRefresh()) r = await go();
     if (r.statusCode == 401) throw ApiException('Please log in again.', 401);
     if (r.statusCode >= 400) throw ApiException(_message(r) ?? 'Server error (${r.statusCode})', r.statusCode);
     if (r.body.isEmpty) return null;
@@ -203,7 +203,7 @@ class Api {
     if (baseUrl == null && !await findServer()) throw ApiException('Server not reachable.');
     Future<http.Response> go() => _http.get(Uri.parse('$baseUrl$path'), headers: _headers).timeout(const Duration(seconds: 60));
     var r = await go();
-    if (r.statusCode == 401 && await _tryRefresh()) r = await go();
+    if ((r.statusCode == 401 || r.statusCode == 403) && await _tryRefresh()) r = await go();
     if (r.statusCode >= 400) throw ApiException('Download failed (${r.statusCode})', r.statusCode);
     return r.bodyBytes;
   }
@@ -219,7 +219,7 @@ class Api {
     }
 
     var r = await go();
-    if (r.statusCode == 401 && await _tryRefresh()) r = await go();
+    if ((r.statusCode == 401 || r.statusCode == 403) && await _tryRefresh()) r = await go();
     if (r.statusCode >= 400) throw ApiException('Upload failed (${r.statusCode})', r.statusCode);
   }
 

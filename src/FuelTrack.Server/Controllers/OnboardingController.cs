@@ -353,7 +353,7 @@ public class ReimbursementsController(AppDbContext db, TopUpService topUps, Agre
         var r = await db.TopUpRequests.FirstOrDefaultAsync(x => x.Id == id && x.Kind == RequestKind.Reimbursement, ct);
         if (r is null) return NotFound();
         if (r.Status != TopUpStatus.Approved) return BadRequest(new { message = "Only fully approved claims can be processed." });
-        var (can, why) = await topUps.CanActAsync(r, User.UserId(), User.Role(), ct);
+        var (can, why) = await topUps.CanActAsync(r, User.UserId(), User.EffectiveRole(), ct);
         if (!can) return BadRequest(new { message = why });
         r.Status = TopUpStatus.ToppedUp; r.ReimbursedById = User.UserId(); r.ReimbursedUtc = DateTime.UtcNow; r.ReimbursedNote = req.Note; r.UpdatedUtc = DateTime.UtcNow;
         audit.Notify(r.EmployeeId, null, "Fuel reimbursement processed", $"Your claim of {r.RequestedAmountAed:0.00} AED will be paid with your next salary.", $"/topups/{r.Id}");

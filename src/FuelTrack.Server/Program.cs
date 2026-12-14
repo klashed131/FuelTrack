@@ -42,6 +42,7 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(Policies.AdminOnly, p => p.RequireRole(nameof(UserRole.Admin), nameof(UserRole.Developer)))
     .AddPolicy(Policies.DeveloperOnly, p => p.RequireRole(nameof(UserRole.Developer)));
 builder.Services.AddScoped<IPasswordHasher<Employee>, PasswordHasher<Employee>>();
+builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, FuelTrack.Server.Auth.ClearForbiddenHandler>();
 
 // ---------- App services ----------
 builder.Services.AddScoped<AccessService>();

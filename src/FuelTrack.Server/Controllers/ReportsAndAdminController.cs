@@ -452,7 +452,7 @@ public class NotificationsController(AppDbContext db) : ControllerBase
     public async Task<IActionResult> List(CancellationToken ct)
     {
         var me = User.UserId();
-        var role = User.Role();
+        var role = User.EffectiveRole();
         var items = await db.Notifications.AsNoTracking()
             .Where(n => n.RecipientId == me || (n.RecipientId == null && n.TargetRole == role) ||
                         (n.RecipientId == null && role == UserRole.Developer && n.TargetRole == UserRole.Admin) ||

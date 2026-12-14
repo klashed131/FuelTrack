@@ -18,8 +18,10 @@ public static class ClaimsExtensions
 {
     public static Guid UserId(this ClaimsPrincipal u) => Guid.Parse(u.FindFirstValue(ClaimTypes.NameIdentifier)!);
     public static UserRole Role(this ClaimsPrincipal u) => Enum.Parse<UserRole>(u.FindFirstValue(ClaimTypes.Role) ?? nameof(UserRole.Employee));
-    public static bool SeesEveryone(this ClaimsPrincipal u) => u.Role() is UserRole.Admin or UserRole.Developer or UserRole.Finance or UserRole.Procurement or UserRole.ProcurementManager;
-    public static bool IsAdmin(this ClaimsPrincipal u) => u.Role() is UserRole.Admin or UserRole.Developer;
+    public static bool SeesEveryone(this ClaimsPrincipal u) => u.IsSuper() || u.Role() is UserRole.Admin or UserRole.Developer or UserRole.Finance or UserRole.Procurement or UserRole.ProcurementManager;
+    public static bool IsAdmin(this ClaimsPrincipal u) => u.IsSuper() || u.Role() is UserRole.Admin or UserRole.Developer;
+    /// <summary>The role used for permissions: a super user always acts as Developer (full access), whatever their job role.</summary>
+    public static UserRole EffectiveRole(this ClaimsPrincipal u) => u.IsSuper() ? UserRole.Developer : u.Role();
     /// <summary>Super user (developer role or the super-user flag): may act on anything, including their own items (logged).</summary>
     public static bool IsSuper(this ClaimsPrincipal u) => u.IsInRole(nameof(UserRole.Developer));
 }
@@ -31,6 +33,7 @@ public class AccessService(AppDbContext db)
     public IQueryable<Guid> VisibleEmployeeIds(ClaimsPrincipal u)
     {
         var me = u.UserId();
+        if (u.IsSuper()) return db.Employees.Select(e => e.Id);   // super user: full access everywhere
         return u.Role() switch
         {
             UserRole.Admin or UserRole.Developer or UserRole.Finance or UserRole.Procurement or UserRole.ProcurementManager => db.Employees.Select(e => e.Id),

@@ -109,7 +109,7 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
         var claimHistory = await db.TopUpRequests.AsNoTracking()
             .Where(t => empIds.Contains(t.EmployeeId) && t.Kind == RequestKind.Reimbursement && t.CreatedUtc >= yearAgo)
             .Select(t => new { t.Id, t.EmployeeId, t.CreatedUtc, t.RequestedAmountAed, t.Status, t.ClaimReason }).ToListAsync(ct);
-        var me = User.UserId(); var role = User.Role();
+        var me = User.UserId(); var role = User.EffectiveRole();
         var canAct = new Dictionary<Guid, bool>();
         foreach (var t in items) canAct[t.Id] = (await topUps.CanActAsync(t, me, role, ct)).can;
 
@@ -196,7 +196,7 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
     {
         var r = await db.TopUpRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (r is null) return NotFound();
-        var (can, why) = await topUps.CanActAsync(r, User.UserId(), User.Role(), ct);
+        var (can, why) = await topUps.CanActAsync(r, User.UserId(), User.EffectiveRole(), ct);
         if (!can) return BadRequest(new { message = why });
         if (!Enum.TryParse<TopUpService.Action>(req.Action, true, out var action))
             return BadRequest(new { message = "Action must be Approve, Reject or RequestInfo." });
@@ -220,7 +220,7 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
         if (r is null) return NotFound();
         if (r.Status != TopUpStatus.Approved) return BadRequest(new { message = "Only fully approved requests can be processed." });
         if (r.Kind != RequestKind.TopUp) return BadRequest(new { message = "This is a fuel reimbursement: mark it processed instead of loading the card." });
-        var (can, why) = await topUps.CanActAsync(r, User.UserId(), User.Role(), ct);
+        var (can, why) = await topUps.CanActAsync(r, User.UserId(), User.EffectiveRole(), ct);
         if (!can) return BadRequest(new { message = why });
         var amount = req.AmountAed is > 0 ? req.AmountAed.Value : r.RequestedAmountAed;
         await topUps.CompleteAsync(r, User.UserId(), amount, req.Reference, req.Note, ct);

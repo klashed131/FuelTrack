@@ -50,7 +50,8 @@ async function api(path, { method = 'GET', body, raw = false, form } = {}) {
     return fetch(path, opt);
   };
   let r = await send();
-  if (r.status === 401 && S.refresh && !path.startsWith('/api/auth/login')) {
+  // 401 = sign-in expired; 403 = the sign-in may carry an old role (e.g. just made admin / super user): refresh and retry once
+  if ((r.status === 401 || r.status === 403) && S.refresh && !path.startsWith('/api/auth/')) {
     if (await tryRefresh()) r = await send();
   }
   if (r.status === 401 && !path.startsWith('/api/auth/login')) { logout(); throw new Error('Your session expired. Please log in again.'); }
