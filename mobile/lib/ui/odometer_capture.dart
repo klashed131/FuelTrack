@@ -11,12 +11,13 @@ import '../i18n.dart';
 Future<OdometerCapture?> captureOdometer(BuildContext context,
     {required String title, required Map<String, dynamic> vehicle, double? lastKm, double? gpsKmSinceLast}) async {
   final digits = (vehicle['odometerDigitCount'] as num?)?.toInt() ?? 6;
+  final style = '${vehicle['odometerDisplayType'] ?? ''}';
   if (await FtVision.scannerSupported()) {
     final expected = (lastKm != null && gpsKmSinceLast != null) ? lastKm + gpsKmSinceLast : null;
     OdometerScan? scan;
     try {
       scan = await FtVision.scanOdometer(
-        title: tr(title), minDigits: (digits - 2).clamp(3, 7).toInt(), maxDigits: (digits + 1).clamp(4, 8).toInt(), lastKm: lastKm, expectedKm: expected, lang: AppLang.code.value);
+        title: tr(title), minDigits: (digits - 2).clamp(3, 7).toInt(), maxDigits: (digits + 1).clamp(4, 8).toInt(), lastKm: lastKm, expectedKm: expected, lang: AppLang.code.value, style: style);
     } catch (e) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e is PlatformException ? (e.message ?? '$e') : '$e')));
       return null;
@@ -27,8 +28,12 @@ Future<OdometerCapture?> captureOdometer(BuildContext context,
       final texts = sc.texts.map((t) => VisionText(t, sc.steady ? 0.95 : 0.8, 0, 0)).toList();
       // Live reading → check it; no live reading → use what was read from the photo
       var r = OdometerReader.assess(sc.value, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, steady: sc.steady);
+      if (sc.miles) {
+        r = OdometerResult(r.value, OcrConfidence.low, r.expected,
+            'This odometer seems to show miles (mi). FuelTrack works in km. Check the display unit, or tell the office this car counts in miles.');
+      }
       if (!sc.steady && texts.isNotEmpty) {
-        final fromPhoto = OdometerReader.read(texts, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast);
+        final fromPhoto = OdometerReader.read(texts, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style);
         if (fromPhoto.value != null && (sc.value == null || fromPhoto.value == sc.value)) r = fromPhoto;
       }
       return Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) =>
@@ -37,5 +42,5 @@ Future<OdometerCapture?> captureOdometer(BuildContext context,
   }
   if (!context.mounted) return null;
   return Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) => CameraPage(
-      mode: CameraMode.odometer, title: title, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast)));
+      mode: CameraMode.odometer, title: title, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style)));
 }

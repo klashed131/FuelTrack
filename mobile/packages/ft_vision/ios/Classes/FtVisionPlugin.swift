@@ -52,6 +52,7 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       vc.expectedKm = args["expectedKm"] as? Double
       vc.titleText = args["title"] as? String ?? "Odometer"
       vc.arabic = (args["lang"] as? String) == "ar"
+      vc.style = args["style"] as? String ?? ""
       vc.completion = { res in result(res) }
       vc.modalPresentationStyle = .fullScreen
       AVCaptureDevice.requestAccess(for: .video) { granted in
@@ -264,13 +265,43 @@ enum OdoParse {
   }
 
   /// Scores every possible odometer value in one frame. Higher = more likely.
-  static func score(_ obs: [OdoObs], minDigits: Int, maxDigits: Int, lastKm: Double?, expected: Double?) -> [Int: Double] {
+  /// How far the reading may be from "last reading + GPS km": GPS is off by a share of the trip, not of the odometer.
+  static func tolerance(expected e: Double, lastKm: Double?) -> Double {
+    guard let last = lastKm, last > 0, e >= last else { return 30 }
+    return max(15, (e - last) * 0.2)
+  }
+
+  /// Digits that 7-segment LCDs and worn drums are commonly misread as each other.
+  private static let lookAlike: [Character: [Character]] = ["1": ["7"], "7": ["1"], "0": ["8"], "8": ["0", "6", "9", "3"], "6": ["5", "8"], "5": ["6"], "9": ["8"], "3": ["8"]]
+
+  /// Readings that differ by one look-alike digit (e.g. 84374 ↔ 84314), used only to match the expected value.
+  static func oneDigitRepairs(_ v: Int) -> [Int] {
+    let chars = Array(String(v))
+    var out: [Int] = []
+    for (k, c) in chars.enumerated() { for alt in lookAlike[c] ?? [] { var x = chars; x[k] = alt; if let n = Int(String(x)) { out.append(n) } } }
+    return out
+  }
+
+  static func score(_ obs: [OdoObs], minDigits: Int, maxDigits: Int, lastKm: Double?, expected: Double?, style: String = "") -> [Int: Double] {
     let unitBoxes = obs.filter { o in o.texts.prefix(2).contains { has(unitRe, $0.uppercased()) && !has(speedRe, $0) } }.map { $0.box }
     var best: [Int: Double] = [:]
     for o in obs {
       for (rank, text) in o.texts.prefix(3).enumerated() {
         let w = [1.0, 0.6, 0.4][rank]
-        for (v, withUnit) in numbers(text, minDigits: minDigits, maxDigits: maxDigits) {
+        var found: [(Int, Bool, Double)] = []          // value, unit beside it, penalty
+        for (v, withUnit) in numbers(text, minDigits: minDigits, maxDigits: maxDigits + (style == "Mechanical" ? 1 : 0)) {
+          found.append((v, withUnit, 0))
+          // Rolling drums: the right-most (coloured) drum is tenths – also try the number without it
+          if style == "Mechanical" && v >= 10 { found.append((v / 10, withUnit, 0.15)) }
+        }
+        // 7-segment / worn digit repair: only to land on the value the trip GPS expects
+        if let e = expected {
+          let tol = OdoParse.tolerance(expected: e, lastKm: lastKm)
+          for (v, u, _) in found where abs(Double(v) - e) > tol {
+            for r in oneDigitRepairs(v) where abs(Double(r) - e) <= tol { found.append((r, u, 0.35)) }
+          }
+        }
+        for (v, withUnit, penalty) in found {
           let dv = Double(v)
           if let last = lastKm, last > 0 {
             if dv < last - 1 { continue }                       // an odometer never goes back
@@ -286,17 +317,34 @@ enum OdoParse {
             return beside || below
           }) { s += 0.8 }
           if let e = expected {
-            let tol = max(30.0, e * 0.002)
+            let tol = OdoParse.tolerance(expected: e, lastKm: lastKm)
             s += max(0, 1 - abs(dv - e) / (tol * 3)) * 1.2
           } else if let last = lastKm, last > 0 {
             s += max(0, 1 - (dv - last) / 3000) * 0.6          // small step from the last reading is most likely
           }
           s += min(Double(o.box.height) * 2, 0.3)               // the odometer is usually the biggest number
+          s -= penalty
           if s > best[v] ?? -1 { best[v] = s }
         }
       }
     }
     return best
+  }
+
+  /// The display shows a trip meter (TRIP A/B, or only a number with one decimal) instead of the total.
+  static func tripShowing(_ obs: [OdoObs]) -> Bool {
+    obs.contains { o in
+      guard let t = o.texts.first?.uppercased() else { return false }
+      return t.contains("TRIP") || t.range(of: #"^\s*[0-9]{1,5}[.,][0-9]\s*(KM|MI)?\s*$"#, options: .regularExpression) != nil
+    }
+  }
+
+  /// "mi" / "miles" beside the number: this car counts in miles.
+  static func showsMiles(_ obs: [OdoObs]) -> Bool {
+    obs.contains { o in
+      guard let t = o.texts.first?.uppercased() else { return false }
+      return t.range(of: #"[0-9 ]\s*(MI|MILES)\b"#, options: .regularExpression) != nil && !t.contains("MIN")
+    }
   }
 
   /// Text lines in an image (any orientation already upright).
@@ -356,6 +404,9 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   var expectedKm: Double?
   var titleText = "Odometer"
   var arabic = false
+  var style = ""                                // DigitalSegment | DigitalTft | Mechanical
+  private var tripFrames = 0
+  private var milesSeen = false
   var completion: (([String: Any]?) -> Void)?
   private func L(_ en: String, _ ar: String) -> String { arabic ? ar : en }
 
@@ -489,8 +540,16 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     let area = OdoParse.crop(img, cropRect)
     var obs: [OdoObs] = []
     if let cg = OdoParse.variant(area, k) { obs = OdoParse.observe(cg) }
-    let scores = OdoParse.score(obs, minDigits: minDigits, maxDigits: maxDigits, lastKm: lastKm, expected: expectedKm)
+    let scores = OdoParse.score(obs, minDigits: minDigits, maxDigits: maxDigits, lastKm: lastKm, expected: expectedKm, style: style)
     let top = scores.max { $0.value < $1.value }
+    if OdoParse.showsMiles(obs) { milesSeen = true }
+    tripFrames = (top == nil && OdoParse.tripShowing(obs)) ? tripFrames + 1 : 0
+    if tripFrames >= 3 {
+      DispatchQueue.main.async {
+        self.hintLabel.text = self.L("This is the trip meter. Press the ODO/TRIP button until the total (ODO) shows.",
+                                     "هذا عداد الرحلة. اضغط زر ODO/TRIP حتى يظهر العداد الكلي (ODO).")
+      }
+    }
     var unit = false
     if let tv = top?.key {
       for o in obs {
@@ -513,6 +572,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     let values = recent.compactMap { $0.1 }
     let counts = Dictionary(grouping: values, by: { $0 }).mapValues { $0.count }
     guard let lead = counts.max(by: { $0.value < $1.value }) else {
+      if tripFrames >= 3 { return }
       let seen = !seenTexts.isEmpty
       DispatchQueue.main.async {
         if self.current == nil { self.hintLabel.text = seen ? self.L("Move closer so the odometer numbers fill the box", "اقترب حتى تملأ أرقام العداد المربع") : self.L("Point at the odometer and keep the numbers inside the box", "وجّه الكاميرا إلى العداد واجعل الأرقام داخل المربع") }
@@ -573,7 +633,11 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     hintLabel.layer.shadowOffset = .zero
 
     let tip = UILabel()
-    tip.text = self.L("Tip: include the “km” next to the numbers. Pinch to zoom, tap to focus.", "نصيحة: اجعل كلمة «km» بجانب الأرقام. قرّب بإصبعين، واضغط للتركيز.")
+    tip.text = style == "Mechanical"
+      ? self.L("Fit all the number drums in the box (the coloured last drum is tenths, it is ignored). Pinch to zoom, tap to focus.",
+               "اجعل كل أسطوانات الأرقام داخل المربع (الأسطوانة الملوّنة الأخيرة هي الأعشار ويتم تجاهلها). قرّب بإصبعين، واضغط للتركيز.")
+      : self.L("Show ODO (not TRIP A/B) and include the “km” next to the numbers. Pinch to zoom, tap to focus.",
+               "اعرض ODO (وليس TRIP A/B) واجعل «km» بجانب الأرقام. قرّب بإصبعين، واضغط للتركيز.")
     tip.textColor = UIColor(white: 1, alpha: 0.75)
     tip.numberOfLines = 2
     tip.textAlignment = .center
@@ -686,11 +750,12 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
         if finalValue == nil && readPhoto {
           let obs = OdoParse.readStill(f, box: crop.width > 10 ? crop : nil)
           photoTexts = obs.compactMap { $0.texts.first }
-          let scores = OdoParse.score(obs, minDigits: self.minDigits, maxDigits: self.maxDigits, lastKm: self.lastKm, expected: self.expectedKm)
+          let scores = OdoParse.score(obs, minDigits: self.minDigits, maxDigits: self.maxDigits, lastKm: self.lastKm, expected: self.expectedKm, style: self.style)
+          if OdoParse.showsMiles(obs) { self.milesSeen = true }
           finalValue = scores.max { $0.value < $1.value }?.key
         }
       }
-      var res: [String: Any] = ["texts": self.seenTexts + photoTexts, "steady": steady]
+      var res: [String: Any] = ["texts": self.seenTexts + photoTexts, "steady": steady, "miles": self.milesSeen]
       if let p = path { res["path"] = p }
       if let v = finalValue { res["value"] = String(v) }
       DispatchQueue.main.async {

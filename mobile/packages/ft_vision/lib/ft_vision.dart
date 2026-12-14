@@ -15,7 +15,8 @@ class OdometerScan {
   final double? value;      // null = driver chose to type it
   final bool steady;        // captured automatically after a steady reading
   final List<String> texts; // everything the scanner saw in the box
-  OdometerScan(this.photoPath, this.value, this.steady, this.texts);
+  final bool miles;         // "mi" / "miles" was seen next to the number
+  OdometerScan(this.photoPath, this.value, this.steady, this.texts, {this.miles = false});
 }
 
 /// Apple Vision / VisionKit (on-device, works offline).
@@ -41,14 +42,14 @@ class FtVision {
   }
 
   /// Live odometer scanner. Returns null if cancelled.
-  static Future<OdometerScan?> scanOdometer({required String title, int minDigits = 4, int maxDigits = 7, double? lastKm, double? expectedKm, String lang = 'en'}) async {
+  static Future<OdometerScan?> scanOdometer({required String title, int minDigits = 4, int maxDigits = 7, double? lastKm, double? expectedKm, String lang = 'en', String style = ''}) async {
     final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('scanOdometer', {
-      'title': title, 'minDigits': minDigits, 'maxDigits': maxDigits, 'lastKm': lastKm, 'expectedKm': expectedKm, 'lang': lang,
+      'title': title, 'minDigits': minDigits, 'maxDigits': maxDigits, 'lastKm': lastKm, 'expectedKm': expectedKm, 'lang': lang, 'style': style,
     });
     if (res == null) return null;
     final m = Map<String, dynamic>.from(res);
     return OdometerScan(m['path'] as String?, m['value'] == null ? null : double.tryParse('${m['value']}'),
-        m['steady'] == true, ((m['texts'] as List?) ?? const []).map((e) => '$e').toList());
+        m['steady'] == true, ((m['texts'] as List?) ?? const []).map((e) => '$e').toList(), miles: m['miles'] == true);
   }
 
   /// Smaller copy of a photo for uploading (keeps the original). Falls back to the original path.

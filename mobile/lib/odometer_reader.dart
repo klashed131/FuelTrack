@@ -76,14 +76,16 @@ class OdometerReader {
         : OdometerResult(value, OcrConfidence.medium, expected, 'Please check the number before confirming.');
   }
 
-  static OdometerResult read(List<VisionText> texts, {int? digits, double? lastKm, double? gpsKmSinceLast}) {
+  static OdometerResult read(List<VisionText> texts, {int? digits, double? lastKm, double? gpsKmSinceLast, String style = ''}) {
     final expected = (lastKm != null && gpsKmSinceLast != null) ? (lastKm + gpsKmSinceLast).roundToDouble() : null;
     final tolerance = max(20.0, (gpsKmSinceLast ?? 0) * 0.2);
     final frames = texts.map((t) => t.rank).toSet().length.clamp(1, 3);
     final byValue = <double, List<VisionText>>{};
     for (final t in texts) {
-      for (final v in extractNumbers(t.text, digits)) {
+      for (final v in extractNumbers(t.text, style == 'Mechanical' && digits != null ? digits + 1 : digits)) {
         byValue.putIfAbsent(v, () => []).add(t);
+        // rolling drums: the coloured right-most drum is tenths, so also try the number without it
+        if (style == 'Mechanical' && v >= 10) byValue.putIfAbsent((v / 10).floorToDouble(), () => []).add(t);
       }
     }
     final scored = <MapEntry<double, double>>[];

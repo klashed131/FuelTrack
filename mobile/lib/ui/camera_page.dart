@@ -37,7 +37,8 @@ class CameraPage extends StatefulWidget {
   final int? digits;
   final double? lastKm;
   final double? gpsKmSinceLast;
-  const CameraPage({super.key, required this.mode, required this.title, this.box, this.digits, this.lastKm, this.gpsKmSinceLast});
+  final String style;
+  const CameraPage({super.key, required this.mode, required this.title, this.box, this.digits, this.lastKm, this.gpsKmSinceLast, this.style = ''});
 
   @override
   State<CameraPage> createState() => _CameraPageState();
@@ -112,7 +113,7 @@ class _CameraPageState extends State<CameraPage> {
       final texts = await FtVision.recognize(dest,
           x: (_box.left - m).clamp(0.0, 1.0).toDouble(), y: (_box.top - m).clamp(0.0, 1.0).toDouble(),
           w: (_box.width + 2 * m).clamp(0.0, 1.0).toDouble(), h: (_box.height + 2 * m).clamp(0.0, 1.0).toDouble());
-      final r = OdometerReader.read(texts, digits: widget.digits, lastKm: widget.lastKm, gpsKmSinceLast: widget.gpsKmSinceLast);
+      final r = OdometerReader.read(texts, digits: widget.digits, lastKm: widget.lastKm, gpsKmSinceLast: widget.gpsKmSinceLast, style: widget.style);
       if (!mounted) return;
       final confirmed = await Navigator.push<OdometerCapture>(
           context, MaterialPageRoute(builder: (_) => ConfirmReadingPage(photo: dest, result: r, texts: texts, box: _box)));

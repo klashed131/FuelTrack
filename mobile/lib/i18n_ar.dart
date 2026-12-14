@@ -354,4 +354,5 @@ const arDict = <String, String>{
   "Upload": "رفع",
   "Opens the signed form": "يفتح النموذج الموقّع",
   "You have not signed the agreement yet.": "لم توقّع الاتفاقية بعد.",
+  "This odometer seems to show miles (mi). FuelTrack works in km. Check the display unit, or tell the office this car counts in miles.": "يبدو أن هذا العداد يعرض الأميال (mi). يعمل FuelTrack بالكيلومتر. تحقّق من وحدة العرض أو أبلغ المكتب أن هذه السيارة تعدّ بالأميال.",
 };
