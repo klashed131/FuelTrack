@@ -360,6 +360,21 @@ enum OdoParse {
     }
   }
 
+  /// Fast path: read straight from the camera buffer, only inside [roi] (0..1, origin bottom-left). No copying.
+  static func observe(buffer: CVPixelBuffer, roi: CGRect) -> [OdoObs] {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    request.recognitionLanguages = ["en-US"]
+    request.minimumTextHeight = 0.03
+    request.regionOfInterest = roi
+    do { try VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up, options: [:]).perform([request]) } catch { return [] }
+    return (request.results ?? []).map { o in
+      let c = o.topCandidates(3)
+      return OdoObs(texts: c.map { $0.string }, conf: c.first?.confidence ?? 0, box: o.boundingBox)
+    }
+  }
+
   static let ci = CIContext(options: [.useSoftwareRenderer: false])
 
   /// The three ways a crop is read: as is, grey high-contrast, and inverted (light digits on a dark display).
@@ -406,6 +421,12 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   var arabic = false
   var style = ""                                // DigitalSegment | DigitalTft | Mechanical
   private var tripFrames = 0
+  private var missStreak = 0
+  private var useInverted = false
+  private var lastTop: Int?
+  private var streak = 0
+  private var hintShownAt = Date.distantPast
+  private var hintText = ""
   private var milesSeen = false
   var completion: (([String: Any]?) -> Void)?
   private func L(_ en: String, _ ar: String) -> String { arabic ? ar : en }
@@ -536,19 +557,27 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     guard cropRect.width > 10 else { return }
     busy = true
     frameNo += 1
-    let k = frameNo % 3
-    let area = OdoParse.crop(img, cropRect)
+    let fs = img.extent.size
+    let roi = CGRect(x: cropRect.minX / fs.width, y: cropRect.minY / fs.height,
+                     width: cropRect.width / fs.width, height: cropRect.height / fs.height)
+      .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+    // Normal image every frame. Every 4th frame (only while nothing is found) try the inverted image –
+    // and if that is what reads this display, keep using it.
+    let probe = useInverted || (missStreak >= 3 && frameNo % 4 == 0)
     var obs: [OdoObs] = []
-    if let cg = OdoParse.variant(area, k) { obs = OdoParse.observe(cg) }
+    if probe, let cg = OdoParse.variant(OdoParse.crop(img, cropRect), 2) {
+      obs = OdoParse.observe(cg)
+    } else if roi.width > 0.02 {
+      obs = OdoParse.observe(buffer: pb, roi: roi)
+    }
     let scores = OdoParse.score(obs, minDigits: minDigits, maxDigits: maxDigits, lastKm: lastKm, expected: expectedKm, style: style)
     let top = scores.max { $0.value < $1.value }
+    if top == nil { missStreak += 1 } else { missStreak = 0; if probe { useInverted = true } }
     if OdoParse.showsMiles(obs) { milesSeen = true }
     tripFrames = (top == nil && OdoParse.tripShowing(obs)) ? tripFrames + 1 : 0
-    if tripFrames >= 3 {
-      DispatchQueue.main.async {
-        self.hintLabel.text = self.L("This is the trip meter. Press the ODO/TRIP button until the total (ODO) shows.",
-                                     "هذا عداد الرحلة. اضغط زر ODO/TRIP حتى يظهر العداد الكلي (ODO).")
-      }
+    if tripFrames >= 6 {
+      hint(L("This is the trip meter. Press the ODO/TRIP button until the total (ODO) shows.",
+             "هذا عداد الرحلة. اضغط زر ODO/TRIP حتى يظهر العداد الكلي (ODO)."), important: true)
     }
     var unit = false
     if let tv = top?.key {
@@ -566,33 +595,39 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     busy = false
   }
 
-  /// Same number on top in 3 of the last 5 readings (or 2 in a row with "km" beside it) → done.
+  /// Messages stay on screen at least 2.5 s so they can be read (an important one may replace a normal one).
+  private func hint(_ text: String, important: Bool = false) {
+    let now = Date()
+    guard text != hintText, important || now.timeIntervalSince(hintShownAt) > 2.5 else { return }
+    hintText = text
+    hintShownAt = now
+    DispatchQueue.main.async { self.hintLabel.text = text }
+  }
+
+  /// Same number in 2 readings in a row → done (about a third of a second). With "km" beside it and
+  /// matching last reading + GPS, one clear reading is enough.
   private func decide() {
-    let recent = Array(history.suffix(5))
-    let values = recent.compactMap { $0.1 }
-    let counts = Dictionary(grouping: values, by: { $0 }).mapValues { $0.count }
-    guard let lead = counts.max(by: { $0.value < $1.value }) else {
-      if tripFrames >= 3 { return }
-      let seen = !seenTexts.isEmpty
-      DispatchQueue.main.async {
-        if self.current == nil { self.hintLabel.text = seen ? self.L("Move closer so the odometer numbers fill the box", "اقترب حتى تملأ أرقام العداد المربع") : self.L("Point at the odometer and keep the numbers inside the box", "وجّه الكاميرا إلى العداد واجعل الأرقام داخل المربع") }
-      }
+    let last = history.last
+    let v = last?.1
+    if let v = v { streak = (v == lastTop) ? streak + 1 : 1 } else { streak = 0 }
+    lastTop = v ?? lastTop
+    guard let value = v else {
+      if tripFrames >= 6 { return }
+      hint(seenTexts.isEmpty
+           ? L("Point at the odometer and keep the numbers inside the box", "وجّه الكاميرا إلى العداد واجعل الأرقام داخل المربع")
+           : L("Move closer so the odometer numbers fill the box", "اقترب حتى تملأ أرقام العداد المربع"))
       return
     }
-    let lastTwo = recent.suffix(2)
-    let fast = lastTwo.count == 2 && lastTwo.allSatisfy { $0.1 == lead.key && $0.2 }
-    let steady = lead.value >= 3 || fast
-    let v = lead.key
+    var sure = streak >= 2
+    if !sure, last?.2 == true, let e = expectedKm, abs(Double(value) - e) <= OdoParse.tolerance(expected: e, lastKm: lastKm) { sure = true }
     DispatchQueue.main.async {
-      if self.current != v {
-        self.current = v
-        self.valueLabel.text = self.L("\(v) km", "\(v) كم")
-        self.useButton.setTitle(self.L("Use \(v)", "استخدم \(v)"), for: .normal)
-        UISelectionFeedbackGenerator().selectionChanged()
+      if self.current != value {
+        self.current = value
+        self.valueLabel.text = self.L("\(value) km", "\(value) كم")
+        self.useButton.setTitle(self.L("Use \(value)", "استخدم \(value)"), for: .normal)
       }
-      self.hintLabel.text = self.L("Hold steady…", "ثبّت الهاتف…")
     }
-    if steady { DispatchQueue.main.async { self.finish(value: v, steady: true) } }
+    if sure { DispatchQueue.main.async { self.finish(value: value, steady: true) } }
   }
 
   // MARK: UI
@@ -748,7 +783,12 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
       if let f = frame, let cg = OdoParse.ci.createCGImage(f, from: f.extent) {
         path = FtVisionPlugin.savePhoto(UIImage(cgImage: cg), prefix: "odometer")
         if finalValue == nil && readPhoto {
-          let obs = OdoParse.readStill(f, box: crop.width > 10 ? crop : nil)
+          var obs: [OdoObs] = []
+          if crop.width > 10 {
+            let area = OdoParse.crop(f, crop)
+            for k in [0, 2] { if let cg = OdoParse.variant(area, k) { obs += OdoParse.observe(cg) } }
+          }
+          if obs.isEmpty, let cg = OdoParse.variant(OdoParse.crop(f, f.extent), 0) { obs = OdoParse.observe(cg) }
           photoTexts = obs.compactMap { $0.texts.first }
           let scores = OdoParse.score(obs, minDigits: self.minDigits, maxDigits: self.maxDigits, lastKm: self.lastKm, expected: self.expectedKm, style: self.style)
           if OdoParse.showsMiles(obs) { self.milesSeen = true }
