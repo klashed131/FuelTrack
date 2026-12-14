@@ -396,7 +396,7 @@ Future<(String, String)?> scanPaper(BuildContext context, String title) async {
     final texts = await FtVision.recognize(doc);
     return (doc, texts.where((t) => t.rank == 0).map((t) => t.text).join('\n'));
   }
-  if (!context.mounted || await FtVision.scannerSupported()) return null;
+  if (!context.mounted || Platform.isIOS) return null;   // iPhone: the document scanner was cancelled
   if (!context.mounted) return null;
   return Navigator.push<(String, String)>(context, MaterialPageRoute(builder: (_) => CameraPage(mode: CameraMode.receipt, title: title)));
 }

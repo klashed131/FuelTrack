@@ -12,14 +12,19 @@ import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import android.app.Activity
+import android.content.Intent
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
-class FtVisionPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+class FtVisionPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware {
+    private var activity: Activity? = null
     private lateinit var channel: MethodChannel
     private lateinit var context: Context
     private val worker = Executors.newSingleThreadExecutor()
@@ -36,12 +41,33 @@ class FtVisionPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         channel.setMethodCallHandler(null)
     }
 
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) { activity = binding.activity }
+    override fun onDetachedFromActivityForConfigChanges() { activity = null }
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) { activity = binding.activity }
+    override fun onDetachedFromActivity() { activity = null }
+
+    /** Opens the live odometer scanner (same screen and rules as on iPhone). */
+    private fun scanOdometer(call: MethodCall, result: MethodChannel.Result) {
+        val a = activity ?: return result.success(null)
+        var answered = false
+        OdometerScannerActivity.onResult = { res -> if (!answered) { answered = true; main.post { result.success(res) } } }
+        val i = Intent(a, OdometerScannerActivity::class.java)
+        call.argument<Int>("minDigits")?.let { i.putExtra("minDigits", it) }
+        call.argument<Int>("maxDigits")?.let { i.putExtra("maxDigits", it) }
+        (call.argument<Any>("lastKm") as? Number)?.let { i.putExtra("lastKm", it.toDouble()) }
+        (call.argument<Any>("expectedKm") as? Number)?.let { i.putExtra("expectedKm", it.toDouble()) }
+        i.putExtra("title", call.argument<String>("title") ?: "Odometer")
+        i.putExtra("lang", call.argument<String>("lang") ?: "en")
+        i.putExtra("style", call.argument<String>("style") ?: "")
+        a.startActivity(i)
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            // The live scanner and document scanner are iPhone-only; the app falls back to its own camera screen.
-            "scannerSupported" -> result.success(false)
+            // Live odometer scanner: same as iPhone. (The document scanner is iPhone-only; Android uses the app camera.)
+            "scannerSupported" -> result.success(activity != null)
             "scanDocument" -> result.success(null)
-            "scanOdometer" -> result.success(null)
+            "scanOdometer" -> scanOdometer(call, result)
             "recognize" -> background(result) {
                 recognize(call.argument<String>("path")!!,
                     call.argument<Double>("x") ?: 0.0, call.argument<Double>("y") ?: 0.0,
