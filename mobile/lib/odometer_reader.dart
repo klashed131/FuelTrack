@@ -20,7 +20,19 @@ class OdometerReader {
     'S': '5', 's': '5', 'B': '8', 'Z': '2', 'z': '2', 'G': '6', 'b': '6', 'T': '7', 'g': '9', 'q': '9',
   };
 
+  static final _unit = RegExp(r'(^|[^A-Za-z])(km|kms|mi|miles|odo)(?![A-Za-z/])', caseSensitive: false);
+  static final _speed = RegExp(r'(km\s*/\s*h|kmh|mph|km/l|l/100|/h)', caseSensitive: false);
+  // trip meter, range, average, clock, temperature, fuel economy: never the odometer
+  static final _reject = RegExp(r'(trip|range|avg|ave|dte|fuel|temp|°|%|:|eco)', caseSensitive: false);
+
+  /// True when "km" / "mi" / "ODO" is written in the same text (the strongest sign it is the odometer).
+  static bool hasUnit(String text) => _unit.hasMatch(text) && !_speed.hasMatch(text);
+
   static Iterable<double> extractNumbers(String text, int? digits) sync* {
+    if (_speed.hasMatch(text) || _reject.hasMatch(text)) return;
+    text = text.replaceAll(RegExp(r'(odometer|odo|total|kms|km|miles|mi)', caseSensitive: false), ' ')
+        .replaceAllMapped(RegExp(r'(\d) (?=\d)'), (m) => m[1]!);   // "84 354" → "84354"
+    text = text.replaceAllMapped(RegExp(r'(\d{1,3})[,.](\d{3})(?!\d)'), (m) => '${m[1]}${m[2]}'); // "84,354"
     for (final m in RegExp(r"[0-9A-Za-z|!.,' ]+").allMatches(text)) {
       final word = m.group(0)!.trim();
       if (word.isEmpty) continue;
@@ -80,6 +92,8 @@ class OdometerReader {
       final votes = list.map((e) => e.rank).toSet().length;
       final conf = list.map((e) => e.confidence).reduce((a, b) => a + b) / list.length;
       double score = conf * 0.4 + votes / frames * 0.3;
+      if (list.any((e) => hasUnit(e.text))) score += 0.35;   // "84354 km"
+      if (lastKm != null && v > lastKm + 20000) return;
       if (lastKm != null && v < lastKm) return;
       if (expected != null) {
         final diff = (v - expected).abs();

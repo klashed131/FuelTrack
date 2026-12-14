@@ -131,6 +131,9 @@ public static class OdometerReader
     /// <summary>Whole-km numbers found in one OCR string, after cleaning.</summary>
     public static IEnumerable<double> ExtractNumbers(string text, int? digitCount)
     {
+        // speed, trip meter, range, average, clock, temperature, fuel economy: never the odometer
+        if (Regex.IsMatch(text, @"(?i)(km\s*/\s*h|kmh|mph|km/l|l/100|/h|trip|range|avg|ave|dte|fuel|temp|°|%|:|eco)")) yield break;
+        text = Regex.Replace(text, @"(?i)(odometer|odo|total|kms|km|miles|mi)", " ");
         foreach (Match m in Token.Matches(text))
         {
             var word = m.Value.Trim();

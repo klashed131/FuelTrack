@@ -41,9 +41,9 @@ class FtVision {
   }
 
   /// Live odometer scanner. Returns null if cancelled.
-  static Future<OdometerScan?> scanOdometer({required String title, int minDigits = 4, int maxDigits = 7, double? lastKm, double? expectedKm}) async {
+  static Future<OdometerScan?> scanOdometer({required String title, int minDigits = 4, int maxDigits = 7, double? lastKm, double? expectedKm, String lang = 'en'}) async {
     final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('scanOdometer', {
-      'title': title, 'minDigits': minDigits, 'maxDigits': maxDigits, 'lastKm': lastKm, 'expectedKm': expectedKm,
+      'title': title, 'minDigits': minDigits, 'maxDigits': maxDigits, 'lastKm': lastKm, 'expectedKm': expectedKm, 'lang': lang,
     });
     if (res == null) return null;
     final m = Map<String, dynamic>.from(res);
