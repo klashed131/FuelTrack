@@ -1,1 +1,1 @@
-android build 23: success (commit a5f5b61f42c2ad9a095eb55eef1bd0752cc0490c)
+android build 24: success (commit b1fa080e3510ea7a0b7cfae93046b9b659dbb93d)
