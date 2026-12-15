@@ -42,7 +42,7 @@ class _TripStartSheetState extends State<_TripStartSheet> {
   final _where = TextEditingController();
 
   String? get _purposeText => _purpose == 'Other work' && _other.text.trim().isNotEmpty ? 'Other work: ${_other.text.trim()}' : _purpose;
-  bool get _ready => _personal == true || (_personal == false && _purpose != null && (_purpose != 'Other work' || _other.text.trim().isNotEmpty));
+  bool get _ready => _personal == true || (_personal == false && _purpose != null);   // the "Other" description is optional
 
   Widget _kind(bool personal, IconData icon, String title, String sub) {
     final sel = _personal == personal;
@@ -96,8 +96,8 @@ class _TripStartSheetState extends State<_TripStartSheet> {
             ]),
             if (_purpose == 'Other work') ...[
               const SizedBox(height: 10),
-              TextField(controller: _other, autofocus: true, maxLength: 150, onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(labelText: tr('What is the trip for?'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
+              TextField(controller: _other, maxLength: 150,
+                  decoration: InputDecoration(labelText: tr('What is the trip for? (optional)'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
             ],
             const SizedBox(height: 14),
             TextField(controller: _where, maxLength: 120, textCapitalization: TextCapitalization.sentences,

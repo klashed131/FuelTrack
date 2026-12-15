@@ -653,7 +653,7 @@ class _SummaryPageState extends State<SummaryPage> {
             if (_purpose == 'Other work') ...[
               const SizedBox(height: 10),
               TextField(controller: _other, maxLines: 2, maxLength: 150,
-                  decoration: InputDecoration(labelText: tr('What was the trip for?'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
+                  decoration: InputDecoration(labelText: tr('What was the trip for? (optional)'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
             ],
             const SizedBox(height: 16),
             const Text('Where does the trip end?', style: TextStyle(fontWeight: FontWeight.w600)),

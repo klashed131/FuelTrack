@@ -458,7 +458,7 @@ enum OdoParse {
 
 /// Reads the box several times a second and shows what it reads. Captures by itself once the same
 /// plausible number is read twice in a row; the driver can also tap the number at any time.
-class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate {
+class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate, UIGestureRecognizerDelegate {
   var minDigits = 4, maxDigits = 7
   var lastKm: Double?
   var expectedKm: Double?
@@ -531,8 +531,21 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     view.backgroundColor = .black
     setupCamera()
     buildScreen()
-    view.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:))))
-    view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(onTapFocus(_:))))
+    let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
+    let tap = UITapGestureRecognizer(target: self, action: #selector(onTapFocus(_:)))
+    for gr in [pinch, tap] as [UIGestureRecognizer] {
+      gr.delegate = self
+      gr.cancelsTouchesInView = false        // never swallow taps meant for the buttons
+      view.addGestureRecognizer(gr)
+    }
+  }
+
+  /// Tap-to-focus and pinch only on the camera picture, never on the buttons or the bottom card.
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    guard let v = touch.view else { return true }
+    if v is UIControl { return false }
+    if v.isDescendant(of: readingCard) || v.isDescendant(of: statusPill) { return false }
+    return true
   }
 
   override func viewDidAppear(_ animated: Bool) {

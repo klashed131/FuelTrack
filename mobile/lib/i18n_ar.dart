@@ -446,4 +446,6 @@ const arDict = <String, String>{
   "Engine size (litres)": "سعة المحرك (لتر)",
   "Choose the engine size and the number of cylinders.": "اختر سعة المحرك وعدد الأسطوانات.",
   "Not sure? Choose the closest. It only gives a starting figure — FuelTrack then measures your car's real fuel use from your fuel bills.": "غير متأكد؟ اختر الأقرب. هذا رقم مبدئي فقط، ثم يقيس FuelTrack استهلاك سيارتك الفعلي من فواتير الوقود.",
+  "What is the trip for? (optional)": "ما الغرض من الرحلة؟ (اختياري)",
+  "What was the trip for? (optional)": "ما الغرض من الرحلة؟ (اختياري)",
 };
