@@ -420,6 +420,14 @@ enum OdoParse {
     }
   }
 
+  /// Keeps only text whose centre lies inside the drawn box. The area read is the box plus a margin
+  /// (6% each side, 30% above and below); text that only sits in that margin – stickers, trip meter,
+  /// clock, fuel range – is dropped so it can never be taken as the odometer.
+  static func insideBox(_ obs: [OdoObs]) -> [OdoObs] {
+    let inner = CGRect(x: 0.06 / 1.12, y: 0.3 / 1.6, width: 1.0 / 1.12, height: 1.0 / 1.6)
+    return obs.filter { inner.contains(CGPoint(x: $0.box.midX, y: $0.box.midY)) }
+  }
+
   static let ci = CIContext(options: [.useSoftwareRenderer: false])
 
   /// The three ways a crop is read: as is, grey high-contrast, and inverted (light digits on a dark display).
@@ -671,11 +679,11 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     let probeInverted = useInverted || (missStreak >= 4 && frameNo % 4 == 0)
     if probeInverted || useCropPath {
       // backup method: copy the box, enlarge it, and (if needed) invert it for light digits on dark screens
-      if let cg = OdoParse.variant(OdoParse.crop(img, cropRect), probeInverted ? 2 : 0) { obs = OdoParse.observe(cg) }
+      if let cg = OdoParse.variant(OdoParse.crop(img, cropRect), probeInverted ? 2 : 0) { obs = OdoParse.insideBox(OdoParse.observe(cg)) }
     } else {
       let fs = img.extent.size
       let roi = CGRect(x: cropRect.minX / fs.width, y: cropRect.minY / fs.height, width: cropRect.width / fs.width, height: cropRect.height / fs.height)
-      obs = OdoParse.observe(buffer: pb, roi: roi)
+      obs = OdoParse.insideBox(OdoParse.observe(buffer: pb, roi: roi))
       // if the fast method sees nothing at all for a while, switch to the backup method for good
       emptyFrames = obs.isEmpty ? emptyFrames + 1 : 0
       if emptyFrames >= 5 { useCropPath = true }
@@ -992,9 +1000,10 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
         var obs: [OdoObs] = []
         if crop.width > 10 {
           let area = OdoParse.crop(f, crop)
-          for k in [0, 2] { if let c = OdoParse.variant(area, k) { obs += OdoParse.observe(c) } }
+          for k in [0, 2] { if let c = OdoParse.variant(area, k) { obs += OdoParse.insideBox(OdoParse.observe(c)) } }
         }
-        if obs.isEmpty, let c = OdoParse.variant(OdoParse.crop(f, f.extent), 0) { obs = OdoParse.observe(c) }
+        // never fall back to reading the whole photo: that is where wrong numbers came from
+        if obs.isEmpty && crop.width <= 10, let c = OdoParse.variant(OdoParse.crop(f, f.extent), 0) { obs = OdoParse.observe(c) }
         photoTexts = obs.compactMap { $0.texts.first }
         let scores = OdoParse.score(obs, minDigits: minDigits, maxDigits: maxDigits, lastKm: lastKm, expected: expectedKm, style: style)
         finalValue = scores.max { $0.value < $1.value }?.key

@@ -14,6 +14,9 @@ Future<OdometerCapture?> captureOdometer(BuildContext context,
   final style = '${vehicle['odometerDisplayType'] ?? ''}';
   if (await FtVision.scannerSupported()) {
     final expected = (lastKm != null && gpsKmSinceLast != null) ? lastKm + gpsKmSinceLast : null;
+    // "Retake" on the check screen opens the scanner again right here – the trip details already
+    // chosen (car, official/personal, purpose…) stay; only Cancel in the scanner leaves.
+    while (true) {
     OdometerScan? scan;
     try {
       scan = await FtVision.scanOdometer(
@@ -36,8 +39,12 @@ Future<OdometerCapture?> captureOdometer(BuildContext context,
         final fromPhoto = OdometerReader.read(texts, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style);
         if (fromPhoto.value != null && (sc.value == null || fromPhoto.value == sc.value)) r = fromPhoto;
       }
-      return Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) =>
+      final got = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) =>
           ConfirmReadingPage(photo: sc.photoPath!, result: r, texts: texts, box: const Rect.fromLTWH(0, 0, 1, 1))));
+      if (got != null || !context.mounted) return got;
+      continue;   // retake
+    }
+    break;
     }
   }
   if (!context.mounted) return null;

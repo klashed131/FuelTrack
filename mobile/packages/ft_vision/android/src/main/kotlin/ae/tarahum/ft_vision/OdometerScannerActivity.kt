@@ -242,7 +242,7 @@ class OdometerScannerActivity : ComponentActivity() {
     }
 
     /** Reads the box: variant 0 = as is, 2 = grey high-contrast inverted (light digits on a dark display). */
-    private fun read(frame: Bitmap, crop: RectF, variant: Int): List<OdoObs> {
+    private fun read(frame: Bitmap, crop: RectF, variant: Int, wholeFrame: Boolean = false): List<OdoObs> {
         if (crop.width() < 10 || crop.height() < 10) return emptyList()
         var area = Bitmap.createBitmap(frame, crop.left.toInt(), crop.top.toInt(), crop.width().toInt(), crop.height().toInt())
         if (area.width < 1000) {
@@ -264,7 +264,15 @@ class OdometerScannerActivity : ComponentActivity() {
             val r = line.boundingBox ?: return@mapNotNull null
             // same coordinates as Apple Vision: 0..1, origin bottom-left
             OdoObs(listOf(line.text), 0.9f, RectF(r.left / w, 1f - r.bottom / h, r.right / w, 1f - r.top / h))
-        }
+        }.let { if (wholeFrame) it else insideBox(it) }
+    }
+
+    /** Only text whose centre is inside the drawn box (the area read has a margin around it:
+     *  6% each side, 30% above and below). Text in that margin is never taken as the odometer. */
+    private fun insideBox(obs: List<OdoObs>): List<OdoObs> {
+        val l = 0.06f / 1.12f; val r = 1f - l; val b = 0.3f / 1.6f; val t = 1f - b
+        return obs.filter { val cx = (it.box.left + it.box.right) / 2f; val cy = (it.box.top + it.box.bottom) / 2f
+            cx in l..r && cy in b..t }
     }
 
     private fun decide(raw: Int?, unit: Boolean, seeing: String) {
@@ -473,7 +481,8 @@ class OdometerScannerActivity : ComponentActivity() {
                             val crop = cropFor(box, frame.width, frame.height)
                             read(frame, crop, 0) + read(frame, crop, 2)
                         } else emptyList()
-                        if (obs.isEmpty()) obs = read(frame, RectF(0f, 0f, frame.width.toFloat(), frame.height.toFloat()), 0)
+                        // never fall back to reading the whole photo: that is where wrong numbers came from
+                        if (obs.isEmpty() && box == null) obs = read(frame, RectF(0f, 0f, frame.width.toFloat(), frame.height.toFloat()), 0, wholeFrame = true)
                         photoTexts.addAll(obs.mapNotNull { it.texts.firstOrNull() })
                         finalValue = OdoParse.score(obs, minDigits, maxDigits, lastKm, expectedKm, style).maxByOrNull { it.value }?.key
                         if (OdoParse.showsMiles(obs)) milesSeen = true
