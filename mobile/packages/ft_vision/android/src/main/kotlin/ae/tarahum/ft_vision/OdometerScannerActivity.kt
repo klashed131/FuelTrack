@@ -96,6 +96,8 @@ class OdometerScannerActivity : ComponentActivity() {
     @Volatile private var milesSeen = false
     private var lastTop: Int? = null
     private var streak = 0
+    /** The last few readings: a number seen twice among them is captured (a blurry frame in between doesn't reset it) */
+    private val recent = ArrayDeque<Int?>()
     private var statusAt = 0L
     private var statusText = ""
     private val seenTexts = mutableListOf<String>()
@@ -221,6 +223,7 @@ class OdometerScannerActivity : ComponentActivity() {
             if (top != null) for (o in obs) o.texts.firstOrNull()?.let { f ->
                 if (OdoParse.numbers(f, minDigits, maxDigits + 1).any { it.first == top && it.second }) unit = true
             }
+            if (!unit && top != null && OdoParse.showsKm(obs)) unit = true
             decide(top, unit, obs.mapNotNull { it.texts.firstOrNull() }.joinToString("  "))
         } catch (_: Throwable) {
         } finally {
@@ -264,13 +267,21 @@ class OdometerScannerActivity : ComponentActivity() {
         }
     }
 
-    private fun decide(v: Int?, unit: Boolean, seeing: String) {
-        if (v != null) { streak = if (v == lastTop) streak + 1 else 1; lastTop = v } else streak = 0
+    private fun decide(raw: Int?, unit: Boolean, seeing: String) {
+        var v = raw
+        if (v != null && !OdoParse.plausible(v.toDouble(), lastKm)) {
+            val fixed = OdoParse.restoreLeading(v, lastKm)
+            if (fixed != null) { if (readValue == v) readValue = fixed; v = fixed }
+        }
+        recent.addLast(v)
+        while (recent.size > 6) recent.removeFirst()
+        val votes = if (v == null) 0 else recent.count { it == v }
+        if (v != null) { streak = if (v == lastTop) streak + 1 else 1; lastTop = v }
         val plausible = v?.let { OdoParse.plausible(it.toDouble(), lastKm) } ?: false
         var sure = false
         if (v != null && plausible) {
-            // capture at once when the first reading is clearly right; otherwise two matching readings (same rule as iPhone)
-            sure = streak >= 2
+            // capture at once when the first reading is clearly right; otherwise the same number twice in the last few frames
+            sure = votes >= 2
             if (!sure && unit) sure = true
             val e = expectedKm
             if (!sure && e != null && abs(v - e) <= OdoParse.tolerance(e, lastKm)) sure = true

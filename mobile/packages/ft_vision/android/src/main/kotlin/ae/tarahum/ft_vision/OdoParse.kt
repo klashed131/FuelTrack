@@ -64,6 +64,24 @@ object OdoParse {
         return v >= lastKm - 1 && v <= lastKm + 20000
     }
 
+    /** A leading digit missed (e.g. the narrow "1" on rolling odometers): 44969 with the car last at 144,900 → 144969. */
+    fun restoreLeading(v: Int, lastKm: Double?): Int? {
+        if (lastKm == null || lastKm <= 0 || v <= 0) return null
+        val last = lastKm.toLong()
+        val dv = v.toString().length
+        if (last.toString().length <= dv) return null
+        var base = 1L; repeat(dv) { base *= 10 }
+        for (c in listOf((last / base) * base + v, (last / base + 1) * base + v))
+            if (c <= Int.MAX_VALUE && plausible(c.toDouble(), lastKm)) return c.toInt()
+        return null
+    }
+
+    /** A "km" label in the box (not "km/h" on the speed dial). */
+    fun showsKm(obs: List<OdoObs>) = obs.any { o ->
+        val t = o.texts.firstOrNull()?.lowercase() ?: return@any false
+        Regex("(^|[^a-z])km(?!\\s*/\\s*h)([^a-z]|$)").containsMatchIn(t)
+    }
+
     fun oneDigitRepairs(v: Int): List<Int> {
         val chars = v.toString().toCharArray()
         val out = mutableListOf<Int>()

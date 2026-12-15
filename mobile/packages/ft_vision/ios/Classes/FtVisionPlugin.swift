@@ -374,6 +374,24 @@ enum OdoParse {
     return v >= last - 1 && v <= last + 20000
   }
 
+  /// A leading digit missed (e.g. the narrow "1" on rolling odometers): 44969 with the car last at 144,900 → 144969.
+  static func restoreLeading(_ v: Int, lastKm: Double?) -> Int? {
+    guard let lk = lastKm, lk > 0, v > 0 else { return nil }
+    let last = Int(lk), dv = String(v).count
+    guard String(last).count > dv else { return nil }
+    let base = Int(pow(10.0, Double(dv)))
+    for c in [(last / base) * base + v, (last / base + 1) * base + v] where plausible(Double(c), lastKm: lk) { return c }
+    return nil
+  }
+
+  /// A "km" label in the box (not "km/h" on the speed dial).
+  static func showsKm(_ obs: [OdoObs]) -> Bool {
+    obs.contains { o in
+      guard let t = o.texts.first?.lowercased() else { return false }
+      return t.range(of: #"(^|[^a-z])km(?!\s*/\s*h)([^a-z]|$)"#, options: .regularExpression) != nil
+    }
+  }
+
   /// Text lines in an image (any orientation already upright).
   static func observe(_ cg: CGImage, fast: Bool = false) -> [OdoObs] {
     let request = VNRecognizeTextRequest()
@@ -495,6 +513,8 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   private var milesSeen = false
   private var lastTop: Int?
   private var streak = 0
+  /// The last few readings: a number seen twice among them is captured (a blurry frame in between doesn't reset it)
+  private var recent: [Int?] = []
   private var statusAt = Date.distantPast
   private var statusText = ""
 
@@ -667,16 +687,25 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
       for o in obs { if let f = o.texts.first { for (n, u) in OdoParse.numbers(f, minDigits: minDigits, maxDigits: maxDigits + 1) where n == tv && u { unit = true } } }
     }
     let seeing = obs.compactMap { $0.texts.first }.joined(separator: "  ")
+    if !unit, top != nil, OdoParse.showsKm(obs) { unit = true }
     decide(top, unit: unit, seeing: seeing)
   }
 
-  private func decide(_ v: Int?, unit: Bool, seeing: String) {
-    if let v = v { streak = (v == lastTop) ? streak + 1 : 1; lastTop = v } else { streak = 0 }
+  private func decide(_ raw: Int?, unit: Bool, seeing: String) {
+    var v = raw
+    if let x = v, !OdoParse.plausible(Double(x), lastKm: lastKm), let fixed = OdoParse.restoreLeading(x, lastKm: lastKm) {
+      v = fixed
+      if let f = readFrame, readValue == x { readFrame = f; readValue = fixed }
+    }
+    recent.append(v)
+    if recent.count > 6 { recent.removeFirst(recent.count - 6) }
+    let votes = v.map { x in recent.filter { $0 == x }.count } ?? 0
+    if let v = v { streak = (v == lastTop) ? streak + 1 : 1; lastTop = v }
     let plausible = v.map { OdoParse.plausible(Double($0), lastKm: lastKm) } ?? false
     var sure = false
     if let v = v, plausible {
-      // capture at once when the first reading is clearly right; otherwise two matching readings (a fraction of a second)
-      sure = streak >= 2
+      // capture at once when the first reading is clearly right; otherwise the same number twice in the last few frames
+      sure = votes >= 2
       if !sure, unit { sure = true }
       if !sure, let e = expectedKm, abs(Double(v) - e) <= OdoParse.tolerance(expected: e, lastKm: lastKm) { sure = true }
       if !sure, let last = lastKm, Double(v) >= last, Double(v) - last <= 1500 { sure = true }
@@ -719,7 +748,10 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     valueLabel.text = "\(v)"
     valueLabel.textColor = plausible ? .white : UIColor(red: 1, green: 0.8, blue: 0.4, alpha: 1)
     useButton.isHidden = false
-    useButton.setTitle(L("Use \(v) km", "استخدم \(v) كم"), for: .normal)
+    UIView.performWithoutAnimation {
+      useButton.setTitle(L("Use \(v) km", "استخدم \(v) كم"), for: .normal)
+      useButton.layoutIfNeeded()
+    }
     corners.strokeColor = (plausible ? green : UIColor.systemYellow).cgColor
     UISelectionFeedbackGenerator().selectionChanged()
   }
@@ -788,6 +820,8 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     useButton.isHidden = true
     useButton.backgroundColor = green
     useButton.tintColor = .white
+    useButton.setTitleColor(.white, for: .normal)
+    useButton.setTitleColor(UIColor(white: 1, alpha: 0.7), for: .disabled)
     useButton.titleLabel?.font = .systemFont(ofSize: 19, weight: .bold)
     useButton.layer.cornerRadius = 16
     useButton.addTarget(self, action: #selector(onUse), for: .touchUpInside)
