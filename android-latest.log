@@ -115,7 +115,7 @@ Downloading packages...
   file_selector_macos 0.9.4+2 (0.9.5+2 available)
   file_selector_platform_interface 2.6.2 (2.7.0 available)
   file_selector_windows 0.9.3+4 (0.9.3+6 available)
-  flutter_local_notifications 17.2.4 (23.1.0 available)
+  flutter_local_notifications 17.2.4 (23.2.0 available)
   flutter_local_notifications_linux 4.0.1 (9.0.0 available)
   flutter_local_notifications_platform_interface 7.2.0 (13.0.0 available)
   flutter_map 7.0.2 (8.4.0 available)
@@ -192,7 +192,7 @@ warning • The include file 'package:flutter_lints/flutter.yaml' in '/home/runn
 warning • Unused import: 'package:ft_vision/ft_vision.dart' • lib/ui/receipt_page.dart:6:8 • unused_import
 warning • Unused import: 'camera_page.dart' • lib/ui/receipt_page.dart:11:8 • unused_import
 
-3 issues found. (ran in 13.6s)
+3 issues found. (ran in 10.2s)
 == Build
 
 Running Gradle task 'assembleRelease'...                        
@@ -231,7 +231,7 @@ Generating lint files for backported methods only (compile API B)
 Generating lint files for com.tools.android:desugar_jdk_libs:1.2.2 (compile API R)
 Caught exception: Already watching path: /home/runner/work/FuelTrack/FuelTrack/mobile/android
 Generating lint files for com.tools.android:desugar_jdk_libs_configuration:2.0.4 (compile API R)
-Running Gradle task 'assembleRelease'...                          405.4s
+Running Gradle task 'assembleRelease'...                          309.7s
 ✓ Built build/app/outputs/flutter-apk/app-release.apk (87.1MB)
--rw-r--r-- 1 runner runner 87060517 Dec 15 09:09 build/FuelTrack.apk
+-rw-r--r-- 1 runner runner 87060519 Dec 15 11:05 build/FuelTrack.apk
 == BUILD OK
