@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace FuelTrack.Server.Services;
 
 /// <summary>Calculates distance, fuel and cost for a finished trip and raises its flags.</summary>
-public class TripProcessor(AppDbContext db, PriceService prices, SettingsService settings, RouteService routes, AuditService audit)
+public class TripProcessor(AppDbContext db, PriceService prices, SettingsService settings, RouteService routes, AuditService audit, ConsumptionService consumption)
 {
     public async Task<List<Flag>> ProcessAsync(Trip trip, CancellationToken ct = default)
     {
@@ -54,17 +54,41 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         trip.FinalDistanceKm = decision.FinalKm;
         trip.DistanceSource = decision.Source;
         var price = await prices.GetAsync(trip.StartUtc, vehicle.FuelGrade);
+
+        // How hard this trip was on fuel (traffic, stops, speed), relative to this car's average trip
+        var stoppedShare = StoppedShare(speedRows.Select(p => (p.TimestampUtc, p.SpeedKmh)).ToList(), s.WorkVisitMinutes);
+        trip.TrafficFactor = trip.IsManual || pts.Count < 2 ? 1.0 : UsageModel.TrafficWeight(trip.AvgSpeedKmh, stoppedShare);
+        var since = trip.StartUtc.AddDays(-90);
+        var others = await db.Trips.AsNoTracking()
+            .Where(t => t.VehicleId == trip.VehicleId && t.Id != trip.Id && t.TrafficFactor != null && t.StartUtc >= since && t.Status != TripStatus.Cancelled)
+            .Select(t => t.TrafficFactor!.Value).ToListAsync(ct);
+        var mean = others.Count >= 5 ? (others.Sum() + trip.TrafficFactor.Value) / (others.Count + 1) : 1.0;
+        var weight = Math.Round(trip.TrafficFactor.Value / mean, 3);
+
         if (decision.FinalKm is double km && price is decimal p)
         {
-            var est = FuelCalculator.Estimate(km, FuelCalculator.EffectiveLPer100Km(vehicle), p);
+            var est = FuelCalculator.Estimate(km, Math.Round(FuelCalculator.EffectiveLPer100Km(vehicle) * weight, 2), p);
             trip.LPer100KmUsed = est.LPer100Km;
             trip.EstimatedLitres = est.Litres;
             trip.FuelPriceAed = p;
             trip.EstimatedCostAed = est.CostAed;
+
+            // Official / personal (agreed rules: personal trips; the drive to/from home measured against the route via Tarahum)
+            var split = await SplitAsync(trip, pts, km, s, ct);
+            trip.OfficialKm = split.OfficialKm;
+            trip.PersonalKm = split.PersonalKm;
+            trip.SplitNote = split.Note.Length == 0 ? null : split.Note;
+            var share = km > 0 ? split.OfficialKm / km : 1;
+            trip.OfficialLitres = Math.Round(est.Litres * share, 2);
+            trip.PersonalLitres = Math.Round(est.Litres - trip.OfficialLitres.Value, 2);
+            trip.OfficialCostAed = Math.Round(est.CostAed * (decimal)share, 2);
+            trip.PersonalCostAed = est.CostAed - trip.OfficialCostAed;
         }
         else if (decision.FinalKm is null)
         {
             trip.EstimatedLitres = null; trip.EstimatedCostAed = null;   // no trustworthy distance: nothing is counted
+            trip.OfficialKm = trip.PersonalKm = trip.OfficialLitres = trip.PersonalLitres = null;
+            trip.OfficialCostAed = trip.PersonalCostAed = null;
         }
 
         // The car's current reading = the end reading of its most recent trip (not the highest ever, so one misread
@@ -73,6 +97,9 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
             && t.StartUtc > trip.StartUtc && t.EndOdometerKm != null, ct);
         if (trip.EndOdometerKm is double end && !decision.OdometerRejected && (isLatest || vehicle.LastOdometerKm is null))
             vehicle.LastOdometerKm = end;
+
+        // The car's measured consumption follows its trips and bills
+        await consumption.RefreshAsync(vehicle, ct);
 
         // 5. Flags (re-created each time so re-syncs don't duplicate them; resolved ones are kept)
         var prevEnd = await db.Trips.AsNoTracking()
@@ -112,6 +139,97 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         return flags;
     }
 
+    /// <summary>Share of driving time spent standing with the engine on (short stops: lights, queues). Long stops are visits.</summary>
+    private static double StoppedShare(List<(DateTime T, double? Kmh)> rows, int visitMinutes)
+    {
+        if (rows.Count < 2) return 0;
+        rows.Sort((a, b) => a.T.CompareTo(b.T));
+        double total = 0, stopped = 0, run = 0;
+        for (int i = 1; i < rows.Count; i++)
+        {
+            var dt = (rows[i].T - rows[i - 1].T).TotalMinutes;
+            if (dt <= 0 || dt > 10) { if (run < visitMinutes) { stopped += run; total += run; } run = 0; continue; }
+            if ((rows[i].Kmh ?? 0) < 5) { run += dt; }
+            else { if (run < visitMinutes) { stopped += run; total += run; } run = 0; total += dt; }
+        }
+        if (run < visitMinutes) { stopped += run; total += run; }
+        return total <= 0 ? 0 : stopped / total;
+    }
+
+    private record Visit(int From, int To, double Lat, double Lng);
+
+    /// <summary>Places where the car stayed (within 150 m) for at least the visit time — not counting Tarahum itself.</summary>
+    private static List<Visit> FindVisits(List<TrackPoint> pts, RuleSettings s)
+    {
+        var visits = new List<Visit>();
+        int i = 0;
+        while (i < pts.Count)
+        {
+            int j = i;
+            while (j + 1 < pts.Count && GeoMath.HaversineKm(pts[i].Lat, pts[i].Lng, pts[j + 1].Lat, pts[j + 1].Lng) <= 0.15) j++;
+            if ((pts[j].Utc - pts[i].Utc).TotalMinutes >= s.WorkVisitMinutes && j > i)
+            {
+                var atOffice = GeoMath.HaversineKm(pts[i].Lat, pts[i].Lng, s.OfficeLat, s.OfficeLng) <= 0.3;
+                if (!atOffice) visits.Add(new Visit(i, j, pts[i].Lat, pts[i].Lng));
+                i = j + 1;
+            }
+            else i++;
+        }
+        return visits;
+    }
+
+    private static double PathKm(List<TrackPoint> pts, int from, int to)
+    {
+        double km = 0;
+        for (int k = Math.Max(from, 0) + 1; k <= Math.Min(to, pts.Count - 1); k++)
+            km += GeoMath.HaversineKm(pts[k - 1].Lat, pts[k - 1].Lng, pts[k].Lat, pts[k].Lng);
+        return km;
+    }
+
+    private async Task<UsageModel.Split> SplitAsync(Trip trip, List<TrackPoint> rawPts, double km, RuleSettings s, CancellationToken ct)
+    {
+        if (trip.IsPersonal || (!trip.StartedFromHome && !trip.EndedAtHome) || trip.IsManual)
+            return UsageModel.SplitTrip(km, trip.IsPersonal, false, false, null, null, null, null);
+        var pts = rawPts.OrderBy(p => p.Utc).ToList();
+        if (pts.Count < 2)
+            return UsageModel.SplitTrip(km, false, false, false, null, null, null, null) with { Note = "No GPS route, so the home part could not be measured — counted as work." };
+
+        var gpsKm = PathKm(pts, 0, pts.Count - 1);
+        var scale = gpsKm > 0.1 ? km / gpsKm : 1;                          // GPS legs scaled to the trip's trusted distance
+        var visits = FindVisits(pts, s);
+        var notes = new List<string>();
+        double? firstLeg = null, routeFrom = null, lastLeg = null, routeBack = null;
+
+        if (visits.Count == 0 && trip.StartedFromHome && trip.EndedAtHome)
+            return new UsageModel.Split(0, km, "From home to home with no work visit of " + s.WorkVisitMinutes + " minutes or more — personal.");
+
+        if (trip.StartedFromHome)
+        {
+            var target = visits.Count > 0 ? visits[0] : null;
+            firstLeg = (target is null ? gpsKm : PathKm(pts, 0, target.From)) * scale;
+            var (tLat, tLng) = target is null ? (pts[^1].Lat, pts[^1].Lng) : (target.Lat, target.Lng);
+            var r = await routes.TollFreeKmAsync(s.OfficeLat, s.OfficeLng, tLat, tLng, ct);
+            routeFrom = r.Km;
+            if (r.Km is null) notes.Add("Route service unavailable — the home part is counted as work for now and will be rechecked.");
+            else if (!r.TollFree) notes.Add("(No Salik-free route found; the shortest route was used.)");
+        }
+        if (trip.EndedAtHome)
+        {
+            var lastVisit = visits.Count > 0 ? visits[^1] : null;
+            lastLeg = (lastVisit is null ? gpsKm : PathKm(pts, lastVisit.To, pts.Count - 1)) * scale;
+            var (fLat, fLng) = lastVisit is null ? (pts[0].Lat, pts[0].Lng) : (lastVisit.Lat, lastVisit.Lng);
+            var atOffice = GeoMath.HaversineKm(fLat, fLng, s.OfficeLat, s.OfficeLng) <= 0.3;
+            var r = atOffice ? (Km: (double?)0, TollFree: true) : await routes.TollFreeKmAsync(fLat, fLng, s.OfficeLat, s.OfficeLng, ct);
+            routeBack = r.Km;
+            if (r.Km is null) notes.Add("Route service unavailable — the home part is counted as work for now and will be rechecked.");
+            else if (!r.TollFree) notes.Add("(No Salik-free route found; the shortest route was used.)");
+        }
+        // route unknown: do not charge the driver for it (counted as work, rechecked later)
+        var split = UsageModel.SplitTrip(km, false, trip.StartedFromHome && routeFrom is not null, trip.EndedAtHome && routeBack is not null,
+            firstLeg, routeFrom, lastLeg, routeBack);
+        return notes.Count == 0 ? split : split with { Note = (split.Note + "\n" + string.Join("\n", notes.Distinct())).Trim() };
+    }
+
     /// <summary>Removes this item's open auto-flags and adds the new set. Resolved/dismissed flags stay as history.</summary>
     public async Task<List<Flag>> ReplaceFlagsAsync(Guid employeeId, List<FlagResult> results,
         Guid? tripId = null, Guid? receiptId = null, CancellationToken ct = default)
@@ -135,7 +253,7 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
 }
 
 /// <summary>Checks a fuel bill and updates the car's learned consumption on full-tank fills.</summary>
-public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsService settings, TripProcessor trips)
+public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsService settings, TripProcessor trips, ConsumptionService consumption)
 {
     public async Task<List<Flag>> ProcessAsync(FuelReceipt r, CancellationToken ct = default)
     {
@@ -216,6 +334,7 @@ public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsServ
 
         if (r.IsFullTank && r.OdometerKm is > 0)
             await RelearnConsumptionAsync(vehicle, ct);
+        await consumption.RefreshAsync(vehicle, ct);
 
         r.UpdatedUtc = DateTime.UtcNow;
         return flags;

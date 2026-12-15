@@ -122,6 +122,8 @@ class _MyTripsPageState extends State<MyTripsPage> {
               Expanded(child: _stat('${shown.where((t) => (t['purpose'] ?? '').toString().isEmpty).length}', 'No purpose')),
             ]),
             const SizedBox(height: 12),
+            MonthUsageCard(month: DateFormat('yyyy-MM').format(_dates.start), employeeId: '${AppState.I.me?['id'] ?? ''}'),
+            const SizedBox(height: 12),
             if (shown.isEmpty) const Panel(child: Text('No trips for these dates.', style: TextStyle(color: Brand.ink2))),
             for (final t in shown) Padding(padding: const EdgeInsets.only(bottom: 8), child: _row(t)),
           ],
@@ -165,6 +167,12 @@ class _MyTripsPageState extends State<MyTripsPage> {
               decoration: BoxDecoration(color: color.withOpacity(.1), borderRadius: BorderRadius.circular(99)),
               child: Text(label, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600))),
         ]),
+        if (t['isPersonal'] == true || ((t['personalKm'] as num?) ?? 0) > 0.05)
+          Padding(padding: const EdgeInsets.only(top: 6), child: w.Text(
+              t['isPersonal'] == true
+                  ? tr('Personal trip')
+                  : '${tr('Tarahum work')} ${km1(t['officialKm'] as num?)} km · ${tr('Personal')} ${km1(t['personalKm'] as num?)} km',
+              style: const TextStyle(color: Brand.warn, fontSize: 13, fontWeight: FontWeight.w600))),
         if ((t['notes'] ?? '').toString().isNotEmpty)
           Padding(padding: const EdgeInsets.only(top: 6), child: w.Text('${t['notes']}', style: const TextStyle(color: Brand.ink2, fontSize: 13, fontStyle: FontStyle.italic))),
       ]),
@@ -185,13 +193,18 @@ class _MyTripDetailState extends State<MyTripDetail> {
   String? _purpose;
   final _other = TextEditingController();
   late final _notes = TextEditingController(text: '${widget.trip['notes'] ?? ''}');
+  late bool _personal = widget.trip['isPersonal'] == true;
+  late bool _fromHome = widget.trip['startedFromHome'] == true;
+  late bool _toHome = widget.trip['endedAtHome'] == true;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
     final p = '${widget.trip['purpose'] ?? ''}';
-    if (purposes.contains(p)) {
+    if (p == 'Personal') {
+      _purpose = null;
+    } else if (purposes.contains(p)) {
       _purpose = p;
     } else if (p.isNotEmpty) {
       _purpose = 'Other work';
@@ -203,7 +216,10 @@ class _MyTripDetailState extends State<MyTripDetail> {
     final purpose = _purpose == 'Other work' && _other.text.trim().isNotEmpty ? 'Other work: ${_other.text.trim()}' : _purpose;
     setState(() => _busy = true);
     try {
-      await Api.post('/api/trips/${widget.trip['id']}/details', {'purpose': purpose, 'notes': _notes.text.trim()});
+      await Api.post('/api/trips/${widget.trip['id']}/details', {
+        'purpose': _personal ? 'Personal' : purpose, 'notes': _notes.text.trim(),
+        'isPersonal': _personal, 'startedFromHome': !_personal && _fromHome, 'endedAtHome': !_personal && _toHome,
+      });
       if (!mounted) return;
       snack(context, 'Saved');
       Navigator.pop(context);
@@ -233,13 +249,31 @@ class _MyTripDetailState extends State<MyTripDetail> {
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ServerTripPage(tripId: '${t['id']}', title: tr('Trip')))),
           icon: const Icon(Icons.map_outlined), label: const Text('Show route, photos and details'),
         ),
+        const SizedBox(height: 10),
+        SplitCard(trip: t),
         const SizedBox(height: 20),
-        const Text('Purpose', style: TextStyle(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 8, children: [
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, icon: Icon(Icons.business_center_outlined), label: Text('Tarahum work')),
+            ButtonSegment(value: true, icon: Icon(Icons.person_outline), label: Text('Personal')),
+          ],
+          selected: {_personal},
+          onSelectionChanged: (v) => setState(() => _personal = v.first),
+        ),
+        if (!_personal) ...[
+          const SizedBox(height: 8),
+          SwitchListTile(contentPadding: EdgeInsets.zero, value: _fromHome, onChanged: (v) => setState(() => _fromHome = v),
+              title: const Text('Started from home')),
+          SwitchListTile(contentPadding: EdgeInsets.zero, value: _toHome, onChanged: (v) => setState(() => _toHome = v),
+              title: const Text('Ended at home')),
+        ],
+        const SizedBox(height: 12),
+        if (!_personal) const Text('Purpose', style: TextStyle(fontWeight: FontWeight.w700)),
+        if (!_personal) const SizedBox(height: 8),
+        if (!_personal) Wrap(spacing: 8, runSpacing: 8, children: [
           for (final p in purposes) ChoiceChip(label: Text(p), selected: _purpose == p, onSelected: (sel) => setState(() => _purpose = sel ? p : null)),
         ]),
-        if (_purpose == 'Other work') ...[
+        if (!_personal && _purpose == 'Other work') ...[
           const SizedBox(height: 10),
           TextField(controller: _other, maxLines: 2, maxLength: 150,
               decoration: InputDecoration(labelText: tr('What was the trip for?'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
@@ -253,6 +287,119 @@ class _MyTripDetailState extends State<MyTripDetail> {
           child: Text(_busy ? 'Saving…' : 'Save'),
         ),
       ]),
+    );
+  }
+}
+
+/// Official vs personal for one trip: km, litres and AED, with the reason when part of it is personal.
+class SplitCard extends StatelessWidget {
+  final Map<String, dynamic> trip;
+  const SplitCard({super.key, required this.trip});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = trip;
+    final personalTrip = t['isPersonal'] == true;
+    num? n(String k) => t[k] as num?;
+    final km = n('finalDistanceKm');
+    final offKm = n('officialKm') ?? (personalTrip ? 0 : km);
+    final perKm = n('personalKm') ?? (personalTrip ? km : 0);
+    final offL = n('officialLitres') ?? (personalTrip ? 0 : n('estimatedLitres'));
+    final perL = n('personalLitres') ?? (personalTrip ? n('estimatedLitres') : 0);
+    final offA = n('officialCostAed') ?? (personalTrip ? 0 : n('estimatedCostAed'));
+    final perA = n('personalCostAed') ?? (personalTrip ? n('estimatedCostAed') : 0);
+    Widget col(String title, Color c, num? k, num? l, num? a) => Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: c.withOpacity(.07), borderRadius: BorderRadius.circular(14), border: Border.all(color: c.withOpacity(.3))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              w.Text(tr(title), style: TextStyle(color: c, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              w.Text('${km1(k)} km', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              w.Text('${km1(l)} L · ${aed(a)} ${tr('AED')}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+            ]),
+          ),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        col('Tarahum work', Brand.primary, offKm, offL, offA),
+        const SizedBox(width: 10),
+        col('Personal', Brand.warn, perKm, perL, perA),
+      ]),
+      if ((t['splitNote'] ?? '').toString().isNotEmpty) ...[
+        const SizedBox(height: 6),
+        w.Text(tr('${t['splitNote']}'), style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+      ],
+    ]);
+  }
+}
+
+/// This month: Tarahum work vs personal (km, litres, AED), from the server's monthly figures.
+class MonthUsageCard extends StatefulWidget {
+  final String month;
+  final String? employeeId;
+  const MonthUsageCard({super.key, required this.month, this.employeeId});
+  @override
+  State<MonthUsageCard> createState() => _MonthUsageCardState();
+}
+
+class _MonthUsageCardState extends State<MonthUsageCard> {
+  late Future<dynamic> _f = _fetch();
+  Future<dynamic> _fetch() {
+    final q = widget.employeeId == null || widget.employeeId!.isEmpty ? '' : '&employeeId=${widget.employeeId}';
+    return Api.get('/api/usage/monthly?month=${widget.month}$q');
+  }
+
+  @override
+  void didUpdateWidget(MonthUsageCard old) {
+    super.didUpdateWidget(old);
+    if (old.month != widget.month || old.employeeId != widget.employeeId) _f = _fetch();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final month = widget.month;
+    return FutureBuilder<dynamic>(
+      future: _f,
+      builder: (context, snap) {
+        final rows = snap.hasData ? ((snap.data as Map)['rows'] as List? ?? const []) : const [];
+        if (rows.isEmpty) return const SizedBox.shrink();
+        final r = Map<String, dynamic>.from(rows.first as Map);
+        num? n(String k) => r[k] as num?;
+        Widget col(String title, Color c, num? k, num? l, num? a, [String? sub]) => Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: c.withOpacity(.07), borderRadius: BorderRadius.circular(14), border: Border.all(color: c.withOpacity(.3))),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  w.Text(tr(title), style: TextStyle(color: c, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  w.Text('${km1(k)} km', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                  w.Text('${km1(l)} L · ${aed(a)} ${tr('AED')}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+                  if (sub != null) w.Text(sub, style: const TextStyle(color: Brand.ink2, fontSize: 11)),
+                ]),
+              ),
+            );
+        final unlogged = n('unloggedKm') ?? 0;
+        final src = '${r['figureSource'] ?? ''}';
+        return Panel(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            w.Text(DateFormat('MMMM yyyy').format(DateTime.parse('$month-01')), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            const SizedBox(height: 10),
+            Row(children: [
+              col('Tarahum work', Brand.primary, n('officialKm'), n('officialLitres'), n('officialAed')),
+              const SizedBox(width: 10),
+              col('Personal', Brand.warn, n('personalKm'), n('personalLitres'), n('personalAed'),
+                  unlogged > 0 ? '${tr('incl.')} ${km1(unlogged)} km ${tr('without a trip')}' : null),
+            ]),
+            const SizedBox(height: 8),
+            w.Text(
+              '${tr('Fuel bills')}: ${km1(n('billsLitres'))} L · ${aed(n('billsAed'))} ${tr('AED')}   ·   '
+              '${km1(n('lPer100Km'))} L/100 km ${src == 'measured' ? tr('(measured from your bills)') : tr('(provisional until enough bills)')}',
+              style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+          ]),
+        );
+      },
     );
   }
 }

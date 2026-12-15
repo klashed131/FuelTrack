@@ -60,6 +60,17 @@ public class Vehicle : Entity
     /// <summary>Multiplier on the rated figure for city driving (UAE traffic + A/C). Default 1.15.</summary>
     public double CityFactor { get; set; } = 1.15;
     public double? LastOdometerKm { get; set; }
+    // v0.9.7: engine details picked by the driver, and the car's measured consumption
+    public double? EngineLitres { get; set; }
+    public int? Cylinders { get; set; }
+    /// <summary>Where the starting figure came from ("model", "engine size", "manual").</summary>
+    public string? StartingFigureSource { get; set; }
+    /// <summary>Measured from this car's own bills ÷ its odometer km (the figure every calculation uses once known).</summary>
+    public double? MeasuredLPer100Km { get; set; }
+    public double? MeasuredKm { get; set; }
+    public double? MeasuredLitres { get; set; }
+    public DateTime? MeasuredFromUtc { get; set; }
+    public DateTime? MeasuredToUtc { get; set; }
 
     // Odometer camera profile (set once per car from a reference photo)
     public OdometerDisplayType OdometerDisplayType { get; set; } = OdometerDisplayType.DigitalSegment;
@@ -110,6 +121,22 @@ public class Trip : Entity
     /// <summary>Other information the driver adds about the trip (free text).</summary>
     public string? DriverNote { get; set; }
     public string? ClientOrProject { get; set; }
+    // v0.9.7: official / personal
+    /// <summary>The driver chose "personal" when starting: nothing is charged to Tarahum.</summary>
+    public bool IsPersonal { get; set; }
+    public bool StartedFromHome { get; set; }
+    public bool EndedAtHome { get; set; }
+    public string? Destination { get; set; }
+    public double? OfficialKm { get; set; }
+    public double? PersonalKm { get; set; }
+    public double? OfficialLitres { get; set; }
+    public double? PersonalLitres { get; set; }
+    public decimal? OfficialCostAed { get; set; }
+    public decimal? PersonalCostAed { get; set; }
+    /// <summary>How hard this trip was on fuel vs the car's average (traffic, stops, speed), 1.0 = average.</summary>
+    public double? TrafficFactor { get; set; }
+    /// <summary>Plain-language explanation of the official / personal split.</summary>
+    public string? SplitNote { get; set; }
     public TripStatus Status { get; set; } = TripStatus.Active;
 
     public DateTime StartUtc { get; set; }

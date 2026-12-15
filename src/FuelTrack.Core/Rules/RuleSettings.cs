@@ -39,6 +39,13 @@ public record RuleSettings
     public double SpeedLimitKmh { get; init; } = 140;
     /// <summary>Tell the employee's manager every time new trips/bills arrive from a phone.</summary>
     public bool NotifyManagersOnSync { get; init; } = true;
-    /// <summary>Server addresses the app tries in order (office LAN first, then internet).</summary>
+    /// <summary>Tarahum office location: trips to/from home are measured against the route back to here.</summary>
+    public double OfficeLat { get; init; } = 25.2321436;
+    public double OfficeLng { get; init; } = 55.5612512;
+    /// <summary>A stop at least this long at one place counts as a work visit (minutes).</summary>
+    public int WorkVisitMinutes { get; init; } = 10;
+    /// <summary>Bills ÷ odometer km over at least this distance give the car's measured consumption (km).</summary>
+    public double MinKmToMeasure { get; init; } = 300;
+        /// <summary>Server addresses the app tries in order (office LAN first, then internet).</summary>
     public string[] ServerAddresses { get; init; } = { "http://fueltrack-server.local:5080" };
 }

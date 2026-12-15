@@ -50,6 +50,7 @@ builder.Services.AddScoped<SettingsService>();
 builder.Services.AddScoped<AuditService>();
 builder.Services.AddScoped<PriceService>();
 builder.Services.AddScoped<TripProcessor>();
+builder.Services.AddScoped<ConsumptionService>();
 builder.Services.AddScoped<ReceiptProcessor>();
 builder.Services.AddScoped<FuelUsageService>();
 builder.Services.AddScoped<TopUpService>();
@@ -113,21 +114,48 @@ using (var scope = app.Services.CreateScope())
         await db.SaveChangesAsync();
     }
 
-    // One-time: re-check recent trips with the impossible-odometer rule (v0.9.6), oldest first so each car's reading follows on
-    const string tripKey = "Maint.RecheckTrips.v0.9.6";
-    if (!await db.AppSettings.AnyAsync(x => x.Key == tripKey))
-    {
-        var tp = scope.ServiceProvider.GetRequiredService<TripProcessor>();
-        var since = DateTime.UtcNow.AddDays(-120);
-        foreach (var t in await db.Trips.Where(t => t.StartUtc >= since && t.EndUtc != null).OrderBy(t => t.StartUtc).ToListAsync())
-        {
-            try { await tp.ProcessAsync(t); await db.SaveChangesAsync(); }
-            catch (Exception ex) { app.Logger.LogWarning(ex, "Recheck of trip {Id} failed", t.Id); }
-        }
-        db.AppSettings.Add(new AppSetting { Key = tripKey, Value = DateTime.UtcNow.ToString("o") });
-        await db.SaveChangesAsync();
-    }
 }
+
+// One-time after upgrading to v0.9.7: recalculate recent trips with the agreed rules (measured consumption, official /
+// personal split, impossible-odometer check). Runs in the background so the portal is available straight away.
+app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
+{
+    const string key = "Maint.Recalculate.v0.9.7";
+    try
+    {
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        if (await db.AppSettings.AnyAsync(x => x.Key == key)) return;
+        var tp = scope.ServiceProvider.GetRequiredService<TripProcessor>();
+        var cs = scope.ServiceProvider.GetRequiredService<ConsumptionService>();
+        var since = DateTime.UtcNow.AddDays(-150);
+        // pass 1 checks every trip's odometer; then each car is measured from its bills; pass 2 uses the measured figures
+        for (var pass = 1; pass <= 2; pass++)
+        {
+            if (pass == 2)
+            {
+                foreach (var v in await db.Vehicles.ToListAsync()) { v.StartingFigureSource = v.StartingFigureSource == "manual" ? "manual" : null; await cs.RefreshAsync(v); }
+                await db.SaveChangesAsync();
+            }
+            var ids = await db.Trips.Where(t => t.StartUtc >= since && t.EndUtc != null && t.Status != TripStatus.Active && t.Status != TripStatus.Cancelled)
+                .OrderBy(t => t.StartUtc).Select(t => t.Id).ToListAsync();
+            foreach (var id in ids)
+            {
+                try
+                {
+                    var t = await db.Trips.FirstAsync(x => x.Id == id);
+                    await tp.ProcessAsync(t);
+                    await db.SaveChangesAsync();
+                }
+                catch (Exception ex) { app.Logger.LogWarning(ex, "Recalculation of trip {Id} failed", id); }
+            }
+        }
+        db.AppSettings.Add(new AppSetting { Key = key, Value = DateTime.UtcNow.ToString("o") });
+        await db.SaveChangesAsync();
+        app.Logger.LogInformation("v0.9.7 recalculation finished");
+    }
+    catch (Exception ex) { app.Logger.LogError(ex, "v0.9.7 recalculation failed (will retry at next start)"); }
+}));
 
 // Web dashboard (wwwroot) at http://<server>:5080/
 // The page is always sent fresh and points to this server version's files (?v=<version>), so after an upgrade

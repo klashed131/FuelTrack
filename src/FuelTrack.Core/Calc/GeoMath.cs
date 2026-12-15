@@ -39,6 +39,17 @@ public static class GeoMath
 
     private const double EarthRadiusKm = 6371.0088;
 
+    /// <summary>Metres from point P to the segment A–B (flat-earth approximation, fine for short segments).</summary>
+    public static double DistanceToSegmentM(double pLat, double pLng, double aLat, double aLng, double bLat, double bLng)
+    {
+        var k = Math.Cos(pLat * Math.PI / 180) * 111_320.0;
+        double ax = (aLng - pLng) * k, ay = (aLat - pLat) * 110_540.0, bx = (bLng - pLng) * k, by = (bLat - pLat) * 110_540.0;
+        double dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+        var t = len2 == 0 ? 0 : Math.Clamp(-(ax * dx + ay * dy) / len2, 0, 1);
+        double cx = ax + t * dx, cy = ay + t * dy;
+        return Math.Sqrt(cx * cx + cy * cy);
+    }
+
     public static double HaversineKm(double lat1, double lng1, double lat2, double lng2)
     {
         static double Rad(double d) => d * Math.PI / 180.0;

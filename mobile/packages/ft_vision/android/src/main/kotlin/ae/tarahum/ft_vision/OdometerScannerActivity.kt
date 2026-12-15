@@ -84,6 +84,8 @@ class OdometerScannerActivity : ComponentActivity() {
     // reading state (analysis thread)
     @Volatile private var finished = false
     @Volatile private var latestFrame: Bitmap? = null      // upright full frame
+    @Volatile private var readFrame: Bitmap? = null        // the exact frame the current reading came from (saved as the photo)
+    @Volatile private var readValue: Int? = null
     @Volatile private var boxInView: RectF? = null
     @Volatile private var viewW = 0
     @Volatile private var viewH = 0
@@ -207,6 +209,7 @@ class OdometerScannerActivity : ComponentActivity() {
             val obs = read(frame, crop, if (probe) 2 else 0)
             val scores = OdoParse.score(obs, minDigits, maxDigits, lastKm, expectedKm, style)
             val top = scores.maxByOrNull { it.value }?.key
+            if (top != null && (top != readValue || readFrame == null)) { readFrame = frame; readValue = top }
             if (top == null) missStreak++ else { missStreak = 0; if (probe) useInverted = true }
             if (OdoParse.showsMiles(obs)) milesSeen = true
             tripFrames = if (top == null && OdoParse.tripShowing(obs)) tripFrames + 1 else 0
@@ -266,9 +269,13 @@ class OdometerScannerActivity : ComponentActivity() {
         val plausible = v?.let { OdoParse.plausible(it.toDouble(), lastKm) } ?: false
         var sure = false
         if (v != null && plausible) {
+            // capture at once when the first reading is clearly right; otherwise two matching readings (same rule as iPhone)
             sure = streak >= 2
+            if (!sure && unit) sure = true
             val e = expectedKm
-            if (!sure && unit && e != null && abs(v - e) <= OdoParse.tolerance(e, lastKm)) sure = true
+            if (!sure && e != null && abs(v - e) <= OdoParse.tolerance(e, lastKm)) sure = true
+            val last = lastKm
+            if (!sure && last != null && v >= last && v - last <= 1500) sure = true
         }
         if (v == null) {
             if (tripFrames >= 6) status(L("Trip meter showing – press the ODO/TRIP button until ODO shows", "عداد الرحلة ظاهر – اضغط ODO/TRIP حتى يظهر ODO"), true)
@@ -438,7 +445,7 @@ class OdometerScannerActivity : ComponentActivity() {
         useButton.isEnabled = false
         shutter.isEnabled = false
         Thread {
-            val frame = latestFrame
+            val frame = if (value != null && value == readValue && readFrame != null) readFrame else latestFrame
             var path: String? = null
             var finalValue = value
             val photoTexts = mutableListOf<String>()

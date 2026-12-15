@@ -22,6 +22,7 @@ import 'my_trips_page.dart';
 import '../api.dart';
 import '../app_update.dart';
 import 'portal_page.dart';
+import 'trip_start_sheet.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
 import 'trip_map.dart';
@@ -151,6 +152,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final perm = await TripService.ensurePermission();
     if (perm != null) { if (mounted) snack(context, perm, error: true); return; }
     final posFuture = TripService.currentPosition();
+    if (!mounted) return;
+    // Official or personal, purpose and destination are asked now, at the start
+    final intent = await askTripIntent(context);
+    if (intent == null || !mounted) return;
     final last = await _lastOdometer(v['id']);
     if (!mounted) return;
     final cap = await captureOdometer(context, title: 'Start: odometer', vehicle: v, lastKm: last);
@@ -158,7 +163,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final pos = await posFuture;
     if (pos == null) { if (mounted) snack(context, 'Could not get your location. Try again outside.', error: true); return; }
     final readingId = await _saveReading(cap, v['id'], 'TripStart', pos.latitude, pos.longitude);
-    await TripService.I.start(vehicleId: v['id'], readingId: readingId, at: pos);
+    await TripService.I.start(vehicleId: v['id'], readingId: readingId, at: pos, intent: intent);
     if (mounted) snack(context, 'Trip started. Drive safely — you can lock your phone.');
   }
 
@@ -176,8 +181,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final readingId = await _saveReading(cap, v['id'], 'TripEnd', pos?.latitude, pos?.longitude);
     final summary = await TripService.I.finish(readingId: readingId, startOdo: startOdo ?? cap.confirmed, endOdo: cap.confirmed, at: pos);
     if (!mounted) return;
-    final purpose = await Navigator.push<String?>(context, MaterialPageRoute(builder: (_) => SummaryPage(summary: summary)));
-    await TripService.I.confirm(purpose);
+    final end = await Navigator.push<TripEnd>(context, MaterialPageRoute(builder: (_) => SummaryPage(summary: summary,
+        personal: (t['is_personal'] ?? 0) == 1, purpose: t['purpose'] as String?)));
+    await TripService.I.confirm(end ?? TripEnd(personal: (t['is_personal'] ?? 0) == 1, purpose: t['purpose'] as String?));
     await AppState.I.refreshPending();
     await _loadRecent();
     _sync(quiet: true);
@@ -558,18 +564,30 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 /// Shown after "Stop trip": the driver checks and confirms. Purpose is one optional tap.
 class SummaryPage extends StatefulWidget {
   final Map<String, dynamic> summary;
-  const SummaryPage({super.key, required this.summary});
+  final bool personal;
+  final String? purpose;
+  const SummaryPage({super.key, required this.summary, this.personal = false, this.purpose});
   @override
   State<SummaryPage> createState() => _SummaryPageState();
 }
 
 class _SummaryPageState extends State<SummaryPage> {
-  String? _purpose;
-  final _other = TextEditingController();
-  static const purposes = ['Client meeting', 'Delivery / pickup', 'Site visit', 'Bank / government', 'Other work'];
+  late bool _personal = widget.personal;
+  late String? _purpose = _initialPurpose();
+  late final _other = TextEditingController(text: (widget.purpose ?? '').startsWith('Other work: ') ? widget.purpose!.substring(12) : '');
+  bool? _toHome;
+  static const purposes = tripPurposes;
+
+  String? _initialPurpose() {
+    final p = widget.purpose;
+    if (p == null || p == 'Personal') return null;
+    if (p.startsWith('Other work')) return 'Other work';
+    return purposes.contains(p) ? p : null;
+  }
 
   /// "Other work" carries what the driver wrote, e.g. "Other work: donation delivery to Al Quoz".
-  String? get _result => _purpose == 'Other work' && _other.text.trim().isNotEmpty ? 'Other work: ${_other.text.trim()}' : _purpose;
+  String? get _result => _personal ? 'Personal' : _purpose == 'Other work' && _other.text.trim().isNotEmpty ? 'Other work: ${_other.text.trim()}' : _purpose;
+  bool get _ready => _personal || (_purpose != null && _toHome != null);
 
   @override
   Widget build(BuildContext context) {
@@ -617,18 +635,45 @@ class _SummaryPageState extends State<SummaryPage> {
                     style: TextStyle(color: Color(0xFF78350F)))),
           ],
           const SizedBox(height: 20),
-          const Text('Purpose (optional)', style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final p in purposes) ChoiceChip(label: Text(p), selected: _purpose == p, onSelected: (sel) => setState(() => _purpose = sel ? p : null)),
-          ]),
-          if (_purpose == 'Other work') ...[
-            const SizedBox(height: 10),
-            TextField(controller: _other, autofocus: true, maxLines: 2, maxLength: 150,
-                decoration: InputDecoration(labelText: tr('What was the trip for?'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, icon: Icon(Icons.business_center_outlined), label: Text('Tarahum work')),
+              ButtonSegment(value: true, icon: Icon(Icons.person_outline), label: Text('Personal')),
+            ],
+            selected: {_personal},
+            onSelectionChanged: (v) => setState(() => _personal = v.first),
+          ),
+          if (!_personal) ...[
+            const SizedBox(height: 16),
+            const Text('Purpose', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final p in purposes) ChoiceChip(label: Text(p), selected: _purpose == p, onSelected: (sel) => setState(() => _purpose = sel ? p : null)),
+            ]),
+            if (_purpose == 'Other work') ...[
+              const SizedBox(height: 10),
+              TextField(controller: _other, maxLines: 2, maxLength: 150,
+                  decoration: InputDecoration(labelText: tr('What was the trip for?'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
+            ],
+            const SizedBox(height: 16),
+            const Text('Where does the trip end?', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              ChoiceChip(avatar: const Icon(Icons.apartment, size: 18), label: const Text('Tarahum or a work place'),
+                  selected: _toHome == false, onSelected: (_) => setState(() => _toHome = false)),
+              ChoiceChip(avatar: const Icon(Icons.home_outlined, size: 18), label: const Text('Home'),
+                  selected: _toHome == true, onSelected: (_) => setState(() => _toHome = true)),
+            ]),
+            if (_toHome == true) ...[
+              const SizedBox(height: 6),
+              const Text('The drive home counts as work up to the distance back to Tarahum; any extra is personal.',
+                  style: TextStyle(color: Brand.ink2, fontSize: 12)),
+            ],
           ],
           const SizedBox(height: 28),
-          FilledButton(onPressed: () => Navigator.pop(context, _result), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(58)),
+          FilledButton(
+              onPressed: _ready ? () => Navigator.pop(context, TripEnd(personal: _personal, purpose: _result, toHome: !_personal && _toHome == true)) : null,
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(58)),
               child: const Text('Confirm trip', style: TextStyle(fontSize: 18))),
         ]),
       ),

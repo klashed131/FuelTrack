@@ -26,7 +26,8 @@ public record TripDto(
     double StartLat, double StartLng, string? StartPlace,
     double? EndLat, double? EndLng, string? EndPlace,
     Guid? StartOdometerReadingId, Guid? EndOdometerReadingId,
-    int IdleAlertsCount, bool MockLocationDetected);
+    int IdleAlertsCount, bool MockLocationDetected,
+    bool IsPersonal = false, bool StartedFromHome = false, bool EndedAtHome = false, string? Destination = null);
 
 public record TripStopDto(Guid Id, Guid TripId, double Lat, double Lng, string? PlaceName, DateTime ArrivedUtc, DateTime? LeftUtc, string? Note);
 
@@ -69,7 +70,7 @@ public record SyncPull(DateTime ServerUtc, MeDto Me, List<VehicleDto> Vehicles, 
 
 // ---------- Phone-side setup ----------
 public record VehicleUpsert(string PlateNumber, string Make, string Model, int? Year, FuelGrade FuelGrade,
-    double TankCapacityLitres, double RatedLPer100Km, double? CityFactor);
+    double TankCapacityLitres, double RatedLPer100Km, double? CityFactor, double? EngineLitres = null, int? Cylinders = null);
 
 public record OdometerProfileUpdate(OdometerDisplayType DisplayType, int DigitCount, double X, double Y, double W, double H);
 

@@ -48,6 +48,8 @@ class SyncService {
                 'endLat': t['end_lat'], 'endLng': t['end_lng'], 'endPlace': t['end_place'],
                 'startOdometerReadingId': t['start_reading_id'], 'endOdometerReadingId': t['end_reading_id'],
                 'idleAlertsCount': t['idle_alerts'] ?? 0, 'mockLocationDetected': (t['mock'] ?? 0) == 1,
+                'isPersonal': (t['is_personal'] ?? 0) == 1, 'startedFromHome': (t['from_home'] ?? 0) == 1,
+                'endedAtHome': (t['to_home'] ?? 0) == 1, 'destination': t['destination'],
               }).toList(),
           'stops': stops.map((s) => {
                 'id': s['id'], 'tripId': s['trip_id'], 'lat': s['lat'], 'lng': s['lng'], 'placeName': s['place'],

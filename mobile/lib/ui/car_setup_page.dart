@@ -26,6 +26,10 @@ class _CarSetupPageState extends State<CarSetupPage> {
   late final _tank = TextEditingController(text: (widget.existing?['tankCapacityLitres'] ?? 60).toString());
   late final _l100 = TextEditingController(text: (widget.existing?['ratedLPer100Km'] ?? 8).toString());
   late String _grade = widget.existing?['fuelGrade'] ?? 'Special95';
+  late String _engine = (widget.existing?['engineLitres'] as num?)?.toStringAsFixed(1) ?? '';
+  late String _cyl = (widget.existing?['cylinders'] as num?)?.toString() ?? '';
+  static const _engines = ['1.0', '1.2', '1.3', '1.4', '1.5', '1.6', '1.8', '2.0', '2.2', '2.4', '2.5', '2.7', '2.8', '3.0', '3.3', '3.5', '3.6', '3.8',
+    '4.0', '4.5', '4.6', '4.8', '5.0', '5.3', '5.6', '5.7', '6.2'];
   String _display = 'DigitalSegment';
   int _digits = 6;
   bool _busy = false;
@@ -118,9 +122,25 @@ class _CarSetupPageState extends State<CarSetupPage> {
     if (v != null) setState(() => _year.text = v);
   }
 
+  Future<void> _pickEngine() async {
+    final v = await pickWithSearch(context, title: 'Engine size (litres)', items: _engines, hint: 'e.g. 3.8', current: _engine,
+        allowCustom: true, keyboard: const TextInputType.numberWithOptions(decimal: true));
+    if (v != null && double.tryParse(v) != null) setState(() => _engine = double.parse(v).toStringAsFixed(1));
+  }
+
+  Future<void> _pickCylinders() async {
+    final v = await pickWithSearch(context, title: 'Cylinders', items: const ['3', '4', '5', '6', '8', '10', '12'], hint: 'e.g. 6',
+        current: _cyl, allowCustom: false, keyboard: TextInputType.number);
+    if (v != null) setState(() => _cyl = v);
+  }
+
   Future<void> _save() async {
     if (_plate.text.trim().isEmpty || _make.text.trim().isEmpty || _model.text.trim().isEmpty) {
       snack(context, 'Enter the plate number, make and model.', error: true);
+      return;
+    }
+    if (_engine.isEmpty || _cyl.isEmpty) {
+      snack(context, 'Choose the engine size and the number of cylinders.', error: true);
       return;
     }
     setState(() => _busy = true);
@@ -130,6 +150,7 @@ class _CarSetupPageState extends State<CarSetupPage> {
         'plateNumber': _plate.text.trim(), 'make': _make.text.trim(), 'model': _model.text.trim(),
         'year': int.tryParse(_year.text), 'fuelGrade': _grade,
         'tankCapacityLitres': double.tryParse(_tank.text) ?? 60, 'ratedLPer100Km': double.tryParse(_l100.text) ?? 8, 'cityFactor': null,
+        'engineLitres': double.tryParse(_engine), 'cylinders': int.tryParse(_cyl),
       };
       if (widget.existing == null) {
         await Api.post('/api/vehicles?id=$id', body);
@@ -177,10 +198,15 @@ class _CarSetupPageState extends State<CarSetupPage> {
         ]),
         const SizedBox(height: 10),
         Row(children: [
-          Expanded(child: TextField(controller: _tank, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: tr('Tank size (L)')))),
+          Expanded(child: PickerField(label: 'Engine size (L)', hint: 'Choose', value: _engine, onTap: _pickEngine)),
           const SizedBox(width: 10),
-          Expanded(child: TextField(controller: _l100, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: tr('L per 100 km'), helperText: tr('Filled in from the model; edit if needed')))),
+          Expanded(child: PickerField(label: 'Cylinders', hint: 'Choose', value: _cyl, onTap: _pickCylinders)),
         ]),
+        const SizedBox(height: 4),
+        const Text('Not sure? Choose the closest. It only gives a starting figure — FuelTrack then measures your car\'s real fuel use from your fuel bills.',
+            style: TextStyle(color: Brand.ink2, fontSize: 12)),
+        const SizedBox(height: 10),
+        TextField(controller: _tank, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: tr('Tank size (L)'))),
         const SizedBox(height: 18),
         const Text('Your odometer', style: TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),

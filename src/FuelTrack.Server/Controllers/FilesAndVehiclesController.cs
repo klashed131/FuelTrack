@@ -76,13 +76,14 @@ public class FilesController(AppDbContext db, FileStorage files, AccessService a
 [ApiController]
 [Authorize]
 [Route("api/vehicles")]
-public class VehiclesController(AppDbContext db, AuditService audit) : ControllerBase
+public class VehiclesController(AppDbContext db, AuditService audit, ConsumptionService consumption) : ControllerBase
 {
     [HttpPost]
     public async Task<ActionResult<Guid>> Create(VehicleUpsert v, [FromQuery] Guid? id, CancellationToken ct)
     {
         var vehicle = new Vehicle { Id = id ?? Guid.NewGuid(), EmployeeId = User.UserId() };
         Apply(vehicle, v);
+        await consumption.RefreshAsync(vehicle, ct);
         db.Vehicles.Add(vehicle);
         // Anyone who registers a car in the app is a driver from now on (shows in reports and overview)
         var me = await db.Employees.FirstOrDefaultAsync(e => e.Id == vehicle.EmployeeId, ct);
@@ -98,7 +99,11 @@ public class VehiclesController(AppDbContext db, AuditService audit) : Controlle
         var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (vehicle is null) return NotFound();
         if (vehicle.EmployeeId != User.UserId() && !User.SeesEveryone()) return Forbid();
-        Apply(vehicle, v);
+        var modelChanged = vehicle.Make != v.Make.Trim() || vehicle.Model != v.Model.Trim() || vehicle.EngineLitres != v.EngineLitres || vehicle.Cylinders != v.Cylinders;
+        // only office staff (portal) can set a car's figure by hand; drivers pick the model and engine
+        Apply(vehicle, v, manualFigure: User.SeesEveryone() && vehicle.EmployeeId != User.UserId());
+        if (modelChanged && vehicle.StartingFigureSource != "manual") vehicle.StartingFigureSource = null;   // pick the figure for the new model
+        await consumption.RefreshAsync(vehicle, ct);
         audit.Log(User.UserId(), "VehicleUpdated", nameof(Vehicle), id);
         await db.SaveChangesAsync(ct);
         return NoContent();
@@ -132,14 +137,21 @@ public class VehiclesController(AppDbContext db, AuditService audit) : Controlle
         return OdometerReader.Read(req.Texts, v.OdometerDigitCount, v.LastOdometerKm, req.GpsKmSinceLast);
     }
 
-    private static void Apply(Vehicle vehicle, VehicleUpsert v)
+    private static void Apply(Vehicle vehicle, VehicleUpsert v, bool manualFigure = false)
     {
         vehicle.PlateNumber = v.PlateNumber.Trim().ToUpperInvariant();
         vehicle.Make = v.Make.Trim(); vehicle.Model = v.Model.Trim(); vehicle.Year = v.Year;
         vehicle.FuelGrade = v.FuelGrade;
         vehicle.TankCapacityLitres = Math.Clamp(v.TankCapacityLitres, 20, 200);
-        vehicle.RatedLPer100Km = Math.Clamp(v.RatedLPer100Km, 3, 30);
-        if (v.CityFactor is double f) vehicle.CityFactor = Math.Clamp(f, 1.0, 1.6);
+        if (v.EngineLitres is double el) vehicle.EngineLitres = Math.Clamp(Math.Round(el, 1), 0.6, 8.0);
+        if (v.Cylinders is int cy) vehicle.Cylinders = Math.Clamp(cy, 2, 16);
+        // The starting figure now comes from the model/engine (ConsumptionService); a figure typed by an admin is kept as "manual"
+        if (manualFigure && Math.Abs(vehicle.RatedLPer100Km * vehicle.CityFactor - v.RatedLPer100Km * (v.CityFactor ?? vehicle.CityFactor)) > 0.05)
+        {
+            vehicle.RatedLPer100Km = Math.Clamp(v.RatedLPer100Km, 3, 40);
+            if (v.CityFactor is double f) vehicle.CityFactor = Math.Clamp(f, 1.0, 1.6);
+            vehicle.StartingFigureSource = "manual";
+        }
         vehicle.UpdatedUtc = DateTime.UtcNow;
     }
 }

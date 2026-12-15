@@ -568,12 +568,39 @@ function tripsTable(items, showDriver = true) {
     ${items.map((t) => `<tr class="click" data-trip="${t.id}">
       <td class="nowrap">${fmtDate(t.startUtc)}<div class="small muted">${fmtTime(t.startUtc)}–${fmtTime(t.endUtc)}</div></td>
       ${showDriver ? `<td>${esc(t.employee)}</td>` : ''}<td class="nowrap">${esc(t.plate)}</td>
-      <td>${esc(t.purpose || '—')}<div class="small muted">${esc(t.notes || t.clientOrProject || t.endPlace || '')}</div></td>
-      <td class="num">${n1(t.finalDistanceKm)}</td><td class="small muted">${t.distanceSource === 'Odometer' ? 'Odometer' : t.distanceSource === 'Gps' ? 'GPS' : '—'}</td>
+      <td>${t.isPersonal ? '<span class="chip warn">Personal</span>' : esc(t.purpose || '—')}<div class="small muted">${esc(t.destination || t.notes || t.clientOrProject || t.endPlace || '')}</div></td>
+      <td class="num">${n1(t.finalDistanceKm)}${!t.isPersonal && t.personalKm > 0.05 ? `<div class="small" style="color:var(--warn,#b45309)">${n1(t.personalKm)} ${tr('personal')}</div>` : ''}</td><td class="small muted">${t.distanceSource === 'Odometer' ? 'Odometer' : t.distanceSource === 'Gps' ? 'GPS' : '—'}</td>
       <td class="num">${n1(t.estimatedLitres)}</td><td class="num">${aed(t.estimatedCostAed)}</td>
       <td class="num nowrap">${t.maxSpeedKmh == null ? '—' : `${n0(t.maxSpeedKmh)} km/h${t.overSpeedMinutes > 0 ? ' <span class="chip bad">fast</span>' : ''}`}</td>
       <td>${t.openFlags ? `<span class="chip warn">${t.openFlags}</span>` : '—'}</td><td>${statusChip(t.reviewStatus)}</td></tr>`).join('')}
   </tbody></table></div>`;
+}
+// ---------- official vs personal (v0.9.7) ----------
+async function usageBlock(month, employeeId) {
+  const r = await api(`/api/usage/monthly?month=${month}${employeeId ? '&employeeId=' + employeeId : ''}`).catch(() => null);
+  const rows = r?.rows || [];
+  if (!rows.length) return '';
+  const src = (x) => x.figureSource === 'measured' ? `<span class="chip ok">${tr('measured')}</span>` : `<span class="chip">${tr('provisional')}</span>`;
+  if (rows.length === 1 && employeeId) {
+    const x = rows[0];
+    return `<div class="card" style="margin-top:16px"><h2>${tr('Tarahum work vs personal')} · ${monthLabel(month)}</h2>
+      <div class="tiles">
+        <div class="tile"><div class="label">${tr('Tarahum work')}</div><div class="value">${n1(x.officialKm)} km</div><div class="sub">${n1(x.officialLitres)} L · ${aed(x.officialAed)} AED</div></div>
+        <div class="tile warn"><div class="label">${tr('Personal')}</div><div class="value">${n1(x.personalKm)} km</div><div class="sub">${n1(x.personalLitres)} L · ${aed(x.personalAed)} AED${x.unloggedKm > 0 ? ` · ${tr('incl.')} ${n1(x.unloggedKm)} km ${tr('without a trip')}` : ''}</div></div>
+        <div class="tile"><div class="label">${tr('Fuel bills')}</div><div class="value">${n1(x.billsLitres)} L</div><div class="sub">${aed(x.billsAed)} AED · ${x.bills} ${tr('bills')}</div></div>
+        <div class="tile"><div class="label">${tr('Car consumption')}</div><div class="value">${n1(x.lPer100Km)}</div><div class="sub">L/100 km ${src(x)}</div></div>
+      </div></div>`;
+  }
+  return `<div class="card" style="margin-top:16px"><h2>${tr('Tarahum work vs personal')} · ${monthLabel(month)}</h2>
+    <div class="table-wrap"><table><thead><tr><th>${tr('Driver')}</th><th class="num">${tr('Trips')}</th>
+      <th class="num">${tr('Work km')}</th><th class="num">${tr('Work AED')}</th><th class="num">${tr('Personal km')}</th><th class="num">${tr('Personal AED')}</th>
+      <th class="num">${tr('No-trip km')}</th><th class="num">${tr('Bills L')}</th><th class="num">${tr('Bills AED')}</th><th>L/100 km</th></tr></thead><tbody>
+    ${rows.map((x) => `<tr><td>${esc(x.employee)}<div class="small muted">${esc(x.plate || '')}</div></td><td class="num">${x.trips}</td>
+      <td class="num">${n1(x.officialKm)}</td><td class="num">${aed(x.officialAed)}</td>
+      <td class="num">${n1(x.personalKm)}</td><td class="num">${aed(x.personalAed)}</td><td class="num">${n1(x.unloggedKm)}</td>
+      <td class="num">${n1(x.billsLitres)}</td><td class="num">${aed(x.billsAed)}</td><td class="nowrap">${n1(x.lPer100Km)} ${src(x)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="small muted" style="margin-top:8px">${tr('Personal = trips marked personal, the extra part of drives to/from home, and km driven without a trip (gaps between odometer readings).')}</div></div>`;
 }
 const wireTrips = (el) => $$('tr[data-trip]', el).forEach((tr) => tr.onclick = () => (location.hash = '#/trip/' + tr.dataset.trip));
 
@@ -592,7 +619,9 @@ async function pageTrips(el, _id, q) {
       ${isOffice() ? `<select id="emp"><option value="">All drivers</option>${people.filter((p) => p.isDriver).map((p) => opt(p.id, p.name, emp)).join('')}</select>` : ''}
       <select id="rev"><option value="">Any status</option>${['Flagged', 'Ok', 'Reviewed', 'Pending'].map((s) => opt(s, s === 'Flagged' ? 'Flagged (needs review)' : s, review)).join('')}</select>
     </div>
-    <div class="card">${tripsTable(data.items)}</div>`;
+    <div id="usage"></div>
+    <div class="card" style="margin-top:16px">${tripsTable(data.items)}</div>`;
+  usageBlock(month, emp || (isOffice() || isRole('Manager') ? '' : S.me.id)).then((h) => { const u = $('#usage', el); if (u) u.innerHTML = h; });
   const go = () => (location.hash = `#/trips?month=${$('#m').value}&emp=${$('#emp')?.value || ''}&review=${$('#rev').value}`);
   $('#m').onchange = go; $('#rev').onchange = go; if ($('#emp')) $('#emp').onchange = go;
   $('#exp').onclick = () => download(`/api/reports/export/trips?from=${from}&to=${to}`, `trips-${month}.csv`);
@@ -622,10 +651,22 @@ async function pageTrip(el, id) {
       <div class="tile ${t.overSpeedMinutes > 0 ? 'warn' : ''}"><div class="label">Speed</div><div class="value">${t.maxSpeedKmh == null ? '—' : n0(t.maxSpeedKmh) + ' km/h'}</div><div class="sub">top · average ${t.avgSpeedKmh == null ? '—' : n0(t.avgSpeedKmh) + ' km/h'}${t.overSpeedMinutes > 0 ? ` · <b>${n1(t.overSpeedMinutes)} min above the limit</b>` : ''}</div></div>
       <div class="tile ${t.gpsGapMinutes >= 3 ? 'warn' : ''}"><div class="label">GPS gaps</div><div class="value">${n0(t.gpsGapMinutes)} min</div><div class="sub">${t.idleAlertsCount} idle alerts</div></div>
     </div>
-    <div class="notice" style="margin-top:12px"><b>${tr('How it was calculated')}:</b>
-      ${n1(t.finalDistanceKm)} km × ${t.vehicle.learnedLPer100Km != null ? `${n1(t.lPer100KmUsed)} L/100 km (${tr("learned from this car's fuel bills")})` : `${n1(t.vehicle.ratedLPer100Km)} × ${Number(t.vehicle.cityFactor ?? 1).toFixed(2)} ${tr('city driving')} = ${n1(t.lPer100KmUsed)} L/100 km`}
-      → ${t.estimatedLitres == null ? '—' : Number(t.estimatedLitres).toFixed(2)} L × ${t.fuelPriceAed ? Number(t.fuelPriceAed).toFixed(2) : '—'} ${tr('AED/L')} = <b>${aed(t.estimatedCostAed)} ${tr('AED')}</b>
-      <span class="small muted" data-noi18n>(${esc(t.vehicle.make || '')} ${esc(t.vehicle.model || '')})</span></div>
+    <div class="tiles" style="margin-top:12px">
+      <div class="tile"><div class="label">${tr('Tarahum work')}</div><div class="value">${n1(t.officialKm ?? (t.isPersonal ? 0 : t.finalDistanceKm))} km</div>
+        <div class="sub">${n1(t.officialLitres ?? (t.isPersonal ? 0 : t.estimatedLitres))} L · ${aed(t.officialCostAed ?? (t.isPersonal ? 0 : t.estimatedCostAed))} AED</div></div>
+      <div class="tile ${(t.personalKm ?? (t.isPersonal ? 1 : 0)) > 0.05 ? 'warn' : ''}"><div class="label">${tr('Personal')}</div><div class="value">${n1(t.personalKm ?? (t.isPersonal ? t.finalDistanceKm : 0))} km</div>
+        <div class="sub">${n1(t.personalLitres ?? (t.isPersonal ? t.estimatedLitres : 0))} L · ${aed(t.personalCostAed ?? (t.isPersonal ? t.estimatedCostAed : 0))} AED</div></div>
+      <div class="tile"><div class="label">${tr('Trip type')}</div><div class="value" style="font-size:18px">${t.isPersonal ? tr('Personal') : tr('Tarahum work')}</div>
+        <div class="sub">${[t.startedFromHome ? tr('from home') : '', t.endedAtHome ? tr('to home') : '', t.destination ? '→ ' + esc(t.destination) : ''].filter(Boolean).join(' · ') || '&nbsp;'}</div></div>
+    </div>
+    ${t.splitNote ? `<div class="notice" style="margin-top:10px;white-space:pre-line">${esc(t.splitNote)}</div>` : ''}
+    <div class="notice" style="margin-top:10px"><b>${tr('How it was calculated')}:</b>
+      ${n1(t.finalDistanceKm)} km × ${t.vehicle.measuredLPer100Km != null
+        ? `${n1(t.vehicle.measuredLPer100Km)} L/100 km (${tr('measured from this car\'s bills')}: ${n1(t.vehicle.measuredLitres)} L ${tr('over')} ${n0(t.vehicle.measuredKm)} km)`
+        : t.vehicle.learnedLPer100Km != null ? `${n1(t.vehicle.learnedLPer100Km)} L/100 km (${tr('full-tank bills')})`
+        : `${n1(t.vehicle.ratedLPer100Km * (t.vehicle.cityFactor ?? 1))} L/100 km (${tr('provisional figure for')} ${esc(t.vehicle.make || '')} ${esc(t.vehicle.model || '')}${t.vehicle.engineLitres ? ' ' + Number(t.vehicle.engineLitres).toFixed(1) + ' L' : ''})`}
+      × ${tr('traffic')} ${(() => { const b = t.vehicle.measuredLPer100Km ?? t.vehicle.learnedLPer100Km ?? t.vehicle.ratedLPer100Km * (t.vehicle.cityFactor ?? 1); return b && t.lPer100KmUsed ? (t.lPer100KmUsed / b).toFixed(2) : '1.00'; })()}
+      = ${t.estimatedLitres == null ? '—' : Number(t.estimatedLitres).toFixed(2)} L × ${t.fuelPriceAed ? Number(t.fuelPriceAed).toFixed(2) : '—'} ${tr('AED/L')} = <b>${aed(t.estimatedCostAed)} ${tr('AED')}</b></div>
     <div class="grid side-r" style="margin-top:16px">
       <div class="card"><h2>Route</h2><div id="map"></div>
         <div class="small muted" style="margin-top:8px">🟢 ${esc(t.startPlace || 'Start')} → ${t.stops.map((s) => '📍 ' + esc(s.placeName || 'Stop')).join(' → ')} → 🔴 ${esc(t.endPlace || 'End')}</div></div>
@@ -1060,6 +1101,7 @@ async function pageMe(el) {
       <div class="tile"><div class="label">Fuel bills</div><div class="value">${s ? aed(s.receiptsAed) : '0.00'}</div><div class="sub">AED · ${s ? s.receipts : 0} bills</div></div>
       <div class="tile ${real.length ? 'warn' : 'ok'}"><div class="label">Items to explain</div><div class="value">${real.length}</div><div class="sub">${real.length ? 'see below' : 'all good'}</div></div>
     </div>
+    <div id="usageMe"></div>
     ${cards.length ? `<div class="card"><h2>My fuel card</h2><div class="cardgrid">${cards.map(cardUsageHtml).join('')}</div></div>` : ''}
     <div class="grid two" style="margin-top:16px">
       <div class="card"><h2>My top-up requests</h2>${mineReq.length ? `<div class="mini-list">${mineReq.slice(0, 6).map((t) => `<a class="row" href="#/topups?open=${t.id}">
@@ -1072,6 +1114,7 @@ async function pageMe(el) {
     </div>`;
   if ($('#newReq')) $('#newReq').onclick = () => requestTopUp(cards);
   wireTrips(el);
+  usageBlock(month, S.me.id).then((h) => { const u = $('#usageMe', el); if (u) u.innerHTML = h; });
 }
 
 // =====================================================================

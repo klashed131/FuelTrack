@@ -155,10 +155,12 @@ class TripService extends ChangeNotifier {
     }
   }
 
-  Future<void> start({required String vehicleId, required String readingId, required Position at}) async {
+  Future<void> start({required String vehicleId, required String readingId, required Position at, TripIntent? intent}) async {
     final id = uuid.v4();
     final row = {
       'id': id, 'vehicle_id': vehicleId, 'status': 'Active', 'start_utc': nowUtc(),
+      'is_personal': intent?.personal == true ? 1 : 0, 'from_home': intent?.fromHome == true ? 1 : 0,
+      'purpose': intent?.purpose, 'destination': intent?.destination,
       'start_lat': at.latitude, 'start_lng': at.longitude, 'start_reading_id': readingId, 'synced': 0,
       'mock': at.isMocked ? 1 : 0,
     };
@@ -365,9 +367,10 @@ class TripService extends ChangeNotifier {
   }
 
   /// Driver confirmed the summary: the trip is complete and queued for sync.
-  Future<void> confirm(String? purpose) async {
+  Future<void> confirm(TripEnd end) async {
     final d = await LocalDb.db;
-    await d.update('trips', {'status': 'Completed', 'purpose': purpose}, where: 'id = ?', whereArgs: [active!['id']]);
+    await d.update('trips', {'status': 'Completed', 'purpose': end.purpose, 'is_personal': end.personal ? 1 : 0, 'to_home': end.toHome ? 1 : 0},
+        where: 'id = ?', whereArgs: [active!['id']]);
     active = null;
     stops = [];
     liveKm = 0;
@@ -404,4 +407,21 @@ class TripService extends ChangeNotifier {
     _prevSpeed = null;
     notifyListeners();
   }
+}
+
+/// What the driver chose when starting the trip.
+class TripIntent {
+  final bool personal;
+  final String? purpose;
+  final String? destination;
+  final bool fromHome;
+  const TripIntent({required this.personal, this.purpose, this.destination, this.fromHome = false});
+}
+
+/// What the driver confirmed when ending the trip.
+class TripEnd {
+  final bool personal;
+  final String? purpose;
+  final bool toHome;
+  const TripEnd({required this.personal, this.purpose, this.toHome = false});
 }

@@ -48,8 +48,9 @@ public static class FuelCalculator
     }
 
     /// <summary>Litres per 100 km to use: learned real figure if known, otherwise rated × city factor.</summary>
+    /// <summary>Measured from the car's own bills first; then full-tank learning; then the provisional starting figure.</summary>
     public static double EffectiveLPer100Km(Vehicle v) =>
-        v.LearnedLPer100Km ?? Math.Round(v.RatedLPer100Km * v.CityFactor, 2);
+        v.MeasuredLPer100Km ?? v.LearnedLPer100Km ?? Math.Round(v.RatedLPer100Km * v.CityFactor, 2);
 
     public static FuelEstimate Estimate(double km, double lPer100Km, decimal pricePerLitre)
     {

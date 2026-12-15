@@ -73,6 +73,8 @@ public class SyncController(
             e.EndLat = t.EndLat; e.EndLng = t.EndLng; e.EndPlace = t.EndPlace;
             e.StartOdometerReadingId = t.StartOdometerReadingId; e.EndOdometerReadingId = t.EndOdometerReadingId;
             e.IdleAlertsCount = t.IdleAlertsCount; e.MockLocationDetected = e.MockLocationDetected || t.MockLocationDetected;
+            e.IsPersonal = t.IsPersonal; e.StartedFromHome = t.StartedFromHome; e.EndedAtHome = t.EndedAtHome;
+            if (!string.IsNullOrWhiteSpace(t.Destination)) e.Destination = t.Destination.Trim();
             e.UpdatedUtc = DateTime.UtcNow;
             if (t.Status is TripStatus.Completed or TripStatus.AutoEnded) finishedTrips.Add(e);
             trips++;

@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart' hide Text;
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
@@ -7,6 +8,7 @@ import '../app_state.dart';
 import '../i18n.dart';
 import '../geo.dart';
 import 'approvals_page.dart';
+import 'my_trips_page.dart';
 import 'theme.dart';
 import 'trip_map.dart';
 
@@ -372,6 +374,18 @@ class _ServerTripPageState extends State<ServerTripPage> {
           const SizedBox(width: 10),
           Expanded(child: _fig(t['avgSpeedKmh'] == null ? '—' : '${(t['avgSpeedKmh'] as num).round()} km/h', 'Average while moving')),
         ]),
+        const SizedBox(height: 12),
+        SplitCard(trip: t),
+        if (((d['readings'] ?? const []) as List).any((r) => (r as Map)['photo'] != null)) ...[
+          const SizedBox(height: 16),
+          const SectionTitle('Odometer photos'),
+          Row(children: [
+            for (final r in _odoPhotos(d))
+              Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: _OdoPhoto(
+                  url: '${r['photo']}',
+                  label: '${'${r['kind']}' == 'TripStart' ? tr('Start') : '${r['kind']}' == 'TripEnd' ? tr('End') : tr('Reading')} · ${r['confirmedValueKm'] == null ? '—' : NumberFormat('#,##0').format(r['confirmedValueKm'])} km'))),
+          ]),
+        ],
         const SizedBox(height: 16),
         const SectionTitle('How it was calculated'),
         _calc(t),
@@ -450,4 +464,45 @@ class _ServerTripPageState extends State<ServerTripPage> {
         Text(v, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
         Text(l, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
       ]));
+}
+
+/// Start photo first, then end photo.
+List<Map> _odoPhotos(Map d) {
+  final l = ((d['readings'] ?? const []) as List).cast<Map>().where((r) => r['photo'] != null).toList();
+  l.sort((a, b) => '${b['kind']}'.compareTo('${a['kind']}'));   // TripStart before TripEnd
+  return l.take(2).toList();
+}
+
+/// An odometer photo from the server (signed-in request), tap to enlarge.
+class _OdoPhoto extends StatelessWidget {
+  final String url, label;
+  const _OdoPhoto({required this.url, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<int>>(
+      future: Api.bytes(url),
+      builder: (context, snap) {
+        final img = snap.hasData ? Image.memory(Uint8List.fromList(snap.data!), fit: BoxFit.cover) : null;
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          GestureDetector(
+            onTap: img == null ? null : () => showDialog(context: context, builder: (_) => Dialog(
+                insetPadding: const EdgeInsets.all(12),
+                child: InteractiveViewer(child: Image.memory(Uint8List.fromList(snap.data!))))),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: AspectRatio(
+                aspectRatio: 3 / 4,
+                child: img ?? Container(color: Brand.soft, child: Center(child: snap.hasError
+                    ? const Icon(Icons.image_not_supported_outlined, color: Brand.ink2)
+                    : const CircularProgressIndicator(strokeWidth: 2))),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        ]);
+      },
+    );
+  }
 }
