@@ -23,6 +23,7 @@ import '../api.dart';
 import '../app_update.dart';
 import 'portal_page.dart';
 import 'trip_start_sheet.dart';
+import 'fleet_pages.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
 import 'trip_map.dart';
@@ -237,6 +238,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ]),
           ),
           const UpdateBanner(),
+          const FleetHomeCard(),
           KeyedSubtree(key: AppTour.keys['start'], child: t.running ? _runningCard(t) : _startCard()),
           const SizedBox(height: 14),
           if (_fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: _fuelCard(_fuel!)), const SizedBox(height: 14)],

@@ -225,6 +225,29 @@ class Api {
     if (r.statusCode >= 400) throw ApiException('Upload failed (${r.statusCode})', r.statusCode);
   }
 
+  /// Form post with JSON in "data" and an optional photo (fleet day start/end, donor outcome). Returns the JSON answer.
+  static Future<dynamic> form(String path, Map<String, dynamic> data, {String? photoPath, String field = 'photo'}) async {
+    if (baseUrl == null && !await findServer()) throw ApiException('Server not reachable. Connect to office Wi-Fi or the internet.');
+    Future<http.StreamedResponse> go() async {
+      final req = http.MultipartRequest('POST', Uri.parse('$baseUrl$path'));
+      req.headers.addAll(_headers..remove('Content-Type'));
+      req.fields['data'] = jsonEncode(data);
+      if (photoPath != null) req.files.add(await http.MultipartFile.fromPath(field, photoPath));
+      return _http.send(req).timeout(const Duration(seconds: 90));
+    }
+    http.StreamedResponse r;
+    try {
+      r = await go();
+    } on Exception catch (e) {
+      if (e is! SocketException && e is! http.ClientException && e is! TimeoutException) rethrow;
+      throw ApiException('Server not reachable. Check the internet and try again.');
+    }
+    if ((r.statusCode == 401 || r.statusCode == 403) && await _tryRefresh()) r = await go();
+    final res = await http.Response.fromStream(r);
+    if (res.statusCode >= 400) throw ApiException(_message(res) ?? 'Server error (${res.statusCode})', res.statusCode);
+    return res.body.isEmpty ? null : jsonDecode(res.body);
+  }
+
   static String? _message(http.Response r) {
     try {
       final j = jsonDecode(r.body);

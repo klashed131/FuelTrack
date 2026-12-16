@@ -1,3 +1,4 @@
+import 'dart:async';
 // FuelTrack — fuel card & trip tracking for Tarahum Charity Foundation.
 // © Faraz Moula. All rights reserved.
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'app_state.dart';
 import 'db.dart';
 import 'i18n.dart';
 import 'trip_service.dart';
+import 'fleet_service.dart';
 import 'ui/home_page.dart';
 import 'ui/login_page.dart';
 import 'ui/theme.dart';
@@ -18,6 +20,7 @@ Future<void> main() async {
   await AppLang.load();
   await AppState.I.loadCache();
   if (Api.loggedIn) await TripService.I.restore();
+  if (Api.loggedIn) unawaited(FleetService.I.restore());
   // "Remember me" was off: sign in again each time the app is opened (never while a trip is running)
   if (Api.loggedIn && await LocalDb.get('remember') == false && TripService.I.active == null) await Api.logout();
   runApp(const FuelTrackApp());

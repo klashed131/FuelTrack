@@ -1,0 +1,693 @@
+// Fleet (vans / pickups) screens, v0.10 step A.
+// Drivers: start the working day (vehicle, helpers, odometer), work through today's donors
+// (call, navigate, arrived, collected / not available / rescheduled / cancelled / rejected), end the day at Tarahum.
+// Helpers: see the day and schedule. Everyone in the fleet: schedule for any day, past or future.
+// (c) 2026 Faraz Moula. All rights reserved.
+import 'dart:async';
+import 'package:flutter/material.dart' hide Text;
+import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart' hide TextDirection;
+import 'package:url_launcher/url_launcher.dart';
+import '../api.dart';
+import '../fleet_service.dart';
+import '../i18n.dart';
+import '../trip_service.dart';
+import 'odometer_capture.dart';
+import 'portal_page.dart';
+import 't.dart';
+import 'theme.dart';
+
+String _ymd(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
+String _hm(dynamic utc) {
+  final d = DateTime.tryParse('${utc ?? ''}');
+  return d == null ? '—' : DateFormat.Hm().format(d.toLocal());
+}
+String _mins(num? m) {
+  if (m == null) return '—';
+  final v = m.round();
+  return v >= 60 ? '${v ~/ 60}h ${(v % 60).toString().padLeft(2, '0')}m' : '$v ${tr('min')}';
+}
+
+const _statusLabel = {
+  'Pending': ('Planned', Brand.ink2), 'Arrived': ('At donor now', Brand.warn), 'Collected': ('Collected', Brand.ok),
+  'NotAvailable': ('Not available', Brand.warn), 'Rescheduled': ('Rescheduled', Brand.warn), 'Cancelled': ('Cancelled', Brand.bad), 'Rejected': ('Rejected', Brand.bad),
+};
+
+Widget _chip(String status) {
+  final (label, color) = _statusLabel[status] ?? (status, Brand.ink2);
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(color: color.withOpacity(.12), borderRadius: BorderRadius.circular(99)),
+    child: Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12.5)),
+  );
+}
+
+// =====================================================================================================
+// Home card
+// =====================================================================================================
+class FleetHomeCard extends StatefulWidget {
+  const FleetHomeCard({super.key});
+  @override
+  State<FleetHomeCard> createState() => _FleetHomeCardState();
+}
+
+class _FleetHomeCardState extends State<FleetHomeCard> {
+  List<Map<String, dynamic>>? _today;
+
+  @override
+  void initState() {
+    super.initState();
+    FleetService.I.addListener(_changed);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    FleetService.I.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() { if (mounted) setState(() {}); }
+
+  Future<void> _load() async {
+    await FleetService.I.refresh();
+    try {
+      final r = await Api.get('/api/fleet/schedule?date=${_ymd(DateTime.now())}');
+      if (mounted) setState(() => _today = (r['jobs'] as List).map((e) => Map<String, dynamic>.from(e)).toList());
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = FleetService.I;
+    if (!f.inFleet && !f.office) return const SizedBox.shrink();
+    if (f.role == 'Supervisor' || (!f.inFleet && f.office)) {
+      return Padding(padding: const EdgeInsets.only(bottom: 14), child: Panel(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PortalPage(route: 'fleet', title: 'Fleet'))),
+        child: const Row(children: [
+          Icon(Icons.local_shipping_outlined, color: Brand.primary), SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Fleet', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+            Text('Live vehicles, donors and daily logs', style: TextStyle(color: Brand.ink2, fontSize: 13)),
+          ])),
+          Icon(Icons.chevron_right),
+        ]),
+      ));
+    }
+    final jobs = _today ?? const [];
+    final done = jobs.where((j) => !['Pending', 'Arrived'].contains(j['status'])).length;
+    final running = f.running;
+    final isDriver = f.role == 'Driver';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: HeroPanel(
+        gradient: Brand.blueGradient,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const Icon(Icons.local_shipping_rounded, color: Colors.white),
+            const SizedBox(width: 8),
+            Expanded(child: Text(running ? 'Working day running' : 'Today\'s collections',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 18))),
+            if (running) const Icon(Icons.circle, color: Color(0xFF34D399), size: 12),
+          ]),
+          const SizedBox(height: 8),
+          Text(_today == null ? 'Loading…' : '$done / ${jobs.length} ${tr('donors done')}', style: const TextStyle(color: Color(0xFFDCE6FF))),
+          if (running) Text('${f.day?['vehicle']?['plateNo'] ?? ''} · ${tr('out since')} ${_hm(f.day?['startUtc'])}', style: const TextStyle(color: Color(0xFFDCE6FF))),
+          const SizedBox(height: 14),
+          if (running)
+            FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54), backgroundColor: Colors.white, foregroundColor: Brand.navy),
+              onPressed: () async { await Navigator.push(context, MaterialPageRoute(builder: (_) => const FleetDayPage())); _load(); },
+              icon: const Icon(Icons.list_alt_rounded), label: const Text('Open today\'s donors', style: TextStyle(fontSize: 16)),
+            )
+          else if (isDriver)
+            FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54), backgroundColor: Colors.white, foregroundColor: Brand.navy),
+              onPressed: () async { await Navigator.push(context, MaterialPageRoute(builder: (_) => const FleetStartPage())); _load(); },
+              icon: const Icon(Icons.play_arrow_rounded), label: const Text('Start working day', style: TextStyle(fontSize: 16)),
+            ),
+          const SizedBox(height: 8),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FleetSchedulePage())),
+            child: const Text('Schedule: today, past and upcoming days'),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+// =====================================================================================================
+// Start the day
+// =====================================================================================================
+class FleetStartPage extends StatefulWidget {
+  const FleetStartPage({super.key});
+  @override
+  State<FleetStartPage> createState() => _FleetStartPageState();
+}
+
+class _FleetStartPageState extends State<FleetStartPage> {
+  List<Map<String, dynamic>>? _vehicles, _crew;
+  String? _vehicle, _h1, _h2, _error;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final v = await Api.get('/api/fleet/vehicles');
+      final c = await Api.get('/api/fleet/crew');
+      setState(() {
+        _vehicles = (v as List).map((e) => Map<String, dynamic>.from(e)).toList();
+        _crew = (c as List).map((e) => Map<String, dynamic>.from(e)).where((e) => e['fleetRole'] == 'Helper').toList();
+      });
+    } catch (e) {
+      setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _start() async {
+    final v = _vehicles!.firstWhere((x) => x['id'] == _vehicle);
+    if (v['inUseBy'] != null) { snack(context, '${tr('This vehicle is already out with')} ${v['inUseBy']}.', error: true); return; }
+    final perm = await TripService.ensurePermission();
+    if (perm != null) { if (mounted) snack(context, perm, error: true); return; }
+    final posF = TripService.currentPosition();
+    if (!mounted) return;
+    final cap = await captureOdometer(context, title: 'Start of day: odometer', vehicle: v, lastKm: (v['lastOdometerKm'] as num?)?.toDouble());
+    if (cap == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await FleetService.I.startDay(vehicleId: _vehicle!, helper1: _h1, helper2: _h2, odometerKm: cap.confirmed, photoPath: cap.photoPath, at: await posF);
+      if (!mounted) return;
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const FleetDayPage()));
+    } catch (e) {
+      if (mounted) snack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vs = _vehicles, crew = _crew;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Start working day')),
+      body: _error != null
+          ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!)))
+          : vs == null || crew == null
+              ? const Center(child: CircularProgressIndicator())
+              : ListView(padding: const EdgeInsets.all(20), children: [
+                  const Text('Vehicle', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  const SizedBox(height: 8),
+                  if (vs.isEmpty) const Text('No vehicles yet. Ask the fleet supervisor to add them.', style: TextStyle(color: Brand.ink2)),
+                  ...vs.map((v) => Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Panel(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          onTap: v['inUseBy'] != null ? null : () => setState(() => _vehicle = v['id']),
+                          child: Row(children: [
+                            Icon(_vehicle == v['id'] ? Icons.radio_button_checked : Icons.radio_button_off,
+                                color: v['inUseBy'] != null ? Brand.line : Brand.primary),
+                            const SizedBox(width: 12),
+                            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('${v['plateNo']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                              Text('${v['name'] ?? ''} · ${tr(v['type'] ?? '')} · ${tr(v['fuel'] ?? '')}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+                              if (v['inUseBy'] != null) Text('${tr('Out with')} ${v['inUseBy']}', style: const TextStyle(color: Brand.warn, fontSize: 13)),
+                            ])),
+                          ]),
+                        ),
+                      )),
+                  const SizedBox(height: 16),
+                  const Text('Helpers with you today', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  const SizedBox(height: 8),
+                  _helperBox('Helper 1', _h1, (x) => setState(() { _h1 = x; if (_h2 == x) _h2 = null; }), crew),
+                  const SizedBox(height: 10),
+                  _helperBox('Helper 2', _h2, (x) => setState(() => _h2 = x), crew.where((c) => c['id'] != _h1).toList()),
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(58)),
+                    onPressed: _vehicle == null || _busy ? null : _start,
+                    icon: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.speed),
+                    label: const Text('Scan odometer and start', style: TextStyle(fontSize: 17)),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text('The route is recorded until you end the day back at Tarahum.', textAlign: TextAlign.center, style: TextStyle(color: Brand.ink2, fontSize: 13)),
+                ]),
+    );
+  }
+
+  Widget _helperBox(String label, String? value, ValueChanged<String?> onChanged, List<Map<String, dynamic>> crew) =>
+      DropdownButtonFormField<String?>(
+        value: value,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: tr(label), border: const OutlineInputBorder()),
+        items: [
+          DropdownMenuItem<String?>(value: null, child: Text('— none —')),
+          ...crew.map((c) => DropdownMenuItem<String?>(value: c['id'] as String, child: Text('${c['fullName']}'))),
+        ],
+        onChanged: onChanged,
+      );
+}
+
+// =====================================================================================================
+// The running day: donors, call, navigate, arrived, outcome, end of day
+// =====================================================================================================
+class FleetDayPage extends StatefulWidget {
+  const FleetDayPage({super.key});
+  @override
+  State<FleetDayPage> createState() => _FleetDayPageState();
+}
+
+class _FleetDayPageState extends State<FleetDayPage> {
+  Timer? _t;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FleetService.I.addListener(_changed);
+    FleetService.I.refresh();
+    _t = Timer.periodic(const Duration(seconds: 45), (_) => FleetService.I.refresh());
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    FleetService.I.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() { if (mounted) setState(() {}); }
+
+  Future<void> _run(Future<void> Function() f) async {
+    setState(() => _busy = true);
+    try { await f(); } catch (e) { if (mounted) snack(context, e.toString(), error: true); }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _endDay() async {
+    final f = FleetService.I;
+    final d = f.day!;
+    final open = (d['jobs'] as List).where((j) => j['status'] == 'Pending' || j['status'] == 'Arrived').length;
+    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      title: const Text('End the working day?'),
+      content: Text(open > 0 ? '${tr('Donors still open:')} $open. ${tr('End the day only when you are back at Tarahum.')}' : tr('End the day only when you are back at Tarahum.')),
+      actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not yet')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Scan odometer and end'))],
+    ));
+    if (ok != true || !mounted) return;
+    final v = Map<String, dynamic>.from(d['vehicle'] as Map);
+    final cap = await captureOdometer(context, title: 'End of day: odometer', vehicle: v,
+        lastKm: (d['startOdometerKm'] as num?)?.toDouble(), gpsKmSinceLast: f.kmToday);
+    if (cap == null || !mounted) return;
+    await _run(() async {
+      final r = await f.endDay(odometerKm: cap.confirmed, photoPath: cap.photoPath, at: await TripService.currentPosition());
+      if (!mounted) return;
+      await Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => FleetDaySummaryPage(day: r)));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = FleetService.I;
+    final d = f.day;
+    if (d == null) {
+      return Scaffold(appBar: AppBar(title: const Text('Working day')),
+          body: const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No working day is running.'))));
+    }
+    final jobs = (d['jobs'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+    final driver = f.recording;
+    final helpers = (d['helpers'] as List).map((h) => h['name']).join(', ');
+    return Scaffold(
+      appBar: AppBar(title: const Text('Today\'s donors')),
+      body: RefreshIndicator(
+        onRefresh: f.refresh,
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+          HeroPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${d['vehicle']?['plateNo'] ?? ''} · ${d['vehicle']?['name'] ?? ''}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+            const SizedBox(height: 4),
+            Text('${tr('Driver')}: ${d['driverName']}${helpers.isEmpty ? '' : ' · ${tr('Helpers')}: $helpers'}', style: const TextStyle(color: Color(0xFFB9C5EA))),
+            const SizedBox(height: 12),
+            Row(children: [
+              _stat(_hm(d['startUtc']), 'time out'),
+              _stat('${(d['startOdometerKm'] as num?)?.round() ?? '—'}', 'km out'),
+              _stat(driver ? km1(f.kmToday) : km1(d['gpsKm'] as num?), 'km today'),
+              _stat('${d['jobsDone']}/${d['jobsTotal']}', 'donors done'),
+            ]),
+          ])),
+          const SizedBox(height: 14),
+          if (jobs.isEmpty) const Panel(child: Text('No donors planned for you today. The supervisor adds them in the portal.', style: TextStyle(color: Brand.ink2))),
+          ...jobs.asMap().entries.map((e) => _jobCard(e.key + 1, e.value, driver)),
+          const SizedBox(height: 18),
+          if (driver)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56), foregroundColor: Brand.bad),
+              onPressed: _busy ? null : _endDay,
+              icon: const Icon(Icons.flag_rounded), label: const Text('Back at Tarahum: end the day', style: TextStyle(fontSize: 16)),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _stat(String v, String l) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(v, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
+        Text(l, style: const TextStyle(color: Color(0xFFB9C5EA), fontSize: 11.5)),
+      ]));
+
+  Widget _jobCard(int n, Map<String, dynamic> j, bool driver) {
+    final status = j['status'] as String;
+    final open = status == 'Pending' || status == 'Arrived';
+    final here = FleetService.I.last;
+    String? away;
+    if (here != null && j['lat'] != null && open) {
+      final m = Geolocator.distanceBetween(here.latitude, here.longitude, (j['lat'] as num).toDouble(), (j['lng'] as num).toDouble());
+      away = m < 1000 ? '${m.round()} m' : '${(m / 1000).toStringAsFixed(1)} km';
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Panel(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            CircleAvatar(radius: 14, backgroundColor: Brand.soft, child: Text('$n', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
+            const SizedBox(width: 10),
+            Expanded(child: Text('${j['donorName']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+            _chip(status),
+          ]),
+          if ((j['address'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 6), child: Text('${j['address']}', style: const TextStyle(color: Brand.ink2))),
+          if ((j['items'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 6),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Icon(Icons.inventory_2_outlined, size: 18, color: Brand.gold), const SizedBox(width: 6),
+                Expanded(child: Text('${j['items']}')),
+              ])),
+          if ((j['notes'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 6), child: Text('${j['notes']}', style: const TextStyle(color: Brand.warn, fontSize: 13))),
+          if (away != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('~$away ${tr('away (straight line)')}', style: const TextStyle(color: Brand.ink2, fontSize: 12.5))),
+          if (status == 'Arrived') Padding(padding: const EdgeInsets.only(top: 6),
+              child: Text('${tr('Arrived at')} ${_hm(j['arrivedUtc'])} · ${_mins(j['minutesThere'] as num?)} ${tr('there so far')}', style: const TextStyle(color: Brand.warn, fontWeight: FontWeight.w600))),
+          if (!open) Padding(padding: const EdgeInsets.only(top: 6),
+              child: Text([
+                if (j['arrivedUtc'] != null) '${tr('Arrived')} ${_hm(j['arrivedUtc'])} · ${_mins(j['minutesThere'] as num?)}',
+                if (j['rescheduleDate'] != null) '${tr('New date')}: ${j['rescheduleDate']}',
+                if ((j['outcomeNote'] ?? '') != '') j['outcomeNote'],
+              ].join(' · '), style: const TextStyle(color: Brand.ink2, fontSize: 13))),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            if ((j['donorPhone'] ?? '') != '')
+              OutlinedButton.icon(onPressed: () => launchUrl(Uri.parse('tel:${(j['donorPhone'] as String).replaceAll(' ', '')}')),
+                  icon: const Icon(Icons.call, size: 18), label: const Text('Call')),
+            if (j['lat'] != null || (j['mapLink'] ?? '') != '' || (j['address'] ?? '') != '')
+              OutlinedButton.icon(onPressed: () => _navigate(j), icon: const Icon(Icons.navigation_outlined, size: 18), label: const Text('Navigate')),
+            if (driver && status == 'Pending')
+              FilledButton.icon(onPressed: _busy ? null : () => _run(() => FleetService.I.arrive(j['id'])),
+                  icon: const Icon(Icons.place, size: 18), label: const Text('Arrived')),
+            if (driver && open)
+              FilledButton.tonalIcon(onPressed: _busy ? null : () => _outcome(j),
+                  icon: const Icon(Icons.task_alt, size: 18), label: Text(status == 'Arrived' ? 'Finish here' : 'Other outcome')),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _navigate(Map<String, dynamic> j) async {
+    final Uri u;
+    if (j['lat'] != null) {
+      u = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${j['lat']},${j['lng']}&travelmode=driving');
+    } else if ((j['mapLink'] ?? '') != '') {
+      u = Uri.parse(j['mapLink']);
+    } else {
+      u = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${Uri.encodeComponent(j['address'])}&travelmode=driving');
+    }
+    await launchUrl(u, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _outcome(Map<String, dynamic> j) async {
+    final r = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, useSafeArea: true,
+        builder: (_) => _OutcomeSheet(job: j));
+    if (r == true && mounted) snack(context, 'Saved');
+  }
+}
+
+class _OutcomeSheet extends StatefulWidget {
+  final Map<String, dynamic> job;
+  const _OutcomeSheet({required this.job});
+  @override
+  State<_OutcomeSheet> createState() => _OutcomeSheetState();
+}
+
+class _OutcomeSheetState extends State<_OutcomeSheet> {
+  String _status = 'Collected';
+  bool? _full;
+  DateTime? _newDate;
+  String? _photo;
+  bool _busy = false;
+  final _note = TextEditingController();
+
+  static const _options = [
+    ('Collected', Icons.check_circle, Brand.ok),
+    ('NotAvailable', Icons.person_off_outlined, Brand.warn),
+    ('Rescheduled', Icons.event_repeat, Brand.warn),
+    ('Cancelled', Icons.cancel_outlined, Brand.bad),
+    ('Rejected', Icons.block, Brand.bad),
+  ];
+
+  Future<void> _takePhoto() async {
+    final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1800, maxHeight: 1800, imageQuality: 75);
+    if (x != null) setState(() => _photo = x.path);
+  }
+
+  Future<void> _save() async {
+    if (_status == 'Rescheduled' && _newDate == null) { snack(context, 'Choose the new date.', error: true); return; }
+    setState(() => _busy = true);
+    try {
+      await FleetService.I.outcome(widget.job['id'], status: _status, note: _note.text.trim().isEmpty ? null : _note.text.trim(),
+          rescheduleDate: _newDate == null ? null : _ymd(_newDate!), vehicleFull: _status == 'Collected' ? _full : null, photoPath: _photo);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) snack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 16, 20, 24), children: [
+        Text('${widget.job['donorName']}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 4),
+        const Text('What happened here?', style: TextStyle(color: Brand.ink2)),
+        const SizedBox(height: 12),
+        ..._options.map((o) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Panel(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                onTap: () => setState(() => _status = o.$1),
+                child: Row(children: [
+                  Icon(o.$2, color: o.$3), const SizedBox(width: 12),
+                  Expanded(child: Text(_statusLabel[o.$1]!.$1, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15.5))),
+                  Icon(_status == o.$1 ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary),
+                ]),
+              ),
+            )),
+        if (_status == 'Collected') ...[
+          const SizedBox(height: 8),
+          const Text('Space left in the vehicle?', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          SegmentedButton<bool>(
+            emptySelectionAllowed: true,
+            segments: [
+              ButtonSegment(value: false, icon: const Icon(Icons.check), label: Text('Still have space')),
+              ButtonSegment(value: true, icon: const Icon(Icons.inventory), label: Text('Vehicle full')),
+            ],
+            selected: _full == null ? <bool>{} : {_full!},
+            onSelectionChanged: (s) => setState(() => _full = s.isEmpty ? null : s.first),
+          ),
+        ],
+        if (_status == 'Rescheduled') ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final now = DateTime.now();
+              final d = await showDatePicker(context: context, firstDate: now.add(const Duration(days: 1)), lastDate: now.add(const Duration(days: 120)),
+                  initialDate: now.add(const Duration(days: 1)));
+              if (d != null) setState(() => _newDate = d);
+            },
+            icon: const Icon(Icons.event),
+            label: Text(_newDate == null ? 'Choose the new date' : DateFormat('EEE d MMM').format(_newDate!)),
+          ),
+        ],
+        const SizedBox(height: 12),
+        TextField(controller: _note, maxLength: 200, maxLines: 2,
+            decoration: InputDecoration(labelText: tr('Short note (optional)'), border: const OutlineInputBorder())),
+        Row(children: [
+          OutlinedButton.icon(onPressed: _takePhoto, icon: const Icon(Icons.photo_camera_outlined), label: Text(_photo == null ? 'Photo (optional)' : 'Retake photo')),
+          if (_photo != null) ...[const SizedBox(width: 8), const Icon(Icons.check_circle, color: Brand.ok)],
+        ]),
+        const SizedBox(height: 16),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
+          onPressed: _busy ? null : _save,
+          child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Save', style: TextStyle(fontSize: 16)),
+        ),
+      ]),
+    );
+  }
+}
+
+// =====================================================================================================
+// End-of-day summary
+// =====================================================================================================
+class FleetDaySummaryPage extends StatelessWidget {
+  final Map<String, dynamic> day;
+  const FleetDaySummaryPage({super.key, required this.day});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget row(String l, String v) => Padding(padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(children: [Expanded(child: Text(l, style: const TextStyle(color: Brand.ink2))), Text(v, style: const TextStyle(fontWeight: FontWeight.w700))]));
+    return Scaffold(
+      appBar: AppBar(title: const Text('Day finished')),
+      body: ListView(padding: const EdgeInsets.all(20), children: [
+        const Icon(Icons.check_circle, color: Brand.ok, size: 56),
+        const SizedBox(height: 8),
+        const Text('Working day saved. Thank you!', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 16),
+        Panel(child: Column(children: [
+          row(tr('Time out → in'), '${_hm(day['startUtc'])} → ${_hm(day['endUtc'])}'),
+          row(tr('Km out → in'), '${(day['startOdometerKm'] as num?)?.round()} → ${(day['endOdometerKm'] as num?)?.round()}'),
+          row(tr('Km driven'), km1((day['odometerKm'] ?? day['gpsKm']) as num?)),
+          row(tr('Driving'), _mins(day['drivingMinutes'] as num?)),
+          row(tr('Stopped'), '${_mins(day['stoppedMinutes'] as num?)} · ${day['stopCount']} ${tr('stops')}'),
+          row(tr('Donors collected'), '${day['collected']} / ${day['jobsTotal']}'),
+        ])),
+        const SizedBox(height: 20),
+        FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
+      ]),
+    );
+  }
+}
+
+// =====================================================================================================
+// Schedule for any day (past, today, upcoming) and working-day history
+// =====================================================================================================
+class FleetSchedulePage extends StatefulWidget {
+  const FleetSchedulePage({super.key});
+  @override
+  State<FleetSchedulePage> createState() => _FleetSchedulePageState();
+}
+
+class _FleetSchedulePageState extends State<FleetSchedulePage> {
+  DateTime _date = DateTime.now();
+  List<Map<String, dynamic>>? _jobs;
+  List<Map<String, dynamic>>? _days;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() { _jobs = null; _days = null; _error = null; });
+    try {
+      final d = _ymd(_date);
+      final r = await Api.get('/api/fleet/schedule?date=$d');
+      final days = await Api.get('/api/fleet/days?from=$d&to=$d');
+      if (!mounted) return;
+      setState(() {
+        _jobs = (r['jobs'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+        _days = (days as List).map((e) => Map<String, dynamic>.from(e)).toList();
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  void _shift(int n) { _date = _date.add(Duration(days: n)); _load(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final today = _ymd(DateTime.now()), sel = _ymd(_date);
+    final when = sel == today ? 'Today' : sel.compareTo(today) < 0 ? 'Past day' : 'Upcoming';
+    return Scaffold(
+      appBar: AppBar(title: const Text('Schedule')),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+          Panel(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: Row(children: [
+              IconButton(onPressed: () => _shift(-1), icon: const Icon(Icons.chevron_left)),
+              Expanded(child: InkWell(
+                onTap: () async {
+                  final d = await showDatePicker(context: context, initialDate: _date,
+                      firstDate: DateTime.now().subtract(const Duration(days: 365)), lastDate: DateTime.now().add(const Duration(days: 180)));
+                  if (d != null) { _date = d; _load(); }
+                },
+                child: Column(children: [
+                  Text(DateFormat('EEEE d MMMM').format(_date), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  Text(when, style: TextStyle(color: when == 'Today' ? Brand.ok : Brand.ink2, fontSize: 12.5)),
+                ]),
+              )),
+              IconButton(onPressed: () => _shift(1), icon: const Icon(Icons.chevron_right)),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          if (_error != null) Text(_error!, style: const TextStyle(color: Brand.bad)),
+          if (_jobs == null && _error == null) const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator())),
+          if (_days != null)
+            ..._days!.map((d) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const Icon(Icons.local_shipping_outlined, color: Brand.primary), const SizedBox(width: 8),
+                      Expanded(child: Text('${d['vehicle']?['plateNo'] ?? ''} · ${d['driverName']}', style: const TextStyle(fontWeight: FontWeight.w700))),
+                      if (d['status'] == 'Active') const Text('Out now', style: TextStyle(color: Brand.ok, fontWeight: FontWeight.w700)),
+                    ]),
+                    const SizedBox(height: 6),
+                    Text('${_hm(d['startUtc'])} → ${d['endUtc'] == null ? '…' : _hm(d['endUtc'])} · '
+                        '${(d['startOdometerKm'] as num?)?.round()} → ${d['endOdometerKm'] == null ? '…' : (d['endOdometerKm'] as num).round()} km',
+                        style: const TextStyle(color: Brand.ink2)),
+                    if (d['status'] != 'Active')
+                      Text('${tr('Driving')} ${_mins(d['drivingMinutes'] as num?)} · ${tr('Stopped')} ${_mins(d['stoppedMinutes'] as num?)} · ${d['collected']} ${tr('collected')}',
+                          style: const TextStyle(color: Brand.ink2)),
+                  ])),
+                )),
+          if (_jobs != null && _jobs!.isEmpty) const Panel(child: Text('No collections planned for you on this day.', style: TextStyle(color: Brand.ink2))),
+          if (_jobs != null)
+            ..._jobs!.asMap().entries.map((e) {
+              final j = e.value;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Panel(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Text('${e.key + 1}. ', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Expanded(child: Text('${j['donorName']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5))),
+                      _chip(j['status']),
+                    ]),
+                    if ((j['address'] ?? '') != '') Text('${j['address']}', style: const TextStyle(color: Brand.ink2)),
+                    if ((j['items'] ?? '') != '') Text('${j['items']}'),
+                    if (j['arrivedUtc'] != null) Text('${tr('Arrived')} ${_hm(j['arrivedUtc'])} · ${_mins(j['minutesThere'] as num?)}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+                    if ((j['outcomeNote'] ?? '') != '') Text('${j['outcomeNote']}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+                  ]),
+                ),
+              );
+            }),
+        ]),
+      ),
+    );
+  }
+}

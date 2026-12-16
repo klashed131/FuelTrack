@@ -70,3 +70,11 @@ public enum FlagCode
     // added v0.9.6 (kept at the end)
     ImpossibleOdometer
 }
+
+// ---------- Fleet (vans / pickups, v0.10) ----------
+/// <summary>Fleet job of an employee, set in employee access. Separate from the sign-in role.</summary>
+public enum FleetRole { None = 0, Driver = 1, Helper = 2, Supervisor = 3 }
+public enum FleetFuel { Petrol = 0, Diesel = 1 }
+public enum FleetDayStatus { Active = 0, Completed = 1 }
+/// <summary>Donor collection outcome.</summary>
+public enum FleetJobStatus { Pending = 0, Arrived = 1, Collected = 2, NotAvailable = 3, Rescheduled = 4, Cancelled = 5, Rejected = 6 }

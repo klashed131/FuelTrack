@@ -428,6 +428,18 @@ enum OdoParse {
     return obs.filter { inner.contains(CGPoint(x: $0.box.midX, y: $0.box.midY)) }
   }
 
+  /// LCD segment digits: a 7 whose thin top bar is faint reads as 1. When two readings differ only
+  /// in one digit and it is 1 in one and 7 in the other, the 7 is the real digit.
+  static func sevenNotOne(_ a: Int, _ b: Int) -> Int? {
+    let x = Array(String(a)), y = Array(String(b))
+    guard x.count == y.count else { return nil }
+    var diff = -1
+    for i in 0..<x.count where x[i] != y[i] { if diff >= 0 { return nil }; diff = i }
+    guard diff >= 0 else { return nil }
+    let pair = Set([x[diff], y[diff]])
+    return pair == Set(["1", "7"]) ? (x[diff] == "7" ? a : b) : nil
+  }
+
   static let ci = CIContext(options: [.useSoftwareRenderer: false])
 
   /// The three ways a crop is read: as is, grey high-contrast, and inverted (light digits on a dark display).
@@ -690,7 +702,17 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     }
 
     let scores = OdoParse.score(obs, minDigits: minDigits, maxDigits: maxDigits, lastKm: lastKm, expected: expectedKm, style: style)
-    let top = scores.max { $0.value < $1.value }?.key
+    var top = scores.max { $0.value < $1.value }?.key
+    // LCD displays: read a second, high-contrast copy of the same frame. Faint segments (the top bar
+    // of a 7) show clearly there. Only when both copies agree is the number trusted.
+    var agree: Bool? = nil
+    if isLcd && !probeInverted, let t = top, let cg2 = OdoParse.variant(OdoParse.crop(img, cropRect), 1) {
+      let s2 = OdoParse.score(OdoParse.insideBox(OdoParse.observe(cg2)), minDigits: minDigits, maxDigits: maxDigits, lastKm: lastKm, expected: expectedKm, style: style)
+      let t2 = s2.max { $0.value < $1.value }?.key
+      if t2 == t { agree = true }
+      else if let t2 = t2, let fixed = OdoParse.sevenNotOne(t, t2) { top = fixed; agree = true }
+      else { agree = false }
+    }
     // keep a copy of the frame this number was read from: it becomes the trip's odometer photo
     if let tv = top, tv != readValue || readFrame == nil {
       readFrame = OdoParse.ci.createCGImage(img, from: img.extent)
@@ -709,29 +731,36 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     }
     let seeing = obs.compactMap { $0.texts.first }.joined(separator: "  ")
     if !unit, top != nil, OdoParse.showsKm(obs) { unit = true }
-    decide(top, unit: unit, seeing: seeing)
+    decide(top, unit: unit, seeing: seeing, agree: agree)
   }
 
-  private func decide(_ raw: Int?, unit: Bool, seeing: String) {
+  private var isLcd: Bool { style == "DigitalSegment" || style.isEmpty }
+
+  /// No warnings about the car's last reading: the driver points, it captures, he confirms.
+  /// Odd readings (another car, a big jump) are noted on the trip for the office instead.
+  private func decide(_ raw: Int?, unit: Bool, seeing: String, agree: Bool? = nil) {
     var v = raw
     if let x = v, !OdoParse.plausible(Double(x), lastKm: lastKm), let fixed = OdoParse.restoreLeading(x, lastKm: lastKm) {
       v = fixed
       if let f = readFrame, readValue == x { readFrame = f; readValue = fixed }
     }
-    recent.append(v)
+    // a reading the two LCD copies disagree on never counts towards capturing
+    recent.append(agree == false ? nil : v)
     if recent.count > 6 { recent.removeFirst(recent.count - 6) }
-    let votes = v.map { x in recent.filter { $0 == x }.count } ?? 0
+    let votes = v.map { x in recent.filter { $0 == x }.count + (agree == true ? 1 : 0) } ?? 0
     if let v = v { streak = (v == lastTop) ? streak + 1 : 1; lastTop = v }
     let plausible = v.map { OdoParse.plausible(Double($0), lastKm: lastKm) } ?? false
     var sure = false
-    if let v = v, plausible {
-      // capture at once when the first reading is clearly right; otherwise the same number twice in the last few frames
+    if let v = v, agree != false {
+      // the same number twice (or both LCD copies agreeing) = sure, whatever the car's last reading
       sure = votes >= 2
-      if !sure, unit { sure = true }
-      if !sure, let e = expectedKm, abs(Double(v) - e) <= OdoParse.tolerance(expected: e, lastKm: lastKm) { sure = true }
-      if !sure, let last = lastKm, Double(v) >= last, Double(v) - last <= 1500 { sure = true }
+      // one clear reading is enough when it also fits this car
+      if !sure && plausible {
+        if unit { sure = true }
+        if !sure, let e = expectedKm, abs(Double(v) - e) <= OdoParse.tolerance(expected: e, lastKm: lastKm) { sure = true }
+        if !sure, let last = lastKm, Double(v) >= last, Double(v) - last <= 1500 { sure = true }
+      }
     }
-    // status line (each message stays ≥ 2 s so it can be read)
     if v == nil {
       if tripFrames >= 6 {
         status(L("Trip meter showing – press the ODO/TRIP button until ODO shows", "عداد الرحلة ظاهر – اضغط ODO/TRIP حتى يظهر ODO"), important: true)
@@ -739,9 +768,6 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
         status(seeing.isEmpty ? L("Point the box at the odometer numbers", "وجّه المربع إلى أرقام العداد")
                               : L("Looking for the odometer number…", "جارٍ البحث عن رقم العداد…"))
       }
-    } else if !plausible, let last = lastKm {
-      status(L("Different from this car's last reading (\(Int(last)) km). Tap the number if it is right.",
-               "يختلف عن آخر قراءة لهذه السيارة (\(Int(last)) كم). اضغط الرقم إذا كان صحيحاً."), important: true)
     } else {
       status(L("Got it – hold still", "تمت القراءة – ثبّت الهاتف"), important: true)
     }
@@ -749,7 +775,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
       self.seeingLabel.text = seeing.isEmpty ? " " : self.L("Seeing: ", "المقروء: ") + seeing
       if let v = v, self.current != v {
         self.current = v
-        self.showValue(v, plausible: plausible)
+        self.showValue(v, plausible: true)
       }
       if sure, let v = v { self.finish(value: v, steady: true) }
     }

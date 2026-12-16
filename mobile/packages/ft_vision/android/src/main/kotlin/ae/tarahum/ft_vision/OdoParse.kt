@@ -11,6 +11,17 @@ import kotlin.math.min
 data class OdoObs(val texts: List<String>, val conf: Float, val box: RectF)
 
 object OdoParse {
+    /** LCD segment digits: a 7 whose thin top bar is faint reads as 1. When two readings differ only
+     *  in one digit and it is 1 in one and 7 in the other, the 7 is the real digit. */
+    fun sevenNotOne(a: Int, b: Int): Int? {
+        val x = a.toString(); val y = b.toString()
+        if (x.length != y.length) return null
+        val d = x.indices.filter { x[it] != y[it] }
+        if (d.size != 1) return null
+        val i = d[0]
+        return if (setOf(x[i], y[i]) == setOf('1', '7')) (if (x[i] == '7') a else b) else null
+    }
+
     private val unitRe = Regex("(?i)(^|[^A-Z])(KM|KMS|MI|MILES|ODO)(?![A-Z/])")
     private val speedRe = Regex("(?i)(KM\\s*/\\s*H|KMH|MPH|KM/L|L/100|/H)")
     private val rejectRe = Regex("(?i)(TRIP|RANGE|AVG|AVE|DTE|FUEL|TEMP|°|%|:|ECO)")

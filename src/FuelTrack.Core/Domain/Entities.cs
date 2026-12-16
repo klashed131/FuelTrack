@@ -40,6 +40,8 @@ public class Employee : Entity
     public DateTime? TourAppDoneUtc { get; set; }
     public DateTime? TourWebDoneUtc { get; set; }
     public string? LocationConsentVersion { get; set; }
+    /// <summary>Fleet job (driver / helper / supervisor of the vans and pickups). None = not part of the fleet.</summary>
+    public FleetRole FleetRole { get; set; }
     public List<Vehicle> Vehicles { get; set; } = new();
 }
 
@@ -439,4 +441,111 @@ public class AppSetting
 {
     public string Key { get; set; } = "";
     public string Value { get; set; } = "";
+}
+
+
+// ===================== Fleet: vans and pickups (v0.10) =====================
+
+/// <summary>A Tarahum van / pickup / truck. Fuel through an ENOC VIP tag.</summary>
+public class FleetVehicle : Entity
+{
+    public string PlateNo { get; set; } = "";
+    public string Name { get; set; } = "";              // e.g. "Isuzu 3-ton pickup"
+    public string Type { get; set; } = "Pickup";        // Pickup | Van | Truck | Other
+    public double? CapacityTons { get; set; }
+    public double? CargoLengthM { get; set; }
+    public double? CargoWidthM { get; set; }
+    public double? CargoHeightM { get; set; }
+    public FleetFuel Fuel { get; set; }
+    public string? VipTagNo { get; set; }
+    /// <summary>Litres per 100 km used until measured from the ENOC VIP statement.</summary>
+    public double? LPer100Km { get; set; }
+    public int OdometerDigitCount { get; set; } = 6;
+    public string? OdometerDisplayType { get; set; }
+    public double? LastOdometerKm { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+/// <summary>A driver's working day with one vehicle: km out/in, time out/in, the route and every stop.</summary>
+public class FleetDay : Entity
+{
+    public Guid DriverId { get; set; }
+    public Guid VehicleId { get; set; }
+    public Guid? Helper1Id { get; set; }
+    public Guid? Helper2Id { get; set; }
+    public FleetDayStatus Status { get; set; }
+    public DateTime StartUtc { get; set; }
+    public DateTime? EndUtc { get; set; }
+    public double StartOdometerKm { get; set; }
+    public double? EndOdometerKm { get; set; }
+    public string? StartPhotoPath { get; set; }
+    public string? EndPhotoPath { get; set; }
+    public double? StartLat { get; set; }
+    public double? StartLng { get; set; }
+    public double? EndLat { get; set; }
+    public double? EndLng { get; set; }
+    public double GpsKm { get; set; }
+    public double DrivingMinutes { get; set; }
+    public double StoppedMinutes { get; set; }
+    public int StopCount { get; set; }
+    public double? Litres { get; set; }
+    public decimal? FuelCostAed { get; set; }
+    public double? LastLat { get; set; }
+    public double? LastLng { get; set; }
+    public double? LastSpeedKmh { get; set; }
+    public DateTime? LastSeenUtc { get; set; }
+}
+
+public class FleetPoint
+{
+    public long Id { get; set; }
+    public Guid DayId { get; set; }
+    public DateTime Utc { get; set; }
+    public double Lat { get; set; }
+    public double Lng { get; set; }
+    public double? SpeedKmh { get; set; }
+    public double? AccuracyM { get; set; }
+}
+
+/// <summary>A place where the vehicle stood still (worked out from the route; a donor stop links to its job).</summary>
+public class FleetStop
+{
+    public long Id { get; set; }
+    public Guid DayId { get; set; }
+    public DateTime FromUtc { get; set; }
+    public DateTime ToUtc { get; set; }
+    public double Lat { get; set; }
+    public double Lng { get; set; }
+    public double Minutes { get; set; }
+    public Guid? JobId { get; set; }
+}
+
+/// <summary>A donor collection planned for a day (uploaded by the supervisor) and what happened there.</summary>
+public class FleetJob : Entity
+{
+    public DateOnly Date { get; set; }
+    public Guid? DriverId { get; set; }
+    public Guid? VehicleId { get; set; }
+    public Guid? DayId { get; set; }
+    public string DonorName { get; set; } = "";
+    public string? DonorPhone { get; set; }
+    public string? Address { get; set; }
+    public string? MapLink { get; set; }
+    public double? Lat { get; set; }
+    public double? Lng { get; set; }
+    public string? Items { get; set; }
+    public string? Notes { get; set; }
+    public int Sequence { get; set; }
+    public FleetJobStatus Status { get; set; }
+    public DateTime? ArrivedUtc { get; set; }
+    public double? ArrivedLat { get; set; }
+    public double? ArrivedLng { get; set; }
+    /// <summary>How far the phone was from the donor location when "Arrived" was tapped (null = location unknown).</summary>
+    public double? ArrivedDistanceM { get; set; }
+    public DateTime? DoneUtc { get; set; }
+    public string? OutcomeNote { get; set; }
+    public string? OutcomePhotoPath { get; set; }
+    public DateOnly? RescheduleDate { get; set; }
+    /// <summary>Driver's answer after the stop: true = vehicle full, false = still has space.</summary>
+    public bool? VehicleFull { get; set; }
 }

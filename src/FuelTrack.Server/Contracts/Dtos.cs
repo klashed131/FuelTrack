@@ -7,7 +7,7 @@ namespace FuelTrack.Server.Contracts;
 public record LoginRequest(string EmployeeNo, string Password);
 public record RefreshRequest(string RefreshToken);
 public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
-public record MeDto(Guid Id, string EmployeeNo, string FullName, UserRole Role, string? Department, bool MustChangePassword, bool IsDriver, bool IsSuperUser = false, DateTime? LocationConsentUtc = null);
+public record MeDto(Guid Id, string EmployeeNo, string FullName, UserRole Role, string? Department, bool MustChangePassword, bool IsDriver, bool IsSuperUser = false, DateTime? LocationConsentUtc = null, FleetRole FleetRole = FleetRole.None);
 
 // ---------- Sync (phone → server) ----------
 public record SyncPush(
@@ -90,7 +90,7 @@ public record ResolveFlagRequest(bool Dismiss, string? Note);
 
 // ---------- Admin ----------
 public record EmployeeUpsert(string EmployeeNo, string FullName, string? Email, string? Phone, string? Department,
-    UserRole Role, Guid? ManagerId, bool IsDriver, bool IsActive, string? NewPassword, string? JobTitle = null, bool? IsSuperUser = null, bool? NoCarForWork = null);
+    UserRole Role, Guid? ManagerId, bool IsDriver, bool IsActive, string? NewPassword, string? JobTitle = null, bool? IsSuperUser = null, bool? NoCarForWork = null, FleetRole? FleetRole = null);
 
 /// <summary>Live position from the phone during a trip; Stop = trip ended.</summary>
 public record LivePing(Guid? TripId, double Lat, double Lng, double? SpeedKmh, bool Stop = false);

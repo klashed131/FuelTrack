@@ -210,7 +210,19 @@ class OdometerScannerActivity : ComponentActivity() {
             val probe = useInverted || (missStreak >= 4 && frameNo % 4 == 0)
             val obs = read(frame, crop, if (probe) 2 else 0)
             val scores = OdoParse.score(obs, minDigits, maxDigits, lastKm, expectedKm, style)
-            val top = scores.maxByOrNull { it.value }?.key
+            var top = scores.maxByOrNull { it.value }?.key
+            // LCD displays: read a second, high-contrast copy of the same frame. Faint segments (the top
+            // bar of a 7) show clearly there. Only when both copies agree is the number trusted.
+            var agree: Boolean? = null
+            if (lcd && !probe && top != null) {
+                val top2 = OdoParse.score(read(frame, crop, 1), minDigits, maxDigits, lastKm, expectedKm, style).maxByOrNull { it.value }?.key
+                val fixed = if (top2 != null && top2 != top) top?.let { OdoParse.sevenNotOne(it, top2) } else null
+                when {
+                    top2 == top -> agree = true
+                    fixed != null -> { top = fixed; agree = true }
+                    else -> agree = false
+                }
+            }
             if (top != null && (top != readValue || readFrame == null)) { readFrame = frame; readValue = top }
             if (top == null) missStreak++ else { missStreak = 0; if (probe) useInverted = true }
             if (OdoParse.showsMiles(obs)) milesSeen = true
@@ -224,7 +236,7 @@ class OdometerScannerActivity : ComponentActivity() {
                 if (OdoParse.numbers(f, minDigits, maxDigits + 1).any { it.first == top && it.second }) unit = true
             }
             if (!unit && top != null && OdoParse.showsKm(obs)) unit = true
-            decide(top, unit, obs.mapNotNull { it.texts.firstOrNull() }.joinToString("  "))
+            decide(top, unit, obs.mapNotNull { it.texts.firstOrNull() }.joinToString("  "), agree)
         } catch (_: Throwable) {
         } finally {
             proxy.close()
@@ -275,40 +287,45 @@ class OdometerScannerActivity : ComponentActivity() {
             cx in l..r && cy in b..t }
     }
 
-    private fun decide(raw: Int?, unit: Boolean, seeing: String) {
+    private val lcd get() = style == "DigitalSegment" || style.isEmpty()
+
+    /** No warnings about the car's last reading: the driver points, it captures, he confirms.
+     *  Odd readings (another car, a big jump) are noted on the trip for the office instead. */
+    private fun decide(raw: Int?, unit: Boolean, seeing: String, agree: Boolean? = null) {
         var v = raw
         if (v != null && !OdoParse.plausible(v.toDouble(), lastKm)) {
             val fixed = OdoParse.restoreLeading(v, lastKm)
             if (fixed != null) { if (readValue == v) readValue = fixed; v = fixed }
         }
-        recent.addLast(v)
+        // a reading the two LCD copies disagree on never counts towards capturing
+        recent.addLast(if (agree == false) null else v)
         while (recent.size > 6) recent.removeFirst()
-        val votes = if (v == null) 0 else recent.count { it == v }
+        val votes = if (v == null) 0 else recent.count { it == v } + (if (agree == true) 1 else 0)
         if (v != null) { streak = if (v == lastTop) streak + 1 else 1; lastTop = v }
         val plausible = v?.let { OdoParse.plausible(it.toDouble(), lastKm) } ?: false
         var sure = false
-        if (v != null && plausible) {
-            // capture at once when the first reading is clearly right; otherwise the same number twice in the last few frames
+        if (v != null && agree != false) {
+            // the same number twice (or both LCD copies agreeing) = sure, whatever the car's last reading
             sure = votes >= 2
-            if (!sure && unit) sure = true
-            val e = expectedKm
-            if (!sure && e != null && abs(v - e) <= OdoParse.tolerance(e, lastKm)) sure = true
-            val last = lastKm
-            if (!sure && last != null && v >= last && v - last <= 1500) sure = true
+            // one clear reading is enough when it also fits this car
+            if (!sure && plausible) {
+                if (unit) sure = true
+                val e = expectedKm
+                if (!sure && e != null && abs(v - e) <= OdoParse.tolerance(e, lastKm)) sure = true
+                val last = lastKm
+                if (!sure && last != null && v >= last && v - last <= 1500) sure = true
+            }
         }
         if (v == null) {
             if (tripFrames >= 6) status(L("Trip meter showing – press the ODO/TRIP button until ODO shows", "عداد الرحلة ظاهر – اضغط ODO/TRIP حتى يظهر ODO"), true)
             else status(if (seeing.isEmpty()) L("Point the box at the odometer numbers", "وجّه المربع إلى أرقام العداد")
                         else L("Looking for the odometer number…", "جارٍ البحث عن رقم العداد…"))
-        } else if (!plausible && lastKm != null) {
-            status(L("Different from this car's last reading (${lastKm!!.toInt()} km). Tap the number if it is right.",
-                "يختلف عن آخر قراءة لهذه السيارة (${lastKm!!.toInt()} كم). اضغط الرقم إذا كان صحيحاً."), true)
         } else {
             status(L("Got it – hold still", "تمت القراءة – ثبّت الهاتف"), true)
         }
         main.post {
             seeingLabel.text = if (seeing.isEmpty()) " " else L("Seeing: ", "المقروء: ") + seeing
-            if (v != null && current != v) { current = v; showValue(v, plausible) }
+            if (v != null && current != v) { current = v; showValue(v, true) }
             if (sure && v != null) finishWith(v, true)
         }
     }

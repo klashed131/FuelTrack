@@ -666,3 +666,9 @@ html, body { overflow-x: hidden; }
   body.menu-open .main { touch-action: none; }
   .side-shade { touch-action: none; }
 }
+
+/* Fleet live map pins (v0.10) */
+.fleet-pin { background: #059669; color: #fff; font: 600 11px/1 system-ui, sans-serif; padding: 5px 7px; border-radius: 8px; border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgba(0,0,0,.3); white-space: nowrap; transform: translate(-50%, -100%); display: inline-block; }
+.fleet-pin.old { background: #94a3b8; }
+td .bad { color: var(--bad); }

@@ -30,13 +30,15 @@ Future<OdometerCapture?> captureOdometer(BuildContext context,
     if (sc.photoPath != null) {
       final texts = sc.texts.map((t) => VisionText(t, sc.steady ? 0.95 : 0.8, 0, 0)).toList();
       // Live reading → check it; no live reading → use what was read from the photo
-      var r = OdometerReader.assess(sc.value, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, steady: sc.steady);
+      // No "different from the last reading" warnings for the driver (another car, a swapped car…):
+      // the office sees a note on the trip instead. The driver only checks the number against the photo.
+      var r = OdometerReader.assess(sc.value, steady: sc.steady);
       if (sc.miles) {
         r = OdometerResult(r.value, OcrConfidence.low, r.expected,
             'This odometer seems to show miles (mi). FuelTrack works in km. Check the display unit, or tell the office this car counts in miles.');
       }
       if (!sc.steady && texts.isNotEmpty) {
-        final fromPhoto = OdometerReader.read(texts, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style);
+        final fromPhoto = OdometerReader.read(texts, digits: digits, style: style);
         if (fromPhoto.value != null && (sc.value == null || fromPhoto.value == sc.value)) r = fromPhoto;
       }
       final got = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) =>

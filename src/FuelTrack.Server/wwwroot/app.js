@@ -99,6 +99,7 @@ const pct = (v) => (v == null ? '—' : `<span class="${v > 0 ? 'pos' : 'neg'}">
 // ----- labels -----
 const GRADES = { EPlus91: 'E-Plus 91', Special95: 'Special 95', Super98: 'Super 98', Diesel: 'Diesel' };
 const ROLES = ['Employee', 'Manager', 'ProcurementManager', 'Procurement', 'Finance', 'Admin', 'Developer'];
+const FLEET_ROLE = { Driver: 'Fleet driver', Helper: 'Fleet helper', Supervisor: 'Fleet supervisor' };
 const ROLE_LABEL = { Employee: 'Staff', Manager: 'Direct manager', ProcurementManager: 'Procurement manager', Procurement: 'Procurement (processes top-ups)', Finance: 'Finance (view)', Admin: 'Admin', Developer: 'Developer (super user)' };
 const FLAG_NAMES = {
   OdometerGpsMismatch: 'Odometer ≠ GPS', OdometerWentBackwards: 'Odometer went backwards', GpsGap: 'GPS gap', MockLocation: 'Fake GPS',
@@ -204,7 +205,9 @@ const OFFICE = ['Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManage
 const isDev = () => isRole('Developer') || !!(S.me && S.me.isSuperUser);   // super user: system settings
 const isAdmin = () => isRole('Admin') || isDev();                            // everyone's data + setup
 const canApprove = () => isRole('Manager', 'Finance', 'Admin', 'ProcurementManager', 'Procurement') || isDev();           // review trips & bills
-const isOffice = () => isRole(...OFFICE);                                 // sees other people's data
+const isOffice = () => isRole(...OFFICE);
+/** Fleet planning and live view: fleet supervisor, managers, admin. */
+const isFleetOffice = () => S.me?.fleetRole === 'Supervisor' || isRole('Manager') || isAdmin();                                 // sees other people's data
 const isFinance = () => isRole('Finance', 'Admin', 'Developer', 'Procurement', 'ProcurementManager'); // full staff list & setup
 
 /** Employees for filter dropdowns: full list for Finance/Admin, team from overview for Managers. */
@@ -236,6 +239,7 @@ const ICON = {
   doc: '<path d="M14 3H6v18h12V7zM14 3v4h4M9 13h6M9 17h6"/>',
   trips: '<path d="M5 17h14M6 17l1.5-6h9L18 17M7 17v2M17 17v2M8.5 11 10 7h4l1.5 4"/><circle cx="8" cy="14.5" r=".5"/><circle cx="16" cy="14.5" r=".5"/>',
   bills: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+  fleet: '<path d="M2 16V7h11v9M13 10h4l3 3v3h-7"/><circle cx="6" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>',
   topups: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18M7 15h3"/>',
   findings: '<path d="M12 3 2 20h20zM12 10v4M12 17h.01"/>',
   employees: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a5.5 5.5 0 0 1 3.5 6"/>',
@@ -256,6 +260,7 @@ const NAV = [
   { id: 'topups', label: 'Top-up requests' },
   { id: 'findings', label: 'Findings' },
   { id: 'reports', label: 'Reports' },
+  { id: 'fleet', label: 'Fleet', show: () => isFleetOffice() || ['Driver', 'Helper'].includes(S.me?.fleetRole) },
   { section: 'Setup', roles: SETUP },
   { id: 'employees', label: 'Employees', roles: SETUP },
   { id: 'cars', label: 'Cars', roles: SETUP },
@@ -269,7 +274,7 @@ const NAV = [
 // =====================================================================
 const ROUTES = {
   me: pageMe, overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
-  findings: pageFindings, reports: pageReports, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
+  findings: pageFindings, reports: pageReports, fleet: pageFleet, fleetday: pageFleetDay, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
 };
 
 function parseHash() {
@@ -287,8 +292,8 @@ async function route() {
   const home = isOffice() ? 'overview' : 'me';
   const fn = ROUTES[page];
   const allowed = NAV.find((n) => n.id === page);
-  if (!fn || (allowed && allowed.roles && !isRole(...allowed.roles) && !isDev())) { location.hash = '#/' + home; return; }
-  renderShell(page === 'driver' ? 'overview' : page === 'trip' ? 'trips' : page);
+  if (!fn || (allowed && allowed.show && !allowed.show()) || (allowed && allowed.roles && !isRole(...allowed.roles) && !isDev())) { location.hash = '#/' + home; return; }
+  renderShell(page === 'driver' ? 'overview' : page === 'trip' ? 'trips' : page === 'fleetday' ? 'fleet' : page);
   const content = $('#content');
   content.innerHTML = '<div class="loading"><span class="spin"></span> Loading…</div>';
   try { await fn(content, id, q); } catch (e) { content.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
@@ -370,7 +375,7 @@ function changePassword(forced = false) {
 }
 
 function renderShell(active) {
-  const allowed = (n) => !n.roles || isRole(...n.roles) || (isDev() && n.roles.some((r) => SETUP.includes(r) || r === 'Developer'));
+  const allowed = (n) => n.show ? n.show() : (!n.roles || isRole(...n.roles) || (isDev() && n.roles.some((r) => SETUP.includes(r) || r === 'Developer')));
   const nav = NAV.filter(allowed).map((n) => n.section
     ? `<div class="nav-section">${n.section}</div>`
     : `<a href="#/${n.id}" class="${n.id === active ? 'active' : ''}">${icon(n.id)}<span>${n.label}</span>${n.id === 'topups' ? '<span class="badge" id="tbadge" hidden></span>' : ''}</a>`).join('');
@@ -1155,15 +1160,15 @@ async function pageEmployees(el, _id, q) {
   const list = await api('/api/admin/employees');
   S.people = null;
   const filter = q.get('f') || '';
-  const shown = list.filter((e) => !filter || (filter === 'drivers' ? e.isDriver : filter === 'inactive' ? !e.isActive : true));
+  const shown = list.filter((e) => !filter || (filter === 'drivers' ? e.isDriver : filter === 'fleet' ? (e.fleetRole && e.fleetRole !== 'None') : filter === 'inactive' ? !e.isActive : true));
   const byId = Object.fromEntries(list.map((e) => [e.id, e]));
   el.innerHTML = `
     <div class="page-head"><div><h1>Employees</h1><div class="muted">${list.length} people · ${list.filter((e) => e.isDriver && e.isActive).length} drivers using the app</div></div>
       <div class="spacer"></div>${isAdmin() ? '<button id="imp">Import from Excel</button><button class="primary" id="add">+ Add employee</button>' : ''}</div>
-    <div class="filters"><div class="tabs">${[['', 'All'], ['drivers', 'Drivers'], ['inactive', 'Inactive']].map(([k, l]) => `<button data-f="${k}" class="${k === filter ? 'active' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="filters"><div class="tabs">${[['', 'All'], ['drivers', 'Drivers'], ['fleet', 'Fleet'], ['inactive', 'Inactive']].map(([k, l]) => `<button data-f="${k}" class="${k === filter ? 'active' : ''}">${l}</button>`).join('')}</div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Employee no.</th><th>Department / position</th><th>Role</th><th>Manager</th><th>Driver</th><th class="num">Cars</th><th>Last phone sync</th><th>Status</th></tr></thead>
     <tbody>${shown.length ? shown.map((e) => `<tr class="click" data-id="${e.id}"><td><b>${esc(e.fullName)}</b><div class="small muted">${esc(e.email || '')}</div></td>
-      <td>${esc(e.employeeNo)}</td><td>${esc(e.department || '—')}<div class="small muted">${esc(e.jobTitle || '')}</div></td><td>${esc(ROLE_LABEL[e.role] || e.role)}${e.isSuperUser ? ' <span class="chip brand">Super user</span>' : ''}</td><td>${esc(byId[e.managerId]?.fullName || '—')}</td>
+      <td>${esc(e.employeeNo)}</td><td>${esc(e.department || '—')}<div class="small muted">${esc(e.jobTitle || '')}</div></td><td>${esc(ROLE_LABEL[e.role] || e.role)}${e.isSuperUser ? ' <span class="chip brand">Super user</span>' : ''}${e.fleetRole && e.fleetRole !== 'None' ? ` <span class="chip info">${esc(FLEET_ROLE[e.fleetRole])}</span>` : ''}</td><td>${esc(byId[e.managerId]?.fullName || '—')}</td>
       <td>${e.isDriver ? '✔' : ''}</td><td class="num">${e.vehicles}</td><td class="small">${e.lastSyncUtc ? fmtDT(e.lastSyncUtc) : '<span class="muted">never</span>'}</td>
       <td>${e.isActive ? '<span class="chip ok">Active</span>' : '<span class="chip info">Inactive</span>'}${e.lockedUntilUtc ? ' <span class="chip bad">Locked</span>' : ''}${e.isDriver && !e.locationConsentUtc ? ' <span class="chip warn" title="Has not accepted the location notice in the app yet">No consent yet</span>' : ''}</td></tr>`).join('')
       : '<tr><td colspan="9" class="empty">No employees.</td></tr>'}</tbody></table></div></div>`;
@@ -1189,6 +1194,7 @@ async function pageEmployees(el, _id, q) {
       ${pick('department', 'Department', uniq('department'), e.department)}
       ${pick('jobTitle', 'Job position', uniq('jobTitle'), e.jobTitle)}
       ${field('Role', `<select name="role">${ROLES.filter((r) => r !== 'Developer' || isDev() || e.role === 'Developer').map((r) => opt(r, ROLE_LABEL[r], e.role)).join('')}</select>`)}
+      ${field('Fleet (vans / pickups)', `<select name="fleetRole">${[['None', 'Not in the fleet'], ['Driver', 'Driver'], ['Helper', 'Helper'], ['Supervisor', 'Fleet supervisor']].map(([v, l]) => opt(v, l, e.fleetRole || 'None')).join('')}</select>`)}
       ${field('Manager (approves their top-ups)', `<select name="managerId" data-type="nullable"><option value="">— none —</option>${managers.filter((m) => m.id !== e.id).map((m) => opt(m.id, m.fullName, e.managerId)).join('')}</select>`)}
       ${field(isNew ? 'First password (they change it on first login)' : 'Reset password (leave empty to keep)', '<input name="newPassword" data-type="nullable" type="text" autocomplete="off">')}
       ${isAdmin() ? field('Fuel card', `<select name="cardId" data-type="nullable"><option value="">— no card —</option>${cards.filter((c) => c.isActive && (!c.assignedEmployeeId || c.assignedEmployeeId === e.id)).map((c) => opt(c.id, `${c.provider} ••${c.cardLast4}${c.label ? ' · ' + c.label : ''}`, myCard?.id)).join('')}</select>`) : ''}

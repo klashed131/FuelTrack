@@ -73,7 +73,7 @@ class OdometerReader {
     }
     return steady
         ? OdometerResult(value, OcrConfidence.high, expected, 'Read clearly. Please confirm.')
-        : OdometerResult(value, OcrConfidence.medium, expected, 'Please check the number before confirming.');
+        : OdometerResult(value, OcrConfidence.medium, expected, 'Check the number matches the photo, then confirm.');
   }
 
   static OdometerResult read(List<VisionText> texts, {int? digits, double? lastKm, double? gpsKmSinceLast, String style = ''}) {
