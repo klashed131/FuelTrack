@@ -99,17 +99,24 @@ Try `flutter pub outdated` for more information.
 Analyzing mobile...                                             
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/Users/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/Users/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
+  error • Two keys in a constant map literal can't be equal • lib/i18n_ar.dart:460:3 • equal_keys_in_const_map
+  error • Two keys in a constant map literal can't be equal • lib/i18n_ar.dart:506:3 • equal_keys_in_const_map
+  error • Two keys in a constant map literal can't be equal • lib/i18n_ar.dart:515:3 • equal_keys_in_const_map
+  error • Two keys in a constant map literal can't be equal • lib/i18n_ar.dart:516:3 • equal_keys_in_const_map
+  error • Two keys in a constant map literal can't be equal • lib/i18n_ar.dart:524:3 • equal_keys_in_const_map
+  error • Two keys in a constant map literal can't be equal • lib/i18n_ar.dart:536:3 • equal_keys_in_const_map
 warning • Unused import: 'package:ft_vision/ft_vision.dart' • lib/ui/receipt_page.dart:6:8 • unused_import
 warning • Unused import: 'camera_page.dart' • lib/ui/receipt_page.dart:11:8 • unused_import
 
-3 issues found. (ran in 8.2s)
+9 issues found. (ran in 9.6s)
+!! analyzer reported errors (see above)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                              9.5s
+Running pod install...                                              8.7s
 Running Xcode build...                                          
-Xcode build done.                                           89.1s
-✓ Built build/ios/iphoneos/Runner.app (35.4MB)
-== Package .ipa
--rw-r--r--  1 runner  staff  13388221 Dec 15 11:01 build/FuelTrack.ipa
-== BUILD OK
+Xcode build done.                                           37.0s
+Failed to build iOS app
+Error (Xcode): lib/i18n_ar.dart:70:32: Error: Constant evaluation error:
+
+Encountered error while building for device.
