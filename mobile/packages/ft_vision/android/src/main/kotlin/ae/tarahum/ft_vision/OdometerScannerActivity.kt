@@ -86,6 +86,7 @@ class OdometerScannerActivity : ComponentActivity() {
     @Volatile private var latestFrame: Bitmap? = null      // upright full frame
     @Volatile private var readFrame: Bitmap? = null        // the exact frame the current reading came from (saved as the photo)
     @Volatile private var readValue: Int? = null
+    @Volatile private var readSharp = 0.0
     @Volatile private var boxInView: RectF? = null
     @Volatile private var viewW = 0
     @Volatile private var viewH = 0
@@ -223,7 +224,12 @@ class OdometerScannerActivity : ComponentActivity() {
                     else -> agree = false
                 }
             }
-            if (top != null && (top != readValue || readFrame == null)) { readFrame = frame; readValue = top }
+            // keep the clearest frame this number was read from, as the odometer photo (box area only)
+            if (top != null) {
+                val area = photoArea(frame, crop)
+                val sharp = sharpness(area)
+                if (top != readValue || readFrame == null || sharp > readSharp) { readFrame = area; readValue = top; readSharp = sharp }
+            }
             if (top == null) missStreak++ else { missStreak = 0; if (probe) useInverted = true }
             if (OdoParse.showsMiles(obs)) milesSeen = true
             tripFrames = if (top == null && OdoParse.tripShowing(obs)) tripFrames + 1 else 0
@@ -251,6 +257,33 @@ class OdometerScannerActivity : ComponentActivity() {
         val b = RectF(b0.left - b0.width() * 0.06f, b0.top - b0.height() * 0.3f, b0.right + b0.width() * 0.06f, b0.bottom + b0.height() * 0.3f)
         return RectF(((b.left - offX) / s).coerceIn(0f, fw.toFloat()), ((b.top - offY) / s).coerceIn(0f, fh.toFloat()),
             ((b.right - offX) / s).coerceIn(0f, fw.toFloat()), ((b.bottom - offY) / s).coerceIn(0f, fh.toFloat()))
+    }
+
+    /** The odometer photo: the box area (plus a little around it), enlarged and made clearer. */
+    private fun photoArea(frame: Bitmap, crop: RectF): Bitmap {
+        val l = (crop.left - crop.width() * 0.06f).coerceAtLeast(0f); val t = (crop.top - crop.height() * 0.25f).coerceAtLeast(0f)
+        val r = (crop.right + crop.width() * 0.06f).coerceAtMost(frame.width.toFloat()); val b = (crop.bottom + crop.height() * 0.25f).coerceAtMost(frame.height.toFloat())
+        var area = Bitmap.createBitmap(frame, l.toInt(), t.toInt(), max(1, (r - l).toInt()), max(1, (b - t).toInt()))
+        if (area.width < 1400) { val k = 1400f / area.width; area = Bitmap.createScaledBitmap(area, 1400, max(1, (area.height * k).toInt()), true) }
+        val out = Bitmap.createBitmap(area.width, area.height, Bitmap.Config.ARGB_8888)
+        val c = 1.15f; val off = (1f - c) * 128f + 5f
+        val cm = ColorMatrix(floatArrayOf(c, 0f, 0f, 0f, off, 0f, c, 0f, 0f, off, 0f, 0f, c, 0f, off, 0f, 0f, 0f, 1f, 0f))
+        Canvas(out).drawBitmap(area, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) })
+        return out
+    }
+
+    /** How sharp a picture is (average brightness change between neighbouring pixels). Keeps the clearest frame. */
+    private fun sharpness(bmp: Bitmap): Double {
+        val w = 240; val h = max(1, bmp.height * w / bmp.width)
+        val small = Bitmap.createScaledBitmap(bmp, w, h, true)
+        val px = IntArray(w * h); small.getPixels(px, 0, w, 0, 0, w, h)
+        fun lum(p: Int) = ((p shr 16 and 255) * 3 + (p shr 8 and 255) * 6 + (p and 255)) / 10
+        var sum = 0L
+        for (y in 0 until h - 1) for (x in 0 until w - 1) {
+            val i = y * w + x; val v = lum(px[i])
+            sum += abs(v - lum(px[i + 1])) + abs(v - lum(px[i + w]))
+        }
+        return sum.toDouble() / (w * h)
     }
 
     /** Reads the box: variant 0 = as is, 2 = grey high-contrast inverted (light digits on a dark display). */
@@ -481,22 +514,29 @@ class OdometerScannerActivity : ComponentActivity() {
         useButton.isEnabled = false
         shutter.isEnabled = false
         Thread {
-            val frame = if (value != null && value == readValue && readFrame != null) readFrame else latestFrame
+            // a number is on screen: the clearest photo kept while reading it; otherwise the latest frame
+            val kept = readFrame
+            val frame = if ((value != null || !readPhoto) && kept != null) null else latestFrame
+            val box0 = boxInView
+            val photo = kept?.takeIf { value != null || !readPhoto }
+                ?: frame?.let { fr -> if (box0 != null) photoArea(fr, cropFor(box0, fr.width, fr.height)) else fr }
             var path: String? = null
             var finalValue = value
             val photoTexts = mutableListOf<String>()
-            if (frame != null) {
+            if (photo != null) {
                 try {
                     val f = File(cacheDir, "odometer-${System.currentTimeMillis()}.jpg")
-                    FileOutputStream(f).use { frame.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                    FileOutputStream(f).use { photo.compress(Bitmap.CompressFormat.JPEG, 90, it) }
                     path = f.absolutePath
                 } catch (_: Throwable) {}
+            }
+            if (frame != null) {
                 if (finalValue == null && readPhoto) {
                     try {
                         val box = boxInView
                         var obs = if (box != null) {
                             val crop = cropFor(box, frame.width, frame.height)
-                            read(frame, crop, 0) + read(frame, crop, 2)
+                            read(frame, crop, 0) + read(frame, crop, 1) + read(frame, crop, 2)
                         } else emptyList()
                         // never fall back to reading the whole photo: that is where wrong numbers came from
                         if (obs.isEmpty() && box == null) obs = read(frame, RectF(0f, 0f, frame.width.toFloat(), frame.height.toFloat()), 0, wholeFrame = true)

@@ -76,7 +76,7 @@ class _AllowancePageState extends State<AllowancePage> {
             IconButton(icon: const Icon(Icons.chevron_right), onPressed: _month.isBefore(DateTime(DateTime.now().year, DateTime.now().month))
                 ? () { _month = DateTime(_month.year, _month.month + 1); _load(); } : null),
           ]),
-          const Text('AED 10 for each work trip of at least 2 km (max 4 a day), approved monthly by your manager and paid with salary.',
+          const Text('AED 10 for each work trip of at least 10 km (max 4 a day), approved monthly by your manager and paid with salary.',
               style: TextStyle(color: Brand.ink2, fontSize: 13)),
           const SizedBox(height: 12),
           if (_error != null) Text(_error!, style: const TextStyle(color: Brand.bad)),

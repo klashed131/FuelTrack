@@ -440,6 +440,28 @@ enum OdoParse {
     return pair == Set(["1", "7"]) ? (x[diff] == "7" ? a : b) : nil
   }
 
+  /// The odometer photo: the box area (plus a little around it), enlarged and made clearer.
+  /// Only the odometer is kept, not the whole dashboard.
+  static func photoArea(_ img: CIImage, _ crop: CGRect) -> CIImage {
+    let e = img.extent
+    let r = crop.insetBy(dx: -crop.width * 0.06, dy: -crop.height * 0.25).intersection(e)
+    var out = img.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY))
+    if r.width < 1400 { let k = 1400 / r.width; out = out.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+    out = out.applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.15, kCIInputSaturationKey: 1.0, kCIInputBrightnessKey: 0.02])
+    out = out.applyingFilter("CISharpenLuminance", parameters: [kCIInputSharpnessKey: 0.5])
+    return out
+  }
+
+  /// How sharp a picture is (edge strength). Used to keep the clearest frame, not a shaky one.
+  static func sharpness(_ img: CIImage) -> Double {
+    let small = img.transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
+    let edges = small.applyingFilter("CIEdges", parameters: [kCIInputIntensityKey: 4.0])
+    let avg = edges.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: edges.extent)])
+    var px = [UInt8](repeating: 0, count: 4)
+    ci.render(avg, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+    return Double(px[0]) + Double(px[1]) + Double(px[2])
+  }
+
   static let ci = CIContext(options: [.useSoftwareRenderer: false])
 
   /// The three ways a crop is read: as is, grey high-contrast, and inverted (light digits on a dark display).
@@ -523,6 +545,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   private var readValue: Int?
   /// Set when capture was pressed with no matching reading: the next camera frame is copied and used
   private var pending: (value: Int?, steady: Bool, readPhoto: Bool)?
+  private var readSharp: Double = 0
   private var seenTexts: [String] = []
   private var finished = false
   private var emptyFrames = 0                   // frames where Vision found no text at all in the box
@@ -673,7 +696,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
       // capture pressed: use this fresh frame (copied now, while the buffer is still valid)
       pending = nil
       let img = CIImage(cvPixelBuffer: pb)
-      complete(cg: OdoParse.ci.createCGImage(img, from: img.extent), value: p.value, steady: p.steady, readPhoto: p.readPhoto)
+      complete(full: img, photo: nil, value: p.value, steady: p.steady, readPhoto: p.readPhoto)
       return
     }
     guard !busy else { return }
@@ -713,10 +736,15 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
       else if let t2 = t2, let fixed = OdoParse.sevenNotOne(t, t2) { top = fixed; agree = true }
       else { agree = false }
     }
-    // keep a copy of the frame this number was read from: it becomes the trip's odometer photo
-    if let tv = top, tv != readValue || readFrame == nil {
-      readFrame = OdoParse.ci.createCGImage(img, from: img.extent)
-      readValue = tv
+    // keep the clearest frame this number was read from, as the odometer photo (box area only)
+    if let tv = top {
+      let area = OdoParse.photoArea(img, cropRect)
+      let sharp = OdoParse.sharpness(area)
+      if tv != readValue || readFrame == nil || sharp > readSharp {
+        readFrame = OdoParse.ci.createCGImage(area, from: area.extent)
+        readValue = tv
+        readSharp = sharp
+      }
     }
     if top == nil { missStreak += 1 } else { missStreak = 0; if probeInverted { useInverted = true } }
     if OdoParse.showsMiles(obs) { milesSeen = true }
@@ -891,6 +919,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     tips.text = style == "Mechanical"
       ? L("Fit all the number drums in the box · pinch to zoom · tap to focus", "اجعل كل الأسطوانات داخل المربع · قرّب بإصبعين · اضغط للتركيز")
       : L("Show ODO (not TRIP) · pinch to zoom · tap to focus", "اعرض ODO (وليس TRIP) · قرّب بإصبعين · اضغط للتركيز")
+    if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String { tips.text = (tips.text ?? "") + "  ·  v" + v }
     tips.textColor = UIColor(white: 1, alpha: 0.6)
     tips.font = .systemFont(ofSize: 12)
     tips.textAlignment = .center
@@ -997,45 +1026,56 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     useButton.isEnabled = false
     shutter.isEnabled = false
     queue.async {
-      if let v = value, v == self.readValue, let cg = self.readFrame {
-        self.complete(cg: cg, value: v, steady: steady, readPhoto: readPhoto)      // the exact frame the number was read from
+      // a number is on screen: finish now with the clearest photo kept while reading it
+      if value != nil || !readPhoto, let cg = self.readFrame {
+        self.complete(full: nil, photo: cg, value: value, steady: steady, readPhoto: false)
         return
       }
-      self.pending = (value, steady, readPhoto)                                      // the next camera frame completes it
-      self.queue.asyncAfter(deadline: .now() + 0.8) {
-        guard let p = self.pending else { return }
+      if value != nil || !readPhoto {
+        self.complete(full: nil, photo: nil, value: value, steady: steady, readPhoto: false)
+        return
+      }
+      // shutter with no number yet: read the next camera frame
+      self.pending = (value, steady, readPhoto)
+    }
+    // safety net: never leave the driver on a frozen screen
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+      guard let self = self else { return }
+      self.queue.async {
+        guard !self.finished else { return }
         self.pending = nil
-        let cg = self.readFrame ?? self.latest.flatMap { OdoParse.ci.createCGImage($0, from: $0.extent) }
-        self.complete(cg: cg, value: p.value, steady: p.steady, readPhoto: p.readPhoto)
+        self.complete(full: nil, photo: self.readFrame, value: value, steady: steady, readPhoto: false)
       }
     }
   }
 
-  /// Camera queue: save the photo, read it if no number was chosen, and hand the result back.
-  private func complete(cg: CGImage?, value: Int?, steady: Bool, readPhoto: Bool) {
+  /// Camera queue: save the photo (odometer area only), read it if no number was chosen, and hand the result back.
+  private func complete(full: CIImage?, photo: CGImage?, value: Int?, steady: Bool, readPhoto: Bool) {
     guard !finished else { return }
     finished = true
     let crop = cropRect
     var path: String? = nil
     var finalValue = value
     var photoTexts: [String] = []
-    if let cg = cg {
-      path = FtVisionPlugin.savePhoto(UIImage(cgImage: cg), prefix: "odometer")
-      if finalValue == nil && readPhoto {
-        let f = CIImage(cgImage: cg)
+    var cg = photo
+    if let f = full {
+      if crop.width > 10 {
+        let area = OdoParse.photoArea(f, crop)
+        cg = OdoParse.ci.createCGImage(area, from: area.extent)
+      } else {
+        cg = OdoParse.ci.createCGImage(f, from: f.extent)
+      }
+      if finalValue == nil && readPhoto && crop.width > 10 {
         var obs: [OdoObs] = []
-        if crop.width > 10 {
-          let area = OdoParse.crop(f, crop)
-          for k in [0, 2] { if let c = OdoParse.variant(area, k) { obs += OdoParse.insideBox(OdoParse.observe(c)) } }
-        }
-        // never fall back to reading the whole photo: that is where wrong numbers came from
-        if obs.isEmpty && crop.width <= 10, let c = OdoParse.variant(OdoParse.crop(f, f.extent), 0) { obs = OdoParse.observe(c) }
+        let area = OdoParse.crop(f, crop)
+        for k in [0, 1, 2] { if let c = OdoParse.variant(area, k) { obs += OdoParse.insideBox(OdoParse.observe(c)) } }
         photoTexts = obs.compactMap { $0.texts.first }
         let scores = OdoParse.score(obs, minDigits: minDigits, maxDigits: maxDigits, lastKm: lastKm, expected: expectedKm, style: style)
         finalValue = scores.max { $0.value < $1.value }?.key
         if OdoParse.showsMiles(obs) { milesSeen = true }
       }
     }
+    if let cg = cg { path = FtVisionPlugin.savePhoto(UIImage(cgImage: cg), prefix: "odometer") }
     var res: [String: Any] = ["texts": seenTexts + photoTexts, "steady": steady, "miles": milesSeen]
     if let p = path { res["path"] = p }
     if let v = finalValue { res["value"] = String(v) }

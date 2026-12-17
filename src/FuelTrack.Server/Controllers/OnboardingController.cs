@@ -370,7 +370,7 @@ public class ReimbursementsController(AppDbContext db, TopUpService topUps, Agre
 public class AllowanceController(AppDbContext db, AccessService access, AuditService audit, AgreementService agreements) : ControllerBase
 {
     public const decimal PerTrip = 10m;
-    public const double MinKm = 2;
+    public const double MinKm = 10;
     public const int MaxPerDay = 4;
 
     public record ApproveRequest(Guid EmployeeId, string Month, string? Note);
@@ -388,7 +388,7 @@ public class AllowanceController(AppDbContext db, AccessService access, AuditSer
 
     /// <summary>
     /// Checks every recorded trip of these employees (all past trips, not only this month) against the allowance rules
-    /// and gives each one a state and a plain reason. Eligible = completed or approved missed trip, at least 2 km,
+    /// and gives each one a state and a plain reason. Eligible = completed or approved missed trip, at least 10 km,
     /// no open finding, max 4 paid trips a day, employee has signed the agreement (earlier trips count once signed).
     /// </summary>
     private async Task<List<TripCheck>> CheckTripsAsync(List<Guid> employeeIds, DateTime? fromUtc, DateTime endUtc, CancellationToken ct)

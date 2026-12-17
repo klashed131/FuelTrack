@@ -461,7 +461,7 @@ const AR_PATTERNS = [
   [/^Version (\d+)\.0 · (\d+) of (\d+) signed$/, 'الإصدار $1.0 · وقّع $2 من $3'],
   [/^Publish version (\d+)\.0$/, 'نشر الإصدار $1.0'],
   [/^Version (\d+)\.0 published$/, 'تم نشر الإصدار $1.0'],
-  [/^AED (\d+) per qualifying work trip \(at least 2 km, max 4 a day\), approved monthly by the direct manager\.$/, '$1 درهم لكل رحلة عمل مؤهلة (2 كم على الأقل، وبحد أقصى 4 رحلات يومياً)، يعتمدها المدير المباشر شهرياً.'],
+  [/^AED (\d+) per qualifying work trip \(at least 2 km, max 4 a day\), approved monthly by the direct manager\.$/, '$1 درهم لكل رحلة عمل مؤهلة (10 كم على الأقل، وبحد أقصى 4 رحلات يومياً)، يعتمدها المدير المباشر شهرياً.'],
   [/^qualifying trips · AED ([\d,.]+)$/, 'رحلات مؤهلة · $1 درهم'],
   [/^(\d+) marked as paid$/, 'تم تعيين $1 كمدفوع'],
   [/^\(claimed (\d+) days later, limit 30\)$/, '(طُلب بعد $1 يوم، والحد 30)'],

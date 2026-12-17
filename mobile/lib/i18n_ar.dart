@@ -345,7 +345,7 @@ const arDict = <String, String>{
   "Missed trip waiting for manager approval": "رحلة فائتة بانتظار موافقة المدير",
   "Open finding: paid once it is resolved": "ملاحظة مفتوحة: يُدفع عند حلّها",
   "Agreement not signed yet: counted once signed": "لم تُوقّع الاتفاقية بعد: تُحتسب عند التوقيع",
-  "AED 10 for each work trip of at least 2 km (max 4 a day), approved monthly by your manager and paid with salary.": "10 دراهم لكل رحلة عمل لا تقل عن 2 كم (بحد أقصى 4 يومياً)، يعتمدها مديرك شهرياً وتُدفع مع الراتب.",
+  "AED 10 for each work trip of at least 10 km (max 4 a day), approved monthly by your manager and paid with salary.": "10 دراهم لكل رحلة عمل لا تقل عن 10 كم (بحد أقصى 4 يومياً)، يعتمدها مديرك شهرياً وتُدفع مع الراتب.",
   "Checking…": "جارٍ التحقق…",
   "New photo, uploaded when you save": "صورة جديدة، تُرفع عند الحفظ",
   "Uploaded": "تم الرفع",

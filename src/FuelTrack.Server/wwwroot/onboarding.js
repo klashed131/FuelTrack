@@ -332,7 +332,7 @@ async function pageAllowance(el, _id, q) {
   const total = data.rows.reduce((t, r) => t + (r.amountAed || 0), 0);
   el.innerHTML = `
     <div class="page-head"><div><h1>Vehicle allowance</h1>
-      <div class="muted">AED ${n0(data.perTripAed)} per qualifying work trip (at least 2 km, max 4 a day), approved monthly by the direct manager.</div></div>
+      <div class="muted">AED ${n0(data.perTripAed)} per qualifying work trip (at least 10 km, max 4 a day), approved monthly by the direct manager.</div></div>
       <div class="spacer"></div><input type="month" id="m" value="${month}">
       ${isRole('Finance', 'Admin', 'Developer') ? '<button id="paid">Mark approved as paid</button>' : ''}<button id="csv">Export (CSV)</button></div>
     ${me ? `<div class="tiles"><div class="tile"><div class="label">This month so far</div><div class="value">${me.trips}</div><div class="sub">qualifying trips · AED ${aed(me.amountAed)}</div></div>
