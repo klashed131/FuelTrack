@@ -287,6 +287,13 @@ function parseHash() {
 }
 
 async function route() {
+  // Signed in without the profile (e.g. opened from the phone app, which hands over only the sign-in): load it.
+  if (S.access && !S.me) {
+    try {
+      S.me = await api('/api/auth/me');
+      authStore().setItem('ft_me', JSON.stringify(S.me));
+    } catch { /* the sign-in no longer works: the login page below */ }
+  }
   if (!S.access || !S.me) return renderLogin();
   // First sign-in: agreement, then car registration (onboarding.js)
   if (typeof onboardingGate === 'function' && !S.me.mustChangePassword && await onboardingGate()) return;
