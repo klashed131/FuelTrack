@@ -24,6 +24,7 @@ import '../app_update.dart';
 import 'portal_page.dart';
 import 'trip_start_sheet.dart';
 import 'fleet_pages.dart';
+import 'places.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
 import 'trip_map.dart';
@@ -239,6 +240,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
           const UpdateBanner(),
           const FleetHomeCard(),
+          if (!t.running) ...[
+            MonthUsageCard(month: DateFormat('yyyy-MM').format(DateTime.now()), employeeId: '${s.me?['id'] ?? ''}'),
+            const SizedBox(height: 14),
+          ],
+          const PlaceSuggestCard(),
           KeyedSubtree(key: AppTour.keys['start'], child: t.running ? _runningCard(t) : _startCard()),
           const SizedBox(height: 14),
           if (_fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: _fuelCard(_fuel!)), const SizedBox(height: 14)],
@@ -323,20 +329,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 Text('${n['body']}', style: const TextStyle(color: Brand.ink2)),
               ]))),
           ],
-          const SizedBox(height: 18),
-          Panel(
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MyTripsPage())),
-            child: Row(children: [
-              Container(width: 44, height: 44, decoration: BoxDecoration(color: Brand.primary.withOpacity(.1), borderRadius: BorderRadius.circular(12)),
-                  child: const Icon(Icons.route_outlined, color: Brand.primary)),
-              const SizedBox(width: 12),
-              const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('My trips', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                Text('All your trips · filter by date · add details', style: TextStyle(color: Brand.ink2, fontSize: 13)),
-              ])),
-              const Icon(Icons.chevron_right, color: Brand.ink2),
-            ]),
-          ),
           const SizedBox(height: 16),
           Row(children: [
             const Expanded(child: SectionTitle('Recent trips')),

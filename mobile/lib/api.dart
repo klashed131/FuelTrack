@@ -164,6 +164,7 @@ class Api {
   static Future<dynamic> get(String path) => _send('GET', path);
   static Future<dynamic> post(String path, [Object? body]) => _send('POST', path, body);
   static Future<dynamic> put(String path, [Object? body]) => _send('PUT', path, body);
+  static Future<dynamic> delete(String path) => _send('DELETE', path);
 
   static Future<dynamic> _send(String method, String path, [Object? body]) async {
     if (baseUrl == null && !await findServer()) throw ApiException('Server not reachable. Connect to office Wi-Fi or the internet.');
@@ -173,6 +174,7 @@ class Api {
       final Future<http.Response> f = switch (method) {
         'POST' => _http.post(uri, headers: _headers, body: b),
         'PUT' => _http.put(uri, headers: _headers, body: b),
+        'DELETE' => _http.delete(uri, headers: _headers),
         _ => _http.get(uri, headers: _headers),
       };
       return f.timeout(const Duration(seconds: 30));

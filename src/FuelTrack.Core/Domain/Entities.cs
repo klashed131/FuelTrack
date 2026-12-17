@@ -42,6 +42,9 @@ public class Employee : Entity
     public string? LocationConsentVersion { get; set; }
     /// <summary>Fleet job (driver / helper / supervisor of the vans and pickups). None = not part of the fleet.</summary>
     public FleetRole FleetRole { get; set; }
+    /// <summary>v0.11: optional home location (private: only used to recognise trips from / to home).</summary>
+    public double? HomeLat { get; set; }
+    public double? HomeLng { get; set; }
     public List<Vehicle> Vehicles { get; set; } = new();
 }
 
@@ -176,6 +179,16 @@ public class Trip : Entity
     /// <summary>Minutes driven above the speed limit setting.</summary>
     public double OverSpeedMinutes { get; set; }
     public int IdleAlertsCount { get; set; }
+    // v0.11: how the trip was driven (from GPS speed)
+    public double? DrivingMinutes { get; set; }
+    public double? IdleMinutes { get; set; }
+    public int LongIdleCount { get; set; }
+    public int HarshBrakeCount { get; set; }
+    public int HarshAccelCount { get; set; }
+    public int Over120Count { get; set; }
+    public double Over120Minutes { get; set; }
+    public double NightMinutes { get; set; }
+    public int? DrivingScore { get; set; }
     public bool MockLocationDetected { get; set; }
     public ReviewStatus ReviewStatus { get; set; } = ReviewStatus.Pending;
     public string? ReviewNote { get; set; }
@@ -551,4 +564,16 @@ public class FleetJob : Entity
     public DateOnly? RescheduleDate { get; set; }
     /// <summary>Driver's answer after the stop: true = vehicle full, false = still has space.</summary>
     public bool? VehicleFull { get; set; }
+}
+
+
+/// <summary>v0.11: a named place (Dubai Radio, Ajman Bank…), shared by everyone, shown on trips and reports.</summary>
+public class Place : Entity
+{
+    public string Name { get; set; } = "";
+    public double Lat { get; set; }
+    public double Lng { get; set; }
+    public double RadiusM { get; set; } = 150;
+    public Guid? CreatedById { get; set; }
+    public bool IsActive { get; set; } = true;
 }

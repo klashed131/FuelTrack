@@ -119,7 +119,7 @@ class _RequestsPageState extends State<RequestsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Fuel card & top-ups')),
+      appBar: AppBar(title: const BrandTitle('Fuel card & top-ups')),
       body: RefreshIndicator(
         onRefresh: _load,
         child: _error != null

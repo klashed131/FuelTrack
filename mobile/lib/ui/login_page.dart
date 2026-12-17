@@ -5,6 +5,7 @@ import '../api.dart';
 import '../app_state.dart';
 import '../db.dart';
 import 'home_page.dart';
+import 'main_shell.dart';
 import 'theme.dart';
 
 class LoginPage extends StatefulWidget {
@@ -34,7 +35,7 @@ class _LoginPageState extends State<LoginPage> {
       await AppState.I.pull();
       if (AppState.I.me?['mustChangePassword'] == true && mounted) await _changePassword();
       if (!mounted) return;
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomePage()));
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const MainShell()));
     } catch (e) {
       setState(() => _error = e.toString().contains('Failed host lookup') || e.toString().contains('Connection')
           ? 'Could not reach the server. Check the address and that your phone is on the office Wi-Fi.'

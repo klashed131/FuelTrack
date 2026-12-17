@@ -239,6 +239,7 @@ const ICON = {
   doc: '<path d="M14 3H6v18h12V7zM14 3v4h4M9 13h6M9 17h6"/>',
   trips: '<path d="M5 17h14M6 17l1.5-6h9L18 17M7 17v2M17 17v2M8.5 11 10 7h4l1.5 4"/><circle cx="8" cy="14.5" r=".5"/><circle cx="16" cy="14.5" r=".5"/>',
   bills: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+  places: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
   fleet: '<path d="M2 16V7h11v9M13 10h4l3 3v3h-7"/><circle cx="6" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>',
   topups: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18M7 15h3"/>',
   findings: '<path d="M12 3 2 20h20zM12 10v4M12 17h.01"/>',
@@ -262,6 +263,7 @@ const NAV = [
   { id: 'reports', label: 'Reports' },
   { id: 'fleet', label: 'Fleet', show: () => isFleetOffice() || ['Driver', 'Helper'].includes(S.me?.fleetRole) },
   { section: 'Setup', roles: SETUP },
+  { id: 'places', label: 'Places', roles: OFFICE },
   { id: 'employees', label: 'Employees', roles: SETUP },
   { id: 'cars', label: 'Cars', roles: SETUP },
   { id: 'cards', label: 'Fuel cards', roles: SETUP },
@@ -274,7 +276,7 @@ const NAV = [
 // =====================================================================
 const ROUTES = {
   me: pageMe, overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
-  findings: pageFindings, reports: pageReports, fleet: pageFleet, fleetday: pageFleetDay, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
+  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
 };
 
 function parseHash() {
@@ -479,10 +481,30 @@ async function pageOverview(el, _id, q) {
   const t = o.totals;
   const variance = t.expectedCostAed > 0 ? ((t.receiptsAed - t.expectedCostAed) / t.expectedCostAed) * 100 : null;
   const cardStat = await api('/api/reports/cards').catch(() => []);
+  const per = q.get('p') || 'month';
+  const rng = per === 'month' ? (() => { const m = monthRange(month); return { from: m.from, to: m.to }; })() : periodRange(per);
+  const [use, team] = await Promise.all([
+    api(`/api/reports/usage?from=${encodeURIComponent(rng.from)}&to=${encodeURIComponent(rng.to)}`).catch(() => null),
+    api('/api/reports/team').catch(() => []),
+  ]);
+  const outNow = team.filter((p) => p.live);
   el.innerHTML = `
-    <div class="page-head"><div><h1>Overview</h1><div class="muted">${esc(o.period)} · all drivers you can see</div></div><div class="spacer"></div>
-      <input type="month" id="m" value="${month}"></div>
-    <div class="tiles">
+    <div class="page-head"><div><h1>Overview</h1><div class="muted">${per === 'today' ? tr('Today') : per === 'week' ? tr('This week') : esc(o.period)} · ${tr('all staff you can see')}</div></div><div class="spacer"></div>
+      <div class="seg">${[['today', 'Today'], ['week', 'This week'], ['month', 'This month']].map(([k, l]) => `<button data-p="${k}" class="${k === per ? 'on' : ''}">${l}</button>`).join('')}</div>
+      ${per === 'month' ? `<input type="month" id="m" value="${month}">` : ''}</div>
+    ${use ? usageTiles(use.summary, `<div class="tile ${t.needsAttention ? 'bad' : 'ok'}"><div class="label">To check</div><div class="value">${t.needsAttention}</div><div class="sub">${t.reviewRecommended} ${tr('to review')}</div></div>`) : ''}
+    ${use ? `<div class="grid side-r" style="margin-top:16px">
+      <div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Tarahum vs personal by staff</h2><a href="#/reports?type=driving&p=${per === 'today' ? 'today' : per}">Open report</a></div>
+        <div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Staff</th><th style="width:34%">Split</th><th class="num">Tarahum</th><th class="num">Personal</th><th class="num">Litres</th><th>Driving</th></tr></thead>
+        <tbody>${(use.byStaff || []).length ? use.byStaff.map((x) => `<tr class="click" data-id="${x.employeeId}"><td><b>${esc(x.name)}</b></td><td>${splitBar(x.summary.tarahumKm, x.summary.personalKm, 8)}</td>
+          <td class="num">${n0(x.summary.tarahumKm)} km</td><td class="num">${n0(x.summary.personalKm)} km</td><td class="num">${n1(x.summary.litres)}</td><td>${ratingChip(x.summary.rating)}</td></tr>`).join('')
+          : '<tr><td colspan="6" class="empty">No trips in this period.</td></tr>'}</tbody></table></div></div>
+      <div style="display:grid;gap:16px;align-content:start">
+        <div class="card"><h2>Out on trips now</h2>${outNow.length ? outNow.map((p) => `<div class="kvrow"><span><b>${esc(p.fullName)}</b></span><span class="${p.live.speedKmh > 5 ? 'ok-t' : 'muted'}">${p.live.speedKmh > 5 ? tr('driving') + ' ' + n0(p.live.speedKmh) + ' km/h' : tr('stopped')}</span></div>`).join('') : '<div class="muted">Nobody is on a trip right now.</div>'}
+</div>
+        <div class="card"><h2>Most visited places</h2>${use.places.length ? use.places.slice(0, 5).map((p) => `<div class="kvrow"><span>${esc(p.name)}</span><span class="muted">${p.visits} ${tr('visits')}${p.avgMinutes ? ' · ' + hm(p.avgMinutes) + ' ' + tr('avg') : ''}</span></div>`).join('') : '<div class="muted">Name places in the app (or Setup → Places) to see them here.</div>'}</div>
+      </div></div>` : ''}
+    <div class="tiles" style="margin-top:16px">
       <div class="tile"><div class="label">Drivers</div><div class="value">${t.drivers}</div></div>
       <div class="tile"><div class="label">Trips</div><div class="value">${n0(t.trips)}</div><div class="sub">${n0(t.km)} km</div></div>
       <div class="tile"><div class="label">Fuel the trips need</div><div class="value">${aed(t.expectedCostAed)}</div><div class="sub">AED</div></div>
@@ -510,7 +532,8 @@ async function pageOverview(el, _id, q) {
         <td class="num">${aed(c.monthCostAed)}<div class="small muted">${n0(c.monthKm)} km · ${n1(c.monthLitres)} L</div></td>
         <td>${c.lowBalance ? '<span class="chip bad">Low</span>' : '<span class="chip ok">OK</span>'}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="empty">No fuel cards assigned yet (Setup → Fuel cards).</div>'}</div>`;
-  $('#m').onchange = (e) => (location.hash = '#/overview?month=' + e.target.value);
+  if ($('#m')) $('#m').onchange = (e) => (location.hash = '#/overview?month=' + e.target.value);
+  $$('[data-p]', el).forEach((b) => (b.onclick = () => (location.hash = '#/overview?p=' + b.dataset.p + (b.dataset.p === 'month' ? '&month=' + month : ''))));
   $$('tr.click', el).forEach((tr) => tr.onclick = () => (location.hash = `#/driver/${tr.dataset.id}?month=${month}`));
 }
 
@@ -665,6 +688,12 @@ async function pageTrip(el, id) {
         <div class="sub">${[t.startedFromHome ? tr('from home') : '', t.endedAtHome ? tr('to home') : '', t.awayChoice ? tr({ ToTarahum: 'back to Tarahum', WorkPlace: 'to another work place', NotWork: 'not work: way back to Tarahum covered' }[t.awayChoice]) : '', t.destination ? '→ ' + esc(t.destination) : ''].filter(Boolean).join(' · ') || '&nbsp;'}</div></div>
     </div>
     ${t.splitNote ? `<div class="notice" style="margin-top:10px;white-space:pre-line">${esc(t.splitNote)}</div>` : ''}
+    ${t.stayBeforeMinutes ? `<div class="notice" style="margin-top:10px">🕒 ${tr('Before this trip: stayed at')} ${esc(t.stayPlace || tr('the start place'))} ${tr('for')} <b>${hm(t.stayBeforeMinutes)}</b></div>` : ''}
+    ${t.drivingScore != null ? `<div class="tiles" style="margin-top:12px">
+      <div class="tile"><div class="label">Driving</div><div class="value" style="font-size:18px">${ratingChip(t.drivingRating, t.drivingScore)}</div><div class="sub">${hm(t.drivingMinutes)} ${tr('moving')} · ${hm(t.idleMinutes)} ${tr('idle')}</div></div>
+      <div class="tile ${t.over120Count ? 'warn' : ''}"><div class="label">Over 120 km/h</div><div class="value">${t.over120Count}</div><div class="sub">${hm(t.over120Minutes)}</div></div>
+      <div class="tile ${t.harshBrakeCount ? 'warn' : ''}"><div class="label">Harsh braking</div><div class="value">${t.harshBrakeCount}</div><div class="sub">${t.harshAccelCount} ${tr('harsh acceleration')}</div></div>
+      <div class="tile ${t.longIdleCount ? 'warn' : ''}"><div class="label">Idling over 5 minutes</div><div class="value">${t.longIdleCount}</div><div class="sub">${t.nightMinutes ? hm(t.nightMinutes) + ' ' + tr('after 10 pm') : '&nbsp;'}</div></div></div>` : ''}
     <div class="notice" style="margin-top:10px"><b>${tr('How it was calculated')}:</b>
       ${n1(t.finalDistanceKm)} km × ${t.vehicle.measuredLPer100Km != null
         ? `${n1(t.vehicle.measuredLPer100Km)} L/100 km (${tr('measured from this car\'s bills')}: ${n1(t.vehicle.measuredLitres)} L ${tr('over')} ${n0(t.vehicle.measuredKm)} km)`
@@ -1575,11 +1604,11 @@ setInterval(() => { if (S.access && $('#bell')) refreshCounters(); }, 60000);
 // Reports: any period, all staff or one person; view, Excel (CSV), print/PDF, bills pack for accounts
 // =====================================================================
 const REPORT_TYPES = [
-  ['summary', 'Staff summary'], ['usage', 'Work vs personal use'], ['trips', 'Trips'], ['bills', 'Fuel bills (audit)'], ['findings', 'Findings'],
+  ['driving', 'Usage & driving'], ['summary', 'Staff summary'], ['usage', 'Work vs personal use'], ['trips', 'Trips'], ['bills', 'Fuel bills (audit)'], ['findings', 'Findings'],
   ['topups', 'Top-up history'], ['cards', 'Card balances'],
 ];
 const PERIODS = [
-  ['week', 'This week'], ['lastweek', 'Last week'], ['month', 'This month'], ['lastmonth', 'Last month'],
+  ['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'This week'], ['lastweek', 'Last week'], ['month', 'This month'], ['lastmonth', 'Last month'],
   ['quarter', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['custom', 'Custom dates'],
 ];
 
@@ -1591,6 +1620,8 @@ function periodRange(p, f, t) {
   const dow = (now.getUTCDay() + 6) % 7; // Monday = 0
   let a, b;
   switch (p) {
+    case 'today': a = ymd(y, m, d); b = ymd(y, m, d + 1); break;
+    case 'yesterday': a = ymd(y, m, d - 1); b = ymd(y, m, d); break;
     case 'week': a = ymd(y, m, d - dow); b = ymd(y, m, d - dow + 7); break;
     case 'lastweek': a = ymd(y, m, d - dow - 7); b = ymd(y, m, d - dow); break;
     case 'lastmonth': a = ymd(y, m - 1, 1); b = ymd(y, m, 1); break;
@@ -1695,7 +1726,7 @@ const RPT_COLS = {
 };
 
 async function pageReports(el, _id, q) {
-  const type = q.get('type') || 'summary', per = q.get('p') || 'month', emp = q.get('emp') || '', st = q.get('st') || '', dep = q.get('dep') || '';
+  const type = q.get('type') || 'driving', per = q.get('p') || 'month', emp = q.get('emp') || '', st = q.get('st') || '', dep = q.get('dep') || '';
   const people = isOffice() ? await getPeople() : [];
   const { from, to, label } = periodRange(per, q.get('f'), q.get('t'));
   const statusOpts = type === 'findings'
@@ -1705,7 +1736,7 @@ async function pageReports(el, _id, q) {
   el.innerHTML = `
     <div class="page-head"><div><h1>Reports</h1><div class="muted">${esc(typeLabel)} · ${type === 'cards' ? 'current balances' : esc(label)}</div></div>
       <div class="spacer"></div>
-      <button id="csv">Export to Excel (CSV)</button><button id="prt">Print / Save as PDF</button>
+      <button id="csv">Export to Excel (CSV)</button><button id="prt" class="${type === 'driving' ? 'primary' : ''}">${type === 'driving' ? 'Download PDF statement' : 'Print / Save as PDF'}</button>
       ${type === 'bills' ? '<button class="primary" id="pack">Download bills pack (photos + audit)</button>' : ''}</div>
     <div class="card no-print">
       <div class="rpt-types">${REPORT_TYPES.map(([k, l]) => `<button data-type="${k}" class="${k === type ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -1735,6 +1766,7 @@ async function pageReports(el, _id, q) {
     await download('/api/reports/bills-pack?' + new URLSearchParams({ from, to, ...(emp ? { employeeId: emp } : {}) }), `FuelTrack bills ${label}.zip`);
     b.disabled = false; b.textContent = tr('Download bills pack (photos + audit)');
   };
+  if (type === 'driving') return usageReport($('#rpt'), from, to, emp, label, people);
   const rows = await api('/api/reports/table?' + qs.toString());
   const cols = RPT_COLS[type];
   const shown = cols.filter((c) => c[1]);
@@ -1755,4 +1787,114 @@ async function pageReports(el, _id, q) {
     a.download = `FuelTrack ${typeLabel} ${type === 'cards' ? fmtDate(new Date().toISOString()) : label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
     a.click();
   };
+}
+
+
+// =====================================================================
+// v0.11: Usage & driving (report + dashboard pieces)
+// =====================================================================
+const hm = (m) => (m == null ? '—' : m >= 60 ? `${Math.floor(m / 60)} h ${String(Math.round(m % 60)).padStart(2, '0')} m` : `${Math.round(m)} m`);
+const splitBar = (a, b, h = 12) => { const t = (a || 0) + (b || 0); const w = t > 0 ? (a / t) * 100 : 0;
+  return `<div class="split" style="height:${h}px">${t > 0 ? `<div class="s-off" style="width:${w}%"></div><div class="s-per" style="width:${100 - w}%"></div>` : ''}</div>`; };
+const ratingChip = (r, sc) => (r == null ? '<span class="muted">—</span>' : `<span class="chip ${r === 'Good' ? 'ok' : r === 'Fair' ? 'warn' : 'bad'}">${esc(tr(r))}${sc != null ? ' · ' + sc : ''}</span>`);
+
+function usageTiles(u, extra = '') {
+  return `<div class="tiles">
+    <div class="tile"><div class="label" style="color:#1d4ed8">Tarahum use</div><div class="value">${n0(u.tarahumKm)} km</div><div class="sub">AED ${aed(u.tarahumAed)} · ${n1(u.tarahumLitres)} L</div></div>
+    <div class="tile"><div class="label" style="color:#9a3412">Personal use</div><div class="value">${n0(u.personalKm)} km</div><div class="sub">AED ${aed(u.personalAed)} · ${n1(u.personalLitres)} L</div></div>
+    <div class="tile"><div class="label">Petrol used</div><div class="value">${n1(u.litres)} L</div><div class="sub">${u.lPer100 != null ? n1(u.lPer100) + ' L / 100 km' : '—'} · AED ${aed(u.costAed)}</div></div>
+    <div class="tile"><div class="label">Average speed</div><div class="value">${u.avgSpeedKmh != null ? n0(u.avgSpeedKmh) + ' km/h' : '—'}</div><div class="sub">while moving · top ${u.topSpeedKmh != null ? n0(u.topSpeedKmh) : '—'}</div></div>
+    <div class="tile"><div class="label">Driving time</div><div class="value">${hm(u.drivingMinutes)}</div><div class="sub">${n0(u.trips)} trips · + ${hm(u.idleMinutes)} idling</div></div>
+    ${extra}</div>`;
+}
+
+function behaviourCard(u) {
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2 style="margin:0">Driving behaviour</h2>${ratingChip(u.rating, u.score != null ? u.score + ' / 100' : null)}</div>
+    <table class="kv" style="margin-top:8px">
+      <tr><td>Over 120 km/h</td><td class="num"><b>${u.over120Count}</b> ${tr('times')} · ${hm(u.over120Minutes)}</td></tr>
+      <tr><td>Harsh braking</td><td class="num"><b>${u.harshBrakes}</b> ${tr('times')}</td></tr>
+      <tr><td>Harsh acceleration</td><td class="num"><b>${u.harshAccels}</b> ${tr('times')}</td></tr>
+      <tr><td>Idling over 5 minutes</td><td class="num"><b>${u.longIdles}</b> ${tr('times')} · ${hm(u.idleMinutes)}</td></tr>
+      <tr><td>Driving after 10 pm</td><td class="num">${hm(u.nightMinutes)}</td></tr></table>
+    <div class="small muted" style="margin-top:8px">From the phone's GPS. Speeding, idling and night driving are measured; harsh braking and acceleration are estimates.</div></div>`;
+}
+
+function splitCard(u) {
+  return `<div class="card"><h2>Tarahum vs personal</h2>${splitBar(u.tarahumKm, u.personalKm, 14)}
+    <div class="grid two" style="margin-top:12px;gap:12px">
+      <div><div class="small" style="color:#1d4ed8;font-weight:700">Tarahum</div><div style="font-size:20px;font-weight:800">${n1(u.tarahumKm)} km</div><div class="small muted">${n1(u.tarahumLitres)} L · AED ${aed(u.tarahumAed)}</div></div>
+      <div><div class="small" style="color:#9a3412;font-weight:700">Personal</div><div style="font-size:20px;font-weight:800">${n1(u.personalKm)} km</div><div class="small muted">${n1(u.personalLitres)} L · AED ${aed(u.personalAed)}</div></div></div>
+    <div class="small muted" style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">${tr('Allowance')}: ${u.allowanceTrips} ${tr('qualifying trips (10 km or more)')} · AED ${aed(u.allowanceTrips * u.allowancePerTripAed)}</div></div>`;
+}
+
+async function usageReport(box, from, to, emp, label, people) {
+  const r = await api(`/api/reports/usage?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${emp ? '&employeeId=' + emp : ''}`);
+  const u = r.summary;
+  const who = emp ? (people.find((p) => p.id === emp) || {}).name || S.me?.fullName : tr('All staff');
+  box.classList.remove('card');
+  box.innerHTML = `<div class="print-only" style="display:none"></div>
+    <div class="stmt-head"><h2 style="margin:0">${esc(who)}</h2><div class="muted">${esc(label)}</div></div>
+    ${u.trips ? usageTiles(u) : ''}
+    ${u.trips ? `<div class="grid two" style="margin-top:16px">${splitCard(u)}${behaviourCard(u)}</div>` : '<div class="card"><div class="empty">No trips in this period.</div></div>'}
+    ${r.byStaff && r.byStaff.length ? `<div class="card"><h2>By staff</h2><div class="table-wrap"><table>
+      <thead><tr><th>Staff</th><th style="width:26%">Split</th><th class="num">Trips</th><th class="num">Tarahum km</th><th class="num">Personal km</th><th class="num">Litres</th><th class="num">AED</th><th class="num">Avg km/h</th><th>Driving</th></tr></thead>
+      <tbody>${r.byStaff.map((x) => `<tr class="click" data-emp="${x.employeeId}"><td><b>${esc(x.name)}</b></td><td>${splitBar(x.summary.tarahumKm, x.summary.personalKm, 8)}</td>
+        <td class="num">${x.summary.trips}</td><td class="num">${n1(x.summary.tarahumKm)}</td><td class="num">${n1(x.summary.personalKm)}</td><td class="num">${n1(x.summary.litres)}</td>
+        <td class="num">${aed(x.summary.costAed)}</td><td class="num">${x.summary.avgSpeedKmh != null ? n0(x.summary.avgSpeedKmh) : '—'}</td><td>${ratingChip(x.summary.rating, x.summary.score)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    ${r.byDay.length ? `<div class="card"><h2>Day by day</h2><div class="table-wrap"><table>
+      <thead><tr><th>Day</th><th class="num">Trips</th><th class="num">Km</th><th class="num">Tarahum</th><th class="num">Personal</th><th class="num">Litres</th><th class="num">Avg km/h</th><th class="num">Driving</th><th>Places (time there)</th></tr></thead>
+      <tbody>${r.byDay.map((d) => `<tr><td>${fmtDate(d.day + 'T08:00:00Z')}</td><td class="num">${d.summary.trips}</td><td class="num">${n1(d.summary.km)}</td><td class="num">${n1(d.summary.tarahumKm)}</td>
+        <td class="num">${n1(d.summary.personalKm)}</td><td class="num">${n1(d.summary.litres)}</td><td class="num">${d.summary.avgSpeedKmh != null ? n0(d.summary.avgSpeedKmh) : '—'}</td><td class="num">${hm(d.summary.drivingMinutes)}</td>
+        <td class="small">${d.places.length ? d.places.map((p) => `${esc(p.name)} (${hm(p.minutes)})`).join(', ') : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    ${r.places.length ? `<div class="card"><h2>Most visited places</h2><div class="table-wrap"><table><thead><tr><th>Place</th><th class="num">Visits</th><th class="num">Average time there</th></tr></thead>
+      <tbody>${r.places.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${p.visits}</td><td class="num">${p.avgMinutes ? hm(p.avgMinutes) : '—'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+  $$('tr[data-emp]', box).forEach((t) => (t.onclick = () => { const h = new URLSearchParams(location.hash.split('?')[1] || ''); h.set('emp', t.dataset.emp); location.hash = '#/reports?' + h.toString(); }));
+  $('#csv').onclick = () => {
+    const cell = (v) => { const x = v == null ? '' : String(v); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+    const head = ['Day', 'Trips', 'Km', 'Tarahum km', 'Personal km', 'Litres', 'Tarahum litres', 'Personal litres', 'AED', 'Tarahum AED', 'Personal AED',
+      'Avg km/h', 'Top km/h', 'Driving min', 'Idle min', 'Over 120 (times)', 'Harsh braking', 'Harsh acceleration', 'Long idling', 'Night min', 'Driving score', 'Places'];
+    const row = (d, x) => [d, x.trips, x.km, x.tarahumKm, x.personalKm, x.litres, x.tarahumLitres, x.personalLitres, x.costAed, x.tarahumAed, x.personalAed,
+      x.avgSpeedKmh, x.topSpeedKmh, x.drivingMinutes, x.idleMinutes, x.over120Count, x.harshBrakes, x.harshAccels, x.longIdles, x.nightMinutes, x.score];
+    const lines = [[`${who} · ${label}`].map(cell).join(','), head.map((h) => cell(tr(h))).join(','),
+      ...r.byDay.map((d) => [...row(d.day, d.summary), d.places.map((p) => `${p.name} (${p.minutes} min)`).join('; ')].map(cell).join(',')),
+      [...row(tr('Total'), u), ''].map(cell).join(',')];
+    if (r.byStaff) { lines.push(''); lines.push(['Staff', ...head.slice(1, 21)].map((h) => cell(tr(h))).join(',')); r.byStaff.forEach((x) => lines.push(row(x.name, x.summary).map(cell).join(','))); }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = `FuelTrack usage ${who} ${label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
+    a.click();
+  };
+}
+
+
+// =====================================================================
+// v0.11: named places (shared) — Setup → Places
+// =====================================================================
+async function pagePlaces(el) {
+  const list = await api('/api/places');
+  el.innerHTML = `<div class="page-head"><div><h1>Places</h1><div class="muted">Named places show on trips and reports instead of coordinates. Staff can also name them in the app.</div></div>
+      <div class="spacer"></div><button class="primary" id="add">+ Add place</button></div>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Location</th><th class="num">Radius</th><th></th></tr></thead>
+      <tbody>${list.length ? list.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td><a href="https://www.google.com/maps?q=${p.lat},${p.lng}" target="_blank" rel="noopener">${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}</a></td>
+        <td class="num">${n0(p.radiusM)} m</td><td class="num"><button data-edit="${p.id}">Edit</button> <button data-del="${p.id}" class="danger">Remove</button></td></tr>`).join('')
+        : '<tr><td colspan="4" class="empty">No places yet.</td></tr>'}</tbody></table></div></div>`;
+  const byId = Object.fromEntries(list.map((p) => [p.id, p]));
+  const edit = (p) => {
+    const isNew = !p; p = p || { radiusM: 150 };
+    modal(isNew ? 'Add place' : 'Edit ' + p.name, `<div class="form">
+      ${field('Name', `<input name="name" value="${esc(p.name || '')}" placeholder="e.g. Dubai Radio">`, 'full')}
+      ${field('Google Maps link or "lat, lng"', `<input name="loc" value="${p.lat != null ? p.lat + ', ' + p.lng : ''}">`, 'full')}
+      ${field('Radius (m)', `<input name="radiusM" data-type="number" type="number" min="50" max="1000" value="${p.radiusM}">`)}</div>`,
+      [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
+        const f = readForm(m);
+        const mm = /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/.exec(f.loc) || /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(f.loc) || /(-?\d+\.\d+)\s*(?:,|%2C)\s*(-?\d+\.\d+)/.exec(f.loc || '');
+        if (!f.name || !mm) throw new Error(tr('Give a name and a location.'));
+        const body = { name: f.name, lat: Number(mm[1]), lng: Number(mm[2]), radiusM: f.radiusM };
+        await api(isNew ? '/api/places' : '/api/places/' + p.id, { method: isNew ? 'POST' : 'PUT', body });
+        close(); toast('Saved', 'ok'); route();
+      } }]);
+  };
+  $('#add').onclick = () => edit(null);
+  $$('[data-edit]', el).forEach((b) => (b.onclick = () => edit(byId[b.dataset.edit])));
+  $$('[data-del]', el).forEach((b) => (b.onclick = async () => { if (!confirm(tr('Remove this place?'))) return; await api('/api/places/' + b.dataset.del, { method: 'DELETE' }); route(); }));
 }

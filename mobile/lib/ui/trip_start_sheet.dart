@@ -16,22 +16,31 @@ const tripPurposes = ['Client meeting', 'Delivery / pickup', 'Site visit', 'Bank
 /// Distance from the phone to Tarahum (straight line and Salik-free road km). Works offline with the saved office location.
 class _Away {
   final double? straightKm, roadKm;
-  const _Away(this.straightKm, this.roadKm);
+  /// v0.11: the phone is within 200 m of the saved home.
+  final bool atHome;
+  const _Away(this.straightKm, this.roadKm, [this.atHome = false]);
   bool get away => (straightKm ?? 0) > 0.5;
+}
+
+Future<bool> _nearHome(Position pos) async {
+  final h = await LocalDb.get('home_location');
+  if (h is! Map || h['lat'] == null) return false;
+  return Geolocator.distanceBetween(pos.latitude, pos.longitude, (h['lat'] as num).toDouble(), (h['lng'] as num).toDouble()) <= 200;
 }
 
 Future<_Away> _awayFromTarahum(Future<Position?>? at) async {
   final pos = at == null ? null : await at.timeout(const Duration(seconds: 8), onTimeout: () => null);
   if (pos == null) return const _Away(null, null);
+  final home = await _nearHome(pos);
   try {
     final r = await Api.get('/api/route/office?lat=${pos.latitude}&lng=${pos.longitude}').timeout(const Duration(seconds: 14));
     await LocalDb.put('office_location', {'lat': r['officeLat'], 'lng': r['officeLng']});
-    return _Away((r['straightKm'] as num?)?.toDouble(), (r['roadKm'] as num?)?.toDouble());
+    return _Away((r['straightKm'] as num?)?.toDouble(), (r['roadKm'] as num?)?.toDouble(), home);
   } catch (_) {
     final o = await LocalDb.get('office_location');
     if (o is Map && o['lat'] != null) {
       final m = Geolocator.distanceBetween(pos.latitude, pos.longitude, (o['lat'] as num).toDouble(), (o['lng'] as num).toDouble());
-      return _Away(m / 1000, null);
+      return _Away(m / 1000, null, home);
     }
     return const _Away(null, null);
   }
@@ -76,7 +85,7 @@ class _TripStartSheetState extends State<_TripStartSheet> {
   @override
   void initState() {
     super.initState();
-    widget.away.then((a) { if (mounted) setState(() => _away = a); });
+    widget.away.then((a) { if (mounted) setState(() { _away = a; if (a.atHome) _fromHome = true; }); });
   }
 
   /// Away from Tarahum and not starting from home: the two questions replace the work / personal choice.

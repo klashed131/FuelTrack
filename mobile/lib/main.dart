@@ -10,6 +10,7 @@ import 'i18n.dart';
 import 'trip_service.dart';
 import 'fleet_service.dart';
 import 'ui/home_page.dart';
+import 'ui/main_shell.dart';
 import 'ui/login_page.dart';
 import 'ui/theme.dart';
 
@@ -39,7 +40,7 @@ class FuelTrackApp extends StatelessWidget {
           supportedLocales: const [Locale('en'), Locale('ar')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           builder: (context, child) => BrandWatermark(child: child ?? const SizedBox()),
-          home: Api.loggedIn ? const HomePage() : const LoginPage(),
+          home: Api.loggedIn ? const MainShell() : const LoginPage(),
         ),
       );
 }

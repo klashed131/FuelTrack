@@ -12,7 +12,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/trips")]
-public class TripsController(AppDbContext db, AccessService access, TripProcessor processor, AuditService audit) : ControllerBase
+public class TripsController(AppDbContext db, AccessService access, TripProcessor processor, AuditService audit, PlacesService places) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] Guid? employeeId, [FromQuery] DateTime? from, [FromQuery] DateTime? to,
@@ -34,10 +34,16 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
                 t.Status, t.StartUtc, t.EndUtc, t.StartPlace, t.EndPlace, t.FinalDistanceKm, t.DistanceSource,
                 t.GpsDistanceKm, t.OdometerDistanceKm, t.EstimatedLitres, t.EstimatedCostAed, t.MaxSpeedKmh, t.OverSpeedMinutes, t.ReviewStatus,
                 t.IsPersonal, t.StartedFromHome, t.EndedAtHome, t.AwayChoice, t.Destination, t.OfficialKm, t.PersonalKm, t.OfficialLitres, t.PersonalLitres,
-                t.OfficialCostAed, t.PersonalCostAed,
+                t.OfficialCostAed, t.PersonalCostAed, t.StartLat, t.StartLng, t.AvgSpeedKmh, t.DrivingMinutes, t.IdleMinutes, t.DrivingScore,
                 OpenFlags = db.Flags.Count(fl => fl.TripId == t.Id && fl.Status == FlagStatus.Open)
             }).ToListAsync(ct);
-        return Ok(new { total, page, pageSize, items });
+        var stays = await places.StaysBeforeAsync(items.Select(i => (i.Id, i.EmployeeId, i.StartUtc, i.StartLat, i.StartLng)).ToList(), ct);
+        return Ok(new { total, page, pageSize, items = items.Select(i => new {
+            i.Id, i.EmployeeId, i.Employee, i.Plate, i.Purpose, i.Notes, i.ClientOrProject, i.Status, i.StartUtc, i.EndUtc, i.StartPlace, i.EndPlace,
+            i.FinalDistanceKm, i.DistanceSource, i.GpsDistanceKm, i.OdometerDistanceKm, i.EstimatedLitres, i.EstimatedCostAed, i.MaxSpeedKmh,
+            i.OverSpeedMinutes, i.ReviewStatus, i.IsPersonal, i.StartedFromHome, i.EndedAtHome, i.AwayChoice, i.Destination, i.OfficialKm, i.PersonalKm,
+            i.OfficialLitres, i.PersonalLitres, i.OfficialCostAed, i.PersonalCostAed, i.AvgSpeedKmh, i.DrivingMinutes, i.IdleMinutes, i.DrivingScore, i.OpenFlags,
+            StayBeforeMinutes = stays.TryGetValue(i.Id, out var st) ? st.Minutes : (double?)null, StayPlace = st?.Place }) });
     }
 
     /// <summary>Full trip: details, stops, GPS track (for map replay), odometer photos and flags.</summary>
@@ -54,6 +60,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
             .Select(r => new { r.Id, r.Kind, r.CapturedUtc, r.OcrValueKm, r.OcrConfidence, r.ConfirmedValueKm, r.WasEdited, r.ExpectedValueKm,
                 Photo = r.PhotoPath == null ? null : $"/api/files/odometer/{r.Id}" }).ToListAsync(ct);
         var flags = await db.Flags.AsNoTracking().Where(f => f.TripId == id).OrderByDescending(f => f.Severity).ToListAsync(ct);
+        var stay = (await places.StaysBeforeAsync(new[] { (t.Id, t.EmployeeId, t.StartUtc, t.StartLat, t.StartLng) }, ct)).GetValueOrDefault(t.Id);
 
         return Ok(new
         {
@@ -66,6 +73,9 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
                 t.StartOdometerKm, t.EndOdometerKm, t.GpsDistanceKm, t.OdometerDistanceKm, t.ExpectedRouteKm, t.FinalDistanceKm, t.DistanceSource,
                 t.LPer100KmUsed, t.EstimatedLitres, t.FuelPriceAed, t.EstimatedCostAed, t.GpsGapMinutes, t.IdleAlertsCount, t.MockLocationDetected,
                 t.MaxSpeedKmh, t.AvgSpeedKmh, t.OverSpeedMinutes,
+                t.DrivingMinutes, t.IdleMinutes, t.LongIdleCount, t.HarshBrakeCount, t.HarshAccelCount, t.Over120Count, t.Over120Minutes, t.NightMinutes, t.DrivingScore,
+                DrivingRating = t.DrivingScore is int sc ? FuelTrack.Core.Calc.DrivingBehaviour.Rating(sc) : null,
+                StayBeforeMinutes = stay?.Minutes, StayPlace = stay?.Place,
                 t.ReviewStatus, t.ReviewNote, t.IsManual, t.ManualReason,
                 t.IsPersonal, t.StartedFromHome, t.EndedAtHome, t.AwayChoice, t.Destination, t.OfficialKm, t.PersonalKm, t.OfficialLitres, t.PersonalLitres,
                 t.OfficialCostAed, t.PersonalCostAed, t.TrafficFactor, t.SplitNote,

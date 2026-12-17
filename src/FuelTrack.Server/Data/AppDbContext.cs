@@ -24,6 +24,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<DeviceSync> DeviceSyncs => Set<DeviceSync>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
+    public DbSet<Place> Places => Set<Place>();
     public DbSet<FleetVehicle> FleetVehicles => Set<FleetVehicle>();
     public DbSet<FleetDay> FleetDays => Set<FleetDay>();
     public DbSet<FleetPoint> FleetPoints => Set<FleetPoint>();
@@ -139,6 +140,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FuelReceipt>(e => e.HasIndex(x => new { x.VehicleId, x.ReceiptUtc }));
         b.Entity<TopUpRequest>(e => e.HasIndex(x => new { x.Kind, x.EmployeeId }));
         b.Entity<AppSetting>(e => e.HasKey(x => x.Key));
+        b.Entity<Place>(e => e.Property(x => x.Name).HasMaxLength(120));
         // Fleet (v0.10)
         b.Entity<FleetVehicle>(e => { e.Property(x => x.PlateNo).HasMaxLength(30); e.Property(x => x.Name).HasMaxLength(120); e.Property(x => x.Type).HasMaxLength(30); });
         b.Entity<FleetDay>(e => { e.HasIndex(x => new { x.DriverId, x.StartUtc }); e.HasIndex(x => x.Status); e.Property(x => x.FuelCostAed).HasPrecision(10, 2); });

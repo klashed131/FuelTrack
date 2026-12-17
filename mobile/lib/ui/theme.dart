@@ -160,3 +160,56 @@ class LangSwitch extends StatelessWidget {
     );
   }
 }
+
+// ---------------------------------------------------------------- v0.11 redesign helpers
+/// Personal use colour (orange) next to Tarahum blue (Brand.primary): told apart by lightness too.
+const personalColor = Color(0xFFD97706);
+
+/// Tarahum (blue) vs personal (orange) as one bar.
+class SplitBar extends StatelessWidget {
+  final num? official, personal;
+  final double height;
+  const SplitBar({super.key, this.official, this.personal, this.height = 10});
+  @override
+  Widget build(BuildContext context) {
+    final o = (official ?? 0).toDouble(), p = (personal ?? 0).toDouble();
+    final t = o + p;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(99),
+      child: SizedBox(
+        height: height,
+        child: t <= 0
+            ? Container(color: Brand.line)
+            : Row(children: [
+                if (o > 0) Expanded(flex: (o / t * 1000).round().clamp(1, 1000), child: Container(color: Brand.primary)),
+                if (p > 0) Expanded(flex: (p / t * 1000).round().clamp(1, 1000), child: Container(color: personalColor)),
+              ]),
+      ),
+    );
+  }
+}
+
+/// "1 h 05 m" / "12 m".
+String hm(num? minutes) {
+  if (minutes == null) return '—';
+  final m = minutes.round();
+  return m >= 60 ? '${m ~/ 60} ${tr('h')} ${(m % 60).toString().padLeft(2, '0')} ${tr('m')}' : '$m ${tr('m')}';
+}
+
+/// AppBar title with the Tarahum logo always in the top right corner, in English and Arabic.
+class BrandTitle extends StatelessWidget {
+  final String title;
+  const BrandTitle(this.title, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Row(children: [
+        Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: rtl ? TextAlign.right : TextAlign.left)),
+        const SizedBox(width: 10),
+        Image.asset('assets/brand/logo.png', height: 30),
+      ]),
+    );
+  }
+}

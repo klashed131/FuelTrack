@@ -14,6 +14,7 @@ import 'car_setup_page.dart';
 import 'login_page.dart';
 import 'onboarding_page.dart';
 import 'theme.dart';
+import 'places.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -57,6 +58,8 @@ class _SettingsPageState extends State<SettingsPage> {
         if (s.vehicles.isEmpty)
           OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CarSetupPage())),
               icon: const Icon(Icons.add), label: const Text('Set up my car')),
+        const SizedBox(height: 12),
+        const HomeLocationTile(),
         const SizedBox(height: 16),
         Panel(
           padding: const EdgeInsets.all(16),

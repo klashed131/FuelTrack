@@ -65,7 +65,7 @@ class _AllowancePageState extends State<AllowancePage> {
     final trips = (d?['trips'] as List? ?? const []).cast<Map>();
     final older = (d?['olderUnpaid'] as List? ?? const []).cast<Map>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Vehicle allowance')),
+      appBar: AppBar(title: const BrandTitle('Vehicle allowance')),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [

@@ -53,7 +53,21 @@ class Notify {
     );
   }
 
-  static Future<void> cancelIdle() => plugin.cancel(idleId);
+  static Future<void> cancelIdle() async { await plugin.cancel(idleId); await plugin.cancel(tarahumId); }
+
+  /// v0.11: parked at Tarahum for 10 minutes with the trip still running → "End your trip?".
+  static const tarahumId = 101;
+  static Future<void> armAtTarahum() async {
+    await plugin.cancel(tarahumId);
+    await plugin.zonedSchedule(
+      tarahumId, tr('Back at Tarahum?'),
+      tr('You have been at Tarahum for 10 minutes and your trip is still running. Open FuelTrack and end the trip.'),
+      tz.TZDateTime.now(tz.UTC).add(const Duration(minutes: 10)), _details,
+      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+    );
+  }
+  static Future<void> cancelAtTarahum() => plugin.cancel(tarahumId);
 }
 
 /// Records the trip in the background: GPS route, automatic stops with place names, live distance.
@@ -226,6 +240,7 @@ class TripService extends ChangeNotifier {
     }
     await _addPoint(p);
     _sendLive(p);
+    await _checkAtTarahum(p);
     // Re-arm the idle alarm at most every 30 s (it was being reset on every GPS update).
     final now = DateTime.now();
     if (_lastArm == null || now.difference(_lastArm!).inSeconds >= 30) {
@@ -235,6 +250,37 @@ class TripService extends ChangeNotifier {
   }
 
   DateTime? _lastArm, _lastNotify, _lastLive;
+  bool _atTarahum = false;
+  Map? _office;
+
+  /// Arms the reminder once when the car arrives at Tarahum (within 300 m); cancels it when the car leaves (over 400 m).
+  Future<void> _checkAtTarahum(Position p) async {
+    if (_office == null) {
+      final o = await LocalDb.get('office_location');
+      if (o is Map && o['lat'] != null) {
+        _office = o;
+      } else {
+        try {
+          final r = await Api.get('/api/route/office');
+          _office = {'lat': r['officeLat'], 'lng': r['officeLng']};
+          await LocalDb.put('office_location', _office);
+        } catch (_) { return; }
+      }
+    }
+    final m = haversineKm(p.latitude, p.longitude, (_office!['lat'] as num).toDouble(), (_office!['lng'] as num).toDouble()) * 1000;
+    // trips starting at Tarahum: only once the car has been away and comes back
+    final startedHere = active != null && active!['start_lat'] != null &&
+        haversineKm((active!['start_lat'] as num).toDouble(), (active!['start_lng'] as num).toDouble(),
+            (_office!['lat'] as num).toDouble(), (_office!['lng'] as num).toDouble()) * 1000 <= 300 &&
+        DateTime.now().difference(DateTime.tryParse('${active!['start_utc']}') ?? DateTime.now()).inMinutes < 15;
+    if (m <= 300 && !_atTarahum && !startedHere) {
+      _atTarahum = true;
+      await Notify.armAtTarahum();
+    } else if (m > 400 && _atTarahum) {
+      _atTarahum = false;
+      await Notify.cancelAtTarahum();
+    }
+  }
 
   /// Tells the office where the car is while a trip runs (managers see it in "My team"). Fire and forget.
   void _sendLive(Position p) {
@@ -320,6 +366,7 @@ class TripService extends ChangeNotifier {
     await _sub?.cancel();
     _sub = null;
     await Notify.cancelIdle();
+    _atTarahum = false;
     _stopLive();
     final d = await LocalDb.db;
     final id = active!['id'] as String;
@@ -392,6 +439,7 @@ class TripService extends ChangeNotifier {
     await _sub?.cancel();
     _sub = null;
     await Notify.cancelIdle();
+    _atTarahum = false;
     final d = await LocalDb.db;
     final id = active!['id'];
     await d.delete('points', where: 'trip_id = ?', whereArgs: [id]);

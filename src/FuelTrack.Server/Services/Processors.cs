@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace FuelTrack.Server.Services;
 
 /// <summary>Calculates distance, fuel and cost for a finished trip and raises its flags.</summary>
-public class TripProcessor(AppDbContext db, PriceService prices, SettingsService settings, RouteService routes, AuditService audit, ConsumptionService consumption)
+public class TripProcessor(AppDbContext db, PriceService prices, SettingsService settings, RouteService routes, AuditService audit, ConsumptionService consumption, PlacesService places)
 {
     public async Task<List<Flag>> ProcessAsync(Trip trip, CancellationToken ct = default)
     {
@@ -28,6 +28,29 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         trip.MaxSpeedKmh = sp.MaxKmh;
         trip.AvgSpeedKmh = sp.AvgMovingKmh;
         trip.OverSpeedMinutes = sp.OverLimitMinutes;
+        if (speedRows.Count >= 2 && !trip.IsManual)
+        {
+            var dv = DrivingBehaviour.Analyse(speedRows.Select(p => (p.TimestampUtc, p.SpeedKmh, p.AccuracyM)));
+            trip.DrivingMinutes = dv.DrivingMinutes; trip.IdleMinutes = dv.IdleMinutes; trip.LongIdleCount = dv.LongIdles;
+            trip.HarshBrakeCount = dv.HarshBrakes; trip.HarshAccelCount = dv.HarshAccels; trip.Over120Count = dv.Over120Count;
+            trip.Over120Minutes = dv.Over120Minutes; trip.NightMinutes = dv.NightMinutes; trip.DrivingScore = dv.Score;
+        }
+
+        // place names (named places, or "Home" when the person saved one)
+        var emp = await db.Employees.AsNoTracking().Where(e => e.Id == trip.EmployeeId).Select(e => new { e.HomeLat, e.HomeLng }).FirstAsync(ct);
+        trip.StartPlace = await places.NameAsync(trip.StartLat, trip.StartLng, emp.HomeLat, emp.HomeLng, ct) ?? (trip.StartPlace is "Home" ? null : trip.StartPlace);
+        trip.EndPlace = await places.NameAsync(trip.EndLat, trip.EndLng, emp.HomeLat, emp.HomeLng, ct) ?? (trip.EndPlace is "Home" ? null : trip.EndPlace);
+        // a saved home makes "from home" / "to home" automatic (Tarahum never pays the commute)
+        if (!trip.IsPersonal && !trip.IsManual)
+        {
+            if (trip.StartPlace == "Home" && !trip.StartedFromHome)
+            {
+                if (trip.AwayChoice == "NotWork") trip.IsPersonal = true;     // from home, not for work: personal
+                else trip.StartedFromHome = true;
+                trip.AwayChoice = null;
+            }
+            if (trip.EndPlace == "Home" && !trip.EndedAtHome && trip.AwayChoice is null) trip.EndedAtHome = true;
+        }
 
         // 2. Odometer pair
         var readingIds = new[] { trip.StartOdometerReadingId, trip.EndOdometerReadingId }.Where(i => i is not null).Select(i => i!.Value).ToList();

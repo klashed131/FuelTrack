@@ -81,7 +81,7 @@ class _MyTripsPageState extends State<MyTripsPage> {
     final fmt = DateFormat('d MMM');
     final d = _dates;
     return Scaffold(
-      appBar: AppBar(title: const Text('My trips')),
+      appBar: AppBar(title: const BrandTitle('My trips')),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
@@ -125,11 +125,40 @@ class _MyTripsPageState extends State<MyTripsPage> {
             MonthUsageCard(month: DateFormat('yyyy-MM').format(_dates.start), employeeId: '${AppState.I.me?['id'] ?? ''}'),
             const SizedBox(height: 12),
             if (shown.isEmpty) const Panel(child: Text('No trips for these dates.', style: TextStyle(color: Brand.ink2))),
-            for (final t in shown) Padding(padding: const EdgeInsets.only(bottom: 8), child: _row(t)),
+            ..._grouped(shown),
           ],
         ]),
       ),
     );
+  }
+
+  /// Trips under a header per day (newest first); "Stayed at … · 1 h 45 m" between a trip and the one before it.
+  List<Widget> _grouped(List<Map<String, dynamic>> trips) {
+    final out = <Widget>[];
+    String? day;
+    for (final t in trips) {
+      final start = DateTime.tryParse('${t['startUtc']}${'${t['startUtc']}'.endsWith('Z') ? '' : 'Z'}')?.toLocal();
+      final d = start == null ? '' : DateFormat('EEEE d MMM').format(start);
+      if (d != day) {
+        day = d;
+        final today = DateFormat('EEEE d MMM').format(DateTime.now());
+        out.add(Padding(padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+            child: w.Text((d == today ? tr('Today') : d).toUpperCase(), style: const TextStyle(color: Brand.ink2, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .6))));
+      }
+      out.add(Padding(padding: const EdgeInsets.only(bottom: 8), child: _row(t)));
+      final stay = t['stayBeforeMinutes'] as num?;
+      if (stay != null && stay >= 5) {
+        out.add(Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: Row(children: [
+            const Icon(Icons.schedule, size: 16, color: Brand.ink2),
+            const SizedBox(width: 6),
+            Expanded(child: w.Text('${tr('Stayed at')} ${t['stayPlace'] ?? tr('this place')} · ${hm(stay)}', style: const TextStyle(color: Brand.ink2, fontSize: 12.5))),
+          ]),
+        ));
+      }
+    }
+    return out;
   }
 
   Widget _stat(String v, String l) => Panel(padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8), child: Column(children: [
@@ -159,6 +188,11 @@ class _MyTripsPageState extends State<MyTripsPage> {
         ]),
         if (route.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: w.Text(route, style: const TextStyle(color: Brand.ink2))),
         const SizedBox(height: 8),
+        SplitBar(
+          official: (t['officialKm'] as num?) ?? (t['isPersonal'] == true ? 0 : t['finalDistanceKm'] as num?),
+          personal: (t['personalKm'] as num?) ?? (t['isPersonal'] == true ? t['finalDistanceKm'] as num? : 0),
+          height: 6),
+        const SizedBox(height: 8),
         Row(children: [
           Expanded(child: purpose.isEmpty
               ? const Text('No purpose yet · tap to add', style: TextStyle(color: Brand.warn, fontSize: 13))
@@ -172,7 +206,7 @@ class _MyTripsPageState extends State<MyTripsPage> {
               t['isPersonal'] == true
                   ? tr('Personal trip')
                   : '${tr('Tarahum work')} ${km1(t['officialKm'] as num?)} km · ${tr('Personal')} ${km1(t['personalKm'] as num?)} km',
-              style: const TextStyle(color: Brand.warn, fontSize: 13, fontWeight: FontWeight.w600))),
+              style: const TextStyle(color: personalColor, fontSize: 13, fontWeight: FontWeight.w600))),
         if ((t['notes'] ?? '').toString().isNotEmpty)
           Padding(padding: const EdgeInsets.only(top: 6), child: w.Text('${t['notes']}', style: const TextStyle(color: Brand.ink2, fontSize: 13, fontStyle: FontStyle.italic))),
       ]),
@@ -230,6 +264,13 @@ class _MyTripDetailState extends State<MyTripDetail> {
     }
   }
 
+  Widget _mini(String v, String l, {Color? color}) => Expanded(child: Panel(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          w.Text(v, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: color ?? Brand.ink)),
+          Text(l, style: const TextStyle(color: Brand.ink2, fontSize: 11)),
+        ])));
+
   @override
   Widget build(BuildContext context) {
     final t = widget.trip;
@@ -251,6 +292,27 @@ class _MyTripDetailState extends State<MyTripDetail> {
         ),
         const SizedBox(height: 10),
         SplitCard(trip: t),
+        if (t['stayBeforeMinutes'] != null) ...[
+          const SizedBox(height: 10),
+          Panel(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10), child: Row(children: [
+            const Icon(Icons.schedule, size: 18, color: Brand.ink2), const SizedBox(width: 8),
+            Expanded(child: w.Text('${tr('Before this trip: stayed at')} ${t['stayPlace'] ?? tr('this place')} ${tr('for')} ${hm(t['stayBeforeMinutes'] as num?)}',
+                style: const TextStyle(color: Brand.ink2))),
+          ])),
+        ],
+        if (t['drivingScore'] != null) ...[
+          const SizedBox(height: 10),
+          Row(children: [
+            _mini(hm(t['drivingMinutes'] as num?), 'driving'),
+            const SizedBox(width: 8),
+            _mini(t['avgSpeedKmh'] == null ? '—' : '${(t['avgSpeedKmh'] as num).round()}', 'avg km/h'),
+            const SizedBox(width: 8),
+            _mini(hm(t['idleMinutes'] as num?), 'idle'),
+            const SizedBox(width: 8),
+            _mini(tr(((t['drivingScore'] as num) >= 85) ? 'Good' : ((t['drivingScore'] as num) >= 65) ? 'Fair' : 'Needs attention'), 'driving',
+                color: ((t['drivingScore'] as num) >= 85) ? Brand.ok : ((t['drivingScore'] as num) >= 65) ? Brand.warn : Brand.bad),
+          ]),
+        ],
         const SizedBox(height: 20),
         SegmentedButton<bool>(
           segments: const [
@@ -321,10 +383,12 @@ class SplitCard extends StatelessWidget {
           ),
         );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SplitBar(official: offKm, personal: perKm, height: 12),
+      const SizedBox(height: 10),
       Row(children: [
         col('Tarahum work', Brand.primary, offKm, offL, offA),
         const SizedBox(width: 10),
-        col('Personal', Brand.warn, perKm, perL, perA),
+        col('Personal', personalColor, perKm, perL, perA),
       ]),
       if ((t['splitNote'] ?? '').toString().isNotEmpty) ...[
         const SizedBox(height: 6),
@@ -386,10 +450,12 @@ class _MonthUsageCardState extends State<MonthUsageCard> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             w.Text(DateFormat('MMMM yyyy').format(DateTime.parse('$month-01')), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
             const SizedBox(height: 10),
+            SplitBar(official: n('officialKm'), personal: n('personalKm'), height: 12),
+            const SizedBox(height: 10),
             Row(children: [
               col('Tarahum work', Brand.primary, n('officialKm'), n('officialLitres'), n('officialAed')),
               const SizedBox(width: 10),
-              col('Personal', Brand.warn, n('personalKm'), n('personalLitres'), n('personalAed'),
+              col('Personal', personalColor, n('personalKm'), n('personalLitres'), n('personalAed'),
                   unlogged > 0 ? '${tr('incl.')} ${km1(unlogged)} km ${tr('without a trip')}' : null),
             ]),
             const SizedBox(height: 8),

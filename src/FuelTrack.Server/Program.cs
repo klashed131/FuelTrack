@@ -51,6 +51,7 @@ builder.Services.AddScoped<AuditService>();
 builder.Services.AddScoped<PriceService>();
 builder.Services.AddScoped<TripProcessor>();
 builder.Services.AddScoped<ConsumptionService>();
+builder.Services.AddScoped<PlacesService>();
 builder.Services.AddScoped<ReceiptProcessor>();
 builder.Services.AddScoped<FuelUsageService>();
 builder.Services.AddScoped<TopUpService>();
@@ -120,7 +121,7 @@ using (var scope = app.Services.CreateScope())
 // personal split, impossible-odometer check). Runs in the background so the portal is available straight away.
 app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
 {
-    const string key = "Maint.Recalculate.v0.9.7";
+    const string key = "Maint.Recalculate.v0.11";   // v0.11: driving behaviour + place names on existing trips
     try
     {
         using var scope = app.Services.CreateScope();
