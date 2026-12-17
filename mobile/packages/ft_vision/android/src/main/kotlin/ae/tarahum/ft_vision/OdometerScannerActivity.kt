@@ -56,7 +56,17 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-class OdometerScannerActivity : ComponentActivity() {
+class OdometerScannerActivity : ComponentActivity(), android.hardware.SensorEventListener {
+    /** How much the phone is turning right now (rad/s). Low = held still = sharp photo. */
+    @Volatile private var shake = 0.0
+    private val stillEnough = 0.35
+    @Volatile private var readMotion = 99.0
+    override fun onSensorChanged(e: android.hardware.SensorEvent) {
+        val x = e.values[0]; val y = e.values[1]; val z = e.values[2]
+        shake = Math.sqrt((x * x + y * y + z * z).toDouble())
+    }
+    override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+
 
     companion object {
         /** Set by the plugin before starting; called once with the result (or null when cancelled). */
@@ -86,7 +96,6 @@ class OdometerScannerActivity : ComponentActivity() {
     @Volatile private var latestFrame: Bitmap? = null      // upright full frame
     @Volatile private var readFrame: Bitmap? = null        // the exact frame the current reading came from (saved as the photo)
     @Volatile private var readValue: Int? = null
-    @Volatile private var readSharp = 0.0
     @Volatile private var boxInView: RectF? = null
     @Volatile private var viewW = 0
     @Volatile private var viewH = 0
@@ -129,6 +138,9 @@ class OdometerScannerActivity : ComponentActivity() {
             style = e.getString("style") ?: ""
         }
         window.statusBarColor = Color.BLACK
+        (getSystemService(SENSOR_SERVICE) as? android.hardware.SensorManager)?.let { sm ->
+            sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, android.hardware.SensorManager.SENSOR_DELAY_GAME) }
+        }
         buildScreen()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else requestPermissions(arrayOf(Manifest.permission.CAMERA), 7)
@@ -145,6 +157,7 @@ class OdometerScannerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        (getSystemService(SENSOR_SERVICE) as? android.hardware.SensorManager)?.unregisterListener(this)
         finished = true
         analysisExecutor.shutdown()
         if (!didFinish) deliver(null)
@@ -224,11 +237,10 @@ class OdometerScannerActivity : ComponentActivity() {
                     else -> agree = false
                 }
             }
-            // keep the clearest frame this number was read from, as the odometer photo (box area only)
+            // keep the frame this number was read from at the stillest moment, as the odometer photo (box area only)
             if (top != null) {
-                val area = photoArea(frame, crop)
-                val sharp = sharpness(area)
-                if (top != readValue || readFrame == null || sharp > readSharp) { readFrame = area; readValue = top; readSharp = sharp }
+                val m = shake
+                if (top != readValue || readFrame == null || m < readMotion * 0.8) { readFrame = photoCrop(frame, crop); readValue = top; readMotion = m }
             }
             if (top == null) missStreak++ else { missStreak = 0; if (probe) useInverted = true }
             if (OdoParse.showsMiles(obs)) milesSeen = true
@@ -259,11 +271,16 @@ class OdometerScannerActivity : ComponentActivity() {
             ((b.right - offX) / s).coerceIn(0f, fw.toFloat()), ((b.bottom - offY) / s).coerceIn(0f, fh.toFloat()))
     }
 
-    /** The odometer photo: the box area (plus a little around it), enlarged and made clearer. */
-    private fun photoArea(frame: Bitmap, crop: RectF): Bitmap {
+    /** The part of the frame kept as the odometer photo: the box plus a little around it. */
+    private fun photoCrop(frame: Bitmap, crop: RectF): Bitmap {
         val l = (crop.left - crop.width() * 0.06f).coerceAtLeast(0f); val t = (crop.top - crop.height() * 0.25f).coerceAtLeast(0f)
         val r = (crop.right + crop.width() * 0.06f).coerceAtMost(frame.width.toFloat()); val b = (crop.bottom + crop.height() * 0.25f).coerceAtMost(frame.height.toFloat())
-        var area = Bitmap.createBitmap(frame, l.toInt(), t.toInt(), max(1, (r - l).toInt()), max(1, (b - t).toInt()))
+        return Bitmap.createBitmap(frame, l.toInt(), t.toInt(), max(1, (r - l).toInt()), max(1, (b - t).toInt()))
+    }
+
+    /** Done once when saving: enlarge and make the odometer photo clearer. */
+    private fun enhance(src: Bitmap): Bitmap {
+        var area = src
         if (area.width < 1400) { val k = 1400f / area.width; area = Bitmap.createScaledBitmap(area, 1400, max(1, (area.height * k).toInt()), true) }
         val out = Bitmap.createBitmap(area.width, area.height, Bitmap.Config.ARGB_8888)
         val c = 1.15f; val off = (1f - c) * 128f + 5f
@@ -320,7 +337,7 @@ class OdometerScannerActivity : ComponentActivity() {
             cx in l..r && cy in b..t }
     }
 
-    private val lcd get() = style == "DigitalSegment" || style.isEmpty()
+    private val lcd get() = style == "DigitalSegment"
 
     /** No warnings about the car's last reading: the driver points, it captures, he confirms.
      *  Odd readings (another car, a big jump) are noted on the trip for the office instead. */
@@ -354,12 +371,12 @@ class OdometerScannerActivity : ComponentActivity() {
             else status(if (seeing.isEmpty()) L("Point the box at the odometer numbers", "وجّه المربع إلى أرقام العداد")
                         else L("Looking for the odometer number…", "جارٍ البحث عن رقم العداد…"))
         } else {
-            status(L("Got it – hold still", "تمت القراءة – ثبّت الهاتف"), true)
+            status(if (shake < stillEnough) L("Got it – hold still", "تمت القراءة – ثبّت الهاتف") else L("Hold the phone still…", "ثبّت الهاتف…"), true)
         }
         main.post {
             seeingLabel.text = if (seeing.isEmpty()) " " else L("Seeing: ", "المقروء: ") + seeing
             if (v != null && current != v) { current = v; showValue(v, true) }
-            if (sure && v != null) finishWith(v, true)
+            if (sure && v != null && shake < stillEnough) finishWith(v, true)
         }
     }
 
@@ -518,8 +535,8 @@ class OdometerScannerActivity : ComponentActivity() {
             val kept = readFrame
             val frame = if ((value != null || !readPhoto) && kept != null) null else latestFrame
             val box0 = boxInView
-            val photo = kept?.takeIf { value != null || !readPhoto }
-                ?: frame?.let { fr -> if (box0 != null) photoArea(fr, cropFor(box0, fr.width, fr.height)) else fr }
+            val photo = (kept?.takeIf { value != null || !readPhoto }
+                ?: frame?.let { fr -> if (box0 != null) photoCrop(fr, cropFor(box0, fr.width, fr.height)) else fr })?.let { enhance(it) }
             var path: String? = null
             var finalValue = value
             val photoTexts = mutableListOf<String>()
@@ -536,7 +553,7 @@ class OdometerScannerActivity : ComponentActivity() {
                         val box = boxInView
                         var obs = if (box != null) {
                             val crop = cropFor(box, frame.width, frame.height)
-                            read(frame, crop, 0) + read(frame, crop, 1) + read(frame, crop, 2)
+                            (read(frame, crop, 0) + read(frame, crop, 1)).ifEmpty { read(frame, crop, 2) }
                         } else emptyList()
                         // never fall back to reading the whole photo: that is where wrong numbers came from
                         if (obs.isEmpty() && box == null) obs = read(frame, RectF(0f, 0f, frame.width.toFloat(), frame.height.toFloat()), 0, wholeFrame = true)

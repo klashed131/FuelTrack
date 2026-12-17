@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreMotion
 import CoreImage
 import Flutter
 import UIKit
@@ -440,6 +441,20 @@ enum OdoParse {
     return pair == Set(["1", "7"]) ? (x[diff] == "7" ? a : b) : nil
   }
 
+  /// The part of the frame kept as the odometer photo: the box plus a little around it.
+  static func photoRect(_ e: CGRect, _ crop: CGRect) -> CGRect {
+    crop.insetBy(dx: -crop.width * 0.06, dy: -crop.height * 0.25).intersection(e)
+  }
+
+  /// Done once when saving: enlarge and make the odometer photo clearer.
+  static func enhance(_ cg: CGImage) -> CGImage {
+    var out = CIImage(cgImage: cg)
+    if out.extent.width < 1400 { let k = 1400 / out.extent.width; out = out.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+    out = out.applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.15, kCIInputBrightnessKey: 0.02])
+    out = out.applyingFilter("CISharpenLuminance", parameters: [kCIInputSharpnessKey: 0.5])
+    return ci.createCGImage(out, from: out.extent) ?? cg
+  }
+
   /// The odometer photo: the box area (plus a little around it), enlarged and made clearer.
   /// Only the odometer is kept, not the whole dashboard.
   static func photoArea(_ img: CIImage, _ crop: CGRect) -> CIImage {
@@ -545,7 +560,16 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   private var readValue: Int?
   /// Set when capture was pressed with no matching reading: the next camera frame is copied and used
   private var pending: (value: Int?, steady: Bool, readPhoto: Bool)?
-  private var readSharp: Double = 0
+  private var readMotion: Double = 99
+  private let motion = CMMotionManager()
+  /// How much the phone is turning right now (rad/s). Low = held still = sharp photo.
+  private var shake: Double {
+    guard let r = motion.gyroData?.rotationRate else { return 0 }
+    return (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot()
+  }
+  private let stillEnough = 0.35
+  private var closed = false
+  private var result: [String: Any]?
   private var seenTexts: [String] = []
   private var finished = false
   private var emptyFrames = 0                   // frames where Vision found no text at all in the box
@@ -593,6 +617,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    if motion.isGyroAvailable { motion.gyroUpdateInterval = 1.0 / 30; motion.startGyroUpdates() }
     queue.async { if !self.session.isRunning { self.session.startRunning() } }
   }
 
@@ -736,14 +761,13 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
       else if let t2 = t2, let fixed = OdoParse.sevenNotOne(t, t2) { top = fixed; agree = true }
       else { agree = false }
     }
-    // keep the clearest frame this number was read from, as the odometer photo (box area only)
+    // keep the frame this number was read from at the stillest moment, as the odometer photo (box area only)
     if let tv = top {
-      let area = OdoParse.photoArea(img, cropRect)
-      let sharp = OdoParse.sharpness(area)
-      if tv != readValue || readFrame == nil || sharp > readSharp {
-        readFrame = OdoParse.ci.createCGImage(area, from: area.extent)
+      let m = shake
+      if tv != readValue || readFrame == nil || m < readMotion * 0.8 {
+        readFrame = OdoParse.ci.createCGImage(img, from: OdoParse.photoRect(img.extent, cropRect))
         readValue = tv
-        readSharp = sharp
+        readMotion = m
       }
     }
     if top == nil { missStreak += 1 } else { missStreak = 0; if probeInverted { useInverted = true } }
@@ -762,7 +786,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     decide(top, unit: unit, seeing: seeing, agree: agree)
   }
 
-  private var isLcd: Bool { style == "DigitalSegment" || style.isEmpty }
+  private var isLcd: Bool { style == "DigitalSegment" }
 
   /// No warnings about the car's last reading: the driver points, it captures, he confirms.
   /// Odd readings (another car, a big jump) are noted on the trip for the office instead.
@@ -779,6 +803,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     if let v = v { streak = (v == lastTop) ? streak + 1 : 1; lastTop = v }
     let plausible = v.map { OdoParse.plausible(Double($0), lastKm: lastKm) } ?? false
     var sure = false
+    let still = shake < stillEnough
     if let v = v, agree != false {
       // the same number twice (or both LCD copies agreeing) = sure, whatever the car's last reading
       sure = votes >= 2
@@ -797,7 +822,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
                               : L("Looking for the odometer number…", "جارٍ البحث عن رقم العداد…"))
       }
     } else {
-      status(L("Got it – hold still", "تمت القراءة – ثبّت الهاتف"), important: true)
+      status(still ? L("Got it – hold still", "تمت القراءة – ثبّت الهاتف") : L("Hold the phone still…", "ثبّت الهاتف…"), important: true)
     }
     DispatchQueue.main.async {
       self.seeingLabel.text = seeing.isEmpty ? " " : self.L("Seeing: ", "المقروء: ") + seeing
@@ -805,7 +830,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
         self.current = v
         self.showValue(v, plausible: true)
       }
-      if sure, let v = v { self.finish(value: v, steady: true) }
+      if sure && still, let v = v { self.finish(value: v, steady: true) }
     }
   }
 
@@ -999,6 +1024,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   @objc private func onManual() { finish(value: nil, steady: false, readPhoto: false) }
   @objc private func onCancel() {
     queue.async { self.finished = true }
+    motion.stopGyroUpdates()
     session.stopRunning()
     setTorch(false)
     dismiss(animated: true) { self.completion?(nil) }
@@ -1022,24 +1048,18 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     didFinish = true
     UINotificationFeedbackGenerator().notificationOccurred(.success)
     corners.strokeColor = green.cgColor
-    statusLabel.text = value == nil && readPhoto ? L("Reading the photo…", "جارٍ قراءة الصورة…") : L("Got it", "تم")
+    statusLabel.text = L("Got it", "تم")
     useButton.isEnabled = false
     shutter.isEnabled = false
+    let needFrame = value == nil && readPhoto
     queue.async {
-      // a number is on screen: finish now with the clearest photo kept while reading it
-      if value != nil || !readPhoto, let cg = self.readFrame {
-        self.complete(full: nil, photo: cg, value: value, steady: steady, readPhoto: false)
-        return
-      }
-      if value != nil || !readPhoto {
-        self.complete(full: nil, photo: nil, value: value, steady: steady, readPhoto: false)
-        return
-      }
-      // shutter with no number yet: read the next camera frame
-      self.pending = (value, steady, readPhoto)
+      if needFrame { self.pending = (value, steady, readPhoto) }          // shutter with no number: read the next frame
+      else { self.complete(full: nil, photo: self.readFrame, value: value, steady: steady, readPhoto: false) }
     }
-    // safety net: never leave the driver on a frozen screen
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+    // close the scanner straight away; the reading follows as soon as it is saved
+    dismiss(animated: true) { self.closed = true; self.deliver() }
+    // safety net: never wait for ever
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
       guard let self = self else { return }
       self.queue.async {
         guard !self.finished else { return }
@@ -1047,6 +1067,14 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
         self.complete(full: nil, photo: self.readFrame, value: value, steady: steady, readPhoto: false)
       }
     }
+  }
+
+  /// Hands the result to the app once the screen is closed and the photo is saved.
+  private func deliver() {
+    guard closed, let r = result else { return }
+    result = nil
+    completion?(r)
+    completion = nil
   }
 
   /// Camera queue: save the photo (odometer area only), read it if no number was chosen, and hand the result back.
@@ -1060,29 +1088,31 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     var cg = photo
     if let f = full {
       if crop.width > 10 {
-        let area = OdoParse.photoArea(f, crop)
-        cg = OdoParse.ci.createCGImage(area, from: area.extent)
+        cg = OdoParse.ci.createCGImage(f, from: OdoParse.photoRect(f.extent, crop))
       } else {
         cg = OdoParse.ci.createCGImage(f, from: f.extent)
       }
       if finalValue == nil && readPhoto && crop.width > 10 {
         var obs: [OdoObs] = []
         let area = OdoParse.crop(f, crop)
-        for k in [0, 1, 2] { if let c = OdoParse.variant(area, k) { obs += OdoParse.insideBox(OdoParse.observe(c)) } }
+        for k in [0, 1] { if let c = OdoParse.variant(area, k) { obs += OdoParse.insideBox(OdoParse.observe(c)) } }
+        if obs.isEmpty, let c = OdoParse.variant(area, 2) { obs = OdoParse.insideBox(OdoParse.observe(c)) }
         photoTexts = obs.compactMap { $0.texts.first }
         let scores = OdoParse.score(obs, minDigits: minDigits, maxDigits: maxDigits, lastKm: lastKm, expected: expectedKm, style: style)
         finalValue = scores.max { $0.value < $1.value }?.key
         if OdoParse.showsMiles(obs) { milesSeen = true }
       }
     }
-    if let cg = cg { path = FtVisionPlugin.savePhoto(UIImage(cgImage: cg), prefix: "odometer") }
+    if let cg = cg { path = FtVisionPlugin.savePhoto(UIImage(cgImage: OdoParse.enhance(cg)), prefix: "odometer") }
     var res: [String: Any] = ["texts": seenTexts + photoTexts, "steady": steady, "miles": milesSeen]
     if let p = path { res["path"] = p }
     if let v = finalValue { res["value"] = String(v) }
+    session.stopRunning()
+    motion.stopGyroUpdates()
     DispatchQueue.main.async {
-      self.session.stopRunning()
       self.setTorch(false)
-      self.dismiss(animated: true) { self.completion?(res) }
+      self.result = res
+      self.deliver()
     }
   }
 }
