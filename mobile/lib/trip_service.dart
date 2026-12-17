@@ -160,7 +160,7 @@ class TripService extends ChangeNotifier {
     final row = {
       'id': id, 'vehicle_id': vehicleId, 'status': 'Active', 'start_utc': nowUtc(),
       'is_personal': intent?.personal == true ? 1 : 0, 'from_home': intent?.fromHome == true ? 1 : 0,
-      'purpose': intent?.purpose, 'destination': intent?.destination,
+      'purpose': intent?.purpose, 'destination': intent?.destination, 'away_choice': intent?.awayChoice,
       'start_lat': at.latitude, 'start_lng': at.longitude, 'start_reading_id': readingId, 'synced': 0,
       'mock': at.isMocked ? 1 : 0,
     };
@@ -415,7 +415,9 @@ class TripIntent {
   final String? purpose;
   final String? destination;
   final bool fromHome;
-  const TripIntent({required this.personal, this.purpose, this.destination, this.fromHome = false});
+  /// Started away from Tarahum (not from home): ToTarahum, WorkPlace or NotWork.
+  final String? awayChoice;
+  const TripIntent({required this.personal, this.purpose, this.destination, this.fromHome = false, this.awayChoice});
 }
 
 /// What the driver confirmed when ending the trip.

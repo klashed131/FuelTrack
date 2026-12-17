@@ -27,7 +27,7 @@ public record TripDto(
     double? EndLat, double? EndLng, string? EndPlace,
     Guid? StartOdometerReadingId, Guid? EndOdometerReadingId,
     int IdleAlertsCount, bool MockLocationDetected,
-    bool IsPersonal = false, bool StartedFromHome = false, bool EndedAtHome = false, string? Destination = null);
+    bool IsPersonal = false, bool StartedFromHome = false, bool EndedAtHome = false, string? Destination = null, string? AwayChoice = null);
 
 public record TripStopDto(Guid Id, Guid TripId, double Lat, double Lng, string? PlaceName, DateTime ArrivedUtc, DateTime? LeftUtc, string? Note);
 

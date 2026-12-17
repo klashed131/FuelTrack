@@ -12,6 +12,7 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'back to Tarahum': 'عودة إلى تراحم', 'to another work place': 'إلى مكان عمل آخر', 'not work: way back to Tarahum covered': 'ليست عملاً: تُغطّى مسافة العودة إلى تراحم',
   // ---- fleet (v0.10)
   'Fleet': 'الأسطول',
   'Vans and pickups: live view, donor collections and daily logs': 'الشاحنات والفانات: العرض المباشر واستلام التبرعات والسجلات اليومية',

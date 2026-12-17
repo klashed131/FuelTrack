@@ -33,7 +33,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
                 t.Id, t.EmployeeId, Employee = t.Employee!.FullName, Plate = t.Vehicle!.PlateNumber, t.Purpose, Notes = t.DriverNote, t.ClientOrProject,
                 t.Status, t.StartUtc, t.EndUtc, t.StartPlace, t.EndPlace, t.FinalDistanceKm, t.DistanceSource,
                 t.GpsDistanceKm, t.OdometerDistanceKm, t.EstimatedLitres, t.EstimatedCostAed, t.MaxSpeedKmh, t.OverSpeedMinutes, t.ReviewStatus,
-                t.IsPersonal, t.StartedFromHome, t.EndedAtHome, t.Destination, t.OfficialKm, t.PersonalKm, t.OfficialLitres, t.PersonalLitres,
+                t.IsPersonal, t.StartedFromHome, t.EndedAtHome, t.AwayChoice, t.Destination, t.OfficialKm, t.PersonalKm, t.OfficialLitres, t.PersonalLitres,
                 t.OfficialCostAed, t.PersonalCostAed,
                 OpenFlags = db.Flags.Count(fl => fl.TripId == t.Id && fl.Status == FlagStatus.Open)
             }).ToListAsync(ct);
@@ -67,7 +67,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
                 t.LPer100KmUsed, t.EstimatedLitres, t.FuelPriceAed, t.EstimatedCostAed, t.GpsGapMinutes, t.IdleAlertsCount, t.MockLocationDetected,
                 t.MaxSpeedKmh, t.AvgSpeedKmh, t.OverSpeedMinutes,
                 t.ReviewStatus, t.ReviewNote, t.IsManual, t.ManualReason,
-                t.IsPersonal, t.StartedFromHome, t.EndedAtHome, t.Destination, t.OfficialKm, t.PersonalKm, t.OfficialLitres, t.PersonalLitres,
+                t.IsPersonal, t.StartedFromHome, t.EndedAtHome, t.AwayChoice, t.Destination, t.OfficialKm, t.PersonalKm, t.OfficialLitres, t.PersonalLitres,
                 t.OfficialCostAed, t.PersonalCostAed, t.TrafficFactor, t.SplitNote,
                 Stops = t.Stops.OrderBy(s => s.ArrivedUtc).Select(s => new { s.Lat, s.Lng, s.PlaceName, s.ArrivedUtc, s.LeftUtc, s.Note })
             },
@@ -85,7 +85,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
     /// A work trip the employee forgot to record. No GPS, so it is marked "added later" and only counts as work
     /// (fuel needed, top-ups) after the direct manager approves it.
     /// </summary>
-    public record TripDetailsRequest(string? Purpose, string? Notes, bool? IsPersonal = null, bool? StartedFromHome = null, bool? EndedAtHome = null, string? Destination = null);
+    public record TripDetailsRequest(string? Purpose, string? Notes, bool? IsPersonal = null, bool? StartedFromHome = null, bool? EndedAtHome = null, string? Destination = null, string? AwayChoice = null);
 
     /// <summary>The driver adds or corrects the purpose and other information of their own trip (until it is reviewed).</summary>
     [HttpPost("{id:guid}/details")]
@@ -100,12 +100,13 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         if (req.IsPersonal is bool ip && ip != t.IsPersonal) { t.IsPersonal = ip; resplit = true; }
         if (req.StartedFromHome is bool sh && sh != t.StartedFromHome) { t.StartedFromHome = sh; resplit = true; }
         if (req.EndedAtHome is bool eh && eh != t.EndedAtHome) { t.EndedAtHome = eh; resplit = true; }
+        if (req.AwayChoice is string ac && ac != (t.AwayChoice ?? "")) { t.AwayChoice = ac is "ToTarahum" or "WorkPlace" or "NotWork" ? ac : null; resplit = true; }
         if (req.Destination is not null) t.Destination = string.IsNullOrWhiteSpace(req.Destination) ? null : req.Destination.Trim()[..Math.Min(req.Destination.Trim().Length, 200)];
         audit.Log(User.UserId(), "Trip details updated", "Trip", t.Id,
             $"{t.Purpose}{(t.IsPersonal ? " · personal" : " · official")}{(t.StartedFromHome ? " · from home" : "")}{(t.EndedAtHome ? " · to home" : "")}");
         if (resplit && t.Status is TripStatus.Completed or TripStatus.AutoEnded) await processor.ProcessAsync(t, ct);
         await db.SaveChangesAsync(ct);
-        return Ok(new { t.Purpose, Notes = t.DriverNote, t.IsPersonal, t.StartedFromHome, t.EndedAtHome, t.Destination, t.OfficialKm, t.PersonalKm });
+        return Ok(new { t.Purpose, Notes = t.DriverNote, t.IsPersonal, t.StartedFromHome, t.EndedAtHome, t.AwayChoice, t.Destination, t.OfficialKm, t.PersonalKm });
     }
 
     [HttpPost("manual")]

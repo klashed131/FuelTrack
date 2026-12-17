@@ -155,7 +155,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final posFuture = TripService.currentPosition();
     if (!mounted) return;
     // Official or personal, purpose and destination are asked now, at the start
-    final intent = await askTripIntent(context);
+    final intent = await askTripIntent(context, at: posFuture);
     if (intent == null || !mounted) return;
     final last = await _lastOdometer(v['id']);
     if (!mounted) return;
@@ -183,7 +183,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final summary = await TripService.I.finish(readingId: readingId, startOdo: startOdo ?? cap.confirmed, endOdo: cap.confirmed, at: pos);
     if (!mounted) return;
     final end = await Navigator.push<TripEnd>(context, MaterialPageRoute(builder: (_) => SummaryPage(summary: summary,
-        personal: (t['is_personal'] ?? 0) == 1, purpose: t['purpose'] as String?)));
+        personal: (t['is_personal'] ?? 0) == 1, purpose: t['purpose'] as String?, fromHome: (t['from_home'] ?? 0) == 1, awayChoice: t['away_choice'] as String?)));
     await TripService.I.confirm(end ?? TripEnd(personal: (t['is_personal'] ?? 0) == 1, purpose: t['purpose'] as String?));
     await AppState.I.refreshPending();
     await _loadRecent();
@@ -568,7 +568,9 @@ class SummaryPage extends StatefulWidget {
   final Map<String, dynamic> summary;
   final bool personal;
   final String? purpose;
-  const SummaryPage({super.key, required this.summary, this.personal = false, this.purpose});
+  final bool fromHome;
+  final String? awayChoice;
+  const SummaryPage({super.key, required this.summary, this.personal = false, this.purpose, this.fromHome = false, this.awayChoice});
   @override
   State<SummaryPage> createState() => _SummaryPageState();
 }
@@ -589,7 +591,9 @@ class _SummaryPageState extends State<SummaryPage> {
 
   /// "Other work" carries what the driver wrote, e.g. "Other work: donation delivery to Al Quoz".
   String? get _result => _personal ? 'Personal' : _purpose == 'Other work' && _other.text.trim().isNotEmpty ? 'Other work: ${_other.text.trim()}' : _purpose;
-  bool get _ready => _personal || (_purpose != null && _toHome != null);
+  bool get _notWork => widget.awayChoice == 'NotWork';
+  bool get _back => widget.awayChoice == 'ToTarahum';
+  bool get _ready => _personal || _notWork || _back || (_purpose != null && (!widget.fromHome || _toHome != null));
 
   @override
   Widget build(BuildContext context) {
@@ -645,7 +649,16 @@ class _SummaryPageState extends State<SummaryPage> {
             selected: {_personal},
             onSelectionChanged: (v) => setState(() => _personal = v.first),
           ),
-          if (!_personal) ...[
+          if (!_personal && _notWork) ...[
+            const SizedBox(height: 14),
+            const Text('Not going to work: Tarahum covers the distance from where you started back to Tarahum. Anything beyond that is personal.',
+                style: TextStyle(color: Brand.ink2)),
+          ],
+          if (!_personal && _back) ...[
+            const SizedBox(height: 14),
+            const Text('Back to Tarahum: the whole trip is covered by Tarahum.', style: TextStyle(color: Brand.ink2)),
+          ],
+          if (!_personal && !_notWork && !_back) ...[
             const SizedBox(height: 16),
             const Text('Purpose', style: TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 8),
@@ -657,6 +670,7 @@ class _SummaryPageState extends State<SummaryPage> {
               TextField(controller: _other, maxLines: 2, maxLength: 150,
                   decoration: InputDecoration(labelText: tr('What was the trip for? (optional)'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
             ],
+            if (widget.fromHome) ...[
             const SizedBox(height: 16),
             const Text('Where does the trip end?', style: TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 8),
@@ -671,10 +685,11 @@ class _SummaryPageState extends State<SummaryPage> {
               const Text('The drive home counts as work up to the distance back to Tarahum; any extra is personal.',
                   style: TextStyle(color: Brand.ink2, fontSize: 12)),
             ],
+            ],
           ],
           const SizedBox(height: 28),
           FilledButton(
-              onPressed: _ready ? () => Navigator.pop(context, TripEnd(personal: _personal, purpose: _result, toHome: !_personal && _toHome == true)) : null,
+              onPressed: _ready ? () => Navigator.pop(context, TripEnd(personal: _personal, purpose: (_notWork || _back) && !_personal ? widget.purpose : _result, toHome: !_personal && widget.fromHome && _toHome == true)) : null,
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(58)),
               child: const Text('Confirm trip', style: TextStyle(fontSize: 18))),
         ]),

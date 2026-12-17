@@ -188,6 +188,22 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
 
     private async Task<UsageModel.Split> SplitAsync(Trip trip, List<TrackPoint> rawPts, double km, RuleSettings s, CancellationToken ct)
     {
+        // v0.10.2: started away from Tarahum (not from home) and "not going to work": Tarahum covers the Salik-free
+        // distance from the start back to Tarahum, everything driven beyond it is personal.
+        if (!trip.IsPersonal && !trip.StartedFromHome && trip.AwayChoice == "NotWork")
+        {
+            var (sLat, sLng) = rawPts.Count > 0 ? (rawPts.MinBy(p => p.Utc)!.Lat, rawPts.MinBy(p => p.Utc)!.Lng) : (trip.StartLat, trip.StartLng);
+            var r = await routes.TollFreeKmAsync(sLat, sLng, s.OfficeLat, s.OfficeLng, ct);
+            if (r.Km is not double back)
+                return new UsageModel.Split(km, 0, "Route service unavailable — counted as work for now and will be rechecked.");
+            var off = Math.Round(Math.Min(km, back), 1);
+            var note = $"Not going to work: Tarahum covers the way from the start back to Tarahum ({back:0.#} km, Salik-free route). "
+                + (km > back ? $"The remaining {km - off:0.#} km are personal." : "The whole trip is within that distance.");
+            if (!r.TollFree) note += "\n(No Salik-free route found; the shortest route was used.)";
+            return new UsageModel.Split(off, Math.Round(km - off, 1), note);
+        }
+        if (trip.AwayChoice is "ToTarahum" or "WorkPlace" && !trip.IsPersonal && !trip.StartedFromHome)
+            return UsageModel.SplitTrip(km, false, false, false, null, null, null, null);
         if (trip.IsPersonal || (!trip.StartedFromHome && !trip.EndedAtHome) || trip.IsManual)
             return UsageModel.SplitTrip(km, trip.IsPersonal, false, false, null, null, null, null);
         var pts = rawPts.OrderBy(p => p.Utc).ToList();

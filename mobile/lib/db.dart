@@ -9,8 +9,9 @@ class LocalDb {
   static Future<Database> get db async {
     if (_db != null) return _db!;
     final path = p.join(await getDatabasesPath(), 'fueltrack.db');
-    _db = await openDatabase(path, version: 2, onUpgrade: (d, from, to) async {
+    _db = await openDatabase(path, version: 3, onUpgrade: (d, from, to) async {
       if (from < 2) await _v2(d);
+      if (from < 3) await _v3(d);
     }, onCreate: (d, _) async {
       await d.execute('''CREATE TABLE trips(
         id TEXT PRIMARY KEY, vehicle_id TEXT, purpose TEXT, status TEXT,
@@ -33,6 +34,7 @@ class LocalDb {
         photo_path TEXT, synced INTEGER DEFAULT 0, photo_synced INTEGER DEFAULT 0)''');
       await d.execute('CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT)');
       await _v2(d);
+      await _v3(d);
     });
     return _db!;
   }
@@ -42,6 +44,11 @@ class LocalDb {
     for (final c in ['is_personal INTEGER DEFAULT 0', 'from_home INTEGER DEFAULT 0', 'to_home INTEGER DEFAULT 0', 'destination TEXT']) {
       try { await d.execute('ALTER TABLE trips ADD COLUMN $c'); } catch (_) {}
     }
+  }
+
+  /// v0.10.2: trip started away from Tarahum: ToTarahum / WorkPlace / NotWork.
+  static Future<void> _v3(Database d) async {
+    try { await d.execute('ALTER TABLE trips ADD COLUMN away_choice TEXT'); } catch (_) {}
   }
 
   static Future<void> put(String key, Object? value) async =>

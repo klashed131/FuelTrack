@@ -101,6 +101,11 @@ public static class ArabicText
         // findings
         (@"^Marked personal by the driver\.$", "حدّدها السائق كرحلة شخصية."),
         (@"^\(No Salik-free route found; the shortest route was used\.\)$", "(لم يُعثر على طريق بدون سالك؛ استُخدم أقصر طريق.)"),
+        (@"^Not going to work: Tarahum covers the way from the start back to Tarahum \((?<b>[\d.]+) km, Salik-free route\)\. The remaining (?<r>[\d.]+) km are personal\.$",
+            "ليست رحلة عمل: تتحمّل تراحم المسافة من نقطة البداية حتى تراحم (${b} كم، طريق بدون سالك). الـ ${r} كم المتبقية شخصية."),
+        (@"^Not going to work: Tarahum covers the way from the start back to Tarahum \((?<b>[\d.]+) km, Salik-free route\)\. The whole trip is within that distance\.$",
+            "ليست رحلة عمل: تتحمّل تراحم المسافة من نقطة البداية حتى تراحم (${b} كم، طريق بدون سالك). الرحلة كلها ضمن هذه المسافة."),
+        (@"^Route service unavailable — counted as work for now and will be rechecked\.$", "خدمة الطرق غير متاحة — تُحتسب عملاً مؤقتاً وسيُعاد التحقق منها."),
         (@"^Route service unavailable — the home part is counted as work for now and will be rechecked\.$", "خدمة الطرق غير متاحة — يُحتسب جزء المنزل عملاً مؤقتاً وسيُعاد التحقق منه."),
         (@"^No GPS route, so the home part could not be measured — counted as work\.$", "لا يوجد مسار GPS، لذلك تعذّر قياس جزء المنزل — احتُسب عملاً."),
         (@"^Drive home from Tarahum \((?<k>[\d.]+) km\) — personal, like a normal commute\.$", "العودة إلى المنزل من تراحم (${k} كم) — شخصية، مثل التنقل اليومي المعتاد."),

@@ -662,7 +662,7 @@ async function pageTrip(el, id) {
       <div class="tile ${(t.personalKm ?? (t.isPersonal ? 1 : 0)) > 0.05 ? 'warn' : ''}"><div class="label">${tr('Personal')}</div><div class="value">${n1(t.personalKm ?? (t.isPersonal ? t.finalDistanceKm : 0))} km</div>
         <div class="sub">${n1(t.personalLitres ?? (t.isPersonal ? t.estimatedLitres : 0))} L · ${aed(t.personalCostAed ?? (t.isPersonal ? t.estimatedCostAed : 0))} AED</div></div>
       <div class="tile"><div class="label">${tr('Trip type')}</div><div class="value" style="font-size:18px">${t.isPersonal ? tr('Personal') : tr('Tarahum work')}</div>
-        <div class="sub">${[t.startedFromHome ? tr('from home') : '', t.endedAtHome ? tr('to home') : '', t.destination ? '→ ' + esc(t.destination) : ''].filter(Boolean).join(' · ') || '&nbsp;'}</div></div>
+        <div class="sub">${[t.startedFromHome ? tr('from home') : '', t.endedAtHome ? tr('to home') : '', t.awayChoice ? tr({ ToTarahum: 'back to Tarahum', WorkPlace: 'to another work place', NotWork: 'not work: way back to Tarahum covered' }[t.awayChoice]) : '', t.destination ? '→ ' + esc(t.destination) : ''].filter(Boolean).join(' · ') || '&nbsp;'}</div></div>
     </div>
     ${t.splitNote ? `<div class="notice" style="margin-top:10px;white-space:pre-line">${esc(t.splitNote)}</div>` : ''}
     <div class="notice" style="margin-top:10px"><b>${tr('How it was calculated')}:</b>

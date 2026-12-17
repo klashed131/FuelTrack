@@ -128,6 +128,9 @@ public class Trip : Entity
     public bool IsPersonal { get; set; }
     public bool StartedFromHome { get; set; }
     public bool EndedAtHome { get; set; }
+    /// <summary>v0.10.2: trip started away from Tarahum (not from home). "ToTarahum" or "WorkPlace" = all Tarahum's;
+    /// "NotWork" = Tarahum covers the Salik-free distance from the start back to Tarahum, the rest is personal.</summary>
+    public string? AwayChoice { get; set; }
     public string? Destination { get; set; }
     public double? OfficialKm { get; set; }
     public double? PersonalKm { get; set; }
