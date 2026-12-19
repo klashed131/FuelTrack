@@ -1,0 +1,218 @@
+// Items at a stop (v0.12, points 10 to 16): the team photographs the items, the AI groups and counts them and suggests
+// the condition, and the driver confirms with taps (count + / -, New, Excellent, Good or Rejected, and a reason for a
+// rejection, spoken). Without the AI service the team picks the kind of item with one tap. No typing.
+// (c) 2026 Faraz Moula. All rights reserved.
+import 'package:flutter/material.dart' hide Text;
+import 'package:image_picker/image_picker.dart';
+import 'package:uuid/uuid.dart';
+import '../fleet_service.dart';
+import '../i18n.dart';
+import 'hold_to_talk.dart';
+import 't.dart';
+import 'theme.dart';
+
+const _conditions = [
+  ('New', Brand.ok), ('Excellent', Brand.primary), ('Good', Brand.gold), ('Rejected', Brand.bad),
+];
+const _reasons = [('Damaged', 'Damaged'), ('TooOld', 'Too old'), ('NotFitToDistribute', 'Not fit to distribute'), ('Other', 'Other reason')];
+const _kinds = ['Clothes', 'Shoes', 'Bags', 'Furniture', 'Electronics', 'Kitchen items', 'Toys', 'Books', 'Bedding', 'Other items'];
+
+class FleetItemsPage extends StatefulWidget {
+  final Map<String, dynamic> job;
+  const FleetItemsPage({super.key, required this.job});
+  @override
+  State<FleetItemsPage> createState() => _FleetItemsPageState();
+}
+
+class _FleetItemsPageState extends State<FleetItemsPage> {
+  List<Map<String, dynamic>> _items = [];
+  bool _loading = true;
+  bool _busy = false;
+  bool _aiReady = true;
+
+  String get _jobId => widget.job['id'] as String;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try { _items = await FleetService.I.items(_jobId); } catch (e) { if (mounted) snack(context, e.toString(), error: true); }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _photo() async {
+    final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 72);
+    if (x == null) return;
+    setState(() => _busy = true);
+    final photoId = const Uuid().v4();
+    try {
+      (bool, List<Map<String, dynamic>>) r;
+      try {
+        r = await FleetService.I.itemPhoto(_jobId, x.path, photoId);
+      } catch (_) {
+        await Future.delayed(const Duration(seconds: 2));
+        r = await FleetService.I.itemPhoto(_jobId, x.path, photoId);   // same photo id: stored once
+      }
+      _aiReady = r.$1;
+      final ids = _items.map((e) => e['id']).toSet();
+      _items.addAll(r.$2.where((e) => !ids.contains(e['id'])));
+      if (!_aiReady && mounted) snack(context, 'Photo saved. Tap the kind of item and set the count.');
+    } catch (e) {
+      if (mounted) snack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _change(Map<String, dynamic> item, Map<String, dynamic> change) async {
+    final i = _items.indexOf(item);
+    try {
+      final r = await FleetService.I.updateItem(item['id'], change);
+      if (mounted) setState(() => _items[i] = r);
+    } catch (e) {
+      if (mounted) snack(context, e.toString(), error: true);
+    }
+  }
+
+  Future<void> _add(String kind) async {
+    try {
+      final r = await FleetService.I.addItem(_jobId, {'category': kind, 'count': 1, 'condition': 'Good'});
+      if (mounted) setState(() => _items.add(r));
+    } catch (e) {
+      if (mounted) snack(context, e.toString(), error: true);
+    }
+  }
+
+  Future<void> _delete(Map<String, dynamic> item) async {
+    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      title: const Text('Remove this group?'),
+      actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Remove'))],
+    ));
+    if (ok != true) return;
+    try {
+      await FleetService.I.deleteItem(item['id']);
+      if (mounted) setState(() => _items.remove(item));
+    } catch (e) {
+      if (mounted) snack(context, e.toString(), error: true);
+    }
+  }
+
+  Future<void> _pickKind() async {
+    final k = await showModalBottomSheet<String>(context: context, useSafeArea: true, builder: (c) => Padding(
+      padding: const EdgeInsets.all(16),
+      child: Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final k in _kinds) ActionChip(label: Text(k), onPressed: () => Navigator.pop(c, k)),
+      ]),
+    ));
+    if (k != null) await _add(k);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final collected = _items.where((i) => i['condition'] != 'Rejected').fold<int>(0, (s, i) => s + ((i['count'] as num?)?.toInt() ?? 0));
+    final rejected = _items.where((i) => i['condition'] == 'Rejected').fold<int>(0, (s, i) => s + ((i['count'] as num?)?.toInt() ?? 0));
+    final toConfirm = _items.where((i) => i['confirmed'] != true).length;
+    return Scaffold(
+      appBar: AppBar(title: Text('${widget.job['donorName']}')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 120), children: [
+              Panel(child: Row(children: [
+                _num('$collected', 'items collected', Brand.ok),
+                _num('$rejected', 'rejected', Brand.bad),
+                _num('$toConfirm', 'to check', Brand.warn),
+              ])),
+              const SizedBox(height: 12),
+              if (_items.isEmpty)
+                const Panel(child: Text('Take a photo of each group of items before loading. The app counts them and suggests the condition. You only check and tap.',
+                    style: TextStyle(color: Brand.ink2))),
+              ..._items.map(_card),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(onPressed: _pickKind, icon: const Icon(Icons.add), label: const Text('Add a group by hand')),
+            ]),
+      bottomNavigationBar: SafeArea(child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: Row(children: [
+          Expanded(child: FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+            onPressed: _busy ? null : _photo,
+            icon: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.photo_camera),
+            label: Text(_busy ? 'Reading the photo…' : 'Photo of items'),
+          )),
+          const SizedBox(width: 10),
+          OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(96, 56)), onPressed: () => Navigator.pop(context, true), child: const Text('Done')),
+        ]),
+      )),
+    );
+  }
+
+  Widget _num(String v, String l, Color c) => Expanded(child: Column(children: [
+        Text(v, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: c)),
+        Text(l, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+      ]));
+
+  Widget _card(Map<String, dynamic> i) {
+    final cond = i['condition'] as String? ?? 'Good';
+    final title = AppLang.isAr ? (i['categoryAr'] ?? i['category']) : i['category'];
+    final desc = AppLang.isAr ? (i['descriptionAr'] ?? i['description']) : i['description'];
+    final count = (i['count'] as num?)?.toInt() ?? 0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Panel(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text('${title ?? ''}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+            if (i['confirmed'] == true) const Icon(Icons.check_circle, color: Brand.ok, size: 20),
+            IconButton(onPressed: () => _delete(i), icon: const Icon(Icons.delete_outline, color: Brand.ink2)),
+          ]),
+          if ((desc ?? '') != '') Text('$desc', style: const TextStyle(color: Brand.ink2)),
+          if (i['suggestReject'] == true && cond != 'Rejected')
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('The photo suggests these may not be fit to collect. Check them.',
+                style: const TextStyle(color: Brand.bad, fontWeight: FontWeight.w600, fontSize: 13))),
+          const SizedBox(height: 8),
+          Row(children: [
+            IconButton.filledTonal(onPressed: count > 0 ? () => _change(i, {'count': count - 1}) : null, icon: const Icon(Icons.remove)),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: Text('$count', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
+            IconButton.filledTonal(onPressed: () => _change(i, {'count': count + 1}), icon: const Icon(Icons.add)),
+            const Spacer(),
+            if (i['aiCount'] != null && i['aiCount'] != count) Text('${tr('photo')}: ${i['aiCount']}', style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+          ]),
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final c in _conditions)
+              ChoiceChip(
+                label: Text(c.$1), selected: cond == c.$1,
+                selectedColor: c.$2.withOpacity(.18), labelStyle: TextStyle(color: cond == c.$1 ? c.$2 : Brand.ink, fontWeight: FontWeight.w600),
+                onSelected: (_) => _change(i, {'condition': c.$1, 'confirmed': true}),
+              ),
+          ]),
+          if (cond == 'Rejected') ...[
+            const SizedBox(height: 10),
+            const Text('Why rejected?', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final r in _reasons)
+                ChoiceChip(label: Text(r.$2), selected: i['rejectReason'] == r.$1,
+                    onSelected: (_) => _change(i, {'condition': 'Rejected', 'rejectReason': r.$1, 'confirmed': true})),
+            ]),
+            const SizedBox(height: 8),
+            if ((AppLang.isAr ? (i['rejectNoteAr'] ?? i['rejectNote']) : i['rejectNote']) != null)
+              Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('“${AppLang.isAr ? (i['rejectNoteAr'] ?? i['rejectNote']) : i['rejectNote']}”',
+                  style: const TextStyle(color: Brand.ink2, fontStyle: FontStyle.italic))),
+            HoldToTalk(label: 'Hold to say why', jobId: _jobId, itemId: i['id'], compact: true,
+                onSaved: (v) => _change(i, {'voiceId': v.id, 'condition': 'Rejected', 'confirmed': true})),
+          ],
+          if (i['confirmed'] != true && cond != 'Rejected') ...[
+            const SizedBox(height: 8),
+            TextButton.icon(onPressed: () => _change(i, {'confirmed': true}), icon: const Icon(Icons.check), label: const Text('Looks right')),
+          ],
+        ]),
+      ),
+    );
+  }
+}

@@ -92,7 +92,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
             item.UnitValueLowAed = Math.Max(0, lo); item.UnitValueHighAed = Math.Max(item.UnitValueLowAed.Value, r.UnitValueHighAed ?? lo);
             item.ValueEditedByUser = true;
         }
-        else
+        else if (!item.ValueEditedByUser)
         {
             var (tl, th) = FleetCollectionService.TypicalRange(item);
             FleetCollectionService.SetValue(item, tl, th);   // condition changed: value follows the condition table

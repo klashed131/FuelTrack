@@ -103,7 +103,7 @@ public class VehiclesController(AppDbContext db, AuditService audit, Consumption
         var before = FuelTrack.Core.Calc.FuelCalculator.EffectiveLPer100Km(vehicle);
         // only office staff (portal) can set a car's figure by hand; drivers pick the model and engine
         var office = User.SeesEveryone() && vehicle.EmployeeId != User.UserId();
-        if (office && Math.Abs(vehicle.RatedLPer100Km - v.RatedLPer100Km) > 0.05 && string.IsNullOrWhiteSpace(v.FigureSource))
+        if (office && !modelChanged && Math.Abs(vehicle.RatedLPer100Km - v.RatedLPer100Km) > 0.05 && string.IsNullOrWhiteSpace(v.FigureSource))
             return BadRequest(new { message = "Say where the maker's figure comes from (for example the maker's specification sheet), so the figure can't be questioned." });
         Apply(vehicle, v, manualFigure: office);
         if (modelChanged && vehicle.StartingFigureSource != "manual") vehicle.StartingFigureSource = null;   // pick the figure for the new model
@@ -166,7 +166,7 @@ public class VehiclesController(AppDbContext db, AuditService audit, Consumption
         if (v.Cylinders is int cy) vehicle.Cylinders = Math.Clamp(cy, 2, 16);
         // The starting figure now comes from the model/engine (ConsumptionService); a figure typed by an admin is kept as "manual"
         // v0.12 (point 32): the office enters the maker's official figure with its source; the UAE factor is the same for every car
-        if (manualFigure && Math.Abs(vehicle.RatedLPer100Km - v.RatedLPer100Km) > 0.05)
+        if (manualFigure && !string.IsNullOrWhiteSpace(v.FigureSource) && Math.Abs(vehicle.RatedLPer100Km - v.RatedLPer100Km) > 0.05)
         {
             vehicle.RatedLPer100Km = Math.Clamp(v.RatedLPer100Km, 3, 40);
             vehicle.StartingFigureSource = "manual";

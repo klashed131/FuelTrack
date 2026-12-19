@@ -207,6 +207,17 @@ class _CarSetupPageState extends State<CarSetupPage> {
             style: TextStyle(color: Brand.ink2, fontSize: 12)),
         const SizedBox(height: 10),
         TextField(controller: _tank, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: tr('Tank size (L)'))),
+        if (widget.existing?['figureLPer100Km'] != null) Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: Brand.soft, borderRadius: BorderRadius.circular(12)),
+            child: Text('${tr('Fuel figure for your trips')}: ${(widget.existing!['figureLPer100Km'] as num).toStringAsFixed(1)} L/100 km = '
+                '${tr('maker\'s figure')} ${(widget.existing!['ratedLPer100Km'] as num).toStringAsFixed(1)} × ${((widget.existing!['uaeFactor'] as num?) ?? 1.2).toStringAsFixed(2)} '
+                '${tr('for UAE driving')} ${widget.existing!['figureSource'] == null ? '' : '(${tr(widget.existing!['figureSource'] as String)})'}. ${tr('Only the office can change it, with its source.')}',
+                style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+          ),
+        ),
         const SizedBox(height: 18),
         const Text('Your odometer', style: TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),

@@ -62,7 +62,7 @@ class SyncService {
           'receipts': receipts.map((r) => {
                 'id': r['id'], 'vehicleId': r['vehicle_id'], 'fuelCardId': r['card_id'], 'receiptNumber': r['receipt_no'],
                 'stationName': r['station'], 'receiptUtc': r['receipt_utc'], 'fuelGrade': r['grade'],
-                'litres': r['litres'], 'pricePerLitre': r['price'], 'totalAed': r['total'], 'isFullTank': (r['full_tank'] ?? 0) == 1,
+                'litres': r['litres'], 'pricePerLitre': r['price'], 'totalAed': r['total'], 'isFullTank': (r['full_tank'] ?? 0) == 1, 'isPersonal': (r['personal'] ?? 0) == 1,
                 'odometerKm': r['odometer'], 'uploadLat': r['lat'], 'uploadLng': r['lng'], 'ocrRawText': r['ocr_text'],
                 'wasEdited': (r['edited'] ?? 0) == 1,
               }).toList(),

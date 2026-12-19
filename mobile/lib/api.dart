@@ -250,6 +250,29 @@ class Api {
     return res.body.isEmpty ? null : jsonDecode(res.body);
   }
 
+  /// Multipart post with plain fields and one file (item photos, voice notes). Returns the JSON answer.
+  static Future<dynamic> multipart(String path, Map<String, String?> fields, String filePath, {required String field}) async {
+    if (baseUrl == null && !await findServer()) throw ApiException('Server not reachable. Connect to office Wi-Fi or the internet.');
+    Future<http.StreamedResponse> go() async {
+      final req = http.MultipartRequest('POST', Uri.parse('$baseUrl$path'));
+      req.headers.addAll(_headers..remove('Content-Type'));
+      fields.forEach((k, v) { if (v != null) req.fields[k] = v; });
+      req.files.add(await http.MultipartFile.fromPath(field, filePath));
+      return _http.send(req).timeout(const Duration(seconds: 120));
+    }
+    http.StreamedResponse r;
+    try {
+      r = await go();
+    } on Exception catch (e) {
+      if (e is! SocketException && e is! http.ClientException && e is! TimeoutException) rethrow;
+      throw ApiException('Server not reachable. Check the internet and try again.');
+    }
+    if ((r.statusCode == 401 || r.statusCode == 403) && await _tryRefresh()) r = await go();
+    final res = await http.Response.fromStream(r);
+    if (res.statusCode >= 400) throw ApiException(_message(res) ?? 'Server error (${res.statusCode})', res.statusCode);
+    return res.body.isEmpty ? null : jsonDecode(res.body);
+  }
+
   static String? _message(http.Response r) {
     try {
       final j = jsonDecode(r.body);

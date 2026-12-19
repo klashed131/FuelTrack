@@ -200,7 +200,9 @@ public class SyncController(
             .Select(v => new VehicleDto(v.Id, v.PlateNumber, v.Make, v.Model, v.Year, v.FuelGrade, v.TankCapacityLitres,
                 v.RatedLPer100Km, v.LearnedLPer100Km, v.LastOdometerKm, v.OdometerDisplayType, v.OdometerDigitCount,
                 v.OdoRegionX, v.OdoRegionY, v.OdoRegionW, v.OdoRegionH, v.OdometerReferencePhoto != null,
-                Math.Round(v.RatedLPer100Km * v.CityFactor, 2), v.FigureSourceNote, v.CityFactor))
+                Math.Round(v.RatedLPer100Km * v.CityFactor, 2),
+                v.FigureSourceNote ?? (v.StartingFigureSource == "catalog" ? "Maker's figure from the car list" : v.StartingFigureSource == "engine size" ? "Estimate from engine size" : null),
+                v.CityFactor))
             .ToListAsync(ct);
 
         var cards = new List<CardDto>();

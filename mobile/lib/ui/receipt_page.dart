@@ -196,6 +196,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
       _price = TextEditingController(), _total = TextEditingController(), _odo = TextEditingController();
   String _grade = 'Special95';
   bool _full = true;
+  bool _own = false;   // v0.12: paid from my own pocket
   DateTime _when = DateTime.now();
   bool _saving = false;
   Map<String, dynamic>? _vehicle;     // the car this bill is for (matched by the plate on the receipt)
@@ -277,21 +278,21 @@ class _ReceiptPageState extends State<ReceiptPage> {
     }
     setState(() => _saving = true);
     final v = _vehicle ?? AppState.I.vehicles.firstOrNull;
-    final card = AppState.I.cards.firstOrNull;
+    final card = _own ? null : AppState.I.cards.firstOrNull;
     final pos = await TripService.currentPosition();
     final p = _parsed;
     final edited = p == null || p.litres != litres || p.total != total || (p.price != null && p.price != price);
     await (await LocalDb.db).insert('receipts', {
       'id': uuid.v4(), 'vehicle_id': v?['id'], 'card_id': card?['id'], 'receipt_no': _no.text.trim().isEmpty ? null : _no.text.trim(),
       'station': _station.text.trim().isEmpty ? null : _station.text.trim(), 'receipt_utc': _when.toUtc().toIso8601String(), 'grade': _grade,
-      'litres': litres, 'price': price ?? (total / litres), 'total': total, 'full_tank': _full ? 1 : 0, 'odometer': _d(_odo),
+      'litres': litres, 'price': price ?? (total / litres), 'total': total, 'full_tank': _full ? 1 : 0, 'personal': _own ? 1 : 0, 'odometer': _d(_odo),
       'lat': pos?.latitude, 'lng': pos?.longitude, 'ocr_text': _ocrText, 'edited': edited ? 1 : 0, 'photo_path': _photo,
       'synced': 0, 'photo_synced': 0,
     });
     if (mounted) {
       await AppState.I.refreshPending();
       if (!mounted) return;
-      snack(context, 'Fuel bill saved and taken off your card balance. It will be sent to the office.');
+      snack(context, _own ? 'Fuel bill saved as paid from your own pocket. It will be sent to the office.' : 'Fuel bill saved and taken off your card balance. It will be sent to the office.');
       Navigator.pop(context, true);
     }
   }
@@ -338,7 +339,10 @@ class _ReceiptPageState extends State<ReceiptPage> {
               const SizedBox(height: 10),
               TextField(controller: _total, keyboardType: const TextInputType.numberWithOptions(decimal: true), inputFormatters: numFmt,
                   style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700), decoration: InputDecoration(labelText: tr('Total (AED)'))),
-              _balanceAfter(),
+              SwitchListTile(contentPadding: EdgeInsets.zero, value: _own, onChanged: (v) => setState(() => _own = v),
+                  title: const Text('Paid from my own pocket'),
+                  subtitle: const Text('First pays back Tarahum fuel used for personal driving. The rest is your own fuel, used first when you drive for yourself.')),
+              if (!_own) _balanceAfter(),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(value: _grade, decoration: InputDecoration(labelText: tr('Fuel')),
                   items: gradeNames.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),

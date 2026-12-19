@@ -6,10 +6,11 @@ pb() { /usr/libexec/PlistBuddy -c "$1" "$PL"; }
 del() { /usr/libexec/PlistBuddy -c "Delete :$1" "$PL" 2>/dev/null || true; }
 
 for k in CFBundleDisplayName NSCameraUsageDescription NSLocationWhenInUseUsageDescription \
-         NSLocationAlwaysAndWhenInUseUsageDescription NSLocationAlwaysUsageDescription UIBackgroundModes NSAppTransportSecurity NSLocalNetworkUsageDescription NSPhotoLibraryUsageDescription; do del "$k"; done
+         NSLocationAlwaysAndWhenInUseUsageDescription NSLocationAlwaysUsageDescription UIBackgroundModes NSAppTransportSecurity NSLocalNetworkUsageDescription NSPhotoLibraryUsageDescription NSMicrophoneUsageDescription; do del "$k"; done
 
 pb "Add :CFBundleDisplayName string FuelTrack"
 pb "Add :NSCameraUsageDescription string 'FuelTrack uses the camera to read your odometer and fuel receipts.'"
+pb "Add :NSMicrophoneUsageDescription string 'Hold the talk button to record a short voice note about a donor or an item, instead of typing.'"
 pb "Add :NSPhotoLibraryUsageDescription string 'FuelTrack lets you choose a photo of a fuel invoice or your car registration card.'"
 pb "Add :NSLocationWhenInUseUsageDescription string 'FuelTrack records the route of your work trips to calculate distance and fuel.'"
 pb "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Allow Always so FuelTrack can keep recording your work trip while the phone is locked. Location is recorded only while a trip is running.'"
