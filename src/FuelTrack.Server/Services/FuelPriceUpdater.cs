@@ -161,6 +161,8 @@ public class FuelPriceUpdater(IServiceScopeFactory scopes, IHttpClientFactory ht
         var billList = await db.FuelReceipts.Where(r => r.ReceiptUtc >= from && r.ReceiptUtc < to && r.Status == ReceiptStatus.Submitted).ToListAsync(ct);
         foreach (var r in billList) await receipts.ProcessAsync(r, ct);
         await db.SaveChangesAsync(ct);
+        // v0.12 fix: fleet working days (vans and pickups) are re-priced too
+        await sp.GetRequiredService<FleetCollectionService>().RecalcMonthAsync(month, ct);
         return tripList.Count + billList.Count;
     }
 

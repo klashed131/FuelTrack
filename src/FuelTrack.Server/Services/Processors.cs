@@ -70,8 +70,9 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
 
         // 4. Distance + fuel + cost
         double? hours = trip.EndUtc is DateTime endUtc && endUtc > trip.StartUtc ? (endUtc - trip.StartUtc).TotalHours : null;
+        // v0.12 (point 36): when odometer and GPS disagree, the lower one counts until the office reviews the trip
         var decision = FuelCalculator.DecideDistance(trip.GpsDistanceKm, trip.OdometerDistanceKm, s.OdometerGpsTolerancePct, s.MinOdometerGapKm,
-            hours, gpsTracked: pts.Count >= 2 && !trip.IsManual);
+            hours, gpsTracked: pts.Count >= 2 && !trip.IsManual, officeConfirmed: trip.ReviewStatus == ReviewStatus.Reviewed);
         if (trip.IsManual && decision.FinalKm is null && trip.ManualKm is double mk)
             decision = decision with { FinalKm = mk, Source = DistanceSource.None };   // km typed by the employee
         trip.FinalDistanceKm = decision.FinalKm;
@@ -85,8 +86,9 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         var others = await db.Trips.AsNoTracking()
             .Where(t => t.VehicleId == trip.VehicleId && t.Id != trip.Id && t.TrafficFactor != null && t.StartUtc >= since && t.Status != TripStatus.Cancelled)
             .Select(t => t.TrafficFactor!.Value).ToListAsync(ct);
-        var mean = others.Count >= 5 ? (others.Sum() + trip.TrafficFactor.Value) / (others.Count + 1) : 1.0;
-        var weight = Math.Round(trip.TrafficFactor.Value / mean, 3);
+        // v0.12 (point 34): traffic is shown as information only; every km of a car uses the same litres
+        _ = others;
+        const double weight = 1.0;
 
         if (decision.FinalKm is double km && price is decimal p)
         {
@@ -319,6 +321,7 @@ public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsServ
             prevPrice = await prices.GetExactAsync(r.ReceiptUtc.AddHours(4).AddDays(-3).AddHours(-4), grade);
 
         var results = FlagRules.CheckReceipt(new ReceiptCheckInput(r, vehicle, official, duplicate, tripsAround, prevPrice), s);
+        if (r.IsPersonal) results.RemoveAll(f => f.Code == FlagCode.NoTripsAroundFill);   // own fuel needs no work trips
         // Compare what was submitted with what the receipt photo says (OCR text from the phone)
         var read = FuelTrack.Core.Ocr.ReceiptText.Read(r.OcrRawText);
         if (read.TotalAed is decimal ocrTotal && Math.Abs(ocrTotal - r.TotalAed) > Math.Max(1m, s.MinVarianceAed / 10m))
@@ -333,8 +336,8 @@ public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsServ
         if (platePhoto.Length > 0 && plateCar.Length > 0 && platePhoto.Split(' ').Last() != plateCar.Split(' ').Last())
             results.Add(new FlagResult(FlagCode.ReceiptVehicleMismatch, FlagSeverity.Warning,
                 $"The receipt is for vehicle {read.Plate}, but the bill was submitted for {vehicle.PlateNumber}."));
-        // Bought on a fuel card that is not Tarahum's
-        if (!string.IsNullOrWhiteSpace(read.CustomerName) && !read.CustomerName.Contains("TARAHUM", StringComparison.OrdinalIgnoreCase))
+        // Bought on a fuel card that is not Tarahum's (a bill paid from the employee's own pocket is meant to be)
+        if (!r.IsPersonal && !string.IsNullOrWhiteSpace(read.CustomerName) && !read.CustomerName.Contains("TARAHUM", StringComparison.OrdinalIgnoreCase))
             results.Add(new FlagResult(FlagCode.ReceiptCustomerMismatch, FlagSeverity.Warning,
                 $"The receipt customer is \"{read.CustomerName}\", not Tarahum Charity Foundation."));
         // Litres or date different from the photo
@@ -358,7 +361,8 @@ public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsServ
                 if (km < 0)
                     results.Add(new FlagResult(FlagCode.ReceiptDetailsMismatch, FlagSeverity.Warning,
                         $"Odometer {odo:0} km is lower than {prev.OdometerKm:0} km on the previous bill ({prev.ReceiptUtc.AddHours(4):d MMM})."));
-                else if (r.IsFullTank && prev.IsFullTank && km >= 50)
+                // v0.12 (point 32): bills only check the figure; a caution needs at least 500 km between full tanks
+                else if (r.IsFullTank && prev.IsFullTank && km >= s.MinKmToMeasure)
                 {
                     // v0.12 fix: fills in between without an odometer reading were burned over the same km
                     var between = await db.FuelReceipts.AsNoTracking()

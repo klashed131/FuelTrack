@@ -128,7 +128,9 @@ using (var scope = app.Services.CreateScope())
 // personal split, impossible-odometer check). Runs in the background so the portal is available straight away.
 app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
 {
-    const string key = "Maint.Recalculate.v0.11";   // v0.11: driving behaviour + place names on existing trips
+    // v0.12: fixed figure per car (maker's × UAE factor), no traffic weight, lower distance on odometer/GPS mismatch,
+    // personal fuel bills - every recent trip is recalculated once with the agreed rules
+    const string key = "Maint.Recalculate.v0.12";
     try
     {
         using var scope = app.Services.CreateScope();

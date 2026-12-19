@@ -25,7 +25,7 @@ public class ReportService(AppDbContext db, SettingsService settings, FuelAccoun
                         (t.Status == TripStatus.Completed || t.Status == TripStatus.AutoEnded))
             .Select(t => new { t.FinalDistanceKm, t.EstimatedLitres, t.EstimatedCostAed }).ToListAsync(ct);
         var receipts = await db.FuelReceipts.AsNoTracking()
-            .Where(r => r.EmployeeId == employeeId && r.ReceiptUtc >= fromUtc && r.ReceiptUtc < toUtc && r.Status != ReceiptStatus.Rejected)
+            .Where(r => r.EmployeeId == employeeId && r.ReceiptUtc >= fromUtc && r.ReceiptUtc < toUtc && r.Status != ReceiptStatus.Rejected && !r.IsPersonal)
             .Select(r => new { r.Litres, r.TotalAed }).ToListAsync(ct);
         var topUps = await db.CardTopUps.AsNoTracking()
             .Where(t => t.EmployeeId == employeeId && t.TopUpUtc >= fromUtc && t.TopUpUtc < toUtc)
@@ -65,7 +65,7 @@ public class ReportService(AppDbContext db, SettingsService settings, FuelAccoun
             .Select(g => new { g.Key, Count = g.Count(), Km = g.Sum(t => t.FinalDistanceKm ?? 0), L = g.Sum(t => t.EstimatedLitres ?? 0), Cost = g.Sum(t => t.EstimatedCostAed ?? 0) })
             .ToDictionaryAsync(x => x.Key, ct);
         var receipts = await db.FuelReceipts.AsNoTracking()
-            .Where(r => r.ReceiptUtc >= fromUtc && r.ReceiptUtc < toUtc && r.Status != ReceiptStatus.Rejected)
+            .Where(r => r.ReceiptUtc >= fromUtc && r.ReceiptUtc < toUtc && r.Status != ReceiptStatus.Rejected && !r.IsPersonal)
             .GroupBy(r => r.EmployeeId)
             .Select(g => new { g.Key, Count = g.Count(), Aed = g.Sum(r => r.TotalAed) })
             .ToDictionaryAsync(x => x.Key, ct);

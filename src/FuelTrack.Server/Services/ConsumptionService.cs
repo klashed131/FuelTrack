@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FuelTrack.Server.Services;
 
-public class ConsumptionService(AppDbContext db, SettingsService settings)
+public class ConsumptionService(AppDbContext db, SettingsService settings, IWebHostEnvironment env)
 {
     /// <summary>The car's odometer line: trip readings that were trusted for the trip distance, plus odometers on bills.</summary>
     public async Task<List<OdoPoint>> OdometerLineAsync(Guid vehicleId, CancellationToken ct = default)
@@ -29,19 +29,34 @@ public class ConsumptionService(AppDbContext db, SettingsService settings)
         return UsageModel.CleanOdometer(pts);
     }
 
-    /// <summary>Sets the starting figure from the model / engine (if not set yet) and re-measures from bills.</summary>
+    /// <summary>
+    /// v0.12 (points 32, 33): the car's figure = the maker's combined figure from the one car list × the UAE driving factor in
+    /// the policy, unless the office set the maker's figure by hand with its source ("manual"). Then re-measures the car from
+    /// its bills (all bills, Tarahum's and personal) - a check only, never the figure used.
+    /// </summary>
     public async Task RefreshAsync(Vehicle v, CancellationToken ct = default)
     {
-        if (v.StartingFigureSource is null or "model" or "engine size")
+        var rules = await settings.GetAsync();
+        v.CityFactor = rules.UaeDrivingFactor;
+        if (v.StartingFigureSource != "manual")
         {
-            var start = UsageModel.StartingFigure(v.Make, v.Model, v.EngineLitres, v.Cylinders);
-            if (start is { } st && st.L100 > 0) { v.RatedLPer100Km = st.L100; v.CityFactor = 1.0; v.StartingFigureSource = st.Source; }
+            var web = env.WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot");
+            if (CarCatalog.Find(web, v.Make, v.Model) is { } cat)
+            {
+                v.RatedLPer100Km = cat.L100; v.StartingFigureSource = "catalog";
+                v.FigureSourceNote = $"Tarahum car list: {cat.Make} {cat.Name}, maker's combined figure {cat.L100:0.0} L/100 km";
+            }
+            else if (v.EngineLitres is double e and > 0)
+            {
+                v.RatedLPer100Km = Math.Round(UsageModel.ForEngine(e, v.Cylinders) / rules.UaeDrivingFactor, 1); v.StartingFigureSource = "engine size";
+                v.FigureSourceNote = $"Not in the car list: estimated from a {e:0.0} L engine. The office can enter the maker's figure.";
+            }
         }
         var s = await settings.GetAsync();
         var line = await OdometerLineAsync(v.Id, ct);
         var since = DateTime.UtcNow.AddDays(-180);
         var bills = await db.FuelReceipts.AsNoTracking()
-            .Where(r => r.VehicleId == v.Id && r.Status != ReceiptStatus.Rejected && r.ReceiptUtc >= since)
+            .Where(r => r.VehicleId == v.Id && r.Status != ReceiptStatus.Rejected && r.ReceiptUtc >= since)   // personal bills included: every litre the car burned
             .Select(r => new BillPoint(r.ReceiptUtc, r.Litres)).ToListAsync(ct);
         var m = UsageModel.Measure(line, bills, s.MinKmToMeasure);
         v.MeasuredLPer100Km = m?.LPer100Km;

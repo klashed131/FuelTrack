@@ -43,7 +43,7 @@ public class UsageController(AppDbContext db, AccessService access, PriceService
             .ToListAsync(ct);
         var bills = await db.FuelReceipts.AsNoTracking()
             .Where(r => ids.Contains(r.EmployeeId) && r.Status != ReceiptStatus.Rejected && r.ReceiptUtc >= fromUtc && r.ReceiptUtc < toUtc)
-            .Select(r => new { r.EmployeeId, r.Litres, r.TotalAed }).ToListAsync(ct);
+            .Select(r => new { r.EmployeeId, r.Litres, r.TotalAed, r.IsPersonal }).ToListAsync(ct);
 
         var rows = new List<object>();
         foreach (var e in emps)
@@ -87,7 +87,8 @@ public class UsageController(AppDbContext db, AccessService access, PriceService
                 }
             }
             var car = myCars.FirstOrDefault();
-            var b = bills.Where(x => x.EmployeeId == e.Id).ToList();
+            var b = bills.Where(x => x.EmployeeId == e.Id && !x.IsPersonal).ToList();
+            var own = bills.Where(x => x.EmployeeId == e.Id && x.IsPersonal).ToList();
             if (count == 0 && b.Count == 0 && gapKm == 0 && employeeId is null) continue;
             rows.Add(new
             {
@@ -97,6 +98,7 @@ public class UsageController(AppDbContext db, AccessService access, PriceService
                 UnloggedKm = Math.Round(gapKm, 1), UnloggedLitres = Math.Round(gapL, 1), UnloggedAed = gapAed,
                 PersonalKm = Math.Round(perKm + gapKm, 1), PersonalLitres = Math.Round(perL + gapL, 1), PersonalAed = perAed + gapAed,
                 BillsLitres = Math.Round(b.Sum(x => x.Litres), 1), BillsAed = b.Sum(x => x.TotalAed), Bills = b.Count,
+                PersonalBillsLitres = Math.Round(own.Sum(x => x.Litres), 1), PersonalBillsAed = own.Sum(x => x.TotalAed),
                 LPer100Km = car is null ? (double?)null : FuelCalculator.EffectiveLPer100Km(car),
                 FigureSource = car is null ? null : car.MeasuredLPer100Km != null ? "measured" : car.LearnedLPer100Km != null ? "full tank" : "provisional",
                 MeasuredKm = car?.MeasuredKm, MeasuredLitres = car?.MeasuredLitres,

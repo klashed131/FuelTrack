@@ -38,7 +38,7 @@ public class CardStatusService(AppDbContext db)
                 .OrderByDescending(t => t.TopUpUtc).Select(t => new { t.AmountAed, t.TopUpUtc }).FirstOrDefaultAsync(ct);
             var loaded = await db.CardTopUps.Where(t => t.FuelCardId == c.Id).SumAsync(t => (decimal?)t.AmountAed, ct) ?? 0;
 
-            var bills = db.FuelReceipts.AsNoTracking().Where(r => r.Status != ReceiptStatus.Rejected &&
+            var bills = db.FuelReceipts.AsNoTracking().Where(r => r.Status != ReceiptStatus.Rejected && !r.IsPersonal &&
                 (r.FuelCardId == c.Id || (r.FuelCardId == null && r.EmployeeId == emp)));
             var billsTotal = await bills.SumAsync(r => (decimal?)r.TotalAed, ct) ?? 0;
             var since = last?.TopUpUtc ?? DateTime.MinValue;

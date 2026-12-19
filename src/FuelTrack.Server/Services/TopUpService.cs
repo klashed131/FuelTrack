@@ -26,7 +26,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
         var since = lastTopUp?.TopUpUtc ?? DateTime.UtcNow.AddDays(-30);
 
         var receipts = db.FuelReceipts.AsNoTracking()
-            .Where(r => r.Status != ReceiptStatus.Rejected &&
+            .Where(r => r.Status != ReceiptStatus.Rejected && !r.IsPersonal &&
                         (r.FuelCardId == card.Id || (r.FuelCardId == null && r.EmployeeId == employeeId)));
         var receiptsSince = await receipts.Where(r => r.ReceiptUtc >= since)
             .Select(r => new { r.TotalAed, r.Litres }).ToListAsync(ct);
