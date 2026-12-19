@@ -1,10 +1,11 @@
-// Tarahum FuelTrack — Fleet (vans / pickups), v0.10 step A.
+// Tarahum Logistics — Fleet (vans / pickups), v0.10 step A; v0.12 fleet collections: stop stages (Nearby → Arrived →
+// Waiting for donor → Loading), legs, items with photos and estimated values, branded reports, vehicle records and costs.
 // Supervisor / manager / admin: live vehicles, donors per driver and day, working-day logs, vehicles.
 // Fleet drivers and helpers: their own schedule (today, past, future) and their working days.
 // (c) 2026 Faraz Moula. All rights reserved.
 
 const JOB_STATUS = {
-  Pending: ['info', 'Planned'], Arrived: ['warn', 'At donor now'], Collected: ['ok', 'Collected'],
+  Pending: ['info', 'Planned'], Arrived: ['warn', 'Waiting for donor'], Loading: ['warn', 'Loading'], Collected: ['ok', 'Collected'],
   NotAvailable: ['warn', 'Not available'], Rescheduled: ['warn', 'Rescheduled'], Cancelled: ['bad', 'Cancelled'], Rejected: ['bad', 'Rejected'],
 };
 const jobChip = (s) => { const [c, l] = JOB_STATUS[s] || ['info', s]; return `<span class="chip ${c}">${esc(l)}</span>`; };
@@ -16,7 +17,7 @@ async function pageFleet(el, _id, q) {
   const office = isFleetOffice();
   const tab = q.get('t') || (office ? 'live' : 'schedule');
   const tabs = office
-    ? [['live', 'Live'], ['schedule', 'Donors / schedule'], ['days', 'Working days'], ['vehicles', 'Vehicles']]
+    ? [['live', 'Live'], ['schedule', 'Donors / schedule'], ['days', 'Working days'], ['reports', 'Collection reports'], ['vehicles', 'Vehicles'], ['costs', 'Fleet costs']]
     : [['schedule', 'My schedule'], ['days', 'My working days']];
   el.innerHTML = `<div class="page-head"><div><h1>Fleet</h1><div class="muted">${office ? 'Vans and pickups: live view, donor collections and daily logs' : 'Your donor collections and working days'}</div></div></div>
     <div class="filters"><div class="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'active' : ''}">${l}</button>`).join('')}</div></div>
@@ -25,6 +26,8 @@ async function pageFleet(el, _id, q) {
   const box = $('#ftab', el);
   if (tab === 'live' && office) return fleetLive(box);
   if (tab === 'vehicles' && office) return fleetVehicles(box);
+  if (tab === 'reports' && office) return fleetReports(box, q);
+  if (tab === 'costs' && office) return fleetCosts(box, q);
   if (tab === 'days') return fleetDays(box, q, office);
   return fleetSchedule(box, q, office);
 }
@@ -40,7 +43,7 @@ async function fleetLive(box) {
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Driver / helpers</th><th>Vehicle</th><th>Out since</th><th>Now</th><th>Donors</th><th class="num">GPS km</th><th>Last seen</th></tr></thead>
     <tbody>${days.length ? days.map((d) => `<tr class="click" data-day="${d.id}"><td><b>${esc(d.driverName)}</b><div class="small muted">${d.helpers.map((h) => esc(h.name)).join(', ') || 'no helpers'}</div></td>
       <td>${esc(d.vehicle?.plateNo || '')}<div class="small muted">${esc(d.vehicle?.name || '')}</div></td><td>${fmtTime(d.startUtc)}<div class="small muted">${n0(d.startOdometerKm)} km out</div></td>
-      <td>${d.atDonor ? `<span class="chip warn">At ${esc(d.atDonor)}</span>` : d.last && d.last.speedKmh > 5 ? `<span class="chip ok">Driving ${n0(d.last.speedKmh)} km/h</span>` : '<span class="chip info">Stopped</span>'}</td>
+      <td>${stageCell(d)}</td>
       <td>${d.jobsDone} / ${d.jobsTotal}</td><td class="num">${n1(d.gpsKm)}</td><td class="small">${d.last ? `${d.last.minutesAgo < 1 ? 'just now' : n0(d.last.minutesAgo) + ' min ago'}` : '—'}</td></tr>`).join('')
       : '<tr><td colspan="7" class="empty">No vehicle is out right now.</td></tr>'}</tbody></table></div></div>`;
   $$('tr[data-day]', box).forEach((r) => r.onclick = () => (location.hash = '#/fleetday/' + r.dataset.day));
@@ -60,6 +63,16 @@ async function fleetLive(box) {
   window.addEventListener('hashchange', () => clearTimeout(again), { once: true });
 }
 
+/** What the team is doing now: driving to the next stop (with the leg estimate), nearby, waiting for the donor or loading. */
+function stageCell(d) {
+  const c = d.current;
+  if (!c) return d.last && d.last.speedKmh > 5 ? `<span class="chip ok">Driving ${n0(d.last.speedKmh)} km/h</span>` : '<span class="chip info">Stopped</span>';
+  const since = c.stageMinutes != null ? ` · ${mins(c.stageMinutes)}` : '';
+  const leg = c.legPlannedKm != null ? `<div class="small muted">Leg ${n1(c.legPlannedKm)} km${c.legPlannedMinutes != null ? ' · ~' + mins(c.legPlannedMinutes) : ''}${c.legFuelAed != null ? ' · ' + aed(c.legFuelAed) + ' AED fuel' : ''}</div>` : '';
+  const label = { Driving: ['ok', 'Driving to'], Nearby: ['info', 'Nearby'], Waiting: ['warn', 'Waiting for donor at'], Loading: ['warn', 'Loading at'] }[c.stage] || ['info', c.stage];
+  return `<span class="chip ${label[0]}">${label[1]} ${esc(c.donorName)}${since}</span>${c.stage === 'Waiting' && c.callCount ? `<div class="small muted">${c.callCount} calls</div>` : ''}${c.stage === 'Driving' || c.stage === 'Nearby' ? leg : ''}`;
+}
+
 // ---------------------------------------------------------------- donors / schedule
 async function fleetSchedule(box, q, office) {
   const date = q.get('d') || dubaiToday();
@@ -75,15 +88,15 @@ async function fleetSchedule(box, q, office) {
   box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">
       <button id="prev">‹</button><input type="date" id="dpick" value="${date}"><button id="next">›</button><button id="today">Today</button>
       <span class="chip ${when === 'Today' ? 'ok' : 'info'}">${when}</span>
-      ${office ? `<select id="drv"><option value="">All drivers</option>${drivers.map((d) => opt(d.id, d.fullName, driver)).join('')}</select><div class="spacer"></div><button class="primary" id="addJob">+ Add donor</button>` : ''}
+      ${office ? `<select id="drv"><option value="">All drivers</option>${drivers.map((d) => opt(d.id, d.fullName, driver)).join('')}</select><div class="spacer"></div><button id="tpl">Excel template</button><button id="upload">Upload Excel</button><input type="file" id="xl" accept=".xlsx,.csv" hidden><button class="primary" id="addJob">+ Add donor</button>` : ''}
     </div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>#</th><th>Donor</th><th>Items</th>${office ? '<th>Driver</th>' : ''}<th>Status</th><th>Arrived</th><th>Time there</th><th>Note</th></tr></thead>
     <tbody>${res.jobs.length ? res.jobs.map((j, i) => `<tr class="${office ? 'click' : ''}" data-job="${j.id}"><td>${i + 1}</td>
-      <td><b>${esc(j.donorName)}</b><div class="small muted"><bdi dir="ltr">${esc(j.donorPhone || '')}</bdi> ${j.address ? '· ' + esc(j.address) : ''}</div>${j.mapLink ? `<a class="small" href="${esc(j.mapLink)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Map</a>` : ''}</td>
+      <td><b>${esc(j.donorName)}</b><div class="small muted"><bdi dir="ltr">${esc(j.donorPhone || '')}</bdi> ${j.address ? '· ' + esc(j.address) : ''}</div>${j.mapLink ? `<a class="small" href="${esc(j.mapLink)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Map</a>` : ''}${j.pinCorrected ? ' <span class="chip info small" title="The pin was moved to where the van stopped on an earlier visit">Pin corrected</span>' : ''}</td>
       <td class="small">${esc(j.items || '—')}</td>${office ? `<td>${esc(j.driverName || '— not assigned —')}</td>` : ''}
       <td>${jobChip(j.status)}${j.vehicleFull === true ? ' <span class="chip bad">Vehicle full</span>' : ''}${j.rescheduleDate ? `<div class="small muted">to ${esc(j.rescheduleDate)}</div>` : ''}</td>
       <td class="small">${j.arrivedUtc ? fmtTime(j.arrivedUtc) + (j.arrivedDistanceM != null ? `<div class="${j.arrivedDistanceM > 300 ? 'bad' : 'muted'}">${n0(j.arrivedDistanceM)} m from donor</div>` : '') : '—'}</td>
-      <td>${mins(j.minutesThere)}</td><td class="small">${esc(j.outcomeNote || j.notes || '')}${j.hasPhoto ? ` <a href="#" data-ph="${j.id}">Photo</a>` : ''}</td></tr>`).join('')
+      <td>${mins(j.minutesThere)}${j.waitingMinutes != null ? `<div class="small muted">waited ${mins(j.waitingMinutes)}</div>` : ''}</td><td class="small">${esc(noteOf(j) || j.notes || '')}${j.hasPhoto ? ` <a href="#" data-ph="${j.id}">Photo</a>` : ''}${j.itemsCollected ? `<div>${n0(j.itemsCollected)} items · ${aed(j.valueLowAed)} AED (est.)</div>` : ''}</td></tr>`).join('')
       : `<tr><td colspan="8" class="empty">${office ? 'No donors planned for this day.' : 'No collections planned for you on this day.'}</td></tr>`}</tbody></table></div></div>`;
   $('#prev', box).onclick = () => go(shift(-1));
   $('#next', box).onclick = () => go(shift(1));
@@ -115,9 +128,26 @@ async function fleetSchedule(box, q, office) {
         } }]);
   };
   $('#addJob', box).onclick = () => edit(null);
+  $('#tpl', box).onclick = () => {
+    const csv = '\ufeffDate,Driver,Donor,Mobile,Address / Area,Map link,Items,Note,Order\n' + `${date},EMP-001,Donor name,0501234567,"Al Barsha, Dubai",25.11,55.20,"Sofa, 2 cupboards",Call before arriving,1\n`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'Tarahum donors template.csv'; a.click();
+  };
+  $('#upload', box).onclick = () => $('#xl', box).click();
+  $('#xl', box).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const fd = new FormData(); fd.append('file', file); fd.append('date', date);
+    try {
+      const r = await api('/api/fleet/jobs/import', { method: 'POST', form: fd });
+      modal('Donors uploaded', `<p><b>${r.added}</b> added · <b>${r.updated}</b> updated.</p>${r.problems.length ? `<ul class="small">${r.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '<p class="muted">Everything was read.</p>'}`, [{ label: 'OK', cls: 'primary', onClick: async (m, close) => { close(); route(); } }]);
+    } catch (err) { fail(err); }
+  };
   const byId = Object.fromEntries(res.jobs.map((j) => [j.id, j]));
   $$('tr[data-job]', box).forEach((r) => r.onclick = () => edit(byId[r.dataset.job]));
 }
+
+/** The stop's note in the language the portal is shown in (spoken notes are saved in English and Arabic). */
+const noteOf = (j) => (LANG === 'ar' && j.outcomeNoteAr ? j.outcomeNoteAr : j.outcomeNote);
+const REJECT = { Damaged: 'Damaged', TooOld: 'Too old', NotFitToDistribute: 'Not fit to distribute', Other: 'Other' };
 
 async function fleetPhoto(kind, id) {
   const m = modal('Photo', '<img data-src="/api/fleet/photo/' + kind + '/' + id + '" style="width:100%;border-radius:10px">', [{ label: 'Close' }]);
@@ -150,29 +180,61 @@ async function fleetDays(box, q, office) {
 
 async function pageFleetDay(el, id) {
   const d = await api('/api/fleet/days/' + id);
+  const stopRows = d.jobs.map((j, i) => `<tr><td>${i + 1}</td><td><b>${esc(j.donorName)}</b><div class="small muted"><bdi dir="ltr">${esc(j.donorPhone || '')}</bdi></div></td>
+      <td>${jobChip(j.status)}${j.rejectReason ? `<div class="small">${esc(REJECT[j.rejectReason] || j.rejectReason)}</div>` : ''}${j.vehicleFull === true ? ' <span class="chip bad">Vehicle full</span>' : ''}</td>
+      <td class="num">${j.legPlannedKm != null ? n1(j.legPlannedKm) : '—'}<div class="small muted">${j.legPlannedMinutes != null ? '~' + mins(j.legPlannedMinutes) : ''}</div></td>
+      <td class="num">${j.legActualKm != null ? n1(j.legActualKm) : '—'}</td>
+      <td>${mins(j.driveMinutes)}</td><td>${mins(j.waitingMinutes)}</td><td>${mins(j.loadingMinutes)}</td><td class="num">${j.callCount || 0}</td>
+      <td class="num">${j.legFuelAed != null ? aed(j.legFuelAed) : '—'}</td>
+      <td class="small">${esc(noteOf(j) || '')}${j.voiceId ? ` <a href="#" data-voice="${j.voiceId}">▶ recording</a>` : ''}${j.hasPhoto ? ` <a href="#" data-ph="${j.id}">Photo</a>` : ''}</td></tr>`).join('');
+  const items = d.items || [];
+  const itemRows = items.map((i) => {
+    const job = d.jobs.find((j) => j.id === i.jobId);
+    const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
+    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}" class="thumb" data-big="${i.id}">` : ''}</td><td><b>${n0(i.count)} × ${esc(cat)}</b>${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
+      <td>${esc(job?.donorName || '')}</td>
+      <td>${i.condition === 'Rejected' ? `<span class="chip bad">Rejected</span><div class="small">${esc(REJECT[i.rejectReason] || '')}${i.rejectNote ? ' – ' + esc(LANG === 'ar' && i.rejectNoteAr ? i.rejectNoteAr : i.rejectNote) : ''}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}${i.aiScore != null ? `<div class="small muted">score ${i.aiScore}/100</div>` : ''}</td>
+      <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}<div class="small muted">${i.unitValueLowAed != null && i.condition !== 'Rejected' ? `${aed(i.unitValueLowAed)}–${aed(i.unitValueHighAed)} each` : ''}</div></td></tr>`;
+  }).join('');
   el.innerHTML = `<div class="page-head"><div><a href="#/fleet?t=days" class="small">‹ Working days</a><h1>${esc(d.driverName)} · ${fmtDate(d.startUtc)}</h1>
       <div class="muted">${esc(d.vehicle?.plateNo || '')} ${esc(d.vehicle?.name || '')} · helpers: ${d.helpers.map((h) => esc(h.name)).join(', ') || 'none'}</div></div>
-      <div class="spacer"></div>${d.status === 'Active' ? '<span class="chip ok">Out now</span>' : '<span class="chip info">Finished</span>'}</div>
+      <div class="spacer"></div>${d.status === 'Active' ? '<span class="chip ok">Out now</span>' : '<span class="chip info">Finished</span>'}
+      <button id="viewRep">View report</button><button class="primary" id="genEn">Generate report</button><button id="genAr">تقرير بالعربية</button></div>
     <div class="tiles">
       <div class="tile"><div class="label">Time out → in</div><div class="value">${fmtTime(d.startUtc)} → ${d.endUtc ? fmtTime(d.endUtc) : '…'}</div><div class="sub">${mins(d.totalMinutes)} in total</div></div>
-      <div class="tile"><div class="label">Km out → in</div><div class="value">${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</div><div class="sub">${d.odometerKm != null ? n1(d.odometerKm) + ' km' : ''} · GPS ${n1(d.gpsKm)} km</div></div>
-      <div class="tile"><div class="label">Driving</div><div class="value">${mins(d.drivingMinutes)}</div></div>
-      <div class="tile"><div class="label">Stopped</div><div class="value">${mins(d.stoppedMinutes)}</div><div class="sub">${d.stopCount} stops</div></div>
+      <div class="tile"><div class="label">Km out → in</div><div class="value">${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</div><div class="sub">${d.odometerKm != null ? n1(d.odometerKm) + ' km' : ''} · GPS ${n1(d.gpsKm)} km · planned ${n1(d.plannedKm)} km</div></div>
+      <div class="tile"><div class="label">Drive / waiting / loading</div><div class="value">${mins(d.driveMinutesAtStops)}</div><div class="sub">waiting ${mins(d.waitingMinutes)} · loading ${mins(d.loadingMinutes)} · ${d.calls} calls</div></div>
+      <div class="tile"><div class="label">Other stops</div><div class="value">${d.unplannedStops ?? 0}</div><div class="sub">${mins(d.unplannedMinutes)} not at a donor (fuel, prayer, lunch…)</div></div>
+      <div class="tile"><div class="label">Items</div><div class="value">${n0(d.itemsCollected)}</div><div class="sub">${n0(d.itemsRejected)} rejected</div></div>
+      <div class="tile"><div class="label">Estimated value of in-kind donations collected</div><div class="value">${aed(d.valueLowAed)}</div><div class="sub">AED · low end of UAE second-hand prices</div></div>
       <div class="tile"><div class="label">Fuel (est.)</div><div class="value">${aed(d.fuelCostAed)}</div><div class="sub">AED · ${n1(d.litres)} L ${esc(d.vehicle?.fuel || '')}</div></div></div>
+    ${(d.reports || []).length ? `<div class="card"><h2>Saved reports</h2>${d.reports.map((r) => `<a href="#" data-rep="${r.id}">${fmtDT(r.createdUtc)} · ${r.language === 'ar' ? 'العربية' : 'English'} · ${r.isPdf ? 'PDF' : 'page'}</a>`).join(' &nbsp;·&nbsp; ')}</div>` : ''}
     <div class="grid two" style="margin-top:16px">
       ${d.hasStartPhoto ? `<div class="card"><h2>Odometer out</h2><img data-src="/api/fleet/photo/start/${d.id}" style="width:100%;border-radius:10px"></div>` : ''}
       ${d.hasEndPhoto ? `<div class="card"><h2>Odometer in</h2><img data-src="/api/fleet/photo/end/${d.id}" style="width:100%;border-radius:10px"></div>` : ''}</div>
     <div class="card"><h2>Route and stops</h2><div id="map"></div></div>
-    <div class="card"><h2>Donors</h2><div class="table-wrap"><table><thead><tr><th>Donor</th><th>Status</th><th>Arrived</th><th>Time there</th><th>Note</th></tr></thead>
-      <tbody>${d.jobs.length ? d.jobs.map((j) => `<tr><td><b>${esc(j.donorName)}</b><div class="small muted">${esc(j.items || '')}</div></td><td>${jobChip(j.status)}${j.vehicleFull === true ? ' <span class="chip bad">Vehicle full</span>' : ''}</td>
-        <td>${j.arrivedUtc ? fmtTime(j.arrivedUtc) : '—'}</td><td>${mins(j.minutesThere)}</td><td class="small">${esc(j.outcomeNote || '')}${j.hasPhoto ? ` <a href="#" data-ph="${j.id}">Photo</a>` : ''}</td></tr>`).join('')
-        : '<tr><td colspan="5" class="empty">No donors on this day.</td></tr>'}</tbody></table></div></div>
-    <div class="card"><h2>All stops</h2><div class="table-wrap"><table><thead><tr><th>From</th><th>To</th><th>Stopped</th><th>Where</th></tr></thead>
+    <div class="card"><h2>Stops: planned against actual</h2><div class="table-wrap"><table><thead><tr><th>#</th><th>Donor</th><th>Outcome</th><th class="num">Planned km</th><th class="num">Driven km</th><th>Drive</th><th>Waiting</th><th>Loading</th><th class="num">Calls</th><th class="num">Fuel AED</th><th>Note</th></tr></thead>
+      <tbody>${stopRows || '<tr><td colspan="11" class="empty">No donors on this day.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h2>Items</h2><div class="table-wrap"><table><thead><tr><th></th><th>Items</th><th>Donor</th><th>Condition</th><th class="num">Value AED (est.)</th></tr></thead>
+      <tbody>${itemRows || '<tr><td colspan="5" class="empty">No item photos on this day.</td></tr>'}</tbody></table></div>
+      <div class="small muted">Values are estimates at the low end of typical UAE second-hand prices for each item's condition.</div></div>
+    <div class="card"><h2>All stops on the route</h2><div class="table-wrap"><table><thead><tr><th>From</th><th>To</th><th>Stopped</th><th>Where</th></tr></thead>
       <tbody>${(d.stops || []).length ? d.stops.map((s) => `<tr><td>${fmtTime(s.fromUtc)}</td><td>${fmtTime(s.toUtc)}</td><td>${mins(s.minutes)}</td>
-        <td>${s.donor ? `<b>${esc(s.donor)}</b>` : '<span class="muted">Not at a donor</span>'} <a class="small" href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">map</a></td></tr>`).join('')
+        <td>${s.donor ? `<b>${esc(s.donor)}</b>` : '<span class="chip info">Not at a donor</span>'} <a class="small" href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">map</a></td></tr>`).join('')
         : `<tr><td colspan="4" class="empty">${d.status === 'Active' ? 'Stops are worked out when the day ends.' : 'No stops.'}</td></tr>`}</tbody></table></div></div>`;
   loadPhotos(el);
   $$('[data-ph]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); fleetPhoto('job', a.dataset.ph); });
+  $$('[data-big]', el).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
+  $$('[data-voice]', el).forEach((a) => a.onclick = async (e) => { e.preventDefault(); try { const r = await api(`/api/fleet/voice/${a.dataset.voice}/audio`, { raw: true }); new Audio(URL.createObjectURL(await r.blob())).play(); } catch (err) { fail(err); } });
+  $$('[data-rep]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); openBlob(`/api/fleet/reports/${a.dataset.rep}/file`); });
+  $('#viewRep').onclick = () => openBlob(`/api/fleet/days/${id}/report?lang=${LANG}`);
+  const gen = (lang, btn) => async () => {
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+    try { const r = await api(`/api/fleet/days/${id}/report?lang=${lang}`, { method: 'POST' }); toast(r.isPdf ? 'Report saved as PDF' : 'Report saved (no PDF printer on the server: saved as a page)', 'ok'); route(); }
+    catch (e) { fail(e); btn.disabled = false; }
+  };
+  $('#genEn').onclick = gen('en', $('#genEn'));
+  $('#genAr').onclick = gen('ar', $('#genAr'));
   if (typeof L === 'undefined') return;
   const map = L.map($('#map'), { scrollWheelZoom: false });
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
@@ -185,40 +247,237 @@ async function pageFleetDay(el, id) {
   d.jobs.filter((j) => j.lat).forEach((j) => L.circleMarker([j.lat, j.lng], { ...dot('#7c3aed'), radius: 6 }).addTo(map).bindPopup('Donor: ' + esc(j.donorName)));
 }
 
-// ---------------------------------------------------------------- vehicles
+/** Opens a protected page or PDF (needs the sign-in) in a new tab. */
+async function openBlob(path) {
+  const w = window.open('', '_blank');
+  try {
+    const r = await api(path, { raw: true });
+    const url = URL.createObjectURL(await r.blob());
+    if (w) w.location = url; else location.href = url;
+  } catch (e) { if (w) w.close(); fail(e); }
+}
+
+// ---------------------------------------------------------------- collection reports (points 20, 21)
+async function fleetReports(box, q) {
+  const t = q.get('to') || dubaiToday();
+  const f = q.get('from') || t.slice(0, 8) + '01';
+  const kind = q.get('k') || 'summary';
+  const veh = q.get('veh') || '', drv = q.get('drv') || '', area = q.get('area') || '';
+  const qs = `from=${f}&to=${t}${veh ? '&vehicleId=' + veh : ''}${drv ? '&driverId=' + drv : ''}${area ? '&area=' + encodeURIComponent(area) : ''}`;
+  const [vehicles, crew, r] = await Promise.all([api('/api/fleet/vehicles?all=true'), api('/api/fleet/crew'), api(`/api/fleet/reports/${kind === 'rejected' ? 'rejected' : 'summary'}?${qs}`)]);
+  const go = (patch) => { const p = new URLSearchParams({ t: 'reports', from: f, to: t, k: kind, veh, drv, area, ...patch }); location.hash = '#/fleet?' + p.toString(); };
+  const quick = [['This month', t.slice(0, 8) + '01', t], ['This year', t.slice(0, 5) + '01-01', t]];
+  const catName = (x) => (LANG === 'ar' && x.categoryAr ? x.categoryAr : x.category);
+  box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center;flex-wrap:wrap">
+      <div class="tabs"><button data-k="summary" class="${kind === 'summary' ? 'active' : ''}">Collections</button><button data-k="rejected" class="${kind === 'rejected' ? 'active' : ''}">Rejected items</button></div>
+      From <input type="date" id="f1" value="${f}"> to <input type="date" id="f2" value="${t}">
+      ${quick.map(([l, a, b]) => `<button data-q="${a}|${b}">${l}</button>`).join('')}
+      <select id="veh"><option value="">All vehicles</option>${vehicles.map((v) => opt(v.id, v.plateNo, veh)).join('')}</select>
+      <select id="drv"><option value="">All drivers</option>${crew.filter((c) => c.fleetRole === 'Driver').map((c) => opt(c.id, c.fullName, drv)).join('')}</select>
+      <input id="area" placeholder="Area" value="${esc(area)}" style="width:130px"></div></div>
+    <div id="rbody"></div>`;
+  $$('[data-k]', box).forEach((b) => b.onclick = () => go({ k: b.dataset.k }));
+  $$('[data-q]', box).forEach((b) => b.onclick = () => { const [a, c] = b.dataset.q.split('|'); go({ from: a, to: c }); });
+  $('#f1', box).onchange = (e) => go({ from: e.target.value });
+  $('#f2', box).onchange = (e) => go({ to: e.target.value });
+  $('#veh', box).onchange = (e) => go({ veh: e.target.value });
+  $('#drv', box).onchange = (e) => go({ drv: e.target.value });
+  $('#area', box).onchange = (e) => go({ area: e.target.value });
+  const body = $('#rbody', box);
+  if (kind === 'rejected') {
+    body.innerHTML = `<div class="tiles"><div class="tile"><div class="label">Rejected items</div><div class="value">${n0(r.total)}</div></div>
+        ${r.byReason.map((x) => `<div class="tile"><div class="label">${esc(REJECT[x.reason] || x.reason)}</div><div class="value">${n0(x.count)}</div></div>`).join('')}</div>
+      <div class="grid two"><div class="card"><h2>By item type</h2><table><tbody>${r.byType.map((x) => `<tr><td>${esc(catName(x))}</td><td class="num">${n0(x.count)}</td></tr>`).join('') || '<tr><td class="empty">None</td></tr>'}</tbody></table></div>
+        <div class="card"><h2>By donor</h2><table><tbody>${r.byDonor.map((x) => `<tr><td>${esc(x.donor)}</td><td class="num">${n0(x.count)}</td></tr>`).join('') || '<tr><td class="empty">None</td></tr>'}</tbody></table></div></div>
+      <div class="card"><h2>All rejected items</h2><div class="table-wrap"><table><thead><tr><th>Date</th><th>Donor</th><th>Item</th><th class="num">Count</th><th>Reason</th><th>Note</th></tr></thead>
+        <tbody>${r.rows.map((x) => `<tr><td>${esc(x.date)}</td><td>${esc(x.donor)}</td><td>${esc(catName(x))}<div class="small muted">${esc(x.description || '')}</div></td><td class="num">${n0(x.count)}</td>
+          <td>${esc(REJECT[x.reason] || x.reason)}</td><td class="small">${esc(LANG === 'ar' && x.rejectNoteAr ? x.rejectNoteAr : x.rejectNote || '')}${x.hasPhoto ? ` <a href="#" data-big="${x.id}">Photo</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No rejected items in this period.</td></tr>'}</tbody></table></div></div>`;
+    $$('[data-big]', body).forEach((a) => a.onclick = (e) => { e.preventDefault(); fleetPhoto('item', a.dataset.big); });
+    return;
+  }
+  const maxType = Math.max(1, ...r.byType.map((x) => x.count));
+  body.innerHTML = `<div class="card"><h2>${esc(r.title)}</h2><div class="tiles" style="margin:0">
+      <div class="tile"><div class="label">Estimated value (low end)</div><div class="value">${aed(r.valueLowAed)}</div><div class="sub">AED</div></div>
+      <div class="tile"><div class="label">Items collected</div><div class="value">${n0(r.itemsCollected)}</div><div class="sub">${n0(r.itemsRejected)} rejected</div></div>
+      <div class="tile"><div class="label">Donor visits</div><div class="value">${n0(r.stops)}</div><div class="sub">${n0(r.collections)} collected</div></div>
+      <div class="tile"><div class="label">Locations visited</div><div class="value">${n0(r.locations.length)}</div></div></div>
+      <div class="small muted" style="margin-top:6px">${esc(r.valueNote)}</div></div>
+    <div class="grid two">
+      <div class="card"><h2>Items by type</h2><table><thead><tr><th>Type</th><th class="num">Items</th><th class="num">Donors</th><th class="num">Share</th><th class="num">Value AED</th></tr></thead><tbody>
+        ${r.byType.map((x) => `<tr><td>${esc(catName(x))}<div class="bar"><span style="width:${(100 * x.count / maxType).toFixed(0)}%"></span></div></td><td class="num">${n0(x.count)}</td><td class="num">${n0(x.donors)}</td><td class="num">${n1(x.sharePct)}%</td><td class="num">${aed(x.valueLowAed)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No items in this period.</td></tr>'}</tbody></table></div>
+      <div class="card"><h2>Top donors</h2><table><thead><tr><th>Donor</th><th class="num">Collections</th><th class="num">Items</th><th class="num">Value AED</th></tr></thead><tbody>
+        ${r.topDonors.map((x) => `<tr><td>${esc(x.donor)}<div class="small muted"><bdi dir="ltr">${esc(x.phone || '')}</bdi></div></td><td class="num">${x.collections}</td><td class="num">${n0(x.items)}</td><td class="num">${aed(x.valueLowAed)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">None</td></tr>'}</tbody></table></div>
+      <div class="card"><h2>Regular donors (2 or more collections)</h2><table><tbody>
+        ${r.regularDonors.map((x) => `<tr><td>${esc(x.donor)}</td><td class="num">${x.collections} collections</td></tr>`).join('') || '<tr><td class="empty">None yet</td></tr>'}</tbody></table></div>
+      <div class="card"><h2>Areas</h2><table><tbody>${r.areas.map((x) => `<tr><td>${esc(x.area)}</td><td class="num">${x.stops} visits</td></tr>`).join('') || '<tr><td class="empty">No addresses</td></tr>'}</tbody></table>
+        <div id="lmap" style="height:260px;margin-top:8px"></div></div></div>`;
+  if (typeof L !== 'undefined' && r.locations.length) {
+    const map = L.map($('#lmap', body), { scrollWheelZoom: false });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+    const pts = r.locations.map((p) => [p.lat, p.lng]);
+    pts.forEach((p) => L.circleMarker(p, { radius: 5, color: '#fff', weight: 1, fillColor: '#7c3aed', fillOpacity: 1 }).addTo(map));
+    map.fitBounds(pts, { padding: [20, 20], maxZoom: 13 });
+  }
+}
+
+// ---------------------------------------------------------------- vehicles (point 22)
+const V_STATUS = { InUse: ['ok', 'In use'], Workshop: ['warn', 'In the workshop'], OffRoad: ['bad', 'Off the road'] };
 async function fleetVehicles(box) {
-  const list = await api('/api/fleet/vehicles?all=true');
-  box.innerHTML = `<div class="card"><div class="filters" style="margin:0"><div class="muted">${list.length} vehicles</div><div class="spacer"></div><button class="primary" id="addV">+ Add vehicle</button></div>
-    <div class="table-wrap"><table><thead><tr><th>Plate</th><th>Vehicle</th><th>Type</th><th>Capacity</th><th>Cargo (L × W × H m)</th><th>Fuel</th><th>VIP tag</th><th class="num">Last km</th><th>Status</th></tr></thead>
-    <tbody>${list.length ? list.map((v) => `<tr class="click" data-v="${v.id}"><td><b>${esc(v.plateNo)}</b></td><td>${esc(v.name)}</td><td>${esc(v.type)}</td><td>${v.capacityTons ? n1(v.capacityTons) + ' t' : '—'}</td>
-      <td>${v.cargoLengthM ? `${v.cargoLengthM} × ${v.cargoWidthM ?? '?'} × ${v.cargoHeightM ?? '?'}` : '—'}</td><td>${esc(v.fuel)}</td><td>${esc(v.vipTagNo || '—')}</td><td class="num">${n0(v.lastOdometerKm)}</td>
-      <td>${v.isActive ? (v.inUseBy ? `<span class="chip ok">Out with ${esc(v.inUseBy)}</span>` : '<span class="chip info">Available</span>') : '<span class="chip">Inactive</span>'}</td></tr>`).join('')
+  const [list, ren] = await Promise.all([api('/api/fleet/vehicles?all=true'), api('/api/fleet/renewals?days=30')]);
+  const byType = {}; list.forEach((v) => { byType[v.type] = (byType[v.type] || 0) + 1; });
+  box.innerHTML = `<div class="tiles">${Object.entries(byType).map(([t, n]) => `<div class="tile"><div class="label">${esc(t)}</div><div class="value">${n}</div></div>`).join('')}
+      <div class="tile ${ren.some((r) => r.overdue) ? 'bad' : ren.length ? 'warn' : 'ok'}"><div class="label">Due in 30 days</div><div class="value">${ren.length}</div><div class="sub">${ren.filter((r) => r.overdue).length} overdue</div></div></div>
+    ${ren.length ? `<div class="card"><h2>Renewals and services due</h2><table><tbody>${ren.map((r) => `<tr class="click" data-veh="${r.vehicleId}"><td><b>${esc(r.plateNo)}</b></td><td>${esc(r.what)}</td><td>${r.due ? esc(r.due) : n0(r.dueKm) + ' km'}</td><td>${r.overdue ? '<span class="chip bad">Overdue</span>' : '<span class="chip warn">Due soon</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="card"><div class="filters" style="margin:0"><div class="muted">${list.length} vehicles</div><div class="spacer"></div>
+      <button id="vip">Upload ENOC VIP statement</button><input type="file" id="vipf" accept=".xlsx,.csv" hidden><button class="primary" id="addV">+ Add vehicle</button></div>
+    <div class="table-wrap"><table><thead><tr><th>Plate</th><th>Vehicle</th><th>Type</th><th>Capacity</th><th>Fuel</th><th>VIP tag</th><th class="num">Last km</th><th>Status</th><th></th></tr></thead>
+    <tbody>${list.length ? list.map((v) => `<tr class="click" data-veh="${v.id}"><td><b>${esc(v.plateNo)}</b></td><td>${esc(v.name)}</td><td>${esc(v.type)}</td><td>${v.capacityTons ? n1(v.capacityTons) + ' t' : '—'}</td>
+      <td>${esc(v.fuel)}</td><td>${esc(v.vipTagNo || '—')}</td><td class="num">${n0(v.lastOdometerKm)}</td>
+      <td>${v.isActive ? (v.inUseBy ? `<span class="chip ok">Out with ${esc(v.inUseBy)}</span>` : '<span class="chip info">Available</span>') : '<span class="chip">Inactive</span>'}</td>
+      <td><button class="ghost small" data-edit="${v.id}">Edit</button></td></tr>`).join('')
       : '<tr><td colspan="9" class="empty">No vehicles yet. Add the vans and pickups.</td></tr>'}</tbody></table></div></div>`;
   const byId = Object.fromEntries(list.map((v) => [v.id, v]));
-  const edit = (v) => {
-    const isNew = !v;
-    v = v || { type: 'Pickup', fuel: 'Petrol', isActive: true, odometerDigitCount: 6 };
-    modal(isNew ? 'Add vehicle' : 'Edit ' + v.plateNo, `<div class="form">
-      ${field('Plate number', `<input name="plateNo" value="${esc(v.plateNo || '')}">`)}
-      ${field('Vehicle (make / model)', `<input name="name" value="${esc(v.name || '')}" placeholder="e.g. Isuzu 3-ton pickup">`)}
-      ${field('Type', `<select name="type">${['Pickup', 'Van', 'Truck', 'Other'].map((t) => opt(t, t, v.type)).join('')}</select>`)}
-      ${field('Load capacity (tons)', `<input name="capacityTons" data-type="number" type="number" step="0.1" value="${v.capacityTons ?? ''}">`)}
-      ${field('Cargo length (m)', `<input name="cargoLengthM" data-type="number" type="number" step="0.01" value="${v.cargoLengthM ?? ''}">`)}
-      ${field('Cargo width (m)', `<input name="cargoWidthM" data-type="number" type="number" step="0.01" value="${v.cargoWidthM ?? ''}">`)}
-      ${field('Cargo height (m)', `<input name="cargoHeightM" data-type="number" type="number" step="0.01" value="${v.cargoHeightM ?? ''}">`)}
-      ${field('Fuel', `<select name="fuel">${['Petrol', 'Diesel'].map((t) => opt(t, t, v.fuel)).join('')}</select>`)}
-      ${field('ENOC VIP tag no.', `<input name="vipTagNo" data-type="nullable" value="${esc(v.vipTagNo || '')}">`)}
-      ${field('Fuel use L/100 km (until measured)', `<input name="lPer100Km" data-type="number" type="number" step="0.1" value="${v.lPer100Km ?? ''}" placeholder="pickup ~15">`)}
-      ${field('Odometer digits', `<input name="odometerDigitCount" data-type="number" type="number" min="4" max="8" value="${v.odometerDigitCount ?? 6}">`)}
-      ${field('Odometer display', `<select name="odometerDisplayType" data-type="nullable">${[['', 'Not sure'], ['DigitalSegment', 'LCD (segment digits)'], ['DigitalTft', 'Screen (TFT)'], ['Mechanical', 'Rolling numbers']].map(([k, l]) => opt(k, l, v.odometerDisplayType || '')).join('')}</select>`)}
-      <label class="check full"><input type="checkbox" name="isActive" ${v.isActive ? 'checked' : ''}> Active</label></div>`,
-      [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
-        const f = readForm(m);
-        if (!f.plateNo) throw new Error(tr('Plate number is needed.'));
-        await api(isNew ? '/api/fleet/vehicles' : '/api/fleet/vehicles/' + v.id, { method: isNew ? 'POST' : 'PUT', body: f });
+  $$('tr[data-veh]', box).forEach((r) => r.onclick = () => (location.hash = '#/fleetvehicle/' + r.dataset.veh));
+  $$('[data-edit]', box).forEach((b) => b.onclick = (e) => { e.stopPropagation(); editFleetVehicle(byId[b.dataset.edit]); });
+  $('#addV', box).onclick = () => editFleetVehicle(null);
+  $('#vip', box).onclick = () => $('#vipf', box).click();
+  $('#vipf', box).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const fd = new FormData(); fd.append('file', file);
+    try {
+      const r = await api('/api/fleet/vip-statement', { method: 'POST', form: fd });
+      modal('ENOC VIP statement', r.message ? `<p>${esc(r.message)}</p>` : `<p><b>${r.added}</b> fills added · ${r.skipped} already in or unreadable.</p>
+        ${r.unmatched.length ? `<p class="small">No vehicle has these tags or plates yet: ${r.unmatched.map(esc).join(', ')}. Add the VIP tag number to the vehicle and upload again.</p>` : ''}
+        <p class="small muted">Each vehicle's fuel figure is measured from these litres once it has 500 km of odometer readings.</p>`, [{ label: 'OK', cls: 'primary', onClick: async (m, close) => { close(); route(); } }]);
+    } catch (err) { fail(err); }
+  };
+}
+
+function editFleetVehicle(v) {
+  const isNew = !v;
+  v = v || { type: 'Pickup', fuel: 'Petrol', isActive: true, odometerDigitCount: 6 };
+  modal(isNew ? 'Add vehicle' : 'Edit ' + v.plateNo, `<div class="form">
+    ${field('Plate number', `<input name="plateNo" value="${esc(v.plateNo || '')}">`)}
+    ${field('Vehicle (make / model)', `<input name="name" value="${esc(v.name || '')}" placeholder="e.g. Isuzu 3-ton pickup">`)}
+    ${field('Type', `<select name="type">${['Pickup', 'Van', 'Truck', 'Other'].map((t) => opt(t, t, v.type)).join('')}</select>`)}
+    ${field('Load capacity (tons)', `<input name="capacityTons" data-type="number" type="number" step="0.1" value="${v.capacityTons ?? ''}">`)}
+    ${field('Cargo length (m)', `<input name="cargoLengthM" data-type="number" type="number" step="0.01" value="${v.cargoLengthM ?? ''}">`)}
+    ${field('Cargo width (m)', `<input name="cargoWidthM" data-type="number" type="number" step="0.01" value="${v.cargoWidthM ?? ''}">`)}
+    ${field('Cargo height (m)', `<input name="cargoHeightM" data-type="number" type="number" step="0.01" value="${v.cargoHeightM ?? ''}">`)}
+    ${field('Fuel', `<select name="fuel">${['Petrol', 'Diesel'].map((t) => opt(t, t, v.fuel)).join('')}</select>`)}
+    ${field('ENOC VIP tag no.', `<input name="vipTagNo" data-type="nullable" value="${esc(v.vipTagNo || '')}">`)}
+    ${field('Fuel use L/100 km (only if no maker\'s figure or statement)', `<input name="lPer100Km" data-type="number" type="number" step="0.1" value="${v.lPer100Km ?? ''}" placeholder="pickup ~15">`)}
+    ${field('Odometer digits', `<input name="odometerDigitCount" data-type="number" type="number" min="4" max="8" value="${v.odometerDigitCount ?? 6}">`)}
+    ${field('Odometer display', `<select name="odometerDisplayType" data-type="nullable">${[['', 'Not sure'], ['DigitalSegment', 'LCD (segment digits)'], ['DigitalTft', 'Screen (TFT)'], ['Mechanical', 'Rolling numbers']].map(([k, l]) => opt(k, l, v.odometerDisplayType || '')).join('')}</select>`)}
+    <label class="check full"><input type="checkbox" name="isActive" ${v.isActive ? 'checked' : ''}> Active</label></div>`,
+    [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
+      const f = readForm(m);
+      if (!f.plateNo) throw new Error(tr('Plate number is needed.'));
+      await api(isNew ? '/api/fleet/vehicles' : '/api/fleet/vehicles/' + v.id, { method: isNew ? 'POST' : 'PUT', body: f });
+      close(); toast('Saved', 'ok'); route();
+    } }]);
+}
+
+// ---------------------------------------------------------------- one vehicle: register, timeline, documents, costs (points 22-28)
+const REC_KINDS = ['Service', 'Repair', 'Tyres', 'Registration', 'Insurance', 'Permit', 'Purchase', 'Fine', 'Accident', 'Other'];
+async function pageFleetVehicle(el, id) {
+  const r = await api('/api/fleet/vehicles/' + id);
+  const v = r.vehicle, c = r.lastYear;
+  const [sc, sl] = V_STATUS[v.status] || ['info', v.status];
+  el.innerHTML = `<div class="page-head"><div><a href="#/fleet?t=vehicles" class="small">‹ Vehicles</a><h1>${esc(v.plateNo)} · ${esc(v.name || ((v.make || '') + ' ' + (v.model || '')))}</h1>
+      <div class="muted">${esc(v.type)} · ${esc(v.fuel)} · ${v.year || ''} <span class="chip ${sc}">${esc(sl)}</span></div></div><div class="spacer"></div>
+      <button id="rep">Cost and history report</button><button id="repAr">التقرير بالعربية</button></div>
+    <div class="tiles">
+      <div class="tile"><div class="label">Last 12 months spend</div><div class="value">${aed(c.total)}</div><div class="sub">AED · fuel ${aed(c.fuel)} · maintenance ${aed(c.maintenance)}</div></div>
+      <div class="tile"><div class="label">Cost per km</div><div class="value">${c.perKm != null ? aed(c.perKm) : '—'}</div><div class="sub">AED · ${n0(c.km)} km · ${c.collections} collections</div></div>
+      <div class="tile"><div class="label">Fuel figure</div><div class="value">${n1(v.figure)} <small>L/100 km</small></div><div class="sub">${esc(v.figureSource)}${v.measuredLPer100Km ? ` · measured over ${n0(v.measuredKm)} km` : ''}</div></div>
+      <div class="tile"><div class="label">Market value (estimate)</div><div class="value">${v.marketValueLowAed != null ? aed(v.marketValueLowAed) : '—'}</div>
+        <div class="sub">${v.marketValueLowAed != null ? `${aed(v.marketValueLowAed)}–${aed(v.marketValueHighAed)} AED · ${fmtDate(v.marketValueUtc)}` : 'AED'} <button class="ghost small" id="mv">${v.marketValueLowAed != null ? 'Update' : 'Estimate now'}</button></div></div></div>
+    ${r.renewals.length ? `<div class="card"><h2>Due soon</h2>${r.renewals.map((x) => `<span class="chip ${x.overdue ? 'bad' : 'warn'}">${esc(x.what)} ${x.due ? esc(x.due) : n0(x.dueKm) + ' km'}</span>`).join(' ')}</div>` : ''}
+    <div class="grid two">
+      <div class="card"><h2>Register</h2><div class="form" id="reg">
+        ${field('Make', `<input name="make" value="${esc(v.make || '')}">`)}${field('Model', `<input name="model" value="${esc(v.model || '')}">`)}
+        ${field('Year', `<input name="year" data-type="number" type="number" value="${v.year ?? ''}">`)}
+        ${field('Status', `<select name="status">${Object.entries(V_STATUS).map(([k, [, l]]) => opt(k, l, v.status)).join('')}</select>`)}
+        ${v.fuel === 'Petrol' ? field('Petrol grade', `<select name="petrolGrade" data-type="nullable">${['Special95', 'Super98', 'EPlus91'].map((g) => opt(g, GRADES[g], v.petrolGrade || 'Special95')).join('')}</select>`) : ''}
+        ${field("Maker's official L/100 km (× UAE factor until VIP statements measure it)", `<input name="officialLPer100Km" data-type="number" type="number" step="0.1" value="${v.officialLPer100Km ?? ''}">`)}
+        ${field('Acquired on', `<input name="acquiredDate" data-type="nullable" type="date" value="${v.acquiredDate || ''}">`)}
+        ${field('Purchase price AED', `<input name="purchasePriceAed" data-type="number" type="number" value="${v.purchasePriceAed ?? ''}">`)}
+        ${field('Registration expires', `<input name="registrationExpiry" data-type="nullable" type="date" value="${v.registrationExpiry || ''}">`)}
+        ${field('Insurance expires', `<input name="insuranceExpiry" data-type="nullable" type="date" value="${v.insuranceExpiry || ''}">`)}
+        ${field('Service every (km)', `<input name="serviceIntervalKm" data-type="number" type="number" value="${v.serviceIntervalKm ?? ''}">`)}
+        ${field('Service every (months)', `<input name="serviceIntervalMonths" data-type="number" type="number" value="${v.serviceIntervalMonths ?? ''}">`)}
+        ${field('Next service date', `<input name="nextServiceDate" data-type="nullable" type="date" value="${v.nextServiceDate || ''}">`)}
+        ${field('Next service at (km)', `<input name="nextServiceKm" data-type="number" type="number" value="${v.nextServiceKm ?? ''}">`)}
+        <div class="full"><button class="primary" id="saveReg">Save register</button></div></div></div>
+      <div class="card"><h2>Documents and records</h2>
+        <p class="muted small">Upload registration cards, insurance policies, workshop invoices or permits, new or old. ${r.aiReady ? 'The AI reads the dates, amounts and numbers, and you confirm them before they are saved.' : 'The AI service is not set up yet, so you fill in the details yourself (Settings → AI services).'}</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="doc">Upload document</button><input type="file" id="docf" accept=".pdf,.jpg,.jpeg,.png,.webp" hidden><button id="addRec">+ Add record</button></div></div></div>
+    <div class="card"><h2>Timeline</h2><div class="table-wrap"><table><thead><tr><th>Date</th><th>What</th><th>Details</th><th class="num">km</th><th class="num">AED</th><th></th></tr></thead><tbody>
+      ${r.timeline.map((x) => x.type === 'record' ? `<tr class="${x.confirmed ? '' : 'warnrow'}"><td>${esc(x.date)}</td><td><b>${esc(x.kind)}</b>: ${esc(x.title)}${x.confirmed ? '' : ' <span class="chip warn">To confirm</span>'}</td>
+          <td class="small">${esc(x.details || '')}${x.expiryDate ? ` · until ${esc(x.expiryDate)}` : ''}${x.workshop ? ' · ' + esc(x.workshop) : ''}${x.referenceNo ? ' · ' + esc(x.referenceNo) : ''}</td>
+          <td class="num">${x.odometerKm != null ? n0(x.odometerKm) : ''}</td><td class="num">${x.costAed != null ? aed(x.costAed) : ''}</td>
+          <td>${x.hasDocument ? `<a href="#" data-doc="${x.id}">Document</a> ` : ''}<button class="ghost small" data-rec="${x.id}">Edit</button></td></tr>`
+        : x.type === 'fuel' ? `<tr><td>${esc(monthLabel(x.date))}</td><td>Fuel</td><td class="small">${x.days} working days · ${n0(x.km)} km · ${n1(x.litres)} L${x.fromStatement ? ' (ENOC VIP statement)' : ' (estimate)'}</td><td></td><td class="num">${aed(x.costAed)}</td><td></td></tr>`
+        : `<tr><td>${esc(x.date)}</td><td>Acquired by Tarahum</td><td></td><td></td><td class="num">${x.purchasePriceAed != null ? aed(x.purchasePriceAed) : ''}</td><td></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Nothing yet. Upload the vehicle\'s documents to build its history.</td></tr>'}</tbody></table></div></div>`;
+  const recById = Object.fromEntries(r.timeline.filter((x) => x.type === 'record').map((x) => [x.id, x]));
+  $('#saveReg').onclick = async () => { try { await api(`/api/fleet/vehicles/${id}/register`, { method: 'PUT', body: readForm($('#reg')) }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); } };
+  $('#rep').onclick = () => openBlob(`/api/fleet/vehicles/${id}/report?lang=en`);
+  $('#repAr').onclick = () => openBlob(`/api/fleet/vehicles/${id}/report?lang=ar`);
+  $('#mv').onclick = async (e) => { const b = e.target; b.disabled = true; b.innerHTML = '<span class="spin"></span>'; try { await api(`/api/fleet/vehicles/${id}/market-value`, { method: 'POST' }); route(); } catch (err) { fail(err); b.disabled = false; b.textContent = 'Try again'; } };
+  $$('[data-doc]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); openBlob(`/api/fleet/records/${a.dataset.doc}/document`); });
+  $$('[data-rec]', el).forEach((b) => b.onclick = () => editRecord(id, recById[b.dataset.rec]));
+  $('#addRec').onclick = () => editRecord(id, null);
+  $('#doc').onclick = () => $('#docf').click();
+  $('#docf').onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const fd = new FormData(); fd.append('file', file);
+    const b = $('#doc'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Reading…';
+    try {
+      const res = await api(`/api/fleet/vehicles/${id}/documents`, { method: 'POST', form: fd });
+      if (!res.plateMatches) toast(`The document shows plate ${res.plateOnDocument}, not ${v.plateNo}. Check it before confirming.`, 'error');
+      editRecord(id, { id: res.id, ...res.record, confirmed: false, hasDocument: true }, true);
+    } catch (err) { fail(err); } finally { b.disabled = false; b.textContent = 'Upload document'; }
+  };
+}
+
+function editRecord(vehicleId, x, fromDoc = false) {
+  const isNew = !x;
+  x = x || { kind: 'Service', date: dubaiToday(), confirmed: true };
+  modal(fromDoc ? 'Check what the document says' : isNew ? 'Add record' : 'Edit record', `${fromDoc ? '<p class="small muted">Filled in from the document. Correct anything that is wrong, then confirm.</p>' : ''}<div class="form">
+    ${field('What', `<select name="kind">${REC_KINDS.map((k) => opt(k, k, x.kind)).join('')}</select>`)}
+    ${field('Date', `<input name="date" type="date" value="${esc(x.date || '')}">`)}
+    ${field('Title', `<input name="title" value="${esc(x.title || '')}">`, 'full')}
+    ${field('Details', `<input name="details" data-type="nullable" value="${esc(x.details || '')}">`, 'full')}
+    ${field('Workshop / company', `<input name="workshop" data-type="nullable" value="${esc(x.workshop || '')}">`)}
+    ${field('Cost AED (incl. VAT)', `<input name="costAed" data-type="number" type="number" step="0.01" value="${x.costAed ?? ''}">`)}
+    ${field('Odometer km', `<input name="odometerKm" data-type="number" type="number" value="${x.odometerKm ?? ''}">`)}
+    ${field('Valid until (registration, insurance, permit)', `<input name="expiryDate" data-type="nullable" type="date" value="${esc(x.expiryDate || '')}">`)}
+    ${field('Reference no.', `<input name="referenceNo" data-type="nullable" value="${esc(x.referenceNo || '')}">`)}</div>`,
+    [...(!isNew ? [{ label: 'Delete', cls: 'danger', onClick: async (m, close) => { if (!confirm('Delete this record? The document file is kept on the server.')) return; await api('/api/fleet/records/' + x.id, { method: 'DELETE' }); close(); route(); } }] : []),
+      { label: 'Cancel', onClick: async (m, close) => { close(); route(); } },
+      { label: fromDoc || !x.confirmed ? 'Confirm and save' : 'Save', cls: 'primary', onClick: async (m, close) => {
+        const f = { ...readForm(m), confirmed: true };
+        await api(isNew ? `/api/fleet/vehicles/${vehicleId}/records` : '/api/fleet/records/' + x.id, { method: isNew ? 'POST' : 'PUT', body: f });
         close(); toast('Saved', 'ok'); route();
       } }]);
-  };
-  $('#addV', box).onclick = () => edit(null);
-  $$('tr[data-v]', box).forEach((r) => r.onclick = () => edit(byId[r.dataset.v]));
+}
+
+// ---------------------------------------------------------------- fleet costs (point 29)
+async function fleetCosts(box, q) {
+  const t = q.get('to') || dubaiToday();
+  const f = q.get('from') || t.slice(0, 5) + '01-01';
+  const r = await api(`/api/fleet/fleet-report?from=${f}&to=${t}`);
+  const go = (a, b) => (location.hash = `#/fleet?t=costs&from=${a}&to=${b}`);
+  const months = r.fuelByMonth[0]?.months.map((m) => m.month) || [];
+  box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">From <input type="date" id="f1" value="${f}"> to <input type="date" id="f2" value="${t}"></div></div>
+    ${r.renewals.length ? `<div class="card"><h2>Renewals and services (next 60 days)</h2><table><tbody>${r.renewals.map((x) => `<tr class="click" data-veh="${x.vehicleId}"><td><b>${esc(x.plateNo)}</b></td><td>${esc(x.what)}</td><td>${x.due ? esc(x.due) : n0(x.dueKm) + ' km'}</td><td>${x.overdue ? '<span class="chip bad">Overdue</span>' : '<span class="chip warn">Due</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="card"><h2>Spend per vehicle (costliest first)</h2><div class="table-wrap"><table><thead><tr><th>Vehicle</th><th class="num">Fuel</th><th class="num">Maintenance</th><th class="num">Registration / insurance</th><th class="num">Other</th><th class="num">Total AED</th><th class="num">km</th><th class="num">AED / km</th><th class="num">Collections</th></tr></thead><tbody>
+      ${[...r.vehicles].map((v) => `<tr class="click" data-veh="${v.id}"><td><b>${esc(v.plateNo)}</b><div class="small muted">${esc(v.name)} · ${esc((V_STATUS[v.status] || [, v.status])[1])}</div></td><td class="num">${aed(v.fuel)}</td><td class="num">${aed(v.maintenance)}</td><td class="num">${aed(v.renewals)}</td><td class="num">${aed(v.other)}</td><td class="num"><b>${aed(v.total)}</b></td><td class="num">${n0(v.km)}</td><td class="num">${v.perKm != null ? aed(v.perKm) : '—'}</td><td class="num">${v.collections}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">No vehicles.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h2>Fuel cost by month (AED)</h2><div class="table-wrap"><table><thead><tr><th>Vehicle</th>${months.map((m) => `<th class="num">${esc(monthLabel(m))}</th>`).join('')}</tr></thead><tbody>
+      ${r.fuelByMonth.map((v) => `<tr><td>${esc(v.plateNo)}</td>${v.months.map((m) => `<td class="num">${m.costAed ? aed(m.costAed) : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <div class="small muted">From ENOC VIP statements where uploaded, otherwise estimated from the working days.</div></div>`;
+  $('#f1', box).onchange = (e) => go(e.target.value, t);
+  $('#f2', box).onchange = (e) => go(f, e.target.value);
+  $$('[data-veh]', box).forEach((row) => row.onclick = () => (location.hash = '#/fleetvehicle/' + row.dataset.veh));
 }

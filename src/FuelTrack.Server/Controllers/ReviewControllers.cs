@@ -236,7 +236,7 @@ public class ReceiptsController(AppDbContext db, AccessService access, AuditServ
             .Join(db.Employees, r => r.EmployeeId, emp => emp.Id, (r, emp) => new
             {
                 r.Id, r.EmployeeId, r.VehicleId, Employee = emp.FullName, r.ReceiptUtc, r.StationName, r.ReceiptNumber, r.FuelGrade, r.Litres,
-                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.OdometerKm, r.Status, r.WasEdited,
+                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.IsPersonal, r.OdometerKm, r.Status, r.WasEdited,
                 Photo = r.PhotoPath == null ? null : "/api/files/receipt/" + r.Id,
                 Flags = db.Flags.Where(fl => fl.ReceiptId == r.Id && fl.Status == FlagStatus.Open)
                     .Select(fl => new { fl.Code, fl.Severity, fl.Message }).ToList(),
@@ -250,7 +250,7 @@ public class ReceiptsController(AppDbContext db, AccessService access, AuditServ
             return new
             {
                 r.Id, r.EmployeeId, r.Employee, r.ReceiptUtc, r.StationName, r.ReceiptNumber, r.FuelGrade, r.Litres,
-                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.OdometerKm, r.Status, r.WasEdited, r.Photo, r.Flags,
+                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.IsPersonal, r.OdometerKm, r.Status, r.WasEdited, r.Photo, r.Flags,
                 usage = use.GetValueOrDefault(r.Id),
                 fromPhoto = string.IsNullOrWhiteSpace(r.OcrRawText) ? null : new
                 {

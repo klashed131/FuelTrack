@@ -131,7 +131,9 @@ function fuelTiles(a) {
       <div class="gauge"><span style="width:${pctFull.toFixed(0)}%"></span></div>
       <div class="sub">≈ ${n0(a.workKmLeft)} km of work driving · full tank ${n0(a.tankLitres)} L ≈ ${n0(a.fullTankRangeKm)} km at ${n1(a.lPer100Km)} L/100 km</div></div>
     <div class="tile ${a.nonWorkAed > 50 ? 'bad' : 'ok'}"><div class="label">Non-work fuel (est.)</div><div class="value">${n1(a.nonWorkLitres)} <small>L</small></div>
-      <div class="sub">${aed(a.nonWorkAed)} AED of card fuel used outside work trips</div></div>`;
+      <div class="sub">${aed(a.nonWorkAed)} AED of card fuel used outside work trips and not paid back${a.repaidLitres ? ` · ${n1(a.repaidLitres)} L ${tr('paid back from own pocket')}` : ''}</div></div>
+    ${a.personalInCarLitres || a.personalFilledLitres ? `<div class="tile info"><div class="label">Own fuel in car (est.)</div><div class="value">${n1(a.personalInCarLitres)} <small>L</small></div>
+      <div class="sub">${n1(a.personalFilledLitres)} L ${tr('paid from own pocket')} · ${n1(a.personalUsedLitres)} L ${tr('used for personal driving')}</div></div>` : ''}`;
 }
 function toast(msg, kind = '') {
   const el = document.createElement('div');
@@ -276,7 +278,7 @@ const NAV = [
 // =====================================================================
 const ROUTES = {
   me: pageMe, overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
-  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
+  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
 };
 
 function parseHash() {
@@ -302,7 +304,7 @@ async function route() {
   const fn = ROUTES[page];
   const allowed = NAV.find((n) => n.id === page);
   if (!fn || (allowed && allowed.show && !allowed.show()) || (allowed && allowed.roles && !isRole(...allowed.roles) && !isDev())) { location.hash = '#/' + home; return; }
-  renderShell(page === 'driver' ? 'overview' : page === 'trip' ? 'trips' : page === 'fleetday' ? 'fleet' : page);
+  renderShell(page === 'driver' ? 'overview' : page === 'trip' ? 'trips' : page === 'fleetday' || page === 'fleetvehicle' ? 'fleet' : page);
   const content = $('#content');
   content.innerHTML = '<div class="loading"><span class="spin"></span> Loading…</div>';
   try { await fn(content, id, q); } catch (e) { content.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
@@ -622,7 +624,7 @@ async function usageBlock(month, employeeId) {
       <div class="tiles">
         <div class="tile"><div class="label">${tr('Tarahum work')}</div><div class="value">${n1(x.officialKm)} km</div><div class="sub">${n1(x.officialLitres)} L · ${aed(x.officialAed)} AED</div></div>
         <div class="tile warn"><div class="label">${tr('Personal')}</div><div class="value">${n1(x.personalKm)} km</div><div class="sub">${n1(x.personalLitres)} L · ${aed(x.personalAed)} AED${x.unloggedKm > 0 ? ` · ${tr('incl.')} ${n1(x.unloggedKm)} km ${tr('without a trip')}` : ''}</div></div>
-        <div class="tile"><div class="label">${tr('Fuel bills')}</div><div class="value">${n1(x.billsLitres)} L</div><div class="sub">${aed(x.billsAed)} AED · ${x.bills} ${tr('bills')}</div></div>
+        <div class="tile"><div class="label">${tr('Fuel bills')}</div><div class="value">${n1(x.billsLitres)} L</div><div class="sub">${aed(x.billsAed)} AED · ${x.bills} ${tr('bills')}${x.personalBillsLitres ? ` · ${n1(x.personalBillsLitres)} L ${tr('paid from own pocket')}` : ''}</div></div>
         <div class="tile"><div class="label">${tr('Car consumption')}</div><div class="value">${n1(x.lPer100Km)}</div><div class="sub">L/100 km ${src(x)}</div></div>
       </div></div>`;
   }
@@ -633,7 +635,7 @@ async function usageBlock(month, employeeId) {
     ${rows.map((x) => `<tr><td>${esc(x.employee)}<div class="small muted">${esc(x.plate || '')}</div></td><td class="num">${x.trips}</td>
       <td class="num">${n1(x.officialKm)}</td><td class="num">${aed(x.officialAed)}</td>
       <td class="num">${n1(x.personalKm)}</td><td class="num">${aed(x.personalAed)}</td><td class="num">${n1(x.unloggedKm)}</td>
-      <td class="num">${n1(x.billsLitres)}</td><td class="num">${aed(x.billsAed)}</td><td class="nowrap">${n1(x.lPer100Km)} ${src(x)}</td></tr>`).join('')}
+      <td class="num">${n1(x.billsLitres)}${x.personalBillsLitres ? `<div class="small muted">+${n1(x.personalBillsLitres)} ${tr('own')}</div>` : ''}</td><td class="num">${aed(x.billsAed)}</td><td class="nowrap">${n1(x.lPer100Km)} ${src(x)}</td></tr>`).join('')}
     </tbody></table></div>
     <div class="small muted" style="margin-top:8px">${tr('Personal = trips marked personal, the extra part of drives to/from home, and km driven without a trip (gaps between odometer readings).')}</div></div>`;
 }
@@ -766,7 +768,7 @@ function billsTable(items, showDriver = true) {
       <td>${r.photo ? `<img class="thumb" data-src="${esc(r.photo)}" alt="">` : '<div class="thumb"></div>'}</td>
       <td class="nowrap">${fmtDT(r.receiptUtc)}</td>${showDriver ? `<td>${esc(r.employee)}</td>` : ''}
       <td>${esc(r.stationName || '—')}<div class="small muted">No. ${esc(r.receiptNumber || '—')}</div></td>
-      <td class="nowrap">${esc(GRADES[r.fuelGrade] || r.fuelGrade || '—')}${r.isFullTank ? ' <span class="small muted">(full)</span>' : ''}</td>
+      <td class="nowrap">${esc(GRADES[r.fuelGrade] || r.fuelGrade || '—')}${r.isFullTank ? ' <span class="small muted">(full)</span>' : ''}${r.isPersonal ? ' <span class="chip info" title="Paid by the staff member. Repays Tarahum fuel used for personal driving first, the rest is their own fuel.">Own pocket</span>' : ''}</td>
       <td class="num">${n1(r.litres)}</td><td class="num">${Number(r.pricePerLitre).toFixed(2)}</td><td class="num"><b>${aed(r.totalAed)}</b></td>
       <td>${r.flags.length ? r.flags.map((f) => `<span class="chip ${f.severity === 'Critical' ? 'bad' : f.severity === 'Warning' ? 'warn' : 'info'}" title="${esc(f.message)}">${esc(FLAG_NAMES[f.code] || f.code)}</span>`).join(' ') : '—'}</td>
       <td>${statusChip(r.status)}</td></tr>`).join('')}
@@ -792,7 +794,7 @@ async function openBill(id, reload, items) {
         <dt>Date</dt><dd>${fmtDT(r.receiptUtc)}</dd><dt>Station</dt><dd>${esc(r.stationName || '—')}</dd>
         <dt>Receipt no.</dt><dd>${esc(r.receiptNumber || '—')}</dd><dt>Fuel</dt><dd>${esc(GRADES[r.fuelGrade] || '—')}</dd>
         <dt>Litres</dt><dd>${n1(r.litres)} L ${r.isFullTank ? '(full tank)' : ''}</dd><dt>Price</dt><dd>${Number(r.pricePerLitre).toFixed(2)} AED/L</dd>
-        <dt>Total</dt><dd>${aed(r.totalAed)} AED</dd><dt>Odometer</dt><dd>${n0(r.odometerKm)} km</dd>
+        <dt>Total</dt><dd>${aed(r.totalAed)} AED${r.isPersonal ? ' <span class="chip info">Paid from own pocket</span>' : ''}</dd><dt>Odometer</dt><dd>${n0(r.odometerKm)} km</dd>
         <dt>Status</dt><dd>${statusChip(r.status)} ${r.wasEdited ? '<span class="chip warn">edited by hand</span>' : ''}</dd></dl>
         ${r.usage ? `<h3 style="margin-top:16px">Usage since the previous bill</h3><dl class="kv small">
           <dt>Km driven</dt><dd>${n0(r.usage.kmDriven)} km (${n0(r.usage.previousOdometerKm)} → ${n0(r.usage.odometerKm)}) in ${r.usage.days} days</dd>
@@ -1350,14 +1352,15 @@ async function pageCars(el) {
     <div class="page-head"><div><h1>Cars</h1><div class="muted">${cars.length} cars · staff can also add their own car from the app</div></div>
       <div class="spacer"></div><button class="primary" id="add">+ Add car</button></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Plate</th><th>Car</th><th>Owner / driver</th><th>Fuel</th><th class="num">Tank (L)</th>
-      <th class="num">Rated L/100</th><th class="num">Real L/100</th><th class="num">Last odometer</th><th>Odometer camera</th><th>Status</th></tr></thead>
+      <th class="num">Maker's L/100</th><th class="num">Figure used</th><th class="num">Measured (check)</th><th class="num">Last odometer</th><th>Odometer camera</th><th>Status</th></tr></thead>
     <tbody>${cars.length ? cars.map((c) => `<tr class="click" data-id="${c.id}"><td><b>${esc(c.plateNumber)}</b></td><td>${esc(c.make)} ${esc(c.model)} ${c.year || ''}</td>
       <td>${esc(c.owner)}</td><td>${esc(GRADES[c.fuelGrade])}</td><td class="num">${n0(c.tankCapacityLitres)}</td><td class="num">${n1(c.ratedLPer100Km)}</td>
-      <td class="num">${c.learnedLPer100Km ? n1(c.learnedLPer100Km) : '<span class="muted">learning…</span>'}</td><td class="num">${n0(c.lastOdometerKm)}</td>
+      <td class="num"><b>${n1(c.figureLPer100Km)}</b><div class="small muted">${esc(FIG_SRC[c.startingFigureSource] || c.startingFigureSource || '—')}</div></td>
+      <td class="num">${c.measuredLPer100Km ? `${n1(c.measuredLPer100Km)}<div class="small muted">${n0(c.measuredKm)} km</div>` : '<span class="muted">not enough bills yet</span>'}</td><td class="num">${n0(c.lastOdometerKm)}</td>
       <td>${c.hasOdometerProfile ? '<span class="chip ok">Set up</span>' : '<span class="chip info">Not yet</span>'}</td>
       <td>${c.isActive ? '<span class="chip ok">Active</span>' : '<span class="chip info">Inactive</span>'}</td></tr>`).join('')
-      : '<tr><td colspan="10" class="empty">No cars yet.</td></tr>'}</tbody></table></div></div>
-    <div class="notice" style="margin-top:16px">💡 <b>Rated L/100 km</b> is the manufacturer’s figure; the system adds 15% for city driving until it learns the car’s <b>real</b> consumption from full-tank fills.</div>`;
+      : '<tr><td colspan="11" class="empty">No cars yet.</td></tr>'}</tbody></table></div></div>
+    <div class="notice" style="margin-top:16px">💡 Every trip is costed at the <b>maker’s official figure × ${n1(1.2)}</b> for UAE driving (heat, air conditioning and traffic). The figure from the bills is shown only as a check and never changes the cost. Changing a car’s figure needs a source, is logged, and recalculates its trips from the date you choose.</div>`;
   const edit = (c) => {
     setTimeout(wireCarPickers, 0);
     const isNew = !c;
@@ -1371,21 +1374,27 @@ async function pageCars(el) {
       ${field('Model year', `<select name="year" data-type="number"><option value="">— choose —</option>${carYears().map((y) => opt(y, y, c.year)).join('')}</select>`)}
       ${field('Tank size (litres)', `<input name="tankCapacityLitres" data-type="number" type="number" value="${c.tankCapacityLitres}">`)}
       ${field('Rated consumption (L/100 km)', `<input name="ratedLPer100Km" data-type="number" type="number" step="0.1" value="${c.ratedLPer100Km}">`)}
-      ${field('City driving factor', `<input name="cityFactor" data-type="number" type="number" step="0.05" value="${c.cityFactor}">`)}
+      ${field('Where the maker’s figure comes from (needed when you change it)', `<input name="figureSource" data-type="nullable" placeholder="e.g. Toyota UAE brochure 2024, page 12" value="">`, 'full')}
+      ${field('Recalculate trips from (when the figure changes)', `<input name="figureFrom" data-type="nullable" type="date" value="${new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 8)}01">`)}
+      ${c.figureSourceNote ? `<div class="full small muted">${esc(c.figureSourceNote)}</div>` : ''}
       ${field('Odometer digits', `<input name="odometerDigitCount" data-type="number" type="number" min="4" max="7" value="${c.odometerDigitCount}">`)}
       <label class="check"><input type="checkbox" name="isActive" ${c.isActive ? 'checked' : ''}> Active</label></div>`,
     [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
       if (!f.employeeId) throw new Error('Choose the owner / driver.');
       if (!f.make || !f.model) throw new Error('Choose the make and model.');
-      if (isNew) await api('/api/admin/vehicles', { method: 'POST', body: f });
-      else await api('/api/admin/vehicles/' + c.id, { method: 'PUT', body: f });
-      close(); toast('Saved', 'ok'); route();
+      if (!isNew && f.make === c.make && f.model === c.model && Math.abs(f.ratedLPer100Km - c.ratedLPer100Km) > 0.05 && !f.figureSource) throw new Error(tr('Say where the new maker’s figure comes from.'));
+      let r;
+      if (isNew) r = await api('/api/admin/vehicles', { method: 'POST', body: f });
+      else r = await api('/api/admin/vehicles/' + c.id, { method: 'PUT', body: f });
+      close(); toast(r && r.recalculatedTrips ? `${tr('Saved')} · ${r.recalculatedTrips} ${tr('trips recalculated')}` : 'Saved', 'ok'); route();
     } }]);
   };
   $('#add').onclick = () => edit(null);
   $$('tr[data-id]', el).forEach((tr) => tr.onclick = () => edit(byId[tr.dataset.id]));
 }
+
+const FIG_SRC = { catalog: 'Maker’s figure (car list)', 'engine size': 'Estimate from engine size', manual: 'Set by the office' };
 
 // Built-in list of makes/models common in the UAE (typical L/100 km and tank size to pre-fill).
 let CAR_CATALOG = null;
@@ -1562,6 +1571,16 @@ async function pageSettings(el) {
             ${field('Copy folder (optional)', `<input id="bkFolder" placeholder="e.g. D:\\Backups\\FuelTrack or \\\\server\\share\\FuelTrack" value="${esc(bk.copyFolder || '')}">`, 'full')}
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button id="bkSave">Save folder</button><button class="primary" id="bkRun">Back up now</button></div></div>
           ${bk.files.length ? `<details style="margin-top:10px"><summary class="small">Backup files (${bk.files.length})</summary><ul class="small">${bk.files.map((f) => `<li>${esc(f.name)} · ${f.sizeMb} MB</li>`).join('')}</ul></details>` : ''}</div>` : ''}
+        ${isAdmin() ? `<div class="card"><h2>AI services</h2>
+          <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
+          <div class="form" id="aif">
+            ${field('Anthropic (Claude) API key', '<input name="anthropicApiKey" type="password" autocomplete="off" id="aiK1">', 'full')}
+            ${field('Claude model', '<input name="model" id="aiM">')}
+            ${field('Speech-to-text model', '<input name="transcribeModel" id="aiT">')}
+            ${field('OpenAI API key (voice notes to text)', '<input name="openAiApiKey" type="password" autocomplete="off" id="aiK2">', 'full')}
+            ${field('Google Maps key (optional, road distances)', '<input name="googleMapsApiKey" type="password" autocomplete="off" id="aiK3">', 'full')}
+            <div class="full small muted" id="aiState">…</div>
+            <div class="full"><button class="primary" id="aiSave">Save AI settings</button></div></div></div>` : ''}
         ${isDev() && demo.exists ? `<div class="card"><h2>Sample data</h2>
           <p class="muted">Sample staff, cars, trips and bills from testing are still in the system. Remove them before real use. Your real staff and data are not touched.</p>
           <button class="danger" id="demoDel">Remove sample data</button></div>` : ''}
@@ -1583,6 +1602,16 @@ async function pageSettings(el) {
       serverAddresses: $('#addr').value.split('\n').map((x) => x.trim()).filter(Boolean) };
     try { await api('/api/admin/settings', { method: 'PUT', body }); toast('Settings saved', 'ok'); } catch (e) { fail(e); }
   };
+  if ($('#aif')) {
+    api('/api/fleet/ai-settings').then((a) => {
+      $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || '';
+      $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set';
+      $('#aiState').textContent = `${tr('Saved keys')}: Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
+    }).catch(() => ($('#aiState').textContent = ''));
+    $('#aiSave').onclick = async () => {
+      try { await api('/api/fleet/ai-settings', { method: 'PUT', body: readForm($('#aif')) }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
+    };
+  }
   if ($('#bkSave')) $('#bkSave').onclick = async () => {
     try { await api('/api/admin/backup', { method: 'PUT', body: { copyFolder: $('#bkFolder').value } }); toast('Backup folder saved', 'ok'); } catch (e) { fail(e); }
   };

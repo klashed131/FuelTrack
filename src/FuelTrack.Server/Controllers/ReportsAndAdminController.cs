@@ -691,7 +691,8 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     private static string? ApplyVehicle(Vehicle v, AdminVehicleUpsert r)
     {
         var figureChanged = Math.Abs(v.RatedLPer100Km - r.RatedLPer100Km) > 0.05;
-        if (figureChanged && v.Id != Guid.Empty && v.PlateNumber.Length > 0 && string.IsNullOrWhiteSpace(r.FigureSource))
+        var newModel = v.Make != r.Make.Trim() || v.Model != r.Model.Trim();   // a new model takes its figure from the car list
+        if (figureChanged && !newModel && v.PlateNumber.Length > 0 && string.IsNullOrWhiteSpace(r.FigureSource))
             return "Say where the maker's figure comes from (for example the maker's specification sheet), so the figure can't be questioned.";
         v.EmployeeId = r.EmployeeId;
         v.PlateNumber = r.PlateNumber.Trim().ToUpperInvariant();

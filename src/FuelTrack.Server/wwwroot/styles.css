@@ -687,3 +687,4 @@ table.kv td { padding: 8px 0; border-bottom: 1px solid #eef1f7; font-size: 13px;
 .stmt-head { margin: 4px 0 14px; }
 @media print { .split .s-off, .split .s-per { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
 table.kv td + td { padding-left: 16px; white-space: nowrap; text-align: end; }
+.warnrow td { background: #fffbeb; }
