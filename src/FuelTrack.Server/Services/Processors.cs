@@ -360,8 +360,14 @@ public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsServ
                         $"Odometer {odo:0} km is lower than {prev.OdometerKm:0} km on the previous bill ({prev.ReceiptUtc.AddHours(4):d MMM})."));
                 else if (r.IsFullTank && prev.IsFullTank && km >= 50)
                 {
-                    var used = r.Litres / km * 100;
-                    var normal = vehicle.LearnedLPer100Km ?? vehicle.RatedLPer100Km * vehicle.CityFactor;
+                    // v0.12 fix: fills in between without an odometer reading were burned over the same km
+                    var between = await db.FuelReceipts.AsNoTracking()
+                        .Where(o => o.Id != r.Id && o.VehicleId == r.VehicleId && o.Status != ReceiptStatus.Rejected &&
+                                    o.ReceiptUtc > prev.ReceiptUtc && o.ReceiptUtc < r.ReceiptUtc)
+                        .SumAsync(o => o.Litres, ct);
+                    var used = (r.Litres + between) / km * 100;
+                    // v0.12 fix: compare with the figure the trips use, not an older one
+                    var normal = FuelCalculator.EffectiveLPer100Km(vehicle);
                     if (used > normal * (1 + s.ConsumptionAbovePct / 100))
                         results.Add(new FlagResult(FlagCode.ConsumptionAboveNormal, FlagSeverity.Warning,
                             $"This fill works out at {used:0.0} L/100 km over {km:0} km since the last full tank - normal for this car is about {normal:0.0}."));
@@ -382,8 +388,8 @@ public class ReceiptProcessor(AppDbContext db, PriceService prices, SettingsServ
     private async Task RelearnConsumptionAsync(Vehicle v, CancellationToken ct)
     {
         var fills = await db.FuelReceipts.AsNoTracking()
-            .Where(x => x.VehicleId == v.Id && x.OdometerKm != null && x.Status != ReceiptStatus.Rejected)
-            .Select(x => new FullTankFill(x.ReceiptUtc, x.OdometerKm!.Value, x.Litres, x.IsFullTank))
+            .Where(x => x.VehicleId == v.Id && x.Status != ReceiptStatus.Rejected)
+            .Select(x => new FullTankFill(x.ReceiptUtc, x.OdometerKm ?? 0, x.Litres, x.IsFullTank))
             .ToListAsync(ct);
         var learned = FuelCalculator.LearnConsumption(fills);
         if (learned is not null) v.LearnedLPer100Km = learned;

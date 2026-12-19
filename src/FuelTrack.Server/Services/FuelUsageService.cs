@@ -30,6 +30,10 @@ public class FuelUsageService(AppDbContext db)
             .Where(r => vehicleIds.Contains(r.VehicleId) && r.OdometerKm != null && r.OdometerKm > 0 && r.Status != ReceiptStatus.Rejected)
             .Select(r => new { r.Id, r.VehicleId, r.ReceiptUtc, Odo = r.OdometerKm!.Value, r.Litres, r.TotalAed, r.IsFullTank })
             .ToListAsync(ct);
+        // v0.12: every fill of these cars, with or without an odometer reading (fills in between count towards the litres)
+        var allFills = await db.FuelReceipts.AsNoTracking()
+            .Where(r => vehicleIds.Contains(r.VehicleId) && r.Status != ReceiptStatus.Rejected)
+            .Select(r => new { r.Id, r.VehicleId, r.ReceiptUtc, r.Litres, r.TotalAed }).ToListAsync(ct);
         var vehicles = await db.Vehicles.AsNoTracking().Where(v => vehicleIds.Contains(v.Id))
             .ToDictionaryAsync(v => v.Id, ct);
         var minUtc = bills.Count == 0 ? DateTime.UtcNow : bills.Min(b => b.ReceiptUtc);
@@ -48,7 +52,7 @@ public class FuelUsageService(AppDbContext db)
             var km = cur.Odo - prev.Odo;
             if (km <= 0) continue;
             var v = vehicles[w.VehicleId];
-            var expected = (v.LearnedLPer100Km ?? v.RatedLPer100Km * v.CityFactor);
+            var expected = FuelTrack.Core.Calc.FuelCalculator.EffectiveLPer100Km(v);   // v0.12: the same figure the trips use
             var workKm = trips.Where(t => t.VehicleId == w.VehicleId && t.StartUtc >= prev.ReceiptUtc && t.StartUtc < cur.ReceiptUtc).Sum(t => t.Km);
 
             // Full-to-full: the litres of this fill = fuel used since the previous full tank
@@ -56,8 +60,10 @@ public class FuelUsageService(AppDbContext db)
             var fullToFull = cur.IsFullTank && prev.IsFullTank;
             if (fullToFull && km >= 20)
             {
-                lPer100 = Math.Round(cur.Litres / km * 100, 1);
-                aedPerKm = Math.Round(cur.TotalAed / (decimal)km, 2);
+                // v0.12 fix: fills between the two full tanks that have no odometer reading were burned over the same km
+                var between = allFills.Where(f => f.VehicleId == w.VehicleId && f.Id != cur.Id && f.ReceiptUtc > prev.ReceiptUtc && f.ReceiptUtc < cur.ReceiptUtc).ToList();
+                lPer100 = Math.Round((cur.Litres + between.Sum(f => f.Litres)) / km * 100, 1);
+                aedPerKm = Math.Round((cur.TotalAed + between.Sum(f => f.TotalAed)) / (decimal)km, 2);
             }
             var days = Math.Round((cur.ReceiptUtc - prev.ReceiptUtc).TotalDays, 1);
             var other = Math.Max(0, km - workKm);

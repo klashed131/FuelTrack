@@ -66,13 +66,15 @@ public static class FuelCalculator
     /// </summary>
     public static double? LearnConsumption(IEnumerable<FullTankFill> fills, int maxIntervals = 5)
     {
-        var list = fills.Where(f => f.OdometerKm > 0).OrderBy(f => f.OdometerKm).ToList();
+        // v0.12 fix: every fill counts, including fills with no odometer reading typed on them. Only full-tank fills that
+        // have an odometer reading can start or end an interval; the litres of all fills in between were burned over it.
+        var list = fills.Where(f => f.Litres > 0).OrderBy(f => f.Utc).ToList();
         var results = new List<double>();
         int? lastFullIdx = null;
 
         for (int i = 0; i < list.Count; i++)
         {
-            if (!list[i].IsFullTank) continue;
+            if (!list[i].IsFullTank || list[i].OdometerKm <= 0) continue;
             if (lastFullIdx is int start)
             {
                 var km = list[i].OdometerKm - list[start].OdometerKm;

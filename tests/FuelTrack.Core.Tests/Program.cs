@@ -78,6 +78,17 @@ Console.WriteLine("Distance decision & fuel");
     };
     var learned = FuelCalculator.LearnConsumption(fills);
     Check($"learned consumption = {learned} L/100 km", learned == 8.5);
+
+    // v0.12: a fill with no odometer reading between two full tanks still counts (it was skipped before)
+    var t = new DateTime(2026, 12, 1, 6, 0, 0, DateTimeKind.Utc);
+    var withBlank = new[]
+    {
+        new FullTankFill(t, 20000, 50, true),
+        new FullTankFill(t.AddDays(3), 0, 20, false),        // no odometer typed
+        new FullTankFill(t.AddDays(6), 20500, 30, true),     // 20 + 30 = 50 L over 500 km = 10.0
+    };
+    var l2 = FuelCalculator.LearnConsumption(withBlank);
+    Check($"fill without odometer counted ({l2} L/100 km)", l2 == 10.0);
 }
 
 Console.WriteLine("Odometer reading");

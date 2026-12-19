@@ -72,7 +72,13 @@ public class UsageController(AppDbContext db, AccessService access, PriceService
                 {
                     if (trusted[i].StartUtc < fromUtc) continue;
                     var gap = trusted[i].StartOdometerKm!.Value - trusted[i - 1].EndOdometerKm!.Value;
-                    if (gap is <= 0.5 or > 5000) continue;
+                    if (gap > 5000) continue;
+                    // v0.12 fix: trips in between that were measured by GPS or typed by hand are already counted above,
+                    // so their km are not "driven with no trip running" (they were counted twice before)
+                    var prevStart = trusted[i - 1].StartUtc; var nextStart = trusted[i].StartUtc;
+                    gap -= vt.Where(t => t.StartUtc > prevStart && t.StartUtc < nextStart && t.DistanceSource != DistanceSource.Odometer)
+                             .Sum(t => t.FinalDistanceKm ?? 0);
+                    if (gap <= 0.5) continue;
                     gapKm += gap;
                     var litres = gap * l100 / 100;
                     gapL += litres;

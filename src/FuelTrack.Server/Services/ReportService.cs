@@ -44,7 +44,7 @@ public class ReportService(AppDbContext db, SettingsService settings, FuelAccoun
             trips.Count, trips.Sum(t => t.FinalDistanceKm ?? 0), trips.Sum(t => t.EstimatedLitres ?? 0), trips.Sum(t => t.EstimatedCostAed ?? 0),
             receipts.Count, receipts.Sum(r => r.Litres), receipts.Sum(r => r.TotalAed), topUps,
             readings.Count, readings.Count(e => e),
-            car is null ? null : car.RatedLPer100Km * car.CityFactor, car?.LearnedLPer100Km,
+            car is null ? null : car.RatedLPer100Km * car.CityFactor, car?.MeasuredLPer100Km ?? car?.LearnedLPer100Km,
             flags.Select(f => (f.Code, f.Severity, f.Message)).ToList(),
             await fuel.ForEmployeeAsync(employeeId, fromUtc, toUtc, ct));
 
