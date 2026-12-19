@@ -1,4 +1,5 @@
-// Fleet (vans / pickups) — v0.10, step A.
+// Fleet (vans / pickups) — v0.10, step A; v0.12 fleet collections (legs, Nearby → Arrived → Waiting → Loading, calls,
+// one continuous day trip that ends only when every stop has an outcome, stop order, Excel upload of the donors).
 // Drivers log their working day: vehicle + up to two helpers, km out/in, time out/in, the route, every stop,
 // and what happened at each donor (collected, not available / rescheduled, cancelled, rejected).
 // Supervisors plan the donors per driver and day; supervisors, managers and admins watch the vehicles live.
@@ -18,7 +19,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/fleet")]
-public class FleetController(AppDbContext db, FileStorage files, PriceService prices, AuditService audit) : ControllerBase
+public class FleetController(AppDbContext db, FileStorage files, AuditService audit, FleetCollectionService fleet) : ControllerBase
 {
     private const double StopRadiusM = 150, StopMinutes = 4, ArrivedNearM = 300;
 
@@ -129,8 +130,11 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         db.FleetDays.Add(day);
         // today's donors of this driver belong to this day
         foreach (var j in await db.FleetJobs.Where(j => j.Date == Today() && j.DriverId == me.Id && j.DayId == null).ToListAsync(ct))
-        { j.DayId = day.Id; j.VehicleId = v.Id; }
+        { j.DayId = day.Id; j.VehicleId = v.Id; await fleet.ApplyPinAsync(j, ct); }
         audit.Log(me.Id, "FleetDayStarted", nameof(FleetDay), day.Id, $"{v.PlateNo} at {r.OdometerKm:0} km");
+        await db.SaveChangesAsync(ct);
+        // v0.12: the odometer photo starts the day trip and the first leg (from where the van is now)
+        await fleet.StartNextLegAsync(day, r.Lat, r.Lng, ct);
         await db.SaveChangesAsync(ct);
         return Ok(await DayDtoAsync(day, false, ct));
     }
@@ -151,6 +155,8 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         var last = points.MaxBy(p => p.Utc)!;
         if (day.LastSeenUtc is null || last.Utc > day.LastSeenUtc)
         { day.LastLat = last.Lat; day.LastLng = last.Lng; day.LastSpeedKmh = last.SpeedKmh; day.LastSeenUtc = DateTime.SpecifyKind(last.Utc, DateTimeKind.Utc); }
+        if (day.Status == FleetDayStatus.Active)
+            foreach (var p in points.Where(p => p.AccuracyM is null or <= 80).TakeLast(20)) await fleet.CheckNearbyAsync(day, p.Lat, p.Lng, ct);
         await db.SaveChangesAsync(ct);
         return NoContent();
     }
@@ -164,6 +170,11 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == id && d.DriverId == User.UserId(), ct);
         if (day is null) return NotFound();
         if (day.Status == FleetDayStatus.Completed) return Ok(await DayDtoAsync(day, true, ct));
+        // v0.12 (point 4): one continuous trip; End day unlocks only when every stop has an outcome
+        var open = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == day.Id &&
+            (j.Status == FleetJobStatus.Pending || j.Status == FleetJobStatus.Arrived || j.Status == FleetJobStatus.Loading)).Select(j => j.DonorName).ToListAsync(ct);
+        if (open.Count > 0)
+            return BadRequest(new { message = $"Finish every stop first: {string.Join(", ", open)}. Mark each one collected, not available, rescheduled, cancelled or rejected.", openStops = open });
         var r = System.Text.Json.JsonSerializer.Deserialize<EndDayRequest>(data, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         day.EndUtc = DateTime.UtcNow; day.EndOdometerKm = r.OdometerKm; day.EndLat = r.Lat; day.EndLng = r.Lng;
         day.Status = FleetDayStatus.Completed;
@@ -218,14 +229,8 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         day.StoppedMinutes = Math.Round(stops.Sum(s => s.Minutes), 0);
         day.DrivingMinutes = Math.Round(Math.Max(0, total - day.StoppedMinutes), 0);
 
-        // fuel: odometer km when it makes sense, otherwise GPS km × the vehicle's L/100 km × the month's price
-        var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == day.VehicleId, ct);
-        var odoKm = day.EndOdometerKm - day.StartOdometerKm;
-        var useKm = odoKm is > 0 && (day.GpsKm < 1 || odoKm < day.GpsKm * 1.6 + 20) ? odoKm.Value : day.GpsKm;
-        var lp100 = v?.LPer100Km ?? (v?.Type switch { "Van" => 13.0, "Truck" => 22.0, _ => 15.0 });
-        day.Litres = Math.Round(useKm * lp100 / 100, 1);
-        var price = await prices.GetAsync(day.StartUtc, v?.Fuel == FleetFuel.Diesel ? FuelGrade.Diesel : FuelGrade.Special95);
-        day.FuelCostAed = price is decimal pr ? Math.Round((decimal)day.Litres.Value * pr, 2) : null;
+        // fuel: odometer km when it makes sense, otherwise GPS km × the vehicle's L/100 km × the month's price of its own fuel
+        await fleet.RecalcDayFuelAsync(day, ct);
     }
 
     // ------------------------------------------------------------------ at the donor
@@ -237,8 +242,11 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         var me = await MeAsync(ct);
         var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
         if (job is null || (job.DriverId != me.Id && !IsOffice(me))) return NotFound();
-        job.Status = FleetJobStatus.Arrived;
-        job.ArrivedUtc = DateTime.UtcNow; job.ArrivedLat = r.Lat; job.ArrivedLng = r.Lng;
+        if (job.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived)) return Ok(JobDto(job, new()));
+        job.Status = FleetJobStatus.Arrived;                          // at the door: waiting for the donor
+        job.ArrivedUtc ??= DateTime.UtcNow; job.ArrivedLat = r.Lat; job.ArrivedLng = r.Lng;
+        job.NearbyUtc ??= job.ArrivedUtc;
+        await fleet.SavePinAsync(job, ct);                            // where the van really stopped: the pin for next time
         job.ArrivedDistanceM = r.Lat is double la && r.Lng is double lo && job.Lat is double jl && job.Lng is double jg
             ? Math.Round(GeoMath.HaversineKm(la, lo, jl, jg) * 1000) : null;
         job.DayId ??= await db.FleetDays.Where(d => d.DriverId == me.Id && d.Status == FleetDayStatus.Active).Select(d => (Guid?)d.Id).FirstOrDefaultAsync(ct);
@@ -247,7 +255,67 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         return Ok(JobDto(job, new()));
     }
 
-    public record OutcomeRequest(string Status, string? Note, string? RescheduleDate, bool? VehicleFull);
+    /// <summary>v0.12: the team was let in and starts loading (ends the waiting time).</summary>
+    [HttpPost("jobs/{id:guid}/loading")]
+    public async Task<IActionResult> Loading(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
+        if (job is null || (job.DriverId != me.Id && !IsOffice(me))) return NotFound();
+        if (job.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived)
+        {
+            job.ArrivedUtc ??= DateTime.UtcNow;
+            job.LoadingUtc = DateTime.UtcNow;
+            job.Status = FleetJobStatus.Loading;
+            job.UpdatedUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+        }
+        return Ok(JobDto(job, new()));
+    }
+
+    /// <summary>v0.12: the driver called the donor from the app (every call is counted).</summary>
+    [HttpPost("jobs/{id:guid}/call")]
+    public async Task<IActionResult> Call(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
+        if (job is null || (job.DriverId != me.Id && !IsOffice(me) && !await HelperOfAsync(me.Id, job, ct))) return NotFound();
+        job.CallCount++;
+        db.FleetCalls.Add(new FleetCall { JobId = job.Id, ByEmployeeId = me.Id });
+        await db.SaveChangesAsync(ct);
+        return Ok(new { job.CallCount });
+    }
+
+    private async Task<bool> HelperOfAsync(Guid me, FleetJob job, CancellationToken ct) =>
+        job.DayId is Guid d && await db.FleetDays.AsNoTracking().AnyAsync(x => x.Id == d && (x.Helper1Id == me || x.Helper2Id == me), ct);
+
+    public record OrderRequest(string Mode);
+
+    /// <summary>v0.12 (point 3): reorders the stops still to do, nearest first or farthest first from where the van is.</summary>
+    [HttpPost("day/{id:guid}/order")]
+    public async Task<IActionResult> Order(Guid id, [FromBody] OrderRequest r, CancellationToken ct)
+    {
+        var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == id && d.DriverId == User.UserId(), ct);
+        if (day is null) return NotFound();
+        var jobs = await db.FleetJobs.Where(j => j.DayId == id).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).ToListAsync(ct);
+        var done = jobs.Where(j => j.Status != FleetJobStatus.Pending).ToList();
+        var todo = jobs.Where(j => j.Status == FleetJobStatus.Pending).ToList();
+        var s = await HttpContext.RequestServices.GetRequiredService<SettingsService>().GetAsync();
+        var busy = done.Any(j => j.Status is FleetJobStatus.Arrived or FleetJobStatus.Loading);
+        var from = busy ? done.First(j => j.Status is FleetJobStatus.Arrived or FleetJobStatus.Loading) : null;
+        double la = from?.Lat ?? day.LastLat ?? s.OfficeLat, lo = from?.Lng ?? day.LastLng ?? s.OfficeLng;
+        var order = FleetCalc.OrderStops(la, lo, todo.Select(j => new StopPoint(j.Id, j.Lat, j.Lng)).ToList(),
+            string.Equals(r.Mode, "farthest", StringComparison.OrdinalIgnoreCase));
+        var seq = 1;
+        foreach (var j in done.OrderBy(j => j.DoneUtc ?? j.ArrivedUtc ?? DateTime.MaxValue)) j.Sequence = seq++;
+        foreach (var jid in order) todo.First(j => j.Id == jid).Sequence = seq++;
+        foreach (var j in todo) { j.LegStartUtc = null; j.LegPlannedKm = null; j.LegPlannedMinutes = null; j.LegFuelAed = null; }
+        await db.SaveChangesAsync(ct);
+        if (!busy) { await fleet.StartNextLegAsync(day, day.LastLat, day.LastLng, ct); await db.SaveChangesAsync(ct); }
+        return Ok(await DayDtoAsync(day, false, ct));
+    }
+
+    public record OutcomeRequest(string Status, string? Note, string? RescheduleDate, bool? VehicleFull, string? RejectReason = null, Guid? VoiceId = null);
 
     [HttpPost("jobs/{id:guid}/outcome")]
     [RequestSizeLimit(20_000_000)]
@@ -259,8 +327,17 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         var r = System.Text.Json.JsonSerializer.Deserialize<OutcomeRequest>(data, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         if (!Enum.TryParse<FleetJobStatus>(r.Status, true, out var st) || st is FleetJobStatus.Pending or FleetJobStatus.Arrived)
             return BadRequest(new { message = "Choose what happened." });
-        job.Status = st; job.DoneUtc = DateTime.UtcNow; job.OutcomeNote = string.IsNullOrWhiteSpace(r.Note) ? null : r.Note.Trim();
+        var wasOpen = job.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading;
+        job.Status = st; job.DoneUtc = DateTime.UtcNow;
+        if (!string.IsNullOrWhiteSpace(r.Note)) { job.OutcomeNote = r.Note.Trim(); job.OutcomeNoteAr = null; }
         job.VehicleFull = r.VehicleFull;
+        job.RejectReason = st == FleetJobStatus.Rejected && Enum.TryParse<RejectReason>(r.RejectReason, true, out var rr) ? rr : RejectReason.None;
+        // v0.12 (point 31): the spoken note (recorded first) is the outcome note, in English and Arabic
+        if (r.VoiceId is Guid vid && await db.VoiceNotes.FirstOrDefaultAsync(v => v.Id == vid, ct) is { } voice)
+        {
+            voice.JobId = job.Id; job.OutcomeVoiceId = voice.Id;
+            if (voice.Done) await fleet.ApplyVoiceAsync(voice, ct);
+        }
         if (st == FleetJobStatus.Rescheduled)
         {
             var nd = ParseDate(r.RescheduleDate);
@@ -278,7 +355,15 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         job.DayId ??= await db.FleetDays.Where(d => d.DriverId == me.Id && d.Status == FleetDayStatus.Active).Select(d => (Guid?)d.Id).FirstOrDefaultAsync(ct);
         job.UpdatedUtc = DateTime.UtcNow;
         audit.Log(me.Id, "FleetJob" + st, nameof(FleetJob), job.Id, job.OutcomeNote);
+        if (wasOpen && job.DayId is Guid dayId && job.LegStartUtc is DateTime legStart)
+            job.LegActualKm = await fleet.GpsKmAsync(dayId, legStart, job.ArrivedUtc ?? job.DoneUtc.Value, ct);
         await db.SaveChangesAsync(ct);
+        // the next stop starts by itself with its own estimates (point 8)
+        if (wasOpen && job.DayId is Guid did && await db.FleetDays.FirstOrDefaultAsync(d => d.Id == did && d.Status == FleetDayStatus.Active, ct) is { } day)
+        {
+            await fleet.StartNextLegAsync(day, job.ArrivedLat ?? day.LastLat, job.ArrivedLng ?? day.LastLng, ct);
+            await db.SaveChangesAsync(ct);
+        }
         return Ok(JobDto(job, new()));
     }
 
@@ -336,7 +421,13 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         else if (kind == "job")
         {
             var j = await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
-            if (j is not null && (IsOffice(me) || j.DriverId == me.Id)) path = j.OutcomePhotoPath;
+            if (j is not null && (IsOffice(me) || j.DriverId == me.Id || await HelperOfAsync(me.Id, j, ct))) path = j.OutcomePhotoPath;
+        }
+        else if (kind == "item")
+        {
+            var i = await db.FleetItems.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+            var j = i is null ? null : await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == i.JobId, ct);
+            if (j is not null && (IsOffice(me) || j.DriverId == me.Id || await HelperOfAsync(me.Id, j, ct))) path = i!.PhotoPath;
         }
         if (path is null) return NotFound();
         var full = files.FullPath(path);
@@ -356,6 +447,8 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         if (d is null || string.IsNullOrWhiteSpace(r.DonorName)) return BadRequest(new { message = "Date and donor name are needed." });
         var job = new FleetJob();
         Apply(job, r, d.Value);
+        await fleet.ApplyPinAsync(job, ct);
+        await LinkToRunningDayAsync(job, ct);
         db.FleetJobs.Add(job);
         await db.SaveChangesAsync(ct);
         return Ok(JobDto(job, new()));
@@ -370,8 +463,9 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         var d = ParseDate(r.Date);
         if (job is null) return NotFound();
         if (d is null || string.IsNullOrWhiteSpace(r.DonorName)) return BadRequest(new { message = "Date and donor name are needed." });
-        if (job.DriverId != r.DriverId) job.DayId = null;
+        if (job.DriverId != r.DriverId && job.Status == FleetJobStatus.Pending) job.DayId = null;
         Apply(job, r, d.Value);
+        if (job.DayId is null) await LinkToRunningDayAsync(job, ct);
         job.UpdatedUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return Ok(JobDto(job, new()));
@@ -389,6 +483,79 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         await db.SaveChangesAsync(ct);
         return NoContent();
     }
+
+    /// <summary>A donor added for today to a driver who is already out joins that driver's running day.</summary>
+    private async Task LinkToRunningDayAsync(FleetJob job, CancellationToken ct)
+    {
+        if (job.Date != Today() || job.DriverId is not Guid drv) return;
+        var day = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.DriverId == drv && x.Status == FleetDayStatus.Active, ct);
+        if (day is null) return;
+        job.DayId = day.Id; job.VehicleId = day.VehicleId;
+        if (job.Sequence == 0) job.Sequence = 1 + (await db.FleetJobs.Where(x => x.DayId == day.Id).MaxAsync(x => (int?)x.Sequence, ct) ?? 0);
+    }
+
+    // ------------------------------------------------------------------ Excel upload of the day's donors (point 1)
+    /// <summary>
+    /// Supervisor uploads the donors as Excel (.xlsx) or CSV. Columns (any order, English or Arabic headings): Date, Driver
+    /// (employee no. or name), Donor, Mobile, Address / Area, Map link (or "lat, lng"), Items, Note, Order.
+    /// A row for the same donor, date and driver that is already planned is updated instead of added twice.
+    /// </summary>
+    [HttpPost("jobs/import")]
+    [RequestSizeLimit(10_000_000)]
+    public async Task<IActionResult> Import(IFormFile file, [FromForm] string? date, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        List<string[]> rows;
+        await using (var st = file.OpenReadStream())
+            rows = file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ? SheetReader.ReadCsv(st) : SheetReader.ReadXlsx(st);
+        if (rows.Count < 2) return BadRequest(new { message = "The file has no rows under the headings." });
+        var head = rows[0].Select(h => h.Trim().ToLowerInvariant()).ToArray();
+        int Col(params string[] names) => Array.FindIndex(head, h => names.Any(n => h == n || h.Contains(n)));
+        int cDate = Col("date", "التاريخ"), cDrv = Col("driver", "السائق"), cDonor = Col("donor", "name", "المتبرع", "الاسم"),
+            cPhone = Col("mobile", "phone", "contact", "الهاتف", "الجوال", "رقم"), cAddr = Col("address", "area", "location name", "العنوان", "المنطقة"),
+            cMap = Col("map", "google", "lat", "الخريطة", "الموقع"), cItems = Col("item", "الأغراض", "المواد"), cNote = Col("note", "ملاحظ"),
+            cSeq = Col("order", "sequence", "seq", "الترتيب");
+        if (cDonor < 0) return BadRequest(new { message = "A \"Donor\" column is needed." });
+        var fallback = ParseDate(date) ?? Today();
+        var crew = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Driver)
+            .Select(e => new { e.Id, e.EmployeeNo, e.FullName }).ToListAsync(ct);
+        int added = 0, updated = 0;
+        var problems = new List<string>();
+        for (var i = 1; i < rows.Count; i++)
+        {
+            string Cell(int c) => c >= 0 && c < rows[i].Length ? rows[i][c].Trim() : "";
+            var donor = Cell(cDonor);
+            if (donor.Length == 0) continue;
+            var d = SheetReader.ParseDate(Cell(cDate)) ?? fallback;
+            Guid? drv = null;
+            var dn = Cell(cDrv);
+            if (dn.Length > 0)
+            {
+                var hit = crew.FirstOrDefault(c => string.Equals(c.EmployeeNo, dn, StringComparison.OrdinalIgnoreCase))
+                          ?? crew.FirstOrDefault(c => string.Equals(c.FullName, dn, StringComparison.OrdinalIgnoreCase))
+                          ?? crew.FirstOrDefault(c => c.FullName.Contains(dn, StringComparison.OrdinalIgnoreCase));
+                if (hit is null) problems.Add($"Row {i + 1}: driver \"{dn}\" not found, left unassigned.");
+                drv = hit?.Id;
+            }
+            var req = new JobUpsert(d.ToString("yyyy-MM-dd"), drv, donor, NullIf(Cell(cPhone)), NullIf(Cell(cAddr)), NullIf(Cell(cMap)), null, null,
+                NullIf(Cell(cItems)), NullIf(Cell(cNote)), int.TryParse(Cell(cSeq), out var sq) ? sq : i);
+            var existing = await db.FleetJobs.FirstOrDefaultAsync(j => j.Date == d && j.DriverId == drv && j.DonorName == donor && j.Status == FleetJobStatus.Pending, ct);
+            if (existing is not null) { Apply(existing, req, d); existing.UpdatedUtc = DateTime.UtcNow; updated++; continue; }
+            var job = new FleetJob();
+            Apply(job, req, d);
+            await fleet.ApplyPinAsync(job, ct);
+            await LinkToRunningDayAsync(job, ct);
+            db.FleetJobs.Add(job);
+            if (job.Lat is null && (job.MapLink ?? "").Length > 0) problems.Add($"Row {i + 1}: the map link for {donor} has no location in it (open it and copy the full link, or type \"lat, lng\").");
+            added++;
+        }
+        audit.Log(me.Id, "FleetJobsImported", nameof(FleetJob), null, $"{file.FileName}: {added} added, {updated} updated");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { added, updated, problems });
+    }
+
+    private static string? NullIf(string s) => s.Length == 0 ? null : s;
 
     private static void Apply(FleetJob job, JobUpsert r, DateOnly d)
     {
@@ -421,29 +588,57 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
         return l.Count == 0 ? new() : await db.Employees.AsNoTracking().Where(e => l.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
     }
 
-    private object JobDto(FleetJob j, Dictionary<Guid, string> names) => new
+    private object JobDto(FleetJob j, Dictionary<Guid, string> names, List<FleetItem>? items = null)
     {
-        j.Id, date = j.Date.ToString("yyyy-MM-dd"), j.DriverId, driverName = j.DriverId is Guid d ? names.GetValueOrDefault(d) : null,
-        j.DayId, j.DonorName, j.DonorPhone, j.Address, j.MapLink, j.Lat, j.Lng, j.Items, j.Notes, j.Sequence,
-        status = j.Status.ToString(), j.ArrivedUtc, j.ArrivedDistanceM, j.DoneUtc, j.OutcomeNote, hasPhoto = j.OutcomePhotoPath != null,
-        rescheduleDate = j.RescheduleDate?.ToString("yyyy-MM-dd"), j.VehicleFull,
-        minutesThere = j.ArrivedUtc is DateTime a ? Math.Round(((j.DoneUtc ?? DateTime.UtcNow) - a).TotalMinutes) : (double?)null,
-    };
+        var times = FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc);
+        var mine = items?.Where(i => i.JobId == j.Id).ToList();
+        var stage = j.Status switch
+        {
+            FleetJobStatus.Pending => j.NearbyUtc is null ? "Driving" : "Nearby",
+            FleetJobStatus.Arrived => "Waiting",
+            FleetJobStatus.Loading => "Loading",
+            _ => "Done",
+        };
+        var stageSince = stage switch { "Driving" => j.LegStartUtc, "Nearby" => j.NearbyUtc, "Waiting" => j.ArrivedUtc, "Loading" => j.LoadingUtc, _ => j.DoneUtc };
+        return new
+        {
+            j.Id, date = j.Date.ToString("yyyy-MM-dd"), j.DriverId, driverName = j.DriverId is Guid d ? names.GetValueOrDefault(d) : null,
+            j.DayId, j.DonorName, j.DonorPhone, j.Address, j.MapLink, j.Lat, j.Lng, j.Items, j.Notes, j.Sequence,
+            status = j.Status.ToString(), j.ArrivedUtc, j.ArrivedDistanceM, j.DoneUtc, j.OutcomeNote, j.OutcomeNoteAr, hasPhoto = j.OutcomePhotoPath != null,
+            rescheduleDate = j.RescheduleDate?.ToString("yyyy-MM-dd"), j.VehicleFull,
+            minutesThere = j.ArrivedUtc is DateTime a ? Math.Round(((j.DoneUtc ?? DateTime.UtcNow) - a).TotalMinutes) : (double?)null,
+            // v0.12
+            stage, stageSince, stageMinutes = stageSince is DateTime ss && stage != "Done" ? Math.Round((DateTime.UtcNow - ss).TotalMinutes) : (double?)null,
+            j.NearbyUtc, j.LoadingUtc, j.CallCount, j.LegStartUtc, j.LegPlannedKm, j.LegPlannedMinutes, j.LegFuelAed, j.LegActualKm, j.PinCorrected,
+            rejectReason = j.RejectReason == RejectReason.None ? null : j.RejectReason.ToString(), voiceId = j.OutcomeVoiceId,
+            driveMinutes = times.DriveMinutes, waitingMinutes = times.WaitingMinutes, loadingMinutes = times.LoadingMinutes,
+            itemsCollected = mine?.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count),
+            itemsRejected = mine?.Where(i => i.Condition == ItemCondition.Rejected).Sum(i => i.Count),
+            valueLowAed = mine?.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
+            itemsToConfirm = mine?.Count(i => !i.Confirmed),
+        };
+    }
 
     private async Task<object> DayDtoAsync(FleetDay d, bool detail, CancellationToken ct)
     {
         var names = await NamesAsync(new[] { d.DriverId, d.Helper1Id ?? Guid.Empty, d.Helper2Id ?? Guid.Empty }.Where(x => x != Guid.Empty), ct);
         var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == d.VehicleId, ct);
         var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == d.Id).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).ToListAsync(ct);
+        var jobIds = jobs.Select(j => j.Id).ToList();
+        var items = await db.FleetItems.AsNoTracking().Where(i => jobIds.Contains(i.JobId)).ToListAsync(ct);
         var running = d.Status == FleetDayStatus.Active;
         var minutes = ((d.EndUtc ?? DateTime.UtcNow) - d.StartUtc).TotalMinutes;
         object? route = null, stops = null;
+        List<FleetStop> stopRows = new();
         if (detail)
         {
             route = (await db.FleetPoints.AsNoTracking().Where(p => p.DayId == d.Id).OrderBy(p => p.Utc).Select(p => new { p.Lat, p.Lng, p.Utc, p.SpeedKmh }).ToListAsync(ct));
-            stops = (await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id).OrderBy(s => s.FromUtc).ToListAsync(ct))
-                .Select(s => new { s.FromUtc, s.ToUtc, s.Lat, s.Lng, s.Minutes, s.JobId, donor = jobs.FirstOrDefault(j => j.Id == s.JobId)?.DonorName });
+            stopRows = await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id).OrderBy(s => s.FromUtc).ToListAsync(ct);
+            stops = stopRows.Select(s => new { s.FromUtc, s.ToUtc, s.Lat, s.Lng, s.Minutes, s.JobId, donor = jobs.FirstOrDefault(j => j.Id == s.JobId)?.DonorName,
+                unplanned = s.JobId is null });
         }
+        var current = running ? FleetCollectionService.Current(jobs) : null;
+        var times = jobs.Select(j => FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc)).ToList();
         return new
         {
             d.Id, status = d.Status.ToString(), d.DriverId, driverName = names.GetValueOrDefault(d.DriverId),
@@ -455,10 +650,25 @@ public class FleetController(AppDbContext db, FileStorage files, PriceService pr
             hasStartPhoto = d.StartPhotoPath != null, hasEndPhoto = d.EndPhotoPath != null,
             last = d.LastSeenUtc is null ? null : new { lat = d.LastLat, lng = d.LastLng, speedKmh = d.LastSpeedKmh, utc = d.LastSeenUtc,
                 minutesAgo = Math.Round((DateTime.UtcNow - d.LastSeenUtc.Value).TotalMinutes) },
-            atDonor = running ? jobs.FirstOrDefault(j => j.Status == FleetJobStatus.Arrived)?.DonorName : null,
-            jobsTotal = jobs.Count, jobsDone = jobs.Count(j => j.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived)),
+            atDonor = running ? jobs.FirstOrDefault(j => j.Status is FleetJobStatus.Arrived or FleetJobStatus.Loading)?.DonorName : null,
+            jobsTotal = jobs.Count, jobsDone = jobs.Count(j => j.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading)),
             collected = jobs.Count(j => j.Status == FleetJobStatus.Collected),
-            jobs = jobs.Select(j => JobDto(j, names)), route, stops,
+            // v0.12: the current leg, time breakdown, items and value
+            current = current is null ? null : JobDto(current, names, items),
+            canEnd = running && jobs.All(j => j.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading)),
+            plannedKm = Math.Round(jobs.Sum(j => j.LegPlannedKm ?? 0), 1), actualLegKm = Math.Round(jobs.Sum(j => j.LegActualKm ?? 0), 1),
+            plannedDriveMinutes = Math.Round(jobs.Sum(j => j.LegPlannedMinutes ?? 0)),
+            driveMinutesAtStops = Math.Round(times.Sum(t => t.DriveMinutes ?? 0)), waitingMinutes = Math.Round(times.Sum(t => t.WaitingMinutes ?? 0)),
+            loadingMinutes = Math.Round(times.Sum(t => t.LoadingMinutes ?? 0)), calls = jobs.Sum(j => j.CallCount),
+            unplannedStops = detail ? stopRows.Count(s => s.JobId is null) : (int?)null,
+            unplannedMinutes = detail ? Math.Round(stopRows.Where(s => s.JobId is null).Sum(s => s.Minutes)) : (double?)null,
+            itemsCollected = items.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count),
+            itemsRejected = items.Where(i => i.Condition == ItemCondition.Rejected).Sum(i => i.Count),
+            valueLowAed = items.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
+            reports = detail ? (await db.FleetReports.AsNoTracking().Where(r => r.DayId == d.Id).OrderByDescending(r => r.CreatedUtc)
+                .Select(r => new { r.Id, r.Language, r.IsPdf, r.CreatedUtc }).ToListAsync(ct)) : null,
+            jobs = jobs.Select(j => JobDto(j, names, items)), route, stops,
+            items = detail ? items.OrderBy(i => i.CreatedUtc).Select(FleetItemsController.ItemDto) : null,
         };
     }
 

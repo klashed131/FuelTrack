@@ -1,0 +1,351 @@
+// Fleet records and reports (v0.12): vehicle register details, maintenance and renewals, documents read by the AI,
+// the vehicle timeline and cost report, market value, ENOC VIP statements, fleet reports, collection reports,
+// and the admin's AI service settings.
+// (c) 2026 Faraz Moula. All rights reserved.
+using System.Globalization;
+using FuelTrack.Core.Calc;
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Auth;
+using FuelTrack.Server.Data;
+using FuelTrack.Server.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Controllers;
+
+[ApiController]
+[Authorize]
+[Route("api/fleet")]
+public class FleetRecordsController(AppDbContext db, FileStorage files, AuditService audit, AiService ai, FleetVehicleService vehicles,
+    FleetReportService reports, SettingsService settings) : ControllerBase
+{
+    private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
+    private bool IsOffice(Employee me) => me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
+    private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+    private static DateOnly? D(string? s) => DateOnly.TryParseExact(s ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+
+    // ================================================================== one vehicle
+    [HttpGet("vehicles/{id:guid}")]
+    public async Task<IActionResult> Vehicle(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (v is null) return NotFound();
+        var year = Today().AddYears(-1).AddDays(1);
+        var c = await vehicles.CostsAsync(v, year, Today(), ct);
+        var s = await settings.GetAsync();
+        return Ok(new
+        {
+            vehicle = new
+            {
+                v.Id, v.PlateNo, v.Name, v.Type, v.Make, v.Model, v.Year, status = v.Status.ToString(), fuel = v.Fuel.ToString(), petrolGrade = v.PetrolGrade?.ToString(),
+                v.CapacityTons, v.CargoLengthM, v.CargoWidthM, v.CargoHeightM, v.VipTagNo, v.LPer100Km, v.OfficialLPer100Km, v.MeasuredLPer100Km, v.MeasuredKm, v.MeasuredLitres, v.MeasuredUtc,
+                figure = FleetCalc.FleetLPer100Km(v.MeasuredLPer100Km, v.OfficialLPer100Km, s.UaeDrivingFactor, v.LPer100Km, v.Type),
+                figureSource = FleetCalc.FleetFigureSource(v.MeasuredLPer100Km, v.OfficialLPer100Km, v.LPer100Km),
+                v.OdometerDigitCount, v.OdometerDisplayType, v.LastOdometerKm, v.IsActive,
+                acquiredDate = v.AcquiredDate?.ToString("yyyy-MM-dd"), v.PurchasePriceAed, registrationExpiry = v.RegistrationExpiry?.ToString("yyyy-MM-dd"),
+                insuranceExpiry = v.InsuranceExpiry?.ToString("yyyy-MM-dd"), v.ServiceIntervalKm, v.ServiceIntervalMonths,
+                nextServiceDate = v.NextServiceDate?.ToString("yyyy-MM-dd"), v.NextServiceKm,
+                v.MarketValueLowAed, v.MarketValueHighAed, v.MarketValueUtc, v.MarketValueNote,
+            },
+            lastYear = new { c.Fuel, c.Litres, c.Maintenance, c.Renewals, c.Other, total = c.Total, c.Km, perKm = c.PerKm, c.Collections, c.Days },
+            renewals = (await vehicles.RenewalsAsync(60, ct)).Where(r => r.VehicleId == id),
+            timeline = await vehicles.TimelineAsync(v, ct),
+            aiReady = await ai.VisionReadyAsync(ct),
+        });
+    }
+
+    public record RegisterUpdate(string? Make, string? Model, int? Year, string? Status, string? PetrolGrade, double? OfficialLPer100Km,
+        string? AcquiredDate, decimal? PurchasePriceAed, string? RegistrationExpiry, string? InsuranceExpiry, int? ServiceIntervalKm,
+        int? ServiceIntervalMonths, string? NextServiceDate, double? NextServiceKm);
+
+    /// <summary>The register details of a vehicle (point 22); the basic fields stay in PUT vehicles/{id}.</summary>
+    [HttpPut("vehicles/{id:guid}/register")]
+    public async Task<IActionResult> Register(Guid id, [FromBody] RegisterUpdate r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var v = await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (v is null) return NotFound();
+        v.Make = r.Make?.Trim(); v.Model = r.Model?.Trim(); v.Year = r.Year is > 1950 and < 2100 ? r.Year : null;
+        v.Status = Enum.TryParse<FleetVehicleStatus>(r.Status, true, out var st) ? st : v.Status;
+        v.PetrolGrade = Enum.TryParse<FuelGrade>(r.PetrolGrade, true, out var g) && g != FuelGrade.Diesel ? g : null;
+        var oldOfficial = v.OfficialLPer100Km;
+        v.OfficialLPer100Km = r.OfficialLPer100Km is > 1 and < 60 ? r.OfficialLPer100Km : null;
+        if (oldOfficial != v.OfficialLPer100Km) audit.Log(me.Id, "FleetFigureChanged", nameof(FleetVehicle), v.Id, $"maker's figure {oldOfficial} → {v.OfficialLPer100Km}");
+        v.AcquiredDate = D(r.AcquiredDate); v.PurchasePriceAed = r.PurchasePriceAed;
+        v.RegistrationExpiry = D(r.RegistrationExpiry); v.InsuranceExpiry = D(r.InsuranceExpiry);
+        v.ServiceIntervalKm = r.ServiceIntervalKm is > 0 ? r.ServiceIntervalKm : null; v.ServiceIntervalMonths = r.ServiceIntervalMonths is > 0 ? r.ServiceIntervalMonths : null;
+        v.NextServiceDate = D(r.NextServiceDate); v.NextServiceKm = r.NextServiceKm;
+        v.IsActive = v.Status != FleetVehicleStatus.OffRoad || v.IsActive;
+        v.UpdatedUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    // ================================================================== records (service, repair, renewal, permit…)
+    public record RecordUpsert(string Kind, string Date, string Title, string? Details, string? Workshop, decimal? CostAed, double? OdometerKm,
+        string? ExpiryDate, string? ReferenceNo, bool? Confirmed);
+
+    [HttpPost("vehicles/{id:guid}/records")]
+    public async Task<IActionResult> AddRecord(Guid id, [FromBody] RecordUpsert r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var v = await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (v is null) return NotFound();
+        var rec = new FleetVehicleRecord { VehicleId = id, CreatedById = me.Id };
+        if (Apply(rec, r) is string err) return BadRequest(new { message = err });
+        db.FleetVehicleRecords.Add(rec);
+        FleetVehicleService.ApplyRecord(v, rec);
+        audit.Log(me.Id, "FleetRecordAdded", nameof(FleetVehicleRecord), rec.Id, $"{v.PlateNo}: {rec.Kind} {rec.Title}");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { rec.Id });
+    }
+
+    [HttpPut("records/{id:guid}")]
+    public async Task<IActionResult> EditRecord(Guid id, [FromBody] RecordUpsert r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var rec = await db.FleetVehicleRecords.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (rec is null) return NotFound();
+        if (Apply(rec, r) is string err) return BadRequest(new { message = err });
+        rec.UpdatedUtc = DateTime.UtcNow;
+        var v = await db.FleetVehicles.FirstAsync(x => x.Id == rec.VehicleId, ct);
+        FleetVehicleService.ApplyRecord(v, rec);
+        audit.Log(me.Id, "FleetRecordEdited", nameof(FleetVehicleRecord), rec.Id, $"{v.PlateNo}: {rec.Kind} {rec.Title}");
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    [HttpDelete("records/{id:guid}")]
+    public async Task<IActionResult> DeleteRecord(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var rec = await db.FleetVehicleRecords.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (rec is null) return NotFound();
+        db.FleetVehicleRecords.Remove(rec);           // the document file stays on the server (vehicle documents are kept)
+        audit.Log(me.Id, "FleetRecordDeleted", nameof(FleetVehicleRecord), rec.Id, $"{rec.Kind} {rec.Title} {rec.Date}");
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    private static string? Apply(FleetVehicleRecord rec, RecordUpsert r)
+    {
+        if (!Enum.TryParse<VehicleRecordKind>(r.Kind, true, out var k)) return "Choose what the record is.";
+        if (D(r.Date) is not DateOnly date) return "The date is needed.";
+        if (string.IsNullOrWhiteSpace(r.Title)) return "A short title is needed.";
+        rec.Kind = k; rec.Date = date; rec.Title = r.Title.Trim(); rec.Details = r.Details?.Trim(); rec.Workshop = r.Workshop?.Trim();
+        rec.CostAed = r.CostAed; rec.OdometerKm = r.OdometerKm; rec.ExpiryDate = D(r.ExpiryDate); rec.ReferenceNo = r.ReferenceNo?.Trim();
+        rec.Confirmed = r.Confirmed ?? true;
+        return null;
+    }
+
+    // ================================================================== documents read by the AI (point 25)
+    /// <summary>
+    /// Upload a vehicle document (new or old: registration card, insurance, invoice…). It is kept for the vehicle's life.
+    /// The AI reads it into a record that waits for a person to confirm it (or an empty record when the AI is not set up).
+    /// </summary>
+    [HttpPost("vehicles/{id:guid}/documents")]
+    [RequestSizeLimit(30_000_000)]
+    public async Task<IActionResult> Document(Guid id, IFormFile file, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var v = await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (v is null) return NotFound();
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        var mime = ext switch { ".pdf" => "application/pdf", ".png" => "image/png", ".webp" => "image/webp", ".jpg" or ".jpeg" => "image/jpeg", _ => "" };
+        if (mime.Length == 0) return BadRequest(new { message = "Upload a PDF or a photo (JPG, PNG)." });
+        using var ms = new MemoryStream();
+        await file.CopyToAsync(ms, ct);
+        var bytes = ms.ToArray();
+        var rec = new FleetVehicleRecord { VehicleId = id, CreatedById = me.Id, Confirmed = false, Kind = VehicleRecordKind.Other, Date = Today(), Title = Path.GetFileNameWithoutExtension(file.FileName) };
+        var rel = Path.Combine(id.ToString("N"), rec.Id.ToString("N") + ext);
+        var full = files.Under("documents", "vehicles", rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        await System.IO.File.WriteAllBytesAsync(full, bytes, ct);
+        rec.DocumentPath = rel; rec.DocumentName = file.FileName;
+        var read = await ai.ReadDocumentAsync(bytes, mime, ct);
+        if (read is not null)
+        {
+            rec.AiJson = System.Text.Json.JsonSerializer.Serialize(read);
+            if (Enum.TryParse<VehicleRecordKind>(read.Kind, true, out var k)) rec.Kind = k;
+            if (!string.IsNullOrWhiteSpace(read.Title)) rec.Title = read.Title.Length > 200 ? read.Title[..200] : read.Title;
+            if (D(read.Date) is DateOnly dd) rec.Date = dd;
+            rec.ExpiryDate = D(read.ExpiryDate); rec.ReferenceNo = read.ReferenceNo; rec.CostAed = read.CostAed; rec.OdometerKm = read.OdometerKm;
+            rec.Workshop = read.Workshop; rec.Details = read.Details;
+        }
+        db.FleetVehicleRecords.Add(rec);
+        audit.Log(me.Id, "FleetDocumentUploaded", nameof(FleetVehicleRecord), rec.Id, $"{v.PlateNo}: {file.FileName}");
+        await db.SaveChangesAsync(ct);
+        return Ok(new
+        {
+            rec.Id, read = read is not null, plateOnDocument = read?.PlateNo, plateMatches = read?.PlateNo is null || Norm(read.PlateNo).EndsWith(Norm(v.PlateNo)),
+            record = new { kind = rec.Kind.ToString(), date = rec.Date.ToString("yyyy-MM-dd"), rec.Title, rec.Details, rec.Workshop, rec.CostAed, rec.OdometerKm,
+                expiryDate = rec.ExpiryDate?.ToString("yyyy-MM-dd"), rec.ReferenceNo },
+        });
+    }
+
+    private static string Norm(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+
+    [HttpGet("records/{id:guid}/document")]
+    public async Task<IActionResult> DocumentFile(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var rec = await db.FleetVehicleRecords.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (rec?.DocumentPath is null) return NotFound();
+        var full = files.Under("documents", "vehicles", rec.DocumentPath);
+        if (!System.IO.File.Exists(full)) return NotFound();
+        var type = Path.GetExtension(full) switch { ".pdf" => "application/pdf", ".png" => "image/png", ".webp" => "image/webp", _ => "image/jpeg" };
+        return PhysicalFile(full, type, rec.DocumentName);
+    }
+
+    // ================================================================== market value (point 28)
+    [HttpPost("vehicles/{id:guid}/market-value")]
+    public async Task<IActionResult> MarketValue(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var v = await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (v is null) return NotFound();
+        if (!await ai.VisionReadyAsync(ct)) return BadRequest(new { message = "The AI service is not set up yet (Settings → AI services)." });
+        var (lo, hi, note) = await ai.MarketValueAsync($"{v.Make} {v.Model} {v.Name} ({v.Type}, {v.CapacityTons} t)".Trim(), v.Year, v.LastOdometerKm, v.Status.ToString(), ct);
+        if (lo is null) return BadRequest(new { message = "The AI could not find enough prices for this vehicle. Try again later or add the make, model and year." });
+        v.MarketValueLowAed = lo; v.MarketValueHighAed = hi ?? lo; v.MarketValueNote = note; v.MarketValueUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return Ok(new { v.MarketValueLowAed, v.MarketValueHighAed, v.MarketValueNote, v.MarketValueUtc });
+    }
+
+    // ================================================================== reports
+    /// <summary>Cost and history report for one vehicle (point 27). Opens as a branded page that prints / saves as PDF.</summary>
+    [HttpGet("vehicles/{id:guid}/report")]
+    public async Task<IActionResult> VehicleReport(Guid id, [FromQuery] string? from, [FromQuery] string? to, [FromQuery] string? lang, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (v is null) return NotFound();
+        var t = D(to) ?? Today();
+        var f = D(from) ?? v.AcquiredDate ?? t.AddYears(-1).AddDays(1);
+        return Content(await vehicles.ReportHtmlAsync(v, f, t, lang == "ar", ct), "text/html; charset=utf-8");
+    }
+
+    [HttpGet("fleet-report")]
+    public async Task<IActionResult> FleetReport([FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var t = D(to) ?? Today();
+        return Ok(await vehicles.FleetReportAsync(D(from) ?? new DateOnly(t.Year, 1, 1), t, ct));
+    }
+
+    [HttpGet("renewals")]
+    public async Task<IActionResult> Renewals([FromQuery] int? days, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        return Ok(await vehicles.RenewalsAsync(days ?? 60, ct));
+    }
+
+    /// <summary>ENOC VIP statement upload (point 37): real litres per vehicle, used to measure each vehicle's fuel figure.</summary>
+    [HttpPost("vip-statement")]
+    [RequestSizeLimit(20_000_000)]
+    public async Task<IActionResult> VipStatement(IFormFile file, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        await using var st = file.OpenReadStream();
+        var rows = file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ? SheetReader.ReadCsv(st) : SheetReader.ReadXlsx(st);
+        return Ok(await vehicles.ImportVipStatementAsync(rows, me.Id, ct));
+    }
+
+    // ---- collection reports (points 18-21)
+    /// <summary>Generate report: saves the day's branded report as PDF on the server (driver of that day or the office).</summary>
+    [HttpPost("days/{id:guid}/report")]
+    public async Task<IActionResult> GenerateDayReport(Guid id, [FromQuery] string? lang, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (d is null || (!IsOffice(me) && d.DriverId != me.Id)) return NotFound();
+        var rep = await reports.SaveDayReportAsync(id, lang == "ar", me.Id, ct);
+        return Ok(new { rep.Id, rep.IsPdf, rep.Language, rep.CreatedUtc });
+    }
+
+    [HttpGet("reports/{id:guid}/file")]
+    public async Task<IActionResult> ReportFile(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var rep = await db.FleetReports.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        var d = rep is null ? null : await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == rep.DayId, ct);
+        if (rep is null || d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
+        if (!System.IO.File.Exists(rep.Path)) return NotFound();
+        return PhysicalFile(rep.Path, rep.IsPdf ? "application/pdf" : "text/html; charset=utf-8", Path.GetFileName(rep.Path));
+    }
+
+    /// <summary>The day's report as a page (to view or print without saving).</summary>
+    [HttpGet("days/{id:guid}/report")]
+    public async Task<IActionResult> ViewDayReport(Guid id, [FromQuery] string? lang, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
+        return Content(await reports.DayHtmlAsync(id, lang == "ar", ct), "text/html; charset=utf-8");
+    }
+
+    [HttpGet("reports/summary")]
+    public async Task<IActionResult> Summary([FromQuery] string? from, [FromQuery] string? to, [FromQuery] Guid? vehicleId, [FromQuery] Guid? driverId, [FromQuery] string? area, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var t = D(to) ?? Today();
+        return Ok(await reports.SummaryAsync(new FleetReportService.Filter(D(from) ?? new DateOnly(t.Year, t.Month, 1), t, vehicleId, driverId, area), ct));
+    }
+
+    [HttpGet("reports/rejected")]
+    public async Task<IActionResult> Rejected([FromQuery] string? from, [FromQuery] string? to, [FromQuery] Guid? vehicleId, [FromQuery] Guid? driverId, [FromQuery] string? area, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var t = D(to) ?? Today();
+        return Ok(await reports.RejectedAsync(new FleetReportService.Filter(D(from) ?? new DateOnly(t.Year, t.Month, 1), t, vehicleId, driverId, area), ct));
+    }
+
+    // ================================================================== AI service settings (admin)
+    [HttpGet("ai-settings")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> GetAi(CancellationToken ct)
+    {
+        var s = await ai.GetSettingsAsync(ct);
+        static string? Mask(string? k) => string.IsNullOrWhiteSpace(k) ? null : "••••" + k[^Math.Min(4, k.Length)..];
+        return Ok(new { anthropicKey = Mask(s.AnthropicApiKey), s.Model, openAiKey = Mask(s.OpenAiApiKey), s.TranscribeModel, googleMapsKey = Mask(s.GoogleMapsApiKey) });
+    }
+
+    public record AiUpdate(string? AnthropicApiKey, string? Model, string? OpenAiApiKey, string? TranscribeModel, string? GoogleMapsApiKey, bool? ClearAnthropic, bool? ClearOpenAi, bool? ClearGoogle);
+
+    /// <summary>Keys stay on the server and are never sent back in full. An empty field keeps the saved key.</summary>
+    [HttpPut("ai-settings")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> SaveAi([FromBody] AiUpdate r, CancellationToken ct)
+    {
+        var s = await ai.GetSettingsAsync(ct);
+        static string? Pick(string? input, string? saved, bool? clear) => clear == true ? null : string.IsNullOrWhiteSpace(input) ? saved : input.Trim();
+        s = s with
+        {
+            AnthropicApiKey = Pick(r.AnthropicApiKey, s.AnthropicApiKey, r.ClearAnthropic),
+            OpenAiApiKey = Pick(r.OpenAiApiKey, s.OpenAiApiKey, r.ClearOpenAi),
+            GoogleMapsApiKey = Pick(r.GoogleMapsApiKey, s.GoogleMapsApiKey, r.ClearGoogle),
+            Model = string.IsNullOrWhiteSpace(r.Model) ? s.Model : r.Model.Trim(),
+            TranscribeModel = string.IsNullOrWhiteSpace(r.TranscribeModel) ? s.TranscribeModel : r.TranscribeModel.Trim(),
+        };
+        await ai.SaveSettingsAsync(s, ct);
+        audit.Log(User.UserId(), "AiSettingsSaved", "Settings", null, "AI service settings changed");
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+}

@@ -76,5 +76,13 @@ public enum FlagCode
 public enum FleetRole { None = 0, Driver = 1, Helper = 2, Supervisor = 3 }
 public enum FleetFuel { Petrol = 0, Diesel = 1 }
 public enum FleetDayStatus { Active = 0, Completed = 1 }
-/// <summary>Donor collection outcome.</summary>
-public enum FleetJobStatus { Pending = 0, Arrived = 1, Collected = 2, NotAvailable = 3, Rescheduled = 4, Cancelled = 5, Rejected = 6 }
+/// <summary>Donor collection state. v0.12: Arrived = at the door, waiting for the donor; Loading = the team is loading.</summary>
+public enum FleetJobStatus { Pending = 0, Arrived = 1, Collected = 2, NotAvailable = 3, Rescheduled = 4, Cancelled = 5, Rejected = 6, Loading = 7 }
+
+// ---------- Fleet collections (v0.12) ----------
+/// <summary>Condition of a collected item. Only New, Excellent and Good are collected (Tarahum rule: nothing below 65%).</summary>
+public enum ItemCondition { New = 0, Excellent = 1, Good = 2, Rejected = 3 }
+public enum RejectReason { None = 0, Damaged = 1, TooOld = 2, NotFitToDistribute = 3, Other = 4 }
+public enum FleetVehicleStatus { InUse = 0, Workshop = 1, OffRoad = 2 }
+/// <summary>A line on a vehicle's timeline.</summary>
+public enum VehicleRecordKind { Service = 0, Repair = 1, Registration = 2, Insurance = 3, Permit = 4, Purchase = 5, Fine = 6, Tyres = 7, Accident = 8, Other = 9 }

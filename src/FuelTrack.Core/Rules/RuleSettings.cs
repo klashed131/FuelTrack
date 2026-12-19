@@ -45,7 +45,10 @@ public record RuleSettings
     /// <summary>A stop at least this long at one place counts as a work visit (minutes).</summary>
     public int WorkVisitMinutes { get; init; } = 10;
     /// <summary>Bills ÷ odometer km over at least this distance give the car's measured consumption (km).</summary>
-    public double MinKmToMeasure { get; init; } = 300;
+    public double MinKmToMeasure { get; init; } = 500;
+    /// <summary>v0.12 (point 32): one UAE driving factor for every car (city traffic + A/C), applied to the maker's official
+    /// combined figure. Written into the policy; changing it re-calculates the trips.</summary>
+    public double UaeDrivingFactor { get; init; } = 1.20;
         /// <summary>Server addresses the app tries in order (office LAN first, then internet).</summary>
     public string[] ServerAddresses { get; init; } = { "http://fueltrack-server.local:5080" };
 }

@@ -60,6 +60,13 @@ builder.Services.AddScoped<FuelAccountService>();
 builder.Services.AddScoped<ReportService>();
 builder.Services.AddScoped<DemoDataService>();
 builder.Services.AddScoped<CardStatusService>();
+// v0.12 fleet collections, vehicle records and the online AI
+builder.Services.AddScoped<AiService>();
+builder.Services.AddScoped<FleetCollectionService>();
+builder.Services.AddScoped<FleetReportService>();
+builder.Services.AddScoped<FleetVehicleService>();
+builder.Services.AddHttpClient("ai", c => c.Timeout = TimeSpan.FromSeconds(120));
+builder.Services.AddHostedService<FleetHousekeeping>();
 builder.Services.AddSingleton<LivePositions>();
 builder.Services.AddSingleton<FileStorage>();
 builder.Services.AddHttpClient<RouteService>(c => c.Timeout = TimeSpan.FromSeconds(8));

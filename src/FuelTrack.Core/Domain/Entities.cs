@@ -76,6 +76,8 @@ public class Vehicle : Entity
     public double? MeasuredLitres { get; set; }
     public DateTime? MeasuredFromUtc { get; set; }
     public DateTime? MeasuredToUtc { get; set; }
+    /// <summary>v0.12 (point 32): where the maker's figure came from (car list, or the office's source when set by hand).</summary>
+    public string? FigureSourceNote { get; set; }
 
     // Odometer camera profile (set once per car from a reference photo)
     public OdometerDisplayType OdometerDisplayType { get; set; } = OdometerDisplayType.DigitalSegment;
@@ -267,6 +269,9 @@ public class FuelReceipt : Entity
     public double? UploadLng { get; set; }
     public string? OcrRawText { get; set; }
     public bool WasEdited { get; set; }
+    /// <summary>v0.12 (point 38): paid from the employee's own pocket. The litres are the employee's own fuel in the car,
+    /// personal driving uses them first, and they are never counted as Tarahum card spend.</summary>
+    public bool IsPersonal { get; set; }
     public ReceiptStatus Status { get; set; } = ReceiptStatus.Submitted;
     public Guid? ReviewedById { get; set; }
     public string? ReviewNote { get; set; }
@@ -480,6 +485,154 @@ public class FleetVehicle : Entity
     public string? OdometerDisplayType { get; set; }
     public double? LastOdometerKm { get; set; }
     public bool IsActive { get; set; } = true;
+
+    // ---- v0.12 vehicle register ----
+    /// <summary>Point 37: the maker's official L/100 km (× the UAE driving factor) until ENOC VIP statements measure it.</summary>
+    public double? OfficialLPer100Km { get; set; }
+    /// <summary>Point 37: measured from the ENOC VIP statement litres ÷ odometer km (the figure used once known).</summary>
+    public double? MeasuredLPer100Km { get; set; }
+    public double? MeasuredKm { get; set; }
+    public double? MeasuredLitres { get; set; }
+    public DateTime? MeasuredUtc { get; set; }
+    public string? Make { get; set; }
+    public string? Model { get; set; }
+    public int? Year { get; set; }
+    public FleetVehicleStatus Status { get; set; }
+    /// <summary>Petrol grade used for the fuel price (diesel vehicles always use the diesel price).</summary>
+    public FuelGrade? PetrolGrade { get; set; }
+    public DateOnly? AcquiredDate { get; set; }
+    public decimal? PurchasePriceAed { get; set; }
+    public DateOnly? RegistrationExpiry { get; set; }
+    public DateOnly? InsuranceExpiry { get; set; }
+    public int? ServiceIntervalKm { get; set; }
+    public int? ServiceIntervalMonths { get; set; }
+    public DateOnly? NextServiceDate { get; set; }
+    public double? NextServiceKm { get; set; }
+    /// <summary>AI estimate of today's UAE selling price (range, AED). Reports use the low end.</summary>
+    public decimal? MarketValueLowAed { get; set; }
+    public decimal? MarketValueHighAed { get; set; }
+    public DateTime? MarketValueUtc { get; set; }
+    public string? MarketValueNote { get; set; }
+}
+
+/// <summary>v0.12 (point 37): one fill from an ENOC VIP statement (uploaded as Excel).</summary>
+public class FleetFuelFill
+{
+    public long Id { get; set; }
+    public Guid? VehicleId { get; set; }
+    public string? TagNo { get; set; }
+    public string? PlateNo { get; set; }
+    public DateTime Utc { get; set; }
+    public double Litres { get; set; }
+    public decimal AmountAed { get; set; }
+    public string? Product { get; set; }
+    /// <summary>Same row uploaded twice is stored once.</summary>
+    public string ImportKey { get; set; } = "";
+}
+
+/// <summary>v0.12: one dated line on a vehicle's timeline (service, repair, renewal, permit, document…).</summary>
+public class FleetVehicleRecord : Entity
+{
+    public Guid VehicleId { get; set; }
+    public VehicleRecordKind Kind { get; set; }
+    public DateOnly Date { get; set; }
+    public double? OdometerKm { get; set; }
+    public string Title { get; set; } = "";
+    public string? Details { get; set; }
+    public string? Workshop { get; set; }
+    public decimal? CostAed { get; set; }
+    /// <summary>Registration, insurance or permit valid until (alerts 30 days before).</summary>
+    public DateOnly? ExpiryDate { get; set; }
+    public string? ReferenceNo { get; set; }
+    public string? DocumentPath { get; set; }
+    public string? DocumentName { get; set; }
+    /// <summary>What the AI read from the document (kept for checking), JSON.</summary>
+    public string? AiJson { get; set; }
+    /// <summary>False while the AI's reading waits for a person to confirm it.</summary>
+    public bool Confirmed { get; set; } = true;
+    public Guid? CreatedById { get; set; }
+    /// <summary>Reminder already sent for this expiry date.</summary>
+    public DateTime? ReminderSentUtc { get; set; }
+}
+
+/// <summary>v0.12: every call the driver made to a donor from the app (counted per stop).</summary>
+public class FleetCall
+{
+    public long Id { get; set; }
+    public Guid JobId { get; set; }
+    public Guid? ByEmployeeId { get; set; }
+    public DateTime Utc { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>v0.12: where the van actually stopped for a donor, to correct that donor's pin next time.</summary>
+public class FleetDonorPin
+{
+    public long Id { get; set; }
+    /// <summary>Donor's phone digits (last 9), or the donor name in lower case when there is no phone.</summary>
+    public string DonorKey { get; set; } = "";
+    public double Lat { get; set; }
+    public double Lng { get; set; }
+    public DateTime Utc { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>v0.12: a spoken note (driver never types): the recording, what was said and the English / Arabic text.</summary>
+public class VoiceNote : Entity
+{
+    public Guid? JobId { get; set; }
+    public Guid? ItemId { get; set; }
+    public Guid? ByEmployeeId { get; set; }
+    public string AudioPath { get; set; } = "";
+    /// <summary>Language heard: ur, ar or en.</summary>
+    public string? Language { get; set; }
+    public string? Original { get; set; }
+    public string? TextEn { get; set; }
+    public string? TextAr { get; set; }
+    /// <summary>Reason picked from the list by what was said (rejected items), if any.</summary>
+    public RejectReason? Reason { get; set; }
+    /// <summary>Waiting = not transcribed yet (no AI service, or it failed; tried again later).</summary>
+    public bool Done { get; set; }
+}
+
+/// <summary>v0.12: a group of items collected (or rejected) at a stop, from one photo. Counts are confirmed by the driver.</summary>
+public class FleetItem : Entity
+{
+    public Guid JobId { get; set; }
+    public Guid? DayId { get; set; }
+    /// <summary>Photo the group was identified from (several groups can share one photo).</summary>
+    public string? PhotoPath { get; set; }
+    public Guid PhotoId { get; set; }
+    public string Category { get; set; } = "";          // e.g. Sofa, Cupboard, TV, Toys, Plates
+    public string? CategoryAr { get; set; }
+    public string? Description { get; set; }            // e.g. "5-seater sofa set", "TV, 55 inch"
+    public string? DescriptionAr { get; set; }
+    public string? Brand { get; set; }                  // "Unknown" when no logo is visible
+    public string? Size { get; set; }
+    public int Count { get; set; } = 1;
+    /// <summary>What the AI counted before the driver confirmed (kept to show what was changed).</summary>
+    public int? AiCount { get; set; }
+    public ItemCondition Condition { get; set; } = ItemCondition.Good;
+    /// <summary>AI condition score 0-100 (below 65 the app suggests Rejected).</summary>
+    public int? AiScore { get; set; }
+    public RejectReason RejectReason { get; set; }
+    public string? RejectNote { get; set; }
+    public string? RejectNoteAr { get; set; }
+    /// <summary>Typical UAE second-hand price range for ONE item in this condition (AED). Totals use the low end × count.</summary>
+    public decimal? UnitValueLowAed { get; set; }
+    public decimal? UnitValueHighAed { get; set; }
+    public bool ValueEditedByUser { get; set; }
+    public string? AiJson { get; set; }
+    public bool Confirmed { get; set; }
+    public Guid? ByEmployeeId { get; set; }
+}
+
+/// <summary>v0.12: a branded collection report saved on the server (PDF, or the HTML page when no PDF printer is available).</summary>
+public class FleetReport : Entity
+{
+    public Guid DayId { get; set; }
+    public string Language { get; set; } = "en";
+    public string Path { get; set; } = "";
+    public bool IsPdf { get; set; }
+    public Guid? ByEmployeeId { get; set; }
 }
 
 /// <summary>A driver's working day with one vehicle: km out/in, time out/in, the route and every stop.</summary>
@@ -564,6 +717,26 @@ public class FleetJob : Entity
     public DateOnly? RescheduleDate { get; set; }
     /// <summary>Driver's answer after the stop: true = vehicle full, false = still has space.</summary>
     public bool? VehicleFull { get; set; }
+
+    // ---- v0.12: legs, arrival in three steps, voice notes, items ----
+    /// <summary>First time the phone was within ~500 m of the pin.</summary>
+    public DateTime? NearbyUtc { get; set; }
+    /// <summary>Team let in and loading (ArrivedUtc → LoadingUtc = waiting for the donor).</summary>
+    public DateTime? LoadingUtc { get; set; }
+    public int CallCount { get; set; }
+    /// <summary>When the drive to this stop began (day start or the previous stop's "Done here").</summary>
+    public DateTime? LegStartUtc { get; set; }
+    public double? LegPlannedKm { get; set; }
+    public double? LegPlannedMinutes { get; set; }
+    public decimal? LegFuelAed { get; set; }
+    /// <summary>GPS km actually driven on this leg (worked out when the stop is done).</summary>
+    public double? LegActualKm { get; set; }
+    /// <summary>The donor's pin was moved from an earlier visit (where the van really stopped).</summary>
+    public bool PinCorrected { get; set; }
+    public RejectReason RejectReason { get; set; }
+    /// <summary>Outcome note in Arabic (OutcomeNote is English); filled by the voice note.</summary>
+    public string? OutcomeNoteAr { get; set; }
+    public Guid? OutcomeVoiceId { get; set; }
 }
 
 

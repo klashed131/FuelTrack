@@ -1,4 +1,4 @@
-﻿using FuelTrack.Core.Calc;
+using FuelTrack.Core.Calc;
 using FuelTrack.Core.Domain;
 using FuelTrack.Core.Ocr;
 using FuelTrack.Core.Prices;
@@ -57,6 +57,11 @@ Console.WriteLine("Distance decision & fuel");
     Check("odometer wins when both agree", d1.FinalKm == 42 && d1.Source == DistanceSource.Odometer && !d1.Mismatch);
     var d2 = FuelCalculator.DecideDistance(30, 42, 15);
     Check($"mismatch flagged ({d2.DifferencePct}%)", d2.Mismatch);
+    Check("v0.12: on a mismatch the lower (GPS 30 km) counts until the office confirms", d2.FinalKm == 30 && d2.Source == DistanceSource.Gps);
+    var d2b = FuelCalculator.DecideDistance(30, 42, 15, officeConfirmed: true);
+    Check("office confirmed the photo: odometer 42 km counts", d2b.FinalKm == 42 && d2b.Source == DistanceSource.Odometer && d2b.Mismatch);
+    var d2c = FuelCalculator.DecideDistance(50, 42, 15);
+    Check("odometer lower than GPS: odometer counts", d2c.FinalKm == 42 && d2c.Source == DistanceSource.Odometer);
     var d3 = FuelCalculator.DecideDistance(3.2, 4, 15);
     Check("short trip: 1 km rounding not flagged", !d3.Mismatch);
     var d5 = FuelCalculator.DecideDistance(10, 12.5, 15);
@@ -68,6 +73,8 @@ Console.WriteLine("Distance decision & fuel");
     var l = FuelCalculator.EffectiveLPer100Km(car);
     var est = FuelCalculator.Estimate(42, l, 3.16m);
     Check($"42 km @ {l} L/100 → {est.Litres} L = {est.CostAed} AED", est.Litres == 3.86 && est.CostAed == 12.20m);
+    var measured = new Vehicle { RatedLPer100Km = 7, CityFactor = 1.20, MeasuredLPer100Km = 5.1, LearnedLPer100Km = 6 };
+    Check($"v0.12: figure = maker's 7.0 × 1.20 = {FuelCalculator.EffectiveLPer100Km(measured)}, bills never change it", FuelCalculator.EffectiveLPer100Km(measured) == 8.4);
 
     var fills = new[]
     {
@@ -192,6 +199,75 @@ Console.WriteLine("Fuel price parser");
         p[FuelGrade.Special95] == 3.16m && p[FuelGrade.Super98] == 3.28m && p[FuelGrade.EPlus91] == 3.09m && p[FuelGrade.Diesel] == 4.24m);
     var table = "<tr><td>Special 95</td><td>AED 3.16</td></tr><tr><td>Super 98</td><td>AED 3.28</td></tr><tr><td>E-Plus 91</td><td>AED 3.09</td></tr>";
     Check("parses table layout", FuelPriceParser.IsComplete(FuelPriceParser.Parse(table)));
+}
+
+Console.WriteLine("Fuel account with personal fuel (v0.12, point 38)");
+{
+    var t = new DateTime(2026, 12, 1, 6, 0, 0, DateTimeKind.Utc);
+    // 50 L card fill, 20 L of work, 20 L of personal driving on Tarahum fuel, then 15 L paid from own pocket
+    var ev = new[]
+    {
+        new FuelEvent(t, 50, 150, 0, true),
+        new FuelEvent(t.AddDays(1), 20, 0, 200, false),
+        new FuelEvent(t.AddDays(2), 20, 0, 200, false, IsPersonal: true),
+        new FuelEvent(t.AddDays(3), 15, 45, 0, true, IsPersonal: true),
+    };
+    var a = FuelAccount.Compute(ev, 60, 10);
+    Check($"personal driving on Tarahum fuel, 15 L paid back → 5 L still owed ({a.NonWorkLitres} L)", a.NonWorkLitres == 5 && a.RepaidLitres == 15);
+    Check($"Tarahum fuel in the car = 25 L ({a.InCarLitres})", a.InCarLitres == 25);
+    // own fuel first: 10 L personal bill, then 8 L personal driving uses it, Tarahum's untouched
+    var ev2 = new[]
+    {
+        new FuelEvent(t, 40, 120, 0, true),
+        new FuelEvent(t.AddDays(1), 10, 30, 0, true, IsPersonal: true),
+        new FuelEvent(t.AddDays(2), 8, 0, 80, false, IsPersonal: true),
+        new FuelEvent(t.AddDays(3), 10, 0, 100, false),
+    };
+    var b = FuelAccount.Compute(ev2, 60, 10);
+    Check($"personal driving used own fuel first (non-work {b.NonWorkLitres} L, own left {b.PersonalInCarLitres} L)", b.NonWorkLitres == 0 && b.PersonalInCarLitres == 2 && b.InCarLitres == 30);
+    // card fuel above a full tank still counts as non-work, own fuel goes first
+    var ev3 = new[] { new FuelEvent(t, 60, 180, 0, true), new FuelEvent(t.AddDays(5), 60, 180, 0, true) };
+    var c = FuelAccount.Compute(ev3, 60, 10);
+    Check($"two full tanks with no trips → 60 L non-work ({c.NonWorkLitres})", c.NonWorkLitres == 60);
+}
+
+Console.WriteLine("Fleet collections (v0.12)");
+{
+    // Tarahum and three donors east of it at 2, 10 and 20 km
+    double oLat = 25.2321, oLng = 55.5612;
+    var a = new StopPoint(Guid.NewGuid(), 25.2321, 55.5612 + 0.0199);   // ~2 km
+    var b = new StopPoint(Guid.NewGuid(), 25.2321, 55.5612 + 0.0994);   // ~10 km
+    var c = new StopPoint(Guid.NewGuid(), 25.2321, 55.5612 + 0.1988);   // ~20 km
+    var none = new StopPoint(Guid.NewGuid(), null, null);
+    var near = FleetCalc.OrderStops(oLat, oLng, new[] { c, none, a, b }, farthestFirst: false);
+    Check("nearest first: 2 → 10 → 20 km, unknown last", near.SequenceEqual(new[] { a.Id, b.Id, c.Id, none.Id }));
+    var far = FleetCalc.OrderStops(oLat, oLng, new[] { a, b, c }, farthestFirst: true);
+    Check("farthest first: 20 → 10 → 2 km", far.SequenceEqual(new[] { c.Id, b.Id, a.Id }));
+    Check("nearby within 500 m", FleetCalc.IsNearby(25.2321, 55.5612, 25.2321, 55.5612 + 0.004) && !FleetCalc.IsNearby(25.2321, 55.5612, 25.2321, 55.5612 + 0.006));
+
+    var t0 = new DateTime(2026, 12, 20, 5, 0, 0, DateTimeKind.Utc);
+    var st = FleetCalc.Times(t0, t0.AddMinutes(25), t0.AddMinutes(40), t0.AddMinutes(70));
+    Check($"drive 25 / wait 15 / load 30 ({st})", st == new StopTimes(25, 15, 30));
+    var old = FleetCalc.Times(t0, t0.AddMinutes(25), null, t0.AddMinutes(70));
+    Check("before v0.12: arrived → done counts as loading", old == new StopTimes(25, null, 45));
+
+    Check("donor key from phone", FleetCalc.DonorKey("+971 50 123 4567", "X") == "tel:501234567" && FleetCalc.DonorKey("050-1234567", null) == "tel:501234567");
+    Check("donor key from name", FleetCalc.DonorKey(null, "  Ahmed  Ali ") == "name:ahmed ali");
+
+    Check("score 64 suggests Rejected, 65 Good", FleetCalc.SuggestCondition(64) == ItemCondition.Rejected && FleetCalc.SuggestCondition(65) == ItemCondition.Good);
+    Check("score 95 New, 80 Excellent", FleetCalc.SuggestCondition(95) == ItemCondition.New && FleetCalc.SuggestCondition(80) == ItemCondition.Excellent);
+    var v = FleetCalc.UnitValue(400, 600, ItemCondition.Excellent);
+    Check($"excellent sofa 400-600 → {v.Low}-{v.High} AED", v.Low == 280 && v.High == 540);
+    Check("report value = low end × count, rejected 0",
+        FleetCalc.ReportValue(ItemCondition.Good, 100, 2) == 200 && FleetCalc.ReportValue(ItemCondition.Rejected, 5, 50) == 0);
+
+    Check("reason: broken → Damaged", FleetCalc.MatchReason("The table leg is broken") == RejectReason.Damaged);
+    Check("reason: Arabic old → TooOld", FleetCalc.MatchReason("الكنبة قديمة جدا") == RejectReason.TooOld);
+    Check("reason: Urdu broken → Damaged", FleetCalc.MatchReason("یہ کرسی ٹوٹی ہوئی ہے") == RejectReason.Damaged);
+    Check("reason: nothing matches → Other", FleetCalc.MatchReason("donor changed mind") == RejectReason.Other);
+
+    var leg = FleetCalc.LegFuel(12.5, 15, 2.95m);
+    Check($"leg 12.5 km at 15 L/100 → {leg.Litres} L, {leg.CostAed} AED", leg.Litres == 1.88 && leg.CostAed == 5.55m);
 }
 
 Console.WriteLine($"\n{pass} passed, {fail} failed");

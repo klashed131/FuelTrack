@@ -171,6 +171,40 @@ public class RouteService(HttpClient http, IConfiguration config, ILogger<RouteS
     }
 
     /// <summary>
+    /// v0.12: road km and drive minutes for a leg between two stops. Google Maps when an admin added a key
+    /// (Settings → AI services), otherwise the free OpenStreetMap route service. (null, null) when neither answers.
+    /// </summary>
+    public async Task<(double? Km, double? Minutes, string Source)> LegAsync(double lat1, double lng1, double lat2, double lng2, string? googleKey, CancellationToken ct = default)
+    {
+        if (!string.IsNullOrWhiteSpace(googleKey))
+        {
+            try
+            {
+                var url = FormattableString.Invariant($"https://maps.googleapis.com/maps/api/distancematrix/json?origins={lat1},{lng1}&destinations={lat2},{lng2}&departure_time=now&key={Uri.EscapeDataString(googleKey)}");
+                using var doc = JsonDocument.Parse(await http.GetStringAsync(url, ct));
+                var el = doc.RootElement.GetProperty("rows")[0].GetProperty("elements")[0];
+                if (el.GetProperty("status").GetString() == "OK")
+                {
+                    var km = el.GetProperty("distance").GetProperty("value").GetDouble() / 1000.0;
+                    var sec = (el.TryGetProperty("duration_in_traffic", out var dt) ? dt : el.GetProperty("duration")).GetProperty("value").GetDouble();
+                    return (Math.Round(km, 1), Math.Round(sec / 60.0, 0), "Google Maps");
+                }
+            }
+            catch (Exception ex) { log.LogWarning(ex, "Google leg lookup failed"); }
+        }
+        try
+        {
+            var url = FormattableString.Invariant($"{BaseUrl}/route/v1/driving/{lng1},{lat1};{lng2},{lat2}?overview=false");
+            using var doc = JsonDocument.Parse(await http.GetStringAsync(url, ct));
+            var routes = doc.RootElement.GetProperty("routes");
+            if (routes.GetArrayLength() == 0) return (null, null, "");
+            var r = routes[0];
+            return (Math.Round(r.GetProperty("distance").GetDouble() / 1000.0, 1), Math.Round(r.GetProperty("duration").GetDouble() / 60.0, 0), "OpenStreetMap");
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Leg lookup failed"); return (null, null, ""); }
+    }
+
+    /// <summary>
     /// Shortest route that passes no Salik gate (staff pay Salik themselves). Falls back to the shortest route when
     /// no toll-free alternative is found. Returns (km, tollFree) or (null, false) when routing is unavailable.
     /// </summary>

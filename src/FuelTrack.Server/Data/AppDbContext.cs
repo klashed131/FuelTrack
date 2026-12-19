@@ -30,6 +30,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<FleetPoint> FleetPoints => Set<FleetPoint>();
     public DbSet<FleetStop> FleetStops => Set<FleetStop>();
     public DbSet<FleetJob> FleetJobs => Set<FleetJob>();
+    public DbSet<FleetVehicleRecord> FleetVehicleRecords => Set<FleetVehicleRecord>();
+    public DbSet<FleetCall> FleetCalls => Set<FleetCall>();
+    public DbSet<FleetDonorPin> FleetDonorPins => Set<FleetDonorPin>();
+    public DbSet<VoiceNote> VoiceNotes => Set<VoiceNote>();
+    public DbSet<FleetItem> FleetItems => Set<FleetItem>();
+    public DbSet<FleetReport> FleetReports => Set<FleetReport>();
+    public DbSet<FleetFuelFill> FleetFuelFills => Set<FleetFuelFill>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -147,5 +154,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FleetPoint>(e => e.HasIndex(x => new { x.DayId, x.Utc }));
         b.Entity<FleetStop>(e => e.HasIndex(x => x.DayId));
         b.Entity<FleetJob>(e => { e.HasIndex(x => new { x.Date, x.DriverId }); e.Property(x => x.DonorName).HasMaxLength(200); });
+        // Fleet collections (v0.12)
+        b.Entity<FleetJob>(e => e.Property(x => x.LegFuelAed).HasPrecision(10, 2));
+        b.Entity<FleetVehicle>(e => { e.Property(x => x.PurchasePriceAed).HasPrecision(12, 2); e.Property(x => x.MarketValueLowAed).HasPrecision(12, 2); e.Property(x => x.MarketValueHighAed).HasPrecision(12, 2); });
+        b.Entity<FleetVehicleRecord>(e => { e.HasIndex(x => new { x.VehicleId, x.Date }); e.HasIndex(x => x.ExpiryDate); e.Property(x => x.CostAed).HasPrecision(12, 2); e.Property(x => x.Title).HasMaxLength(200); });
+        b.Entity<FleetCall>(e => e.HasIndex(x => x.JobId));
+        b.Entity<FleetDonorPin>(e => { e.HasIndex(x => x.DonorKey); e.Property(x => x.DonorKey).HasMaxLength(200); });
+        b.Entity<VoiceNote>(e => { e.HasIndex(x => x.JobId); e.HasIndex(x => x.ItemId); e.Property(x => x.Id).ValueGeneratedNever(); });
+        b.Entity<FleetItem>(e => { e.HasIndex(x => x.JobId); e.HasIndex(x => x.DayId); e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.UnitValueLowAed).HasPrecision(12, 2); e.Property(x => x.UnitValueHighAed).HasPrecision(12, 2); e.Property(x => x.Category).HasMaxLength(100); });
+        b.Entity<FleetReport>(e => e.HasIndex(x => x.DayId));
+        b.Entity<FleetFuelFill>(e => { e.HasIndex(x => x.ImportKey).IsUnique(); e.HasIndex(x => new { x.VehicleId, x.Utc }); e.Property(x => x.AmountAed).HasPrecision(10, 2); e.Property(x => x.ImportKey).HasMaxLength(200); });
     }
 }

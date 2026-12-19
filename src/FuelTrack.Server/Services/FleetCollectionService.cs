@@ -1,0 +1,270 @@
+// Fleet collections (v0.12): legs and their estimates, Nearby, donor pins, spoken notes and item photos.
+// Agreed points 1-17, 30 and 31 of "Tarahum Logistics: fleet collections proposal" (19 Dec 2026).
+// (c) 2026 Faraz Moula. All rights reserved.
+using FuelTrack.Core.Calc;
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Services;
+
+public class FleetCollectionService(AppDbContext db, RouteService routes, PriceService prices, SettingsService settings, AiService ai,
+    FileStorage files, ILogger<FleetCollectionService> log)
+{
+    // ------------------------------------------------------------------ fuel for a working day and for a leg
+    public static FuelGrade GradeOf(FleetVehicle? v) => v?.Fuel == FleetFuel.Diesel ? FuelGrade.Diesel : v?.PetrolGrade ?? FuelGrade.Special95;
+
+    /// <summary>
+    /// Litres and cost of a working day: odometer km when they make sense, otherwise GPS km, × the vehicle's L/100 km ×
+    /// the month's price for its own fuel. (How the L/100 km figure is set is point 37, waiting for Faraz's yes.)
+    /// </summary>
+    public async Task RecalcDayFuelAsync(FleetDay day, CancellationToken ct = default)
+    {
+        var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == day.VehicleId, ct);
+        var odoKm = day.EndOdometerKm - day.StartOdometerKm;
+        var useKm = odoKm is > 0 && (day.GpsKm < 1 || odoKm < day.GpsKm * 1.6 + 20) ? odoKm.Value : day.GpsKm;
+        var lp100 = await FigureAsync(v, ct);
+        day.Litres = Math.Round(useKm * lp100 / 100, 1);
+        var price = await prices.GetAsync(day.StartUtc, GradeOf(v));
+        day.FuelCostAed = price is decimal pr ? Math.Round((decimal)day.Litres.Value * pr, 2) : null;
+    }
+
+    /// <summary>Point 37: VIP-statement measured figure, else maker's figure × UAE factor, else the office's figure, else the type's.</summary>
+    private async Task<double> FigureAsync(FleetVehicle? v, CancellationToken ct)
+    {
+        var s = await settings.GetAsync();
+        return FleetCalc.FleetLPer100Km(v?.MeasuredLPer100Km, v?.OfficialLPer100Km, s.UaeDrivingFactor, v?.LPer100Km, v?.Type);
+    }
+
+    /// <summary>v0.12 fix: fleet days of a month are re-priced when that month's fuel price is saved (staff trips already were).</summary>
+    public async Task<int> RecalcMonthAsync(DateOnly month, CancellationToken ct = default)
+    {
+        var from = new DateTime(month.Year, month.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-4);
+        var to = from.AddMonths(1);
+        var days = await db.FleetDays.Where(d => d.StartUtc >= from && d.StartUtc < to && d.Status == FleetDayStatus.Completed).ToListAsync(ct);
+        foreach (var d in days) await RecalcDayFuelAsync(d, ct);
+        var jobs = await db.FleetJobs.Where(j => j.LegStartUtc >= from && j.LegStartUtc < to && j.LegPlannedKm != null).ToListAsync(ct);
+        foreach (var j in jobs.Where(j => j.VehicleId is not null))
+        {
+            var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == j.VehicleId, ct);
+            if (await prices.GetAsync(j.LegStartUtc!.Value, GradeOf(v)) is decimal p)
+                j.LegFuelAed = FleetCalc.LegFuel(j.LegPlannedKm!.Value, await FigureAsync(v, ct), p).CostAed;
+        }
+        await db.SaveChangesAsync(ct);
+        return days.Count;
+    }
+
+    // ------------------------------------------------------------------ legs
+    /// <summary>The stop the team is on or driving to: the first one without an outcome, in the day's order.</summary>
+    public static FleetJob? Current(IEnumerable<FleetJob> jobs) =>
+        jobs.Where(j => j.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading)
+            .OrderBy(j => j.Status == FleetJobStatus.Pending ? 1 : 0).ThenBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).FirstOrDefault();
+
+    /// <summary>Starts the next leg from (lat, lng): distance, drive time and fuel cost to the next stop (point 6).</summary>
+    public async Task StartNextLegAsync(FleetDay day, double? fromLat, double? fromLng, CancellationToken ct = default)
+    {
+        var jobs = await db.FleetJobs.Where(j => j.DayId == day.Id).ToListAsync(ct);
+        var next = Current(jobs);
+        if (next is null || next.Status != FleetJobStatus.Pending) return;
+        next.LegStartUtc = DateTime.UtcNow;
+        var s = await settings.GetAsync();
+        double la = fromLat ?? s.OfficeLat, lo = fromLng ?? s.OfficeLng;
+        if (next.Lat is double tLat && next.Lng is double tLng)
+        {
+            var key = (await ai.GetSettingsAsync(ct)).GoogleMapsApiKey;
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(10));
+            try
+            {
+                var leg = await routes.LegAsync(la, lo, tLat, tLng, key, cts.Token);
+                next.LegPlannedKm = leg.Km ?? Math.Round(GeoMath.HaversineKm(la, lo, tLat, tLng) * 1.3, 1);   // road ≈ 1.3 × straight line
+                next.LegPlannedMinutes = leg.Minutes;
+            }
+            catch { next.LegPlannedKm = Math.Round(GeoMath.HaversineKm(la, lo, tLat, tLng) * 1.3, 1); }
+            var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == day.VehicleId, ct);
+            if (await prices.GetAsync(DateTime.UtcNow, GradeOf(v)) is decimal p && next.LegPlannedKm is double km)
+                next.LegFuelAed = FleetCalc.LegFuel(km, await FigureAsync(v, ct), p).CostAed;
+        }
+    }
+
+    /// <summary>GPS km driven between two moments of a day (the actual length of a leg).</summary>
+    public async Task<double> GpsKmAsync(Guid dayId, DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        var pts = await db.FleetPoints.AsNoTracking().Where(p => p.DayId == dayId && p.Utc >= from && p.Utc <= to && (p.AccuracyM == null || p.AccuracyM <= 60))
+            .OrderBy(p => p.Utc).ToListAsync(ct);
+        double km = 0;
+        for (var i = 1; i < pts.Count; i++)
+        {
+            var d = GeoMath.HaversineKm(pts[i - 1].Lat, pts[i - 1].Lng, pts[i].Lat, pts[i].Lng);
+            var h = (pts[i].Utc - pts[i - 1].Utc).TotalHours;
+            if (h > 0 && d / h > 160) continue;
+            km += d;
+        }
+        return Math.Round(km, 1);
+    }
+
+    /// <summary>Marks the current stop Nearby the first time the van is within ~500 m of the pin (point 7). No tap needed.</summary>
+    public async Task CheckNearbyAsync(FleetDay day, double lat, double lng, CancellationToken ct = default)
+    {
+        var job = await db.FleetJobs.Where(j => j.DayId == day.Id && j.Status == FleetJobStatus.Pending && j.NearbyUtc == null && j.Lat != null)
+            .ToListAsync(ct);
+        foreach (var j in job.Where(j => FleetCalc.IsNearby(lat, lng, j.Lat, j.Lng))) j.NearbyUtc = DateTime.UtcNow;
+    }
+
+    // ------------------------------------------------------------------ donor pins
+    /// <summary>Saves where the van really stopped for this donor, so the pin is right next time (point 7).</summary>
+    public async Task SavePinAsync(FleetJob job, CancellationToken ct = default)
+    {
+        if (job.ArrivedLat is not double la || job.ArrivedLng is not double lo) return;
+        var key = FleetCalc.DonorKey(job.DonorPhone, job.DonorName);
+        if (key is null) return;
+        var pin = await db.FleetDonorPins.FirstOrDefaultAsync(p => p.DonorKey == key, ct);
+        if (pin is null) db.FleetDonorPins.Add(new FleetDonorPin { DonorKey = key, Lat = la, Lng = lo });
+        else { pin.Lat = la; pin.Lng = lo; pin.Utc = DateTime.UtcNow; }
+    }
+
+    /// <summary>A new collection for a donor visited before uses the corrected pin when the planned one is more than 150 m off.</summary>
+    public async Task ApplyPinAsync(FleetJob job, CancellationToken ct = default)
+    {
+        var key = FleetCalc.DonorKey(job.DonorPhone, job.DonorName);
+        if (key is null) return;
+        var pin = await db.FleetDonorPins.AsNoTracking().FirstOrDefaultAsync(p => p.DonorKey == key, ct);
+        if (pin is null) return;
+        if (job.Lat is double a && job.Lng is double b && GeoMath.HaversineKm(a, b, pin.Lat, pin.Lng) * 1000 < 150) return;
+        job.Lat = pin.Lat; job.Lng = pin.Lng; job.PinCorrected = true;
+    }
+
+    // ------------------------------------------------------------------ spoken notes (point 31)
+    /// <summary>
+    /// Recording → text (Urdu, Arabic or English) → English and Arabic, and the reason from the list for rejections.
+    /// When the AI is not set up the recording is kept and done later by the housekeeping job.
+    /// </summary>
+    public async Task ProcessVoiceAsync(VoiceNote note, CancellationToken ct = default)
+    {
+        if (note.Done) return;
+        var full = files.Under("voice", note.AudioPath);
+        if (!File.Exists(full)) return;
+        var text = await ai.TranscribeAsync(await File.ReadAllBytesAsync(full, ct), Path.GetFileName(full), ct);
+        if (string.IsNullOrWhiteSpace(text)) return;
+        note.Original = text;
+        var tr = await ai.TranslateAsync(text, ct);
+        note.Language = tr?.Language;
+        note.TextEn = tr?.En ?? text;
+        note.TextAr = tr?.Ar ?? text;
+        note.Reason = FleetCalc.MatchReason(note.TextEn + " " + text);
+        note.Done = true;
+        note.UpdatedUtc = DateTime.UtcNow;
+        await ApplyVoiceAsync(note, ct);
+    }
+
+    /// <summary>Puts the note's text on the stop or item it belongs to.</summary>
+    public async Task ApplyVoiceAsync(VoiceNote note, CancellationToken ct = default)
+    {
+        if (!note.Done) return;
+        if (note.ItemId is Guid iid && await db.FleetItems.FirstOrDefaultAsync(i => i.Id == iid, ct) is { } item)
+        {
+            item.RejectNote = note.TextEn; item.RejectNoteAr = note.TextAr;
+            if (item.Condition == ItemCondition.Rejected && note.Reason is RejectReason r && (item.RejectReason is RejectReason.None or RejectReason.Other))
+                item.RejectReason = r;
+            item.UpdatedUtc = DateTime.UtcNow;
+        }
+        else if (note.JobId is Guid jid && await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == jid, ct) is { } job && job.OutcomeVoiceId == note.Id)
+        {
+            job.OutcomeNote = note.TextEn; job.OutcomeNoteAr = note.TextAr;
+            if (job.Status == FleetJobStatus.Rejected && note.Reason is RejectReason r && job.RejectReason is RejectReason.None or RejectReason.Other)
+                job.RejectReason = r;
+            job.UpdatedUtc = DateTime.UtcNow;
+        }
+    }
+
+    // ------------------------------------------------------------------ item photos (points 11-17, 30)
+    /// <summary>
+    /// Saves an item photo and asks the AI what is in it: one unconfirmed group per category, with the AI's count, condition
+    /// score, suggested condition (Rejected below 65) and the value range for one item. The driver confirms or corrects.
+    /// When the AI is not set up, one empty group is returned for the driver to fill in by tapping.
+    /// </summary>
+    public async Task<List<FleetItem>> AnalysePhotoAsync(FleetJob job, Guid photoId, byte[] jpeg, Guid byId, CancellationToken ct = default)
+    {
+        // the same photo sent twice (weak signal) returns what was made the first time
+        var have = await db.FleetItems.Where(i => i.PhotoId == photoId).ToListAsync(ct);
+        if (have.Count > 0) return have;
+        using var ms = new MemoryStream(jpeg);
+        var path = (await files.SaveAsync("fleetitem", photoId, ms)).path;
+        var groups = await ai.IdentifyItemsAsync(jpeg, ct);
+        var items = new List<FleetItem>();
+        if (groups is null || groups.Count == 0)
+        {
+            items.Add(new FleetItem { Id = Guid.NewGuid(), JobId = job.Id, DayId = job.DayId, PhotoId = photoId, PhotoPath = path, Category = "Item",
+                Count = 1, Condition = ItemCondition.Good, ByEmployeeId = byId });
+        }
+        else
+        {
+            foreach (var g in groups)
+            {
+                var cond = FleetCalc.SuggestCondition(g.Score);
+                var item = new FleetItem
+                {
+                    Id = Guid.NewGuid(), JobId = job.Id, DayId = job.DayId, PhotoId = photoId, PhotoPath = path,
+                    Category = Trim(g.Category, 100), CategoryAr = Trim(g.CategoryAr, 100), Description = Trim(g.Description, 300),
+                    DescriptionAr = Trim(g.DescriptionAr, 300), Brand = Trim(g.Brand, 100), Size = Trim(g.Size, 100),
+                    Count = g.Count, AiCount = g.Count, AiScore = g.Score, Condition = cond, ByEmployeeId = byId,
+                    AiJson = System.Text.Json.JsonSerializer.Serialize(g),
+                };
+                if (cond == ItemCondition.Rejected) item.RejectReason = FleetCalc.MatchReason(g.ConditionNote) is var r && r != RejectReason.Other ? r : RejectReason.NotFitToDistribute;
+                SetValue(item, g.TypicalLowAed, g.TypicalHighAed);
+                items.Add(item);
+            }
+        }
+        db.FleetItems.AddRange(items);
+        return items;
+    }
+
+    /// <summary>Value of one item for its condition, from the typical second-hand range the AI found (kept in AiJson).</summary>
+    public static void SetValue(FleetItem item, decimal? typicalLow, decimal? typicalHigh)
+    {
+        if (item.ValueEditedByUser) return;
+        if (item.Condition == ItemCondition.Rejected) { item.UnitValueLowAed = 0; item.UnitValueHighAed = 0; return; }
+        if (typicalLow is decimal lo && typicalHigh is decimal hi)
+        {
+            var (l, h) = FleetCalc.UnitValue(lo, hi, item.Condition);
+            item.UnitValueLowAed = l; item.UnitValueHighAed = h;
+        }
+    }
+
+    /// <summary>The typical second-hand range the AI gave for this item (to re-value it when the condition changes).</summary>
+    public static (decimal? Low, decimal? High) TypicalRange(FleetItem item)
+    {
+        if (string.IsNullOrEmpty(item.AiJson)) return (null, null);
+        try
+        {
+            var g = System.Text.Json.JsonSerializer.Deserialize<ItemGroup>(item.AiJson);
+            return (g?.TypicalLowAed, g?.TypicalHighAed);
+        }
+        catch { return (null, null); }
+    }
+
+    private static string? Trim(string? s, int max) => s is null ? null : s.Length > max ? s[..max] : s;
+
+    // ------------------------------------------------------------------ housekeeping (daily)
+    /// <summary>Item and outcome photos are kept 3 years, then deleted (the item records and counts stay). Vehicle documents stay.</summary>
+    public async Task<int> DeleteOldPhotosAsync(CancellationToken ct = default)
+    {
+        var cutoff = DateTime.UtcNow.AddYears(-3);
+        var n = 0;
+        foreach (var i in await db.FleetItems.Where(i => i.CreatedUtc < cutoff && i.PhotoPath != null).Take(2000).ToListAsync(ct))
+        {
+            TryDelete(files.FullPath(i.PhotoPath!)); i.PhotoPath = null; n++;
+        }
+        foreach (var j in await db.FleetJobs.Where(j => j.CreatedUtc < cutoff && j.OutcomePhotoPath != null).Take(2000).ToListAsync(ct))
+        {
+            TryDelete(files.FullPath(j.OutcomePhotoPath!)); j.OutcomePhotoPath = null; n++;
+        }
+        await db.SaveChangesAsync(ct);
+        return n;
+    }
+
+    private void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch (Exception ex) { log.LogWarning(ex, "Could not delete {Path}", path); }
+    }
+}
