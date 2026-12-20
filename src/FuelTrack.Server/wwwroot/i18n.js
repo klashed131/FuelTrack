@@ -12,6 +12,10 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'Google Gemini API key (free — photos, voice notes, documents, translation)': 'مفتاح Google Gemini (مجاني — الصور، الملاحظات الصوتية، المستندات، الترجمة)',
+  'Gemini model': 'نموذج Gemini',
+  'Optional paid services (used instead of Gemini when set):': 'خدمات مدفوعة اختيارية (تُستخدم بدل Gemini عند إضافتها):',
+
   // ---- v0.11 usage & driving
   'Usage & driving': 'الاستخدام والقيادة',
   'Yesterday': 'أمس',

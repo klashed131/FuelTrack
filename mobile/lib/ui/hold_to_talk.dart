@@ -56,8 +56,9 @@ class _HoldToTalkState extends State<HoldToTalk> {
       return;
     }
     final dir = await getTemporaryDirectory();
-    _path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-    await _rec.start(const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000, sampleRate: 22050, numChannels: 1), path: _path!);
+    // WAV (16 kHz mono): read reliably by the free Gemini speech-to-text; a 30 s note is about 1 MB
+    _path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.wav';
+    await _rec.start(const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1), path: _path!);
     _started = DateTime.now();
     _tick = Timer.periodic(const Duration(milliseconds: 500), (_) { if (mounted) setState(() {}); });
     if (mounted) setState(() => _recording = true);

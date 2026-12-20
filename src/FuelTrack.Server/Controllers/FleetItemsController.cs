@@ -193,7 +193,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         sttReady = why != "no key",
         message = v.Done ? null : why switch
         {
-            "no key" => "Voice note saved, but speech-to-text is not switched on yet: an admin adds the OpenAI API key in the portal (Settings → AI services).",
+            "no key" => "Voice note saved, but speech-to-text is not switched on yet: an admin adds the free Gemini key in the portal (Settings → AI services).",
             null => "Voice note saved. The text will appear shortly.",
             _ => $"Voice note saved, but it could not be turned into text: {why}. It will be tried again later.",
         },

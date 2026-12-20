@@ -1574,6 +1574,9 @@ async function pageSettings(el) {
         ${isAdmin() ? `<div class="card"><h2>AI services</h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
           <div class="form" id="aif">
+            ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="password" autocomplete="off" id="aiK4">', 'full')}
+            ${field('Gemini model', '<input name="geminiModel" id="aiGM">')}
+            <div class="full small muted">${tr('Optional paid services (used instead of Gemini when set):')}</div>
             ${field('Anthropic (Claude) API key', '<input name="anthropicApiKey" type="password" autocomplete="off" id="aiK1">', 'full')}
             ${field('Claude model', '<input name="model" id="aiM">')}
             ${field('Speech-to-text model', '<input name="transcribeModel" id="aiT">')}
@@ -1604,9 +1607,10 @@ async function pageSettings(el) {
   };
   if ($('#aif')) {
     api('/api/fleet/ai-settings').then((a) => {
-      $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || '';
+      $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || '';
+      $('#aiK4').placeholder = a.geminiKey || 'not set';
       $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set';
-      $('#aiState').textContent = `${tr('Saved keys')}: Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
+      $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
     }).catch(() => ($('#aiState').textContent = ''));
     $('#aiSave').onclick = async () => {
       try { await api('/api/fleet/ai-settings', { method: 'PUT', body: readForm($('#aif')) }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }

@@ -18,8 +18,8 @@ public static class ArabicText
         ["A fake-GPS (mock location) app was active during this trip, so the route cannot be trusted."] = "كان تطبيق موقع مزيّف يعمل أثناء هذه الرحلة، لذلك لا يمكن الاعتماد على المسار.",
         ["Above limits — explanation provided, please review."] = "فوق الحدود — تم تقديم توضيح، يرجى المراجعة.",
         ["Within limits."] = "ضمن الحدود.",
-        ["Voice note saved, but speech-to-text is not switched on yet: an admin adds the OpenAI API key in the portal (Settings → AI services)."] =
-            "تم حفظ الملاحظة الصوتية، لكن تحويل الكلام إلى نص غير مفعّل بعد: يضيف المسؤول مفتاح OpenAI في البوابة (الإعدادات ← خدمات الذكاء الاصطناعي).",
+        ["Voice note saved, but speech-to-text is not switched on yet: an admin adds the free Gemini key in the portal (Settings → AI services)."] =
+            "تم حفظ الملاحظة الصوتية، لكن تحويل الكلام إلى نص غير مفعّل بعد: يضيف المسؤول مفتاح Gemini المجاني في البوابة (الإعدادات ← خدمات الذكاء الاصطناعي).",
         ["Voice note saved. The text will appear shortly."] = "تم حفظ الملاحظة الصوتية. سيظهر النص قريباً.",
         ["Approved by your manager"] = "تم الاعتماد من مديرك",
         ["Account locked"] = "تم قفل الحساب",

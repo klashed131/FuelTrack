@@ -26,6 +26,10 @@ public record AiSettings
     public string TranscribeModel { get; init; } = "gpt-4o-transcribe";
     /// <summary>Optional Google Maps key: leg distance and drive time from Google instead of OpenStreetMap.</summary>
     public string? GoogleMapsApiKey { get; init; }
+    /// <summary>Free Google Gemini key (aistudio.google.com): photos, documents, prices, translation AND voice notes, no card needed.
+    /// Used when no Claude / OpenAI key is set.</summary>
+    public string? GeminiApiKey { get; init; }
+    public string GeminiModel { get; init; } = "gemini-flash-latest";
 }
 
 public record ItemGroup(string Category, string? CategoryAr, string? Description, string? DescriptionAr, string? Brand, string? Size,
@@ -55,8 +59,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<bool> VisionReadyAsync(CancellationToken ct = default) => !string.IsNullOrWhiteSpace((await GetSettingsAsync(ct)).AnthropicApiKey);
-    public async Task<bool> SpeechReadyAsync(CancellationToken ct = default) => !string.IsNullOrWhiteSpace((await GetSettingsAsync(ct)).OpenAiApiKey);
+    public async Task<bool> VisionReadyAsync(CancellationToken ct = default)
+    { var s = await GetSettingsAsync(ct); return !string.IsNullOrWhiteSpace(s.AnthropicApiKey) || !string.IsNullOrWhiteSpace(s.GeminiApiKey); }
+    public async Task<bool> SpeechReadyAsync(CancellationToken ct = default)
+    { var s = await GetSettingsAsync(ct); return !string.IsNullOrWhiteSpace(s.OpenAiApiKey) || !string.IsNullOrWhiteSpace(s.GeminiApiKey); }
 
     // ================================================================== items from a photo
     private const string ItemPrompt = """
@@ -92,7 +98,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     /// <summary>What is in the photo, counted per category, with condition and a typical price. Null when the AI is not set up or fails.</summary>
     public async Task<List<ItemGroup>?> IdentifyItemsAsync(byte[] jpeg, CancellationToken ct = default)
     {
-        var json = await AskAsync(ItemPrompt, ItemSchema, webSearch: true, ct, Image(jpeg, "image/jpeg"));
+        var json = await AskAsync(ItemPrompt, ItemSchema, webSearch: true, ct, [(jpeg, "image/jpeg")], Image(jpeg, "image/jpeg"));
         if (json is not JsonElement j || !j.TryGetProperty("groups", out var groups)) return null;
         var list = new List<ItemGroup>();
         foreach (var g in groups.EnumerateArray())
@@ -133,7 +139,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         BetaContentBlockParam block = mime == "application/pdf"
             ? new BetaRequestDocumentBlock { Source = new BetaBase64PdfSource { Data = Convert.ToBase64String(bytes) } }
             : Image(bytes, mime);
-        var json = await AskAsync(DocPrompt, DocSchema, webSearch: false, ct, block);
+        var json = await AskAsync(DocPrompt, DocSchema, webSearch: false, ct, [(bytes, mime)], block);
         if (json is not JsonElement j) return null;
         return new DocReading(Str(j, "kind"), Str(j, "title"), Str(j, "date"), Str(j, "expiryDate"), Str(j, "referenceNo"),
             Dec(j, "costAed"), j.TryGetProperty("odometerKm", out var o) && o.ValueKind == JsonValueKind.Number ? o.GetDouble() : null,
@@ -155,7 +161,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Condition: {condition ?? "normal working condition, used daily"}.
             note: one short English line on what the range is based on. Return only the JSON.
             """;
-        var json = await AskAsync(prompt, ValueSchema, webSearch: true, ct);
+        var json = await AskAsync(prompt, ValueSchema, webSearch: true, ct, []);
         if (json is not JsonElement j) return (null, null, null);
         return (Dec(j, "lowAed"), Dec(j, "highAed"), Str(j, "note"));
     }
@@ -176,7 +182,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Note: <note>{text}</note>
             Return only the JSON.
             """;
-        var json = await AskAsync(prompt, TranslateSchema, webSearch: false, ct);
+        var json = await AskAsync(prompt, TranslateSchema, webSearch: false, ct, []);
         if (json is not JsonElement j) return null;
         return new Translation(Str(j, "language"), text, Str(j, "en") ?? text, Str(j, "ar") ?? text);
     }
@@ -188,7 +194,19 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     public async Task<string?> TranscribeAsync(byte[] audio, string fileName, CancellationToken ct = default)
     {
         var s = await GetSettingsAsync(ct);
-        if (string.IsNullOrWhiteSpace(s.OpenAiApiKey)) { LastTranscribeError = "no key"; return null; }
+        if (string.IsNullOrWhiteSpace(s.OpenAiApiKey))
+        {
+            if (string.IsNullOrWhiteSpace(s.GeminiApiKey)) { LastTranscribeError = "no key"; return null; }
+            var mime = fileName.EndsWith(".wav") ? "audio/wav" : "audio/aac";
+            var said = await GeminiAsync(s, """
+                Write down exactly what is said in this short voice note from a Tarahum Charity Foundation van driver at a donor's home.
+                It may be Urdu, Arabic, English or a mix; write it in the language spoken (Urdu in Urdu script).
+                If nothing is said, answer with an empty text. Answer with the words only, no comments.
+                """, false, ct, [(audio, mime)]);
+            if (said is null) return null;
+            LastTranscribeError = string.IsNullOrWhiteSpace(said) ? "no speech was heard in the recording" : null;
+            return string.IsNullOrWhiteSpace(said) ? null : said.Trim();
+        }
         try
         {
             var http = httpFactory.CreateClient("ai");
@@ -228,10 +246,21 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     /// or the model declines: every caller then falls back to the team filling in the details by hand.
     /// </summary>
     private async Task<JsonElement?> AskAsync(string prompt, Dictionary<string, JsonElement> schema, bool webSearch, CancellationToken ct,
-        params BetaContentBlockParam[] attachments)
+        (byte[] Data, string Mime)[] files, params BetaContentBlockParam[] attachments)
     {
         var s = await GetSettingsAsync(ct);
-        if (string.IsNullOrWhiteSpace(s.AnthropicApiKey)) return null;
+        if (string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+        {
+            if (string.IsNullOrWhiteSpace(s.GeminiApiKey)) return null;
+            // Gemini: the JSON shape goes in the prompt; the answer is read from the first { to the last }
+            var shape = JsonSerializer.Serialize(schema);
+            var text = await GeminiAsync(s, prompt + "\nAnswer with one JSON object only, matching this JSON schema:\n" + shape, webSearch, ct, files);
+            if (text is null) return null;
+            var a = text.IndexOf('{'); var b = text.LastIndexOf('}');
+            if (a < 0 || b <= a) return null;
+            try { using var d = JsonDocument.Parse(text[a..(b + 1)]); return d.RootElement.Clone(); }
+            catch (JsonException) { log.LogWarning("Gemini answer was not JSON"); return null; }
+        }
         try
         {
             AnthropicClient client = new() { ApiKey = s.AnthropicApiKey };
@@ -257,6 +286,61 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             return doc.RootElement.Clone();
         }
         catch (Exception ex) { log.LogWarning(ex, "AI request failed"); return null; }
+    }
+
+    /// <summary>Why the last Gemini request failed (for messages), or null.</summary>
+    public static string? LastGeminiError { get; private set; }
+
+    /// <summary>One request to Google Gemini (free tier works). Returns the answer text, or null when it fails.</summary>
+    private async Task<string?> GeminiAsync(AiSettings s, string prompt, bool webSearch, CancellationToken ct, (byte[] Data, string Mime)[] files)
+    {
+        try
+        {
+            var parts = new List<object>();
+            foreach (var f in files) parts.Add(new { inline_data = new { mime_type = f.Mime, data = Convert.ToBase64String(f.Data) } });
+            parts.Add(new { text = prompt });
+            var body = new Dictionary<string, object>
+            {
+                ["contents"] = new[] { new { role = "user", parts } },
+                ["generationConfig"] = new { temperature = 0.2 },
+            };
+            if (webSearch) body["tools"] = new[] { new { google_search = new { } } };
+            var http = httpFactory.CreateClient("ai");
+            var model = string.IsNullOrWhiteSpace(s.GeminiModel) ? "gemini-flash-latest" : s.GeminiModel.Trim();
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent")
+            { Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json") };
+            req.Headers.Add("x-goog-api-key", s.GeminiApiKey!.Trim());
+            using var res = await http.SendAsync(req, ct);
+            var raw = await res.Content.ReadAsStringAsync(ct);
+            if (!res.IsSuccessStatusCode)
+            {
+                log.LogWarning("Gemini failed: {Status} {Body}", (int)res.StatusCode, raw.Length > 300 ? raw[..300] : raw);
+                LastGeminiError = (int)res.StatusCode switch
+                {
+                    400 when raw.Contains("API_KEY", StringComparison.OrdinalIgnoreCase) => "the Gemini key was refused (check it in Settings → AI services)",
+                    401 or 403 => "the Gemini key was refused (check it in Settings → AI services)",
+                    404 => "the Gemini model name is not known (check it in Settings → AI services)",
+                    429 => "the free Gemini limit for now is used up",
+                    _ => $"Gemini answered {(int)res.StatusCode}",
+                };
+                LastTranscribeError = LastGeminiError;
+                return null;
+            }
+            using var doc = JsonDocument.Parse(raw);
+            var sb = new System.Text.StringBuilder();
+            if (doc.RootElement.TryGetProperty("candidates", out var cands) && cands.GetArrayLength() > 0
+                && cands[0].TryGetProperty("content", out var content) && content.TryGetProperty("parts", out var ps))
+                foreach (var p in ps.EnumerateArray())
+                    if (p.TryGetProperty("text", out var t)) sb.Append(t.GetString());
+            LastGeminiError = null;
+            return sb.ToString();
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Gemini request failed");
+            LastGeminiError = LastTranscribeError = "the server could not reach Google (internet)";
+            return null;
+        }
     }
 
     private static BetaContentBlockParam Image(byte[] bytes, string mime) => new BetaImageBlockParam
