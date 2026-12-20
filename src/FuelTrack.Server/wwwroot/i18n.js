@@ -12,6 +12,10 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'staff have not changed the old first password (Tarahum@ + first name), which anyone could guess.': 'موظفاً لم يغيّروا كلمة المرور الأولى القديمة (Tarahum@ + الاسم الأول) التي يمكن لأي أحد تخمينها.',
+  'Give them new random first passwords': 'امنحهم كلمات مرور أولى عشوائية جديدة',
+  'Their old first passwords will stop working. You will get the list of new ones once - download it and give each person theirs. Continue?': 'ستتوقف كلمات المرور الأولى القديمة عن العمل. ستحصل على قائمة الجديدة مرة واحدة - نزّلها وأعطِ كل شخص كلمته. هل تتابع؟',
+  'new first passwords made - the list was downloaded': 'كلمة مرور أولى جديدة - تم تنزيل القائمة',
   "Charity estimates: a share of the quick-sale second-hand price for each item's condition. Electrical items count only once tested as working.": 'تقديرات خيرية: نسبة من سعر البيع السريع للمستعمل حسب حالة كل غرض. الأجهزة الكهربائية تُحتسب فقط بعد اختبار أنها تعمل.',
   'Works (tested)': 'يعمل (تم الاختبار)',
   'found after collection': 'اكتُشف بعد الجمع',

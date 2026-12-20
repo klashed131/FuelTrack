@@ -542,10 +542,58 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     }
 
     /// <summary>
-    /// Imports the HR employee list: adds new staff (first password "Tarahum@" + first name, must be changed at first login),
+    /// Imports the HR employee list: adds new staff (a random first password each, shown once to the admin, must be changed at first login),
     /// updates existing ones by employee number, links each person to their direct manager (by name) and sets
     /// approval roles: managers of anyone become Manager; the named procurement manager / procurement specialist get those roles.
     /// </summary>
+    /// <summary>A random first password, easy to read out and type (no 0/O or 1/l/I), e.g. "Tr-K7MX-4829". v0.13.2: replaces the
+    /// old "Tarahum@" + first name rule, which anyone could guess once the code is public.</summary>
+    public static string FirstPassword()
+    {
+        const string letters = "ABCDEFGHJKMNPQRSTUVWXYZ", digits = "23456789";
+        string Pick(string set, int n) => new string(Enumerable.Range(0, n).Select(_ => set[System.Security.Cryptography.RandomNumberGenerator.GetInt32(set.Length)]).ToArray());
+        return $"Tr-{Pick(letters + digits, 4)}-{Pick(digits, 4)}";
+    }
+
+    /// <summary>Staff who have not yet changed a first password made with the old rule ("Tarahum@" + first name).</summary>
+    private async Task<List<Employee>> OldFirstPasswordsAsync(CancellationToken ct)
+    {
+        var list = new List<Employee>();
+        foreach (var e in await db.Employees.Where(e => e.MustChangePassword && e.IsActive && e.EmployeeNo != "admin").ToListAsync(ct))
+        {
+            var first = e.FullName.Trim().Split(' ')[0];
+            if (first.Length == 0) continue;
+            first = char.ToUpperInvariant(first[0]) + first[1..].ToLowerInvariant();
+            if (!string.IsNullOrEmpty(e.PasswordHash) && hasher.VerifyHashedPassword(e, e.PasswordHash, "Tarahum@" + first) != PasswordVerificationResult.Failed)
+                list.Add(e);
+        }
+        return list;
+    }
+
+    [HttpGet("employees/old-first-passwords")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> CountOldFirstPasswords(CancellationToken ct) => Ok(new { count = (await OldFirstPasswordsAsync(ct)).Count });
+
+    /// <summary>Gives every person still on an old guessable first password a new random one; the list is returned once (not stored).</summary>
+    [HttpPost("employees/old-first-passwords/replace")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> ReplaceOldFirstPasswords(CancellationToken ct)
+    {
+        var list = await OldFirstPasswordsAsync(ct);
+        var result = new List<object>();
+        foreach (var e in list)
+        {
+            var pw = FirstPassword();
+            e.PasswordHash = hasher.HashPassword(e, pw);
+            e.MustChangePassword = true;
+            e.UpdatedUtc = DateTime.UtcNow;
+            result.Add(new { no = e.EmployeeNo, name = e.FullName, firstPassword = pw });
+        }
+        audit.Log(User.UserId(), "FirstPasswordsReplaced", nameof(Employee), null, $"{result.Count} staff given new random first passwords");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { count = result.Count, newPasswords = result });
+    }
+
     [HttpPost("employees/import")]
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> ImportEmployees(EmployeeImport req, CancellationToken ct)
@@ -566,9 +614,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
             var name = System.Text.RegularExpressions.Regex.Replace(r.FullName.Trim(), @"\s+", " ");
             if (!existing.TryGetValue(no.ToUpperInvariant(), out var e))
             {
-                var first = name.Split(' ')[0];
-                first = first.Length == 0 ? "Staff" : char.ToUpperInvariant(first[0]) + first[1..].ToLowerInvariant();
-                var pw = "Tarahum@" + first;
+                var pw = FirstPassword();
                 e = new Employee { EmployeeNo = no, FullName = name, Role = UserRole.Employee, IsActive = true, IsDriver = false, MustChangePassword = true };
                 e.PasswordHash = hasher.HashPassword(e, pw);
                 db.Employees.Add(e);

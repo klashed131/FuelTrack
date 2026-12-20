@@ -1208,9 +1208,26 @@ async function pageEmployees(el, _id, q) {
   const filter = q.get('f') || '';
   const shown = list.filter((e) => !filter || (filter === 'drivers' ? e.isDriver : filter === 'fleet' ? (e.fleetRole && e.fleetRole !== 'None') : filter === 'inactive' ? !e.isActive : true));
   const byId = Object.fromEntries(list.map((e) => [e.id, e]));
+  // v0.13.2: staff still on the old guessable first password (Tarahum@ + first name)
+  if (isAdmin()) api('/api/admin/employees/old-first-passwords').then((o) => {
+    if (!o.count || !$('#oldPw')) return;
+    $('#oldPw').innerHTML = `<div class="card notice warn" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${o.count} ${tr('staff have not changed the old first password (Tarahum@ + first name), which anyone could guess.')}</b>
+      <button class="primary" id="oldPwFix">${tr('Give them new random first passwords')}</button></div>`;
+    $('#oldPwFix').onclick = async () => {
+      if (!confirm(tr('Their old first passwords will stop working. You will get the list of new ones once - download it and give each person theirs. Continue?'))) return;
+      try {
+        const r = await api('/api/admin/employees/old-first-passwords/replace', { method: 'POST' });
+        const csv = 'Employee ID,Name,First password\n' + r.newPasswords.map((p) => `${p.no},"${p.name}",${p.firstPassword}`).join('\n');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = 'new-first-passwords.csv'; a.click();
+        toast(`${r.count} ${tr('new first passwords made - the list was downloaded')}`, 'ok'); $('#oldPw').innerHTML = '';
+      } catch (e) { fail(e); }
+    };
+  }).catch(() => {});
   el.innerHTML = `
     <div class="page-head"><div><h1>Employees</h1><div class="muted">${list.length} people · ${list.filter((e) => e.isDriver && e.isActive).length} drivers using the app</div></div>
       <div class="spacer"></div>${isAdmin() ? '<button id="imp">Import from Excel</button><button class="primary" id="add">+ Add employee</button>' : ''}</div>
+    <div id="oldPw"></div>
     <div class="filters"><div class="tabs">${[['', 'All'], ['drivers', 'Drivers'], ['fleet', 'Fleet'], ['inactive', 'Inactive']].map(([k, l]) => `<button data-f="${k}" class="${k === filter ? 'active' : ''}">${l}</button>`).join('')}</div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Employee no.</th><th>Department / position</th><th>Role</th><th>Manager</th><th>Driver</th><th class="num">Cars</th><th>Last phone sync</th><th>Status</th></tr></thead>
     <tbody>${shown.length ? shown.map((e) => `<tr class="click" data-id="${e.id}"><td><b>${esc(e.fullName)}</b><div class="small muted">${esc(e.email || '')}</div></td>
@@ -1324,7 +1341,7 @@ function importEmployees(current) {
           ${field('Procurement (loads the card)', `<select name="procurementNo"><option value="">— none —</option>${opts}</select>`)}
         </div>
         <div class="notice" style="margin-top:14px">Each person is linked to the manager named in the file, so their top-up requests go to that manager first.
-          New staff sign in with their employee ID and the first password <b>Tarahum@</b> + their first name (e.g. <b>Tarahum@Faraz</b>), and must choose their own password at first sign-in.</div>
+          Each new person gets a random first password (shown after the import, download the list), and must choose their own password at first sign-in.</div>
         ${demo.exists ? '<label class="check" style="margin-top:12px"><input type="checkbox" name="removeDemo" data-type="bool" checked> Also remove the sample (demo) data</label>' : ''}`,
         [{ label: 'Cancel' }, { label: `Import ${rows.length} employees`, cls: 'primary', onClick: async (m, close) => {
           const f = readForm(m);
