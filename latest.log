@@ -107,19 +107,21 @@ Try `flutter pub outdated` for more information.
 Analyzing mobile...                                             
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/Users/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/Users/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
+  error • Two keys in a constant map literal can't be equal • lib/i18n_ar.dart:678:3 • equal_keys_in_const_map
 warning • Unused import: 'ui/home_page.dart' • lib/main.dart:12:8 • unused_import
 warning • Unused import: 'home_page.dart' • lib/ui/login_page.dart:7:8 • unused_import
 warning • Unused import: 'package:ft_vision/ft_vision.dart' • lib/ui/receipt_page.dart:6:8 • unused_import
 warning • Unused import: 'camera_page.dart' • lib/ui/receipt_page.dart:11:8 • unused_import
 
-5 issues found. (ran in 10.3s)
+6 issues found. (ran in 9.1s)
+!! analyzer reported errors (see above)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                              8.9s
+Running pod install...                                             10.6s
 Running Xcode build...                                          
-Xcode build done.                                           90.0s
-✓ Built build/ios/iphoneos/Runner.app (36.1MB)
-== Package .ipa
--rw-r--r--  1 runner  staff  13630737 Dec 20 09:17 build/FuelTrack.ipa
-== BUILD OK
+Xcode build done.                                           58.8s
+Failed to build iOS app
+Error (Xcode): lib/i18n_ar.dart:70:32: Error: Constant evaluation error:
+
+Encountered error while building for device.
