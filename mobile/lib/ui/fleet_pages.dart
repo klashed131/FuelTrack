@@ -22,7 +22,10 @@ import 'theme.dart';
 
 String _ymd(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
 String _hm(dynamic utc) {
-  final d = DateTime.tryParse('${utc ?? ''}');
+  var t = '${utc ?? ''}';
+  // the server's times are UTC; some come without the "Z", which the phone would read as local time
+  if (t.isNotEmpty && !RegExp(r'(Z|[+-]\d\d:?\d\d)$').hasMatch(t)) t = '${t}Z';
+  final d = DateTime.tryParse(t);
   return d == null ? '—' : DateFormat.Hm().format(d.toLocal());
 }
 String _mins(num? m) {
