@@ -61,7 +61,15 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         rejectReason = i.RejectReason == RejectReason.None ? null : i.RejectReason.ToString(), i.RejectNote, i.RejectNoteAr,
         i.UnitValueLowAed, i.UnitValueHighAed, valueLowAed = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed),
         i.ValueEditedByUser, i.Confirmed, i.CreatedUtc,
+        byAi = i.AiJson != null, aiModel = AiModelOf(i.AiJson),
     };
+
+    private static string? AiModelOf(string? json)
+    {
+        if (json is null) return null;
+        try { using var d = System.Text.Json.JsonDocument.Parse(json); return d.RootElement.TryGetProperty("Model", out var m) ? m.GetString() : null; }
+        catch { return null; }
+    }
 
     // ------------------------------------------------------------------ item photo → groups to confirm
     /// <summary>
@@ -91,16 +99,16 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
     /// <summary>Reads again the photos whose items were not recognised (e.g. taken before the AI key was added).
     /// Items the team already changed by hand are kept.</summary>
     [HttpPost("days/{dayId:guid}/items/recognise")]
-    public async Task<IActionResult> Recognise(Guid dayId, CancellationToken ct)
+    public async Task<IActionResult> Recognise(Guid dayId, [FromQuery] bool all, CancellationToken ct)
     {
         var me = await MeAsync(ct);
         var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == dayId, ct);
         if (day is null || (!IsOffice(me) && day.DriverId != me.Id)) return NotFound();
         if (!await ai.VisionReadyAsync(ct)) return BadRequest(new { message = "Add the free Gemini key in Settings → AI services first." });
-        var (done, failed) = await fleet.RecogniseAgainAsync(dayId, ct);
+        var (done, failed) = await fleet.RecogniseAgainAsync(dayId, all, ct);
         await db.SaveChangesAsync(ct);
         if (done > 0) await reports.RefreshAsync(dayId, ct);
-        return Ok(new { done, failed, message = failed > 0 && done == 0 ? $"Not recognised: {AiService.LastGeminiError}" : $"{done} photo(s) recognised." });
+        return Ok(new { done, failed, message = failed > 0 && done == 0 ? $"Not recognised: {AiService.LastGeminiError}" : done == 0 && failed == 0 ? "Nothing to read again: every photo is already recognised or was checked by hand." : $"{done} photo(s) read by AI{(AiService.WorkingModel is string m ? $" ({m})" : "")}." });
     }
 
     [HttpGet("jobs/{id:guid}/items")]

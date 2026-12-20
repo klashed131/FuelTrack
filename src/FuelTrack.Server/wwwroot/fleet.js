@@ -186,12 +186,12 @@ async function pageFleetDay(el, id) {
       <td class="num">${j.legActualKm != null ? n1(j.legActualKm) : '—'}</td>
       <td>${mins(j.driveMinutes)}</td><td>${mins(j.waitingMinutes)}</td><td>${mins(j.loadingMinutes)}</td><td class="num">${j.callCount || 0}</td>
       <td class="num">${j.legFuelAed != null ? aed(j.legFuelAed) : '—'}</td>
-      <td class="small">${esc(noteOf(j) || '')}${j.voiceId ? ` <a href="#" data-voice="${j.voiceId}">▶ recording</a>` : ''}${j.hasPhoto ? ` <a href="#" data-ph="${j.id}">Photo</a>` : ''}</td></tr>`).join('');
+      <td class="small">${j.voiceId && noteOf(j) ? `<span class="ai-chip" title="${esc(tr('Spoken note turned into text and translated by AI'))}">✦ AI</span> ` : ''}${esc(noteOf(j) || '')}${j.voiceId ? ` <a href="#" data-voice="${j.voiceId}">▶ recording</a>` : ''}${j.hasPhoto ? ` <a href="#" data-ph="${j.id}">Photo</a>` : ''}</td></tr>`).join('');
   const items = d.items || [];
   const itemRows = items.map((i) => {
     const job = d.jobs.find((j) => j.id === i.jobId);
     const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
-    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}" class="thumb" data-big="${i.id}">` : ''}</td><td>${i.category === 'Item' && i.aiScore == null ? `<b>${n0(i.count)} ×</b> <span class="chip warn">${tr('Not recognised')}</span>` : `<b>${n0(i.count)} × ${esc(cat)}</b>`}${i.size ? `<div class="small muted">${esc(i.size)}</div>` : ''}${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
+    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}" class="thumb" data-big="${i.id}">` : ''}</td><td>${i.category === 'Item' && i.aiScore == null ? `<b>${n0(i.count)} ×</b> <span class="chip warn">${tr('Not recognised')}</span>` : `<b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? `<span class="ai-chip" title="${esc(tr('Recognised by AI'))}${i.aiModel ? ' · ' + esc(i.aiModel) : ''}">✦ AI</span>` : ''}`}${i.size ? `<div class="small muted">${esc(i.size)}</div>` : ''}${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
       <td>${esc(job?.donorName || '')}</td>
       <td>${i.condition === 'Rejected' ? `<span class="chip bad">Rejected</span><div class="small">${esc(REJECT[i.rejectReason] || '')}${i.rejectNote ? ' – ' + esc(LANG === 'ar' && i.rejectNoteAr ? i.rejectNoteAr : i.rejectNote) : ''}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}${i.aiScore != null ? `<div class="small muted">score ${i.aiScore}/100</div>` : ''}</td>
       <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}<div class="small muted">${i.unitValueLowAed != null && i.condition !== 'Rejected' ? `${aed(i.unitValueLowAed)}–${aed(i.unitValueHighAed)} each` : ''}</div></td></tr>`;
@@ -199,7 +199,7 @@ async function pageFleetDay(el, id) {
   el.classList.add('fleetday');
   el.innerHTML = `<div class="page-head"><div><a href="#/fleet?t=days" class="small">‹ Working days</a><h1>${esc(d.driverName)} · ${fmtDate(d.startUtc)}</h1>
       <div class="muted">${esc(d.vehicle?.plateNo || '')} ${esc(d.vehicle?.name || '')} · helpers: ${d.helpers.map((h) => esc(h.name)).join(', ') || 'none'}</div></div>
-      <div class="spacer"></div>${d.status === 'Active' ? '<span class="chip ok">Out now</span>' : '<span class="chip info">Finished</span>'}
+      <div class="spacer"></div>${d.status === 'Active' ? '<span class="chip ok">Out now</span>' : '<span class="chip info">Finished</span>'}<span class="ai-chip big" title="${esc(tr('Item types, counts, condition and values are read from the photos by AI; spoken notes are turned into text and translated by AI.'))}">✦ ${tr('AI-assisted')}</span>
       ${d.status === 'Active' ? '' : `<button id="viewRep">View report</button><button class="primary" id="dlRep">Download report (PDF)</button>`}</div>
     <div class="tiles fd-tiles">
       <div class="tile"><div class="label">${tr('Time out – in')}</div><div class="value">${fmtTime(d.startUtc)} – ${d.endUtc ? fmtTime(d.endUtc) : '…'}</div><div class="sub">${mins(d.totalMinutes)} ${tr('in total')}</div></div>
@@ -210,6 +210,7 @@ async function pageFleetDay(el, id) {
       <div class="tile"><div class="label">${tr('At donors')}</div><div class="value">${mins((d.waitingMinutes || 0) + (d.loadingMinutes || 0))}</div><div class="sub">${tr('waiting')} ${mins(d.waitingMinutes)} · ${tr('loading')} ${mins(d.loadingMinutes)} · ${d.calls} ${tr('calls')}</div></div>
       <div class="tile${(d.unplannedStops ?? 0) > 0 ? ' warn' : ''}"><div class="label">${tr('Other stops')}</div><div class="value">${d.unplannedStops ?? 0}</div><div class="sub">${mins(d.unplannedMinutes)} ${tr('not at a donor')}</div></div>
       <div class="tile"><div class="label">${tr('Fuel (est.)')}</div><div class="value">${aed(d.fuelCostAed)} <small>AED</small></div><div class="sub">${n1(d.litres)} L ${esc(d.vehicle?.fuel || '')}</div></div></div>
+    ${(d.items || []).length && d.status !== 'Active' && !(d.items || []).some((i) => i.category === 'Item' && i.aiScore == null) ? `<div class="card ai-card"><span class="ai-chip big">✦ AI</span> <span class="small">${tr('Not right? Read every photo again with the newest AI model. Items the team already checked by hand are kept.')}</span> <button id="recogAll">${tr('Read all photos again with AI')}</button></div>` : ''}
     ${(d.items || []).some((i) => i.category === 'Item' && i.aiScore == null) ? `<div class="card notice"><b>${tr('Some item photos were not recognised')}</b> <span class="muted small">${tr('(taken before the AI key was added, or the AI did not answer).')}</span> <button id="recog">${tr('Recognise the items now')}</button></div>` : ''}
     <div class="grid two" style="margin-top:16px">
       ${d.hasStartPhoto ? `<div class="card"><h2>Odometer out</h2><img data-src="/api/fleet/photo/start/${d.id}" style="width:100%;border-radius:10px"></div>` : ''}
@@ -217,7 +218,7 @@ async function pageFleetDay(el, id) {
     <div class="card"><h2>Route and stops</h2><div id="map"></div></div>
     <div class="card"><h2>Stops: planned against actual</h2><div class="table-wrap"><table><thead><tr><th>#</th><th>Donor</th><th>Outcome</th><th class="num">Planned km</th><th class="num">Driven km</th><th>Drive</th><th>Waiting</th><th>Loading</th><th class="num">Calls</th><th class="num">Fuel AED</th><th>Note</th></tr></thead>
       <tbody>${stopRows || '<tr><td colspan="11" class="empty">No donors on this day.</td></tr>'}</tbody></table></div></div>
-    <div class="card"><h2>Items</h2><div class="table-wrap"><table><thead><tr><th></th><th>Items</th><th>Donor</th><th>Condition</th><th class="num">Value AED (est.)</th></tr></thead>
+    <div class="card"><h2>Items ${items.some((i) => i.byAi) ? `<span class="ai-chip big">✦ ${tr('Recognised by AI')}</span>` : ''}</h2><div class="table-wrap"><table><thead><tr><th></th><th>Items</th><th>Donor</th><th>Condition</th><th class="num">Value AED (est.)</th></tr></thead>
       <tbody>${itemRows || '<tr><td colspan="5" class="empty">No item photos on this day.</td></tr>'}</tbody></table></div>
       <div class="small muted">Values are estimates at the low end of typical UAE second-hand prices for each item's condition.</div></div>
     <div class="card"><h2>All stops on the route</h2><div class="table-wrap"><table><thead><tr><th>From</th><th>To</th><th>Stopped</th><th>Where</th></tr></thead>
@@ -243,6 +244,11 @@ async function pageFleetDay(el, id) {
       if (!r.isPdf) toast(tr('No PDF printer on the server: the report was downloaded as a page. Open it and choose Print → Save as PDF.'), 'info');
     } catch (e) { fail(e); }
     b.disabled = false; b.textContent = tr('Download report (PDF)');
+  };
+  if ($('#recogAll')) $('#recogAll').onclick = async () => {
+    const b = $('#recogAll'); b.disabled = true; b.innerHTML = '<span class="spin"></span> ' + tr('Reading the photos…');
+    try { const r = await api(`/api/fleet/days/${id}/items/recognise?all=true`, { method: 'POST' }); toast(r.message, r.done ? 'ok' : 'info'); route(); }
+    catch (e) { fail(e); b.disabled = false; b.textContent = tr('Read all photos again with AI'); }
   };
   if ($('#recog')) $('#recog').onclick = async () => {
     const b = $('#recog'); b.disabled = true; b.innerHTML = '<span class="spin"></span> ' + tr('Reading the photos…');

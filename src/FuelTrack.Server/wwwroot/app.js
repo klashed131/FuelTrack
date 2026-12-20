@@ -1571,11 +1571,11 @@ async function pageSettings(el) {
             ${field('Copy folder (optional)', `<input id="bkFolder" placeholder="e.g. D:\\Backups\\FuelTrack or \\\\server\\share\\FuelTrack" value="${esc(bk.copyFolder || '')}">`, 'full')}
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button id="bkSave">Save folder</button><button class="primary" id="bkRun">Back up now</button></div></div>
           ${bk.files.length ? `<details style="margin-top:10px"><summary class="small">Backup files (${bk.files.length})</summary><ul class="small">${bk.files.map((f) => `<li>${esc(f.name)} · ${f.sizeMb} MB</li>`).join('')}</ul></details>` : ''}</div>` : ''}
-        ${isAdmin() ? `<div class="card"><h2>AI services</h2>
+        ${isAdmin() ? `<div class="card"><h2>AI services <span class="ai-chip big">✦ AI</span></h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
           <div class="form" id="aif">
             ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK4">', 'full')}
-            ${field('Gemini model', '<input name="geminiModel" id="aiGM">')}
+            ${field('Gemini model (auto = newest and best)', '<input name="geminiModel" id="aiGM" placeholder="auto">')}
             <div class="full small muted">${tr('Optional paid services (used instead of Gemini when set):')}</div>
             ${field('Anthropic (Claude) API key', '<input name="anthropicApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK1">', 'full')}
             ${field('Claude model', '<input name="model" id="aiM">')}

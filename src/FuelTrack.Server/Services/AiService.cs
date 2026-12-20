@@ -29,11 +29,11 @@ public record AiSettings
     /// <summary>Free Google Gemini key (aistudio.google.com): photos, documents, prices, translation AND voice notes, no card needed.
     /// Used when no Claude / OpenAI key is set.</summary>
     public string? GeminiApiKey { get; init; }
-    public string GeminiModel { get; init; } = "gemini-flash-latest";
+    public string GeminiModel { get; init; } = "auto";
 }
 
 public record ItemGroup(string Category, string? CategoryAr, string? Description, string? DescriptionAr, string? Brand, string? Size,
-    int Count, int? Score, string? ConditionNote, decimal? TypicalLowAed, decimal? TypicalHighAed, string? PriceNote);
+    int Count, int? Score, string? ConditionNote, decimal? TypicalLowAed, decimal? TypicalHighAed, string? PriceNote, string? Model = null);
 
 public record DocReading(string? Kind, string? Title, string? Date, string? ExpiryDate, string? ReferenceNo, decimal? CostAed,
     double? OdometerKm, string? Workshop, string? PlateNo, string? Details);
@@ -45,14 +45,18 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     public const string SettingsKey = "ai_settings";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    private AiSettings? cachedSettings;   // read once per request, so several photos can be read at the same time
+
     public async Task<AiSettings> GetSettingsAsync(CancellationToken ct = default)
     {
+        if (cachedSettings is not null) return cachedSettings;
         var row = await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == SettingsKey, ct);
-        return row is null ? new AiSettings() : JsonSerializer.Deserialize<AiSettings>(row.Value, Json) ?? new AiSettings();
+        return cachedSettings = row is null ? new AiSettings() : JsonSerializer.Deserialize<AiSettings>(row.Value, Json) ?? new AiSettings();
     }
 
     public async Task SaveSettingsAsync(AiSettings s, CancellationToken ct = default)
     {
+        cachedSettings = s;
         var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == SettingsKey, ct);
         var json = JsonSerializer.Serialize(s, Json);
         if (row is null) db.AppSettings.Add(new AppSetting { Key = SettingsKey, Value = json }); else row.Value = json;
@@ -67,7 +71,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     // ================================================================== items from a photo
     private const string ItemPrompt = """
         You help Tarahum Charity Foundation (UAE) record donated household items collected from donors' homes.
-        Look at the photo and list every group of items you can see. Put mixed items into categories
+        The photo was taken by the collection team to record what the donor is GIVING. List only the donated items:
+        the main object(s) in the photo, normally in the middle or front, the ones the photo is clearly about.
+        Do NOT list the room around them (walls, floor, carpet, curtains, windows, lamps, built-in furniture, the furniture the
+        item stands or lies on, people, phones or bags of the team) unless that thing is itself clearly the subject of the photo.
+        Example: a laptop photographed lying on a sofa is "1 Laptop", not a laptop and a sofa.
+        If you are not sure what an item is, describe what you see (e.g. "Small wooden side table") instead of guessing a brand.
+        Look at the photo and list every group of donated items. Put mixed items into categories
         (for example Toys by type, Plates, Cups, Spoons, Forks, Boxes) and COUNT each category carefully,
         one by one. Counts must be exact; if part of a pile is hidden, count what you can see and say so in conditionNote.
         For each group give:
@@ -80,7 +90,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         - score: condition 0-100 (100 = new, 65 = the lowest condition fit to give to a family; below 65 = damaged, too old or unfit)
         - conditionNote: one short English line on what you see (stains, scratches, tears, missing parts)
         - typicalLowAed / typicalHighAed: the typical price range in AED that ONE such item sells for SECOND-HAND in the UAE
-          in good used condition (use web search on UAE listings such as Dubizzle when unsure); null if you cannot tell
+          in good used condition, from what you know of UAE second-hand listings (e.g. Dubizzle); null if you cannot tell
         - priceNote: where the price range comes from, in a few words
         Return only the JSON.
         """;
@@ -98,7 +108,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     /// <summary>What is in the photo, counted per category, with condition and a typical price. Null when the AI is not set up or fails.</summary>
     public async Task<List<ItemGroup>?> IdentifyItemsAsync(byte[] jpeg, CancellationToken ct = default)
     {
-        var json = await AskAsync(ItemPrompt, ItemSchema, webSearch: true, ct, [(jpeg, "image/jpeg")], Image(jpeg, "image/jpeg"));
+        // no web search here: it made each photo take a minute; prices come from the model's own knowledge of UAE listings
+        var json = await AskAsync(ItemPrompt, ItemSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], Image(jpeg, "image/jpeg"));
+        var s = await GetSettingsAsync(ct);
+        var model = !string.IsNullOrWhiteSpace(s.AnthropicApiKey) ? s.Model : WorkingModel;
         if (json is not JsonElement j || !j.TryGetProperty("groups", out var groups)) return null;
         var list = new List<ItemGroup>();
         foreach (var g in groups.EnumerateArray())
@@ -107,7 +120,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             if (count < 1) continue;
             list.Add(new ItemGroup(Str(g, "category") ?? "Item", Str(g, "categoryAr"), Str(g, "description"), Str(g, "descriptionAr"),
                 Str(g, "brand") ?? "Unknown", Str(g, "size"), count, Int(g, "score") is int sc ? Math.Clamp(sc, 0, 100) : null,
-                Str(g, "conditionNote"), Dec(g, "typicalLowAed"), Dec(g, "typicalHighAed"), Str(g, "priceNote")));
+                Str(g, "conditionNote"), Dec(g, "typicalLowAed"), Dec(g, "typicalHighAed"), Str(g, "priceNote"), model));
         }
         return list;
     }
@@ -182,7 +195,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Note: <note>{text}</note>
             Return only the JSON.
             """;
-        var json = await AskAsync(prompt, TranslateSchema, webSearch: false, ct, []);
+        var json = await AskAsync(prompt, TranslateSchema, webSearch: false, ct, [], fast: true);
         if (json is not JsonElement j) return null;
         return new Translation(Str(j, "language"), text, Str(j, "en") ?? text, Str(j, "ar") ?? text);
     }
@@ -202,7 +215,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 Write down exactly what is said in this short voice note from a Tarahum Charity Foundation van driver at a donor's home.
                 It may be Urdu, Arabic, English or a mix; write it in the language spoken (Urdu in Urdu script).
                 If nothing is said, answer with an empty text. Answer with the words only, no comments.
-                """, false, ct, [(audio, mime)]);
+                """, false, ct, [(audio, mime)], fast: true);
             if (said is null) return null;
             LastTranscribeError = string.IsNullOrWhiteSpace(said) ? "no speech was heard in the recording" : null;
             return string.IsNullOrWhiteSpace(said) ? null : said.Trim();
@@ -246,7 +259,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     /// or the model declines: every caller then falls back to the team filling in the details by hand.
     /// </summary>
     private async Task<JsonElement?> AskAsync(string prompt, Dictionary<string, JsonElement> schema, bool webSearch, CancellationToken ct,
-        (byte[] Data, string Mime)[] files, params BetaContentBlockParam[] attachments)
+        (byte[] Data, string Mime)[] files, params BetaContentBlockParam[] attachments) => await AskAsync(prompt, schema, webSearch, ct, files, false, attachments);
+
+    private async Task<JsonElement?> AskAsync(string prompt, Dictionary<string, JsonElement> schema, bool webSearch, CancellationToken ct,
+        (byte[] Data, string Mime)[] files, bool fast, params BetaContentBlockParam[] attachments)
     {
         var s = await GetSettingsAsync(ct);
         if (string.IsNullOrWhiteSpace(s.AnthropicApiKey))
@@ -254,7 +270,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             if (string.IsNullOrWhiteSpace(s.GeminiApiKey)) return null;
             // Gemini: the JSON shape goes in the prompt; the answer is read from the first { to the last }
             var shape = JsonSerializer.Serialize(schema);
-            var text = await GeminiAsync(s, prompt + "\nAnswer with one JSON object only, matching this JSON schema:\n" + shape, webSearch, ct, files);
+            var text = await GeminiAsync(s, prompt + "\nAnswer with one JSON object only, matching this JSON schema:\n" + shape, webSearch, ct, files, fast);
             if (text is null) return null;
             var a = text.IndexOf('{'); var b = text.LastIndexOf('}');
             if (a < 0 || b <= a) return null;
@@ -291,45 +307,42 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     /// <summary>Why the last Gemini request failed (for messages), or null.</summary>
     public static string? LastGeminiError { get; private set; }
 
-    /// <summary>The Gemini model that worked last (found automatically when the saved name is not known).</summary>
+    /// <summary>The Gemini model that answered last (shown in Settings and on what the AI filled in).</summary>
     private static string? workingModel;
+    public static string? WorkingModel => workingModel;
+    /// <summary>Models that just said "busy / free limit used up / not allowed for this key": skipped for a while.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> resting = new();
+    private static List<string>? rankedModels;
+    private static DateTime rankedAt;
 
-    /// <summary>One request to Google Gemini (free tier works). Returns the answer text, or null when it fails.
-    /// If the model name is not known, the newest Flash model on the account is found and used; if web search is not
-    /// allowed (free limits), the request is sent again without it.</summary>
-    private async Task<string?> GeminiAsync(AiSettings s, string prompt, bool webSearch, CancellationToken ct, (byte[] Data, string Mime)[] files)
+    /// <summary>
+    /// One request to Google Gemini (free tier works). "auto" (the default) uses the newest, most capable model the key may
+    /// use - Pro first, then Flash, then Flash-Lite - and moves down the list by itself when one is busy or not allowed.
+    /// </summary>
+    private async Task<string?> GeminiAsync(AiSettings s, string prompt, bool webSearch, CancellationToken ct, (byte[] Data, string Mime)[] files,
+        bool fast = false)
     {
         var key = s.GeminiApiKey!.Trim();
-        var model = workingModel ?? (string.IsNullOrWhiteSpace(s.GeminiModel) ? "gemini-flash-latest" : s.GeminiModel.Trim());
-        var (ok, text, status, err) = await GeminiCallAsync(key, model, prompt, webSearch, ct, files);
-        if (!ok && (status == 404 || (status == 400 && err.Contains("model", StringComparison.OrdinalIgnoreCase))))
+        var chosen = (s.GeminiModel ?? "").Trim();
+        var auto = chosen.Length == 0 || chosen is "auto" or "gemini-flash-latest" or "gemini-flash-lite-latest";
+        var ranked = await RankedModelsAsync(key, ct);
+        if (fast) ranked = ranked.Where(m => !m.Contains("pro")).Concat(ranked.Where(m => m.Contains("pro"))).ToList();   // short jobs: Flash first
+        var list = auto ? ranked : new[] { chosen }.Concat(ranked.Where(m => m != chosen)).ToList();
+        int status = 0; string err = "no Gemini model answered";
+        var tries = 0;
+        foreach (var model in list)
         {
-            var found = await NewestFlashAsync(key, ct);
-            if (found is not null && found != model)
-            {
-                log.LogInformation("Gemini model {Old} not available, using {New}", model, found);
-                model = found;
-                (ok, text, status, err) = await GeminiCallAsync(key, model, prompt, webSearch, ct, files);
-            }
+            if (resting.TryGetValue(model, out var until) && until > DateTime.UtcNow) continue;
+            if (++tries > 5) break;
+            var r = await GeminiCallAsync(key, model, prompt, webSearch, ct, files);
+            if (!r.Ok && webSearch && r.Status is 400 or 403 or 429 && !KeyProblem(r.Error))
+                r = await GeminiCallAsync(key, model, prompt, false, ct, files);   // without web search
+            if (r.Ok) { workingModel = model; LastGeminiError = null; return r.Text; }
+            (status, err) = (r.Status, r.Error);
+            if (KeyProblem(err) || !Busy(status, err)) break;
+            resting[model] = DateTime.UtcNow.AddMinutes(status == 429 ? 30 : status is 403 or 404 or 400 ? 360 : 3);
+            log.LogInformation("Gemini {Model} not available now ({Status}), trying the next model", model, status);
         }
-        if (!ok && webSearch && status is 400 or 403 or 429)
-            (ok, text, status, err) = await GeminiCallAsync(key, model, prompt, false, ct, files);   // without web search
-        // busy ("high demand", 503/500) or this model's free limit used up: wait a moment, then try the other free models
-        if (!ok && Busy(status, err))
-        {
-            await Task.Delay(2000, ct);
-            (ok, text, status, err) = await GeminiCallAsync(key, model, prompt, webSearch && status != 429, ct, files);
-            if (!ok && Busy(status, err))
-                foreach (var other in await FreeModelsAsync(key, ct))
-                {
-                    if (other == model) continue;
-                    var r = await GeminiCallAsync(key, other, prompt, false, ct, files);
-                    if (r.Ok) { log.LogInformation("Gemini {Model} busy, used {Other}", model, other); model = other; (ok, text, status, err) = r; break; }
-                    (status, err) = (r.Status, r.Error);
-                    if (!Busy(r.Status, r.Error) && r.Status != 404) break;
-                }
-        }
-        if (ok) { workingModel = model; LastGeminiError = null; return text; }
         LastGeminiError = status switch
         {
             0 => "the server could not reach Google (internet)",
@@ -339,6 +352,65 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         };
         LastTranscribeError = LastGeminiError;
         return null;
+    }
+
+    /// <summary>Worth trying another model: busy, free limit used up, or this model not allowed for the key (the key itself is fine).</summary>
+    private static bool Busy(int status, string err) => status is 429 or 500 or 503 or 504
+        || err.Contains("high demand", StringComparison.OrdinalIgnoreCase) || err.Contains("overloaded", StringComparison.OrdinalIgnoreCase)
+        || (status is 400 or 403 or 404 && !KeyProblem(err));
+    private static bool KeyProblem(string err) =>
+        err.Contains("API key not valid", StringComparison.OrdinalIgnoreCase) || err.Contains("API_KEY_INVALID", StringComparison.Ordinal)
+        || err.Contains("API key expired", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gemini models this key can use, best first: newest Pro, then newest Flash, then Flash-Lite (from Google's own list,
+    /// checked every 6 hours, so a newly released model is used without an upgrade).</summary>
+    private async Task<List<string>> RankedModelsAsync(string key, CancellationToken ct)
+    {
+        if (rankedModels is { Count: > 0 } && DateTime.UtcNow - rankedAt < TimeSpan.FromHours(6)) return rankedModels;
+        var names = new List<string>();
+        try
+        {
+            var http = httpFactory.CreateClient("ai");
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200");
+            req.Headers.Add("x-goog-api-key", key);
+            using var res = await http.SendAsync(req, ct);
+            if (res.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+                foreach (var m in doc.RootElement.GetProperty("models").EnumerateArray())
+                {
+                    var name = m.GetProperty("name").GetString()?.Replace("models/", "") ?? "";
+                    var gen = m.TryGetProperty("supportedGenerationMethods", out var g) && g.EnumerateArray().Any(x => x.GetString() == "generateContent");
+                    if (!gen || !name.StartsWith("gemini") || !(name.Contains("pro") || name.Contains("flash"))) continue;
+                    if (new[] { "image", "tts", "live", "audio", "embedding", "thinking", "computer", "robotics", "exp", "customtools", "native" }.Any(name.Contains)) continue;
+                    names.Add(name);
+                }
+            }
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Gemini model list failed"); }
+        static double Ver(string n) { var m = System.Text.RegularExpressions.Regex.Match(n, @"(\d+(\.\d+)?)"); return m.Success ? double.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture) : 0; }
+        static int Tier(string n) => n.Contains("lite") ? 2 : n.Contains("pro") ? 0 : 1;
+        var ranked = names.Distinct()
+            .OrderBy(Tier).ThenByDescending(n => n.Contains("latest") ? 0 : Ver(n)).ThenBy(n => n.Contains("preview") ? 1 : 0).ThenBy(n => n.Length)
+            .ToList();
+        foreach (var k in new[] { "gemini-pro-latest", "gemini-flash-latest", "gemini-flash-lite-latest" }) if (!ranked.Contains(k)) ranked.Add(k);
+        rankedModels = ranked; rankedAt = DateTime.UtcNow;
+        return ranked;
+    }
+
+    /// <summary>A quick check from Settings → AI services: does the key work, and which model answers.</summary>
+    public async Task<(bool Ok, string Message)> TestAsync(CancellationToken ct = default)
+    {
+        var s = await GetSettingsAsync(ct);
+        if (string.IsNullOrWhiteSpace(s.GeminiApiKey) && string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+            return (false, "No AI key is saved yet.");
+        if (!string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+        {
+            var j = await AskAsync("Reply with {\"ok\":true}.", Schema("""{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}"""), false, ct, []);
+            return j is null ? (false, "Claude did not answer (check the Claude key).") : (true, "Claude works.");
+        }
+        var t = await GeminiAsync(s, "Reply with the single word OK.", false, ct, []);
+        return t is null ? (false, $"Gemini did not work: {LastGeminiError}") : (true, $"Gemini works (model {workingModel}).");
     }
 
     private async Task<(bool Ok, string Text, int Status, string Error)> GeminiCallAsync(string key, string model, string prompt, bool webSearch,
@@ -359,8 +431,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             using var req = new HttpRequestMessage(HttpMethod.Post, $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent")
             { Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json") };
             req.Headers.Add("x-goog-api-key", key);
-            using var res = await http.SendAsync(req, ct);
-            var raw = await res.Content.ReadAsStringAsync(ct);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(60));   // a model that hangs is skipped, not waited for
+            using var res = await http.SendAsync(req, cts.Token);
+            var raw = await res.Content.ReadAsStringAsync(cts.Token);
             if (!res.IsSuccessStatusCode)
             {
                 log.LogWarning("Gemini {Model} failed: {Status} {Body}", model, (int)res.StatusCode, raw.Length > 400 ? raw[..400] : raw);
@@ -382,90 +456,16 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             }
             return (true, sb.ToString(), 200, "");
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("Gemini {Model} took over 60 s", model);
+            return (false, "", 504, "took too long");
+        }
         catch (Exception ex)
         {
             log.LogWarning(ex, "Gemini request failed");
             return (false, "", 0, ex.Message);
         }
-    }
-
-    /// <summary>Worth trying another model: busy, free limit used up, or this model not allowed for the key (the key itself is fine).</summary>
-    private static bool Busy(int status, string err) => status is 429 or 500 or 503 or 504
-        || err.Contains("high demand", StringComparison.OrdinalIgnoreCase) || err.Contains("overloaded", StringComparison.OrdinalIgnoreCase)
-        || (status is 400 or 403 or 404 && !KeyProblem(err));
-    private static bool KeyProblem(string err) =>
-        err.Contains("API key not valid", StringComparison.OrdinalIgnoreCase) || err.Contains("API_KEY_INVALID", StringComparison.Ordinal)
-        || err.Contains("API key expired", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>Other Flash / Flash-Lite models to try when one is busy (newest first), from Google's list, with known names as backup.</summary>
-    private async Task<List<string>> FreeModelsAsync(string key, CancellationToken ct)
-    {
-        var list = new List<string>();
-        try
-        {
-            var http = httpFactory.CreateClient("ai");
-            using var req = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200");
-            req.Headers.Add("x-goog-api-key", key);
-            using var res = await http.SendAsync(req, ct);
-            if (res.IsSuccessStatusCode)
-            {
-                using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
-                foreach (var m in doc.RootElement.GetProperty("models").EnumerateArray())
-                {
-                    var name = m.GetProperty("name").GetString()?.Replace("models/", "") ?? "";
-                    var gen = m.TryGetProperty("supportedGenerationMethods", out var g) && g.EnumerateArray().Any(x => x.GetString() == "generateContent");
-                    if (gen && name.Contains("flash") && !name.Contains("image") && !name.Contains("tts") && !name.Contains("live")
-                        && !name.Contains("audio") && !name.Contains("thinking")) list.Add(name);
-                }
-            }
-        }
-        catch (Exception ex) { log.LogWarning(ex, "Gemini model list failed"); }
-        static double Ver(string n) { var m = System.Text.RegularExpressions.Regex.Match(n, @"(\d+(\.\d+)?)"); return m.Success ? double.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture) : 0; }
-        list = list.OrderBy(n => n.Contains("preview") || n.Contains("exp") ? 1 : 0).ThenByDescending(Ver).ThenBy(n => n.Contains("lite") ? 1 : 0).Take(6).ToList();
-        foreach (var k in new[] { "gemini-flash-latest", "gemini-flash-lite-latest" }) if (!list.Contains(k)) list.Add(k);
-        return list;
-    }
-
-    /// <summary>The newest Flash model this key may use (from Google's model list), e.g. gemini-3.8-flash.</summary>
-    private async Task<string?> NewestFlashAsync(string key, CancellationToken ct)
-    {
-        try
-        {
-            var http = httpFactory.CreateClient("ai");
-            using var req = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200");
-            req.Headers.Add("x-goog-api-key", key);
-            using var res = await http.SendAsync(req, ct);
-            if (!res.IsSuccessStatusCode) return null;
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
-            var names = new List<string>();
-            foreach (var m in doc.RootElement.GetProperty("models").EnumerateArray())
-            {
-                var name = m.GetProperty("name").GetString()?.Replace("models/", "") ?? "";
-                var gen = m.TryGetProperty("supportedGenerationMethods", out var g) && g.EnumerateArray().Any(x => x.GetString() == "generateContent");
-                if (!gen || !name.Contains("flash") || name.Contains("lite") || name.Contains("image") || name.Contains("tts")
-                    || name.Contains("live") || name.Contains("audio") || name.Contains("exp") || name.Contains("thinking")) continue;
-                names.Add(name);
-            }
-            // stable before preview, then the highest version number
-            static double Ver(string n) { var m = System.Text.RegularExpressions.Regex.Match(n, @"(\d+(\.\d+)?)"); return m.Success ? double.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture) : 0; }
-            return names.OrderBy(n => n.Contains("preview") ? 1 : 0).ThenByDescending(Ver).ThenBy(n => n.Length).FirstOrDefault();
-        }
-        catch (Exception ex) { log.LogWarning(ex, "Gemini model list failed"); return null; }
-    }
-
-    /// <summary>A quick check from Settings → AI services: does the key work, and which model answers.</summary>
-    public async Task<(bool Ok, string Message)> TestAsync(CancellationToken ct = default)
-    {
-        var s = await GetSettingsAsync(ct);
-        if (string.IsNullOrWhiteSpace(s.GeminiApiKey) && string.IsNullOrWhiteSpace(s.AnthropicApiKey))
-            return (false, "No AI key is saved yet.");
-        if (!string.IsNullOrWhiteSpace(s.AnthropicApiKey))
-        {
-            var j = await AskAsync("Reply with {\"ok\":true}.", Schema("""{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}"""), false, ct, []);
-            return j is null ? (false, "Claude did not answer (check the Claude key).") : (true, "Claude works.");
-        }
-        var t = await GeminiAsync(s, "Reply with the single word OK.", false, ct, []);
-        return t is null ? (false, $"Gemini did not work: {LastGeminiError}") : (true, $"Gemini works (model {workingModel}).");
     }
 
     private static BetaContentBlockParam Image(byte[] bytes, string mime) => new BetaImageBlockParam

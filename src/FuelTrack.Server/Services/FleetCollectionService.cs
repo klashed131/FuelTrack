@@ -219,19 +219,36 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         return items;
     }
 
-    /// <summary>Reads again every photo of the day whose items were not recognised and not changed by hand.</summary>
-    public async Task<(int Done, int Failed)> RecogniseAgainAsync(Guid dayId, CancellationToken ct = default)
+    /// <summary>Reads again the day's photos: those not recognised, or (all = true) every photo whose items nobody has
+    /// confirmed or changed by hand. Three photos are read at the same time.</summary>
+    public async Task<(int Done, int Failed)> RecogniseAgainAsync(Guid dayId, bool all = false, CancellationToken ct = default)
     {
-        var all = await db.FleetItems.Where(i => i.DayId == dayId).ToListAsync(ct);
-        int done = 0, failed = 0;
-        foreach (var photo in all.GroupBy(i => i.PhotoId))
+        var items = await db.FleetItems.Where(i => i.DayId == dayId && i.PhotoPath != null).ToListAsync(ct);
+        var photos = new List<(List<FleetItem> Items, byte[] Bytes)>();
+        int failed = 0;
+        foreach (var photo in items.GroupBy(i => i.PhotoId))
         {
             var list = photo.ToList();
-            if (list.Any(i => i.AiJson != null) || list.Any(i => i.Category != "Item" || i.Count != 1 || i.ValueEditedByUser)) continue;
-            var path = list[0].PhotoPath;
-            var full = path is null ? null : files.FullPath(path);
-            if (full is null || !File.Exists(full)) { failed++; continue; }
-            var groups = await ai.IdentifyItemsAsync(await File.ReadAllBytesAsync(full, ct), ct);
+            var handTouched = list.Any(i => i.ValueEditedByUser || (i.Confirmed && i.AiJson != null) || (i.AiJson == null && (i.Category != "Item" || i.Count != 1)));
+            var unrecognised = list.All(i => i.AiJson == null);
+            if (handTouched || (!all && !unrecognised)) continue;
+            var full = files.FullPath(list[0].PhotoPath!);
+            if (!File.Exists(full)) { failed++; continue; }
+            photos.Add((list, await File.ReadAllBytesAsync(full, ct)));
+        }
+        if (photos.Count == 0) return (0, failed);
+        await ai.GetSettingsAsync(ct);   // read once before the parallel calls
+        using var gate = new SemaphoreSlim(3);
+        var results = await Task.WhenAll(photos.Select(async p =>
+        {
+            await gate.WaitAsync(ct);
+            try { return await ai.IdentifyItemsAsync(p.Bytes, ct); } finally { gate.Release(); }
+        }));
+        int done = 0;
+        for (var n = 0; n < photos.Count; n++)
+        {
+            var groups = results[n];
+            var list = photos[n].Items;
             if (groups is null || groups.Count == 0) { failed++; continue; }
             var first = list[0];
             db.FleetItems.RemoveRange(list);
@@ -244,7 +261,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
                     Category = Trim(g.Category, 100), CategoryAr = Trim(g.CategoryAr, 100), Description = Trim(g.Description, 300),
                     DescriptionAr = Trim(g.DescriptionAr, 300), Brand = Trim(g.Brand, 100), Size = Trim(g.Size, 100),
                     Count = g.Count, AiCount = g.Count, AiScore = g.Score, Condition = cond, ByEmployeeId = first.ByEmployeeId,
-                    AiJson = System.Text.Json.JsonSerializer.Serialize(g), Confirmed = first.Confirmed,
+                    AiJson = System.Text.Json.JsonSerializer.Serialize(g),
                 };
                 if (cond == ItemCondition.Rejected) item.RejectReason = FleetCalc.MatchReason(g.ConditionNote) is var r && r != RejectReason.Other ? r : RejectReason.NotFitToDistribute;
                 SetValue(item, g.TypicalLowAed, g.TypicalHighAed);

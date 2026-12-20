@@ -12,6 +12,13 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'Recognised by AI': 'تم التعرف عليه بالذكاء الاصطناعي',
+  'Spoken note turned into text and translated by AI': 'ملاحظة صوتية حوّلها الذكاء الاصطناعي إلى نص وترجمها',
+  'AI-assisted': 'بمساعدة الذكاء الاصطناعي',
+  'Item types, counts, condition and values are read from the photos by AI; spoken notes are turned into text and translated by AI.': 'أنواع الأغراض وأعدادها وحالتها وقيمها يقرؤها الذكاء الاصطناعي من الصور؛ والملاحظات الصوتية يحوّلها إلى نص ويترجمها.',
+  'Not right? Read every photo again with the newest AI model. Items the team already checked by hand are kept.': 'غير صحيح؟ أعد قراءة كل الصور بأحدث نموذج ذكاء اصطناعي. تُحفظ الأغراض التي راجعها الفريق يدوياً.',
+  'Read all photos again with AI': 'أعد قراءة كل الصور بالذكاء الاصطناعي',
+  'Gemini model (auto = newest and best)': 'نموذج Gemini (تلقائي = الأحدث والأفضل)',
   'That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com.': 'لا يبدو هذا مفتاح Gemini (قصير جداً أو يحتوي مسافات). انسخه مرة أخرى من aistudio.google.com.',
   'Time out – in': 'الخروج – العودة',
   'Distance': 'المسافة',

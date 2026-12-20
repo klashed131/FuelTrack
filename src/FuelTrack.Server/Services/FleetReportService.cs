@@ -51,6 +51,8 @@ td.n, th.n { text-align: end; white-space: nowrap; }
 .item { width: 31%; border: 1px solid #e1e6ef; border-radius: 6px; padding: 4px; font-size: 8.5pt; page-break-inside: avoid; }
 .item img { width: 100%; height: 110px; object-fit: cover; border-radius: 4px; }
 .rej { color: #b42318; }
+.aichip { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 7.5pt; font-weight: 700; color: #fff; background: #5b3fd6; vertical-align: middle; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.ainote { margin: 6px 0; padding: 5px 8px; border: 1px solid #c7d2fe; background: #f5f3ff; border-radius: 6px; font-size: 8.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .ar { font-family: "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif; color: #44506a; unicode-bidi: isolate; }
 .tiles { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .tile { flex: 1; min-width: 120px; border: 1px solid #c9d2e3; border-radius: 6px; padding: 6px 8px; }
@@ -129,6 +131,9 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         sb.Append($"<div class=\"tile\">{L("Items rejected")}<b>{rejected}</b></div>");
         sb.Append($"<div class=\"tile\">{L("Estimated value of in-kind donations collected")}<b>{Aed(value)} AED</b></div></div>");
         sb.Append($"<div class=\"note\">{L("Values are estimates at the low end of typical UAE second-hand prices for each item's condition.")}</div>");
+        if (items.Any(i => i.AiJson != null) || jobs.Any(j => j.OutcomeVoiceId != null))
+            sb.Append("<div class=\"ainote\"><span class=\"aichip\">✦ AI</span> AI-assisted report: item types, counts, condition and values were read from the photos by AI, and spoken notes were turned into text and translated by AI. " +
+                      "<span class=\"ar\" dir=\"rtl\" lang=\"ar\">/ تقرير بمساعدة الذكاء الاصطناعي: قرأ الذكاء الاصطناعي أنواع الأغراض وأعدادها وحالتها وقيمها من الصور، وحوّل الملاحظات الصوتية إلى نص وترجمها.</span></div>");
 
         var n = 0;
         foreach (var j in jobs)
@@ -140,7 +145,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
             sb.Append($"<div class=\"stop\"><div class=\"h\"><span>{n}. {E(j.DonorName)}</span><span>{L(j.Status.ToString())}{(j.RejectReason != RejectReason.None ? " · " + L(j.RejectReason.ToString()) : "")}</span></div>");
             sb.Append($"<div>{L("Contact")}: <bdi dir=\"ltr\">{E(j.DonorPhone)}</bdi> · {L("Location")}: {E(j.Address)} {(j.ArrivedLat is double la ? $"({la:0.00000}, {j.ArrivedLng:0.00000})" : j.Lat is double pl ? $"({pl:0.00000}, {j.Lng:0.00000})" : "")}</div>");
             sb.Append($"<div>{L("Arrived")} {Local(j.ArrivedUtc)} · {L("Drive")} {Min(t.DriveMinutes)} · {L("Waiting")} {Min(t.WaitingMinutes)} · {L("Loading")} {Min(t.LoadingMinutes)} · {L("Calls")} {j.CallCount}</div>");
-            if (noteHtml.Length > 0) sb.Append($"<div class=\"note\">{noteHtml}</div>");
+            if (noteHtml.Length > 0) sb.Append($"<div class=\"note\">{(j.OutcomeVoiceId != null ? "<span class=\"aichip\">✦ AI</span> " : "")}{noteHtml}</div>");
             if (mine.Count > 0)
             {
                 sb.Append("<div class=\"items\">");
@@ -152,7 +157,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
                     var cls = i.Condition == ItemCondition.Rejected ? " rej" : "";
                     var val = i.Condition == ItemCondition.Rejected ? $"{L("Reason")}: {L(i.RejectReason.ToString())}{(string.IsNullOrWhiteSpace(i.RejectNote) ? "" : " – " + Both(i.RejectNote, i.RejectNoteAr))}"
                         : $"{L("Value (estimate)")}: {Aed(FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed))} AED";
-                    sb.Append($"<div class=\"item{cls}\">{img}<b>{i.Count} × {catHtml}</b><br>{descHtml}{(i.Size is null ? "" : " · " + E(i.Size))}{(i.Brand is "Unknown" or null ? "" : " · " + E(i.Brand))}<br>{L(i.Condition.ToString())}{(i.AiScore is int sc ? $" ({sc}/100)" : "")}<br>{val}</div>");
+                    sb.Append($"<div class=\"item{cls}\">{img}<b>{i.Count} × {catHtml}</b>{(i.AiJson != null ? " <span class=\"aichip\">✦ AI</span>" : "")}<br>{descHtml}{(i.Size is null ? "" : " · " + E(i.Size))}{(i.Brand is "Unknown" or null ? "" : " · " + E(i.Brand))}<br>{L(i.Condition.ToString())}{(i.AiScore is int sc ? $" ({sc}/100)" : "")}<br>{val}</div>");
                 }
                 sb.Append("</div>");
             }
