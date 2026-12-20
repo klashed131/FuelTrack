@@ -12,7 +12,7 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
-  'That is not a Gemini key. A Gemini key starts with AIza. Copy it again from aistudio.google.com.': 'هذا ليس مفتاح Gemini. يبدأ مفتاح Gemini بـ AIza. انسخه مرة أخرى من aistudio.google.com.',
+  'That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com.': 'لا يبدو هذا مفتاح Gemini (قصير جداً أو يحتوي مسافات). انسخه مرة أخرى من aistudio.google.com.',
   'Time out – in': 'الخروج – العودة',
   'Distance': 'المسافة',
   'collected': 'تم جمعها',

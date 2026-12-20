@@ -1624,7 +1624,7 @@ async function pageSettings(el) {
     $('#aiSave').onclick = async () => {
       const body = readForm($('#aif'));
       for (const [k, n] of [['#aiK1', 'anthropicApiKey'], ['#aiK2', 'openAiApiKey'], ['#aiK3', 'googleMapsApiKey'], ['#aiK4', 'geminiApiKey']]) if (!$(k).dataset.typed) delete body[n];
-      if (body.geminiApiKey && !/^AIza[0-9A-Za-z_\-]{30,}$/.test(body.geminiApiKey.trim())) { toast(tr('That is not a Gemini key. A Gemini key starts with AIza. Copy it again from aistudio.google.com.'), 'bad'); return; }
+      if (body.geminiApiKey && (body.geminiApiKey.trim().length < 30 || /\s/.test(body.geminiApiKey.trim()))) { toast(tr('That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com.'), 'bad'); return; }
       try { await api('/api/fleet/ai-settings', { method: 'PUT', body }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
     };
   }
