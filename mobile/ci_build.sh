@@ -15,7 +15,8 @@ flutter analyze --no-fatal-infos --no-fatal-warnings || echo "!! analyzer report
 echo "== Build"
 if ! flutter build ios --release --no-codesign --build-number "$BUILD_NUMBER" -v > /tmp/fb.log 2>&1; then
   grep -E "error:|error -|Signing|requires a development team|CODE_SIGN|\*\* BUILD FAILED|note: Building targets|Swift Compiler Error" /tmp/fb.log | grep -v "^\s*$" | head -80
-  tail -60 /tmp/fb.log
+  grep -B2 -A6 '"issueType" : "\(Error\|.*Error\|Signing\)' /tmp/fb.log | head -120
+  grep -iE "development team|provisioning|requires a" /tmp/fb.log | grep -v "Make sure\|Building a deployable\|Provisioning Profile. Please" | head -20
   exit 1
 fi
 echo "== Package .ipa"
