@@ -33,34 +33,76 @@ async function pageFleet(el, _id, q) {
 }
 
 // ---------------------------------------------------------------- live
+/** v0.13.4 live map (agreed 20 Dec 2026): dark map, moving vehicles with heading, green / yellow / red (20 / 45 min, no signal 10 min),
+ *  side list with the red ones first, call button. Refreshes every 20 seconds without reloading the page. */
 async function fleetLive(box) {
-  const days = await api('/api/fleet/live');
-  box.innerHTML = `<div class="tiles">
-      <div class="tile"><div class="label">Vehicles out now</div><div class="value">${days.length}</div></div>
-      <div class="tile"><div class="label">Donors done today</div><div class="value">${days.reduce((a, d) => a + d.jobsDone, 0)} / ${days.reduce((a, d) => a + d.jobsTotal, 0)}</div></div>
-      <div class="tile"><div class="label">Collected</div><div class="value">${days.reduce((a, d) => a + d.collected, 0)}</div></div></div>
-    <div class="card"><h2>Where they are</h2><div id="map" style="height:440px"></div><div class="small muted" style="margin-top:6px">Updates every minute. Grey = no signal for over 10 minutes.</div></div>
-    <div class="card"><div class="table-wrap"><table><thead><tr><th>Driver / helpers</th><th>Vehicle</th><th>Out since</th><th>Now</th><th>Donors</th><th class="num">GPS km</th><th>Last seen</th></tr></thead>
-    <tbody>${days.length ? days.map((d) => `<tr class="click" data-day="${d.id}"><td><b>${esc(d.driverName)}</b><div class="small muted">${d.helpers.map((h) => esc(h.name)).join(', ') || 'no helpers'}</div></td>
-      <td>${esc(d.vehicle?.plateNo || '')}<div class="small muted">${esc(d.vehicle?.name || '')}</div></td><td>${fmtTime(d.startUtc)}<div class="small muted">${n0(d.startOdometerKm)} km out</div></td>
-      <td>${stageCell(d)}</td>
-      <td>${d.jobsDone} / ${d.jobsTotal}</td><td class="num">${n1(d.gpsKm)}</td><td class="small">${d.last ? `${d.last.minutesAgo < 1 ? 'just now' : n0(d.last.minutesAgo) + ' min ago'}` : '—'}</td></tr>`).join('')
-      : '<tr><td colspan="7" class="empty">No vehicle is out right now.</td></tr>'}</tbody></table></div></div>`;
-  $$('tr[data-day]', box).forEach((r) => r.onclick = () => (location.hash = '#/fleetday/' + r.dataset.day));
-  if (typeof L === 'undefined') { $('#map').innerHTML = '<div class="empty">Map unavailable.</div>'; return; }
-  const map = L.map($('#map'), { scrollWheelZoom: false });
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
-  const pts = [];
-  days.filter((d) => d.last).forEach((d) => {
-    const old = d.last.minutesAgo > 10;
-    const icon = L.divIcon({ className: '', iconSize: null, html: `<div class="fleet-pin ${old ? 'old' : ''}">${esc(d.vehicle?.plateNo || '')}</div>` });
-    L.marker([d.last.lat, d.last.lng], { icon }).addTo(map)
-      .bindPopup(`<b>${esc(d.driverName)}</b><br>${esc(d.vehicle?.name || '')}<br>${d.atDonor ? 'At ' + esc(d.atDonor) + '<br>' : ''}Last seen ${fmtTime(d.last.utc)}`);
-    pts.push([d.last.lat, d.last.lng]);
-  });
-  if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 14 }); else map.setView([25.2321, 55.5612], 11);
-  const again = setTimeout(() => { if (location.hash.startsWith('#/fleet') && (location.hash.includes('t=live') || !location.hash.includes('t='))) route(); }, 60000);
-  window.addEventListener('hashchange', () => clearTimeout(again), { once: true });
+  const RANK = { red: 0, yellow: 1, green: 2 };
+  const COLOR = { green: '#22c55e', yellow: '#f59e0b', red: '#ef4444' };
+  box.innerHTML = `<div class="lm-wrap">
+      <div class="lm-stats" id="lmStats"></div>
+      <div class="lm-stage"><div id="lmMap"></div>
+        <div class="lm-side"><div class="lm-side-h"><span class="ai-dot"></span> ${tr('Live fleet')} <span class="small muted" id="lmAgo"></span></div><div id="lmList"></div></div></div>
+      <div class="small muted" style="margin-top:6px">${tr('Green: on time. Yellow: 20+ min behind plan or stopped 20+ min away from a donor. Red: 45+ min, or no signal for 10+ min.')}</div></div>`;
+  if (typeof L === 'undefined') { $('#lmMap').innerHTML = '<div class="empty">Map unavailable.</div>'; }
+  const map = typeof L === 'undefined' ? null : L.map($('#lmMap'), { zoomControl: false, attributionControl: true }).setView([25.2321, 55.5612], 11);
+  if (map) {
+    L.control.zoom({ position: 'bottomleft' }).addTo(map);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 20, subdomains: 'abcd',
+      attribution: '© OpenStreetMap contributors © CARTO' }).addTo(map);
+  }
+  const marks = {}; let fitted = false;
+  const icon = (d) => {
+    const c = COLOR[d.live?.color || 'green'];
+    const h = d.live?.heading;
+    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="lm-veh lm-${d.live?.color || 'green'}">
+      <div class="lm-pulse" style="background:${c}"></div>
+      <div class="lm-core" style="border-color:${c};box-shadow:0 0 14px ${c}">${h != null ? `<svg viewBox="0 0 24 24" style="transform:rotate(${h}deg)"><path d="M12 3l6 16-6-3-6 3z" fill="${c}"/></svg>` : '<span></span>'}</div>
+      <div class="lm-tag"><b>${esc(d.vehicle?.plateNo || '')}</b> ${esc((d.driverName || '').split(' ')[0])}</div></div>` });
+  };
+  const glide = (m, to) => {   // smooth move from the old to the new position
+    const from = m.getLatLng(); const t0 = performance.now();
+    const step = (t) => { const k = Math.min(1, (t - t0) / 1200); m.setLatLng([from.lat + (to[0] - from.lat) * k, from.lng + (to[1] - from.lng) * k]); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  };
+  const draw = (days) => {
+    const red = days.filter((d) => d.live?.color === 'red').length, yel = days.filter((d) => d.live?.color === 'yellow').length;
+    $('#lmStats').innerHTML = `<div class="lm-chip"><b>${days.length}</b> ${tr('out now')}</div>
+      <div class="lm-chip g"><b>${days.length - red - yel}</b> ${tr('on time')}</div><div class="lm-chip y"><b>${yel}</b> ${tr('attention')}</div>
+      <div class="lm-chip r"><b>${red}</b> ${tr('late / no signal')}</div>
+      <div class="lm-chip"><b>${days.reduce((a, d) => a + d.jobsDone, 0)} / ${days.reduce((a, d) => a + d.jobsTotal, 0)}</b> ${tr('donors done')}</div>
+      <div class="lm-chip"><b>${n0(days.reduce((a, d) => a + (d.itemsCollected || 0), 0))}</b> ${tr('items')}</div>`;
+    const sorted = [...days].sort((a, b) => (RANK[a.live?.color] ?? 2) - (RANK[b.live?.color] ?? 2));
+    $('#lmList').innerHTML = sorted.length ? sorted.map((d) => `<div class="lm-card lm-${d.live?.color || 'green'}" data-fly="${d.id}">
+        <div class="lm-card-h"><span class="lm-dot" style="background:${COLOR[d.live?.color || 'green']}"></span><b>${esc(d.vehicle?.plateNo || '')}</b> · ${esc(d.driverName || '')}</div>
+        <div class="small">${d.live?.next ? `${tr('Next')}: <b>${esc(d.live.next.donorName)}</b>${d.live.next.etaMinutes != null ? ` · ${tr('ETA')} ${d.live.next.etaMinutes} min` : ''}${d.live.next.status !== 'Pending' ? ` · ${tr('at the donor')}` : ''}` : tr('All donors done')}</div>
+        <div class="small muted">${d.jobsDone}/${d.jobsTotal} ${tr('donors')} · ${n1(d.gpsKm)} km · ${d.last ? (d.last.minutesAgo < 1 ? tr('just now') : n0(d.last.minutesAgo) + ' min ago') : '—'}</div>
+        ${(d.live?.reasons || []).map((r) => `<div class="lm-why">${esc(r)}</div>`).join('')}
+        <div class="lm-act">${d.driverPhone ? `<a class="mini-btn" href="tel:${esc(d.driverPhone)}">📞 ${tr('Call')}</a>` : ''}<a class="mini-btn" href="#/fleetday/${d.id}">${tr('Open day')}</a></div></div>`).join('')
+      : `<div class="empty" style="color:#94a3b8">${tr('No vehicle is out right now.')}</div>`;
+    $$('[data-fly]', box).forEach((c) => c.onclick = (e) => { if (e.target.closest('a')) return; const m = marks[c.dataset.fly]; if (m && map) map.flyTo(m.getLatLng(), 15, { duration: .8 }); });
+    if (!map) return;
+    const seen = new Set();
+    days.filter((d) => d.last).forEach((d) => {
+      seen.add(d.id);
+      const pos = [d.last.lat, d.last.lng];
+      if (marks[d.id]) { marks[d.id].setIcon(icon(d)); glide(marks[d.id], pos); }
+      else marks[d.id] = L.marker(pos, { icon: icon(d) }).addTo(map).on('click', () => (location.hash = '#/fleetday/' + d.id));
+      // dashed line to the next donor
+      if (marks[d.id]._next) { map.removeLayer(marks[d.id]._next); marks[d.id]._next = null; }
+      const nx = d.live?.next;
+      if (nx?.lat != null && nx.status === 'Pending') marks[d.id]._next = L.polyline([pos, [nx.lat, nx.lng]], { color: COLOR[d.live.color], weight: 2, opacity: .7, dashArray: '6 8' }).addTo(map);
+    });
+    Object.keys(marks).forEach((k) => { if (!seen.has(k)) { if (marks[k]._next) map.removeLayer(marks[k]._next); map.removeLayer(marks[k]); delete marks[k]; } });
+    const pts = days.filter((d) => d.last).map((d) => [d.last.lat, d.last.lng]);
+    // leave room for the side list (right in English, left in Arabic) so no vehicle hides behind it
+    const side = window.innerWidth > 860 ? 380 : 40, rtl = document.documentElement.dir === 'rtl';
+    if (!fitted && pts.length) { map.fitBounds(pts, { paddingTopLeft: [rtl ? side : 60, 60], paddingBottomRight: [rtl ? 60 : side, 60], maxZoom: 14 }); fitted = true; }
+  };
+  let last = Date.now();
+  const load = async () => { try { draw(await api('/api/fleet/live')); last = Date.now(); } catch { /* keep the last picture */ } };
+  await load();
+  const tick = setInterval(() => { if (!document.body.contains(box)) { clearInterval(tick); clearInterval(ago); return; } load(); }, 20000);
+  const ago = setInterval(() => { const el = $('#lmAgo'); if (!el) return; el.textContent = `· ${tr('updated')} ${Math.round((Date.now() - last) / 1000)} s`; }, 1000);
 }
 
 /** What the team is doing now: driving to the next stop (with the leg estimate), nearby, waiting for the donor or loading. */

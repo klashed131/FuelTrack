@@ -713,3 +713,39 @@ input.secret { -webkit-text-security: disc; font-family: monospace; }
 .card.ai-card { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-color: #c7d2fe; background: linear-gradient(90deg, #f5f3ff, #eff6ff); }
 
 button.mini { padding: 3px 8px; font-size: 11.5px; border-radius: 8px; }
+
+/* v0.13.4 live fleet map: dark, glowing vehicles, status colours */
+.lm-wrap { margin-top: 4px; }
+.lm-stats { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.lm-chip { background: #0f172a; color: #cbd5e1; border: 1px solid #1e293b; padding: 8px 14px; border-radius: 12px; font-size: 13px; }
+.lm-chip b { color: #fff; font-size: 16px; margin-inline-end: 4px; }
+.lm-chip.g b { color: #4ade80; } .lm-chip.y b { color: #fbbf24; } .lm-chip.r b { color: #f87171; }
+.lm-stage { position: relative; border-radius: 18px; overflow: hidden; border: 1px solid #1e293b; box-shadow: 0 20px 50px rgba(2,6,23,.35); background: #0b1220; }
+#lmMap { height: 640px; background: #0b1220; }
+.lm-side { position: absolute; top: 12px; inset-inline-end: 12px; bottom: 12px; width: 330px; z-index: 500; display: flex; flex-direction: column;
+  background: rgba(15,23,42,.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(148,163,184,.18); border-radius: 14px; color: #e2e8f0; }
+.lm-side-h { padding: 12px 14px; font-weight: 700; border-bottom: 1px solid rgba(148,163,184,.15); display: flex; align-items: center; gap: 8px; }
+#lmList { overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.lm-card { padding: 10px 12px; border-radius: 12px; background: rgba(30,41,59,.7); border: 1px solid rgba(148,163,184,.12); cursor: pointer; border-inline-start: 3px solid #22c55e; }
+.lm-card.lm-yellow { border-inline-start-color: #f59e0b; } .lm-card.lm-red { border-inline-start-color: #ef4444; background: rgba(69,10,10,.45); }
+.lm-card .muted, .lm-card .small.muted { color: #94a3b8 !important; }
+.lm-card-h { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+.lm-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; box-shadow: 0 0 8px currentColor; }
+.lm-why { font-size: 12px; color: #fca5a5; margin-top: 3px; }
+.lm-card.lm-yellow .lm-why { color: #fcd34d; }
+.lm-act { display: flex; gap: 6px; margin-top: 7px; }
+.mini-btn { font-size: 12px; padding: 4px 9px; border-radius: 8px; background: rgba(59,130,246,.2); color: #bfdbfe !important; text-decoration: none; border: 1px solid rgba(96,165,250,.3); }
+.ai-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 10px #22c55e; animation: lmBlink 1.6s infinite; }
+@keyframes lmBlink { 50% { opacity: .35; } }
+.lm-veh { position: relative; transform: translate(-50%, -50%); }
+.lm-pulse { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; opacity: .35; animation: lmPulse 2s infinite; }
+.lm-red .lm-pulse { animation-duration: 1s; }
+@keyframes lmPulse { 0% { transform: scale(.4); opacity: .55; } 100% { transform: scale(1.4); opacity: 0; } }
+.lm-core { position: relative; width: 26px; height: 26px; border-radius: 50%; background: #0f172a; border: 2px solid; display: grid; place-items: center; }
+.lm-core svg { width: 18px; height: 18px; transition: transform .8s; }
+.lm-core span { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.lm-tag { position: absolute; left: 50%; top: 30px; transform: translateX(-50%); white-space: nowrap; font-size: 11px; color: #e2e8f0;
+  background: rgba(15,23,42,.85); border: 1px solid rgba(148,163,184,.25); padding: 2px 7px; border-radius: 8px; }
+.lm-wrap .leaflet-control-attribution { background: rgba(15,23,42,.6) !important; color: #64748b !important; }
+.lm-wrap .leaflet-control-attribution a { color: #94a3b8 !important; }
+@media (max-width: 860px) { .lm-side { position: static; width: auto; max-height: none; border-radius: 0; } #lmMap { height: 420px; } }

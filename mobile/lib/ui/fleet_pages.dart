@@ -5,6 +5,7 @@
 // (c) 2026 Faraz Moula. All rights reserved.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart' hide Text;
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
@@ -16,6 +17,7 @@ import '../fleet_service.dart';
 import '../i18n.dart';
 import '../trip_service.dart';
 import 'fleet_items_page.dart';
+import 'fleet_map.dart';
 import 'hold_to_talk.dart';
 import 'odometer_capture.dart';
 import 'portal_page.dart';
@@ -1026,6 +1028,25 @@ class _FleetDayReviewPageState extends State<FleetDayReviewPage> {
                   onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FleetReportViewPage(dayId: widget.dayId))),
                   icon: const Icon(Icons.description_outlined), label: const Text('View the report'),
                 ),
+                const SizedBox(height: 12),
+                FleetRouteMap(data: FleetRouteMap.fromDay(d), height: 200,
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FleetMapPage(data: FleetRouteMap.fromDay(d), title: tr('Route'))))),
+                const SizedBox(height: 12),
+                Row(children: [
+                  for (final k in ['start', 'end'])
+                    if (d[k == 'start' ? 'hasStartPhoto' : 'hasEndPhoto'] == true)
+                      Expanded(child: Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 8),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(k == 'start' ? tr('Odometer out') : tr('Odometer in'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                          const SizedBox(height: 4),
+                          _NetPhoto('/api/fleet/photo/$k/${widget.dayId}', height: 90),
+                          Text('${((k == 'start' ? d['startOdometerKm'] : d['endOdometerKm']) as num?)?.round() ?? '—'} km'
+                              '${(k == 'start' ? d['aiStartStatus'] : d['aiEndStatus']) == 'Match' ? '  ✦ ✓' : ''}',
+                              style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+                        ]),
+                      )),
+                ]),
                 const SizedBox(height: 10),
                 Panel(child: Text(canFix
                     ? tr('You can still correct today\'s donors and items. The report updates by itself.')
@@ -1043,6 +1064,34 @@ class _FleetDayReviewPageState extends State<FleetDayReviewPage> {
                           _chip(j['status']),
                         ]),
                         Text('${tr('Items')}: ${j['itemsCollected'] ?? 0} · ${tr('rejected')}: ${j['itemsRejected'] ?? 0}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+                        if ((j['outcomeNote'] ?? '') != '')
+                          Padding(padding: const EdgeInsets.only(top: 4), child: Row(children: [
+                            Expanded(child: Text('“${AppLang.isAr ? (j['outcomeNoteAr'] ?? j['outcomeNote']) : j['outcomeNote']}”',
+                                style: const TextStyle(fontStyle: FontStyle.italic, fontSize: 13))),
+                            if (j['voiceId'] != null) const TarahumAiChip(),
+                          ])),
+                        // item photos of this stop
+                        Builder(builder: (_) {
+                          final its = ((d['items'] as List?) ?? const []).where((i) => i['jobId'] == j['id']).map((e) => Map<String, dynamic>.from(e)).toList();
+                          if (its.isEmpty) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: SizedBox(height: 118, child: ListView(scrollDirection: Axis.horizontal, children: [
+                              for (final i in its)
+                                Container(
+                                  width: 112, margin: const EdgeInsetsDirectional.only(end: 8),
+                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    i['hasPhoto'] == true ? _NetPhoto('/api/fleet/photo/item/${i['id']}', height: 70)
+                                        : Container(height: 70, decoration: BoxDecoration(color: Brand.line, borderRadius: BorderRadius.circular(10))),
+                                    Text('${i['count']} × ${AppLang.isAr ? (i['categoryAr'] ?? i['category']) : i['category']}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                                    Text(i['condition'] == 'Rejected' ? tr('Rejected') : '${((i['valueLowAed'] as num?) ?? 0).toStringAsFixed(0)} AED',
+                                        style: TextStyle(fontSize: 11.5, color: i['condition'] == 'Rejected' ? Brand.bad : Brand.ink2)),
+                                  ]),
+                                ),
+                            ])),
+                          );
+                        }),
                         if (canFix) ...[
                           const SizedBox(height: 8),
                           Row(children: [
@@ -1072,4 +1121,26 @@ class _FleetDayReviewPageState extends State<FleetDayReviewPage> {
             ),
     );
   }
+}
+
+
+/// A photo from the server (signed in), loaded once.
+class _NetPhoto extends StatefulWidget {
+  final String path;
+  final double height;
+  const _NetPhoto(this.path, {this.height = 80});
+  @override
+  State<_NetPhoto> createState() => _NetPhotoState();
+}
+
+class _NetPhotoState extends State<_NetPhoto> {
+  late final Future<List<int>> _f = Api.bytes(widget.path);
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: SizedBox(height: widget.height, width: double.infinity, child: FutureBuilder<List<int>>(
+          future: _f,
+          builder: (_, s) => s.hasData ? Image.memory(Uint8List.fromList(s.data!), fit: BoxFit.cover) : Container(color: Brand.line),
+        )),
+      );
 }

@@ -12,6 +12,21 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'Live fleet': 'الأسطول المباشر',
+  'Green: on time. Yellow: 20+ min behind plan or stopped 20+ min away from a donor. Red: 45+ min, or no signal for 10+ min.': 'أخضر: في الموعد. أصفر: تأخر 20 دقيقة أو أكثر أو توقف 20 دقيقة بعيداً عن متبرع. أحمر: 45 دقيقة أو أكثر، أو لا إشارة لمدة 10 دقائق.',
+  'out now': 'في الخارج الآن',
+  'on time': 'في الموعد',
+  'attention': 'انتباه',
+  'late / no signal': 'متأخر / بلا إشارة',
+  'donors done': 'متبرعون منجزون',
+  'items': 'أغراض',
+  'ETA': 'الوصول خلال',
+  'at the donor': 'عند المتبرع',
+  'All donors done': 'تم كل المتبرعين',
+  'donors': 'متبرعين',
+  'Call': 'اتصال',
+  'Open day': 'فتح اليوم',
+  'updated': 'تحديث قبل',
   'staff have not changed the old first password (Tarahum@ + first name), which anyone could guess.': 'موظفاً لم يغيّروا كلمة المرور الأولى القديمة (Tarahum@ + الاسم الأول) التي يمكن لأي أحد تخمينها.',
   'Give them new random first passwords': 'امنحهم كلمات مرور أولى عشوائية جديدة',
   'Their old first passwords will stop working. You will get the list of new ones once - download it and give each person theirs. Continue?': 'ستتوقف كلمات المرور الأولى القديمة عن العمل. ستحصل على قائمة الجديدة مرة واحدة - نزّلها وأعطِ كل شخص كلمته. هل تتابع؟',

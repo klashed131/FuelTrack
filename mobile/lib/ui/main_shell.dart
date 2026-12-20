@@ -6,7 +6,9 @@ import '../fleet_service.dart';
 import '../i18n.dart';
 import 'allowance_page.dart';
 import 'approvals_page.dart';
+import 'dart:async';
 import 'fleet_pages.dart';
+import 'fleet_today.dart';
 import 'home_page.dart';
 import 'missed_trip_page.dart';
 import 'my_trips_page.dart';
@@ -121,17 +123,25 @@ class FleetShell extends StatefulWidget {
 class _FleetShellState extends State<FleetShell> {
   int _tab = 0;
   int _visit = 0;
+  Timer? _alerts;
+
+  @override
+  void initState() {
+    super.initState();
+    // new assignments from the office: phone alert while the app is active, on any tab
+    _alerts = Timer.periodic(const Duration(seconds: 60), (_) => FleetAlerts.check().catchError((_) => <Map<String, dynamic>>[]));
+  }
+
+  @override
+  void dispose() {
+    _alerts?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final page = switch (_tab) {
-      0 => Scaffold(
-          appBar: AppBar(title: const BrandTitle('Today')),
-          body: RefreshIndicator(
-            onRefresh: FleetService.I.refresh,
-            child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: const [FleetHomeCard()]),
-          ),
-        ),
+      0 => FleetTodayPage(key: ValueKey('today$_visit')),
       1 => FleetSchedulePage(key: ValueKey('sched$_visit')),
       2 => FleetMyDaysPage(key: ValueKey('days$_visit')),
       _ => Scaffold(

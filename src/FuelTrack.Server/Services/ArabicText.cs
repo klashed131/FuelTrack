@@ -18,6 +18,9 @@ public static class ArabicText
         ["A fake-GPS (mock location) app was active during this trip, so the route cannot be trusted."] = "كان تطبيق موقع مزيّف يعمل أثناء هذه الرحلة، لذلك لا يمكن الاعتماد على المسار.",
         ["Above limits — explanation provided, please review."] = "فوق الحدود — تم تقديم توضيح، يرجى المراجعة.",
         ["Within limits."] = "ضمن الحدود.",
+        ["New collection assigned"] = "تم إسناد جمع تبرع جديد", ["Collection changed"] = "تم تعديل جمع التبرع",
+        ["Collection moved to another driver"] = "نُقل جمع التبرع إلى سائق آخر", ["Collection cancelled by the office"] = "ألغى المكتب جمع التبرع",
+        ["New collections assigned"] = "تم إسناد تبرعات جديدة",
         ["Voice note saved, but Tarahum AI is not switched on yet: an admin adds the free Gemini key in the portal (Settings → Tarahum AI)."] =
             "تم حفظ الملاحظة الصوتية، لكن ذكاء تراحم الاصطناعي غير مفعّل بعد: يضيف المسؤول مفتاح Gemini المجاني في البوابة (الإعدادات ← ذكاء تراحم الاصطناعي).",
         ["Voice note saved. The text will appear shortly."] = "تم حفظ الملاحظة الصوتية. سيظهر النص قريباً.",

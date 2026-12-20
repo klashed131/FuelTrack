@@ -462,8 +462,20 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         await fleet.ApplyPinAsync(job, ct);
         await LinkToRunningDayAsync(job, ct);
         db.FleetJobs.Add(job);
+        TellDriver(job.DriverId, "New collection assigned", job);
         await db.SaveChangesAsync(ct);
         return Ok(JobDto(job, new()));
+    }
+
+    /// <summary>v0.13.4: the driver (and the day's helpers see it in the schedule) is told about a new or changed collection,
+    /// with the details. Shown in the app's bell, as a banner on Today and as a phone alert while the app is active.</summary>
+    private void TellDriver(Guid? driverId, string title, FleetJob job, string? extra = null)
+    {
+        if (driverId is not Guid id) return;
+        var when = job.Date == Today() ? "today" : job.Date == Today().AddDays(1) ? "tomorrow" : job.Date.ToString("ddd d MMM", System.Globalization.CultureInfo.InvariantCulture);
+        var body = $"{job.DonorName} · {when}" + (string.IsNullOrWhiteSpace(job.Address) ? "" : $" · {job.Address}") +
+                   (string.IsNullOrWhiteSpace(job.Items) ? "" : $" · {job.Items}") + (extra is null ? "" : $" · {extra}");
+        audit.Notify(id, null, title, body.Length > 480 ? body[..480] : body, $"fleet:{job.Id}");
     }
 
     [HttpPut("jobs/{id:guid}")]
@@ -476,7 +488,14 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (job is null) return NotFound();
         if (d is null || string.IsNullOrWhiteSpace(r.DonorName)) return BadRequest(new { message = "Date and donor name are needed." });
         if (job.DriverId != r.DriverId && job.Status == FleetJobStatus.Pending) job.DayId = null;
+        var oldDriver = job.DriverId; var oldDate = job.Date; var oldAddr = job.Address;
         Apply(job, r, d.Value);
+        if (oldDriver != job.DriverId)
+        {
+            if (oldDriver is Guid od) TellDriver(od, "Collection moved to another driver", job);
+            TellDriver(job.DriverId, "New collection assigned", job);
+        }
+        else if (oldDate != job.Date || oldAddr != job.Address) TellDriver(job.DriverId, "Collection changed", job);
         if (job.DayId is null) await LinkToRunningDayAsync(job, ct);
         job.UpdatedUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
@@ -491,6 +510,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
         if (job is null) return NotFound();
         if (job.Status != FleetJobStatus.Pending) return BadRequest(new { message = "The driver already worked on this donor. It can't be deleted." });
+        TellDriver(job.DriverId, "Collection cancelled by the office", job);
         db.FleetJobs.Remove(job);
         await db.SaveChangesAsync(ct);
         return NoContent();
@@ -534,6 +554,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             .Select(e => new { e.Id, e.EmployeeNo, e.FullName }).ToListAsync(ct);
         int added = 0, updated = 0;
         var problems = new List<string>();
+        var newFor = new Dictionary<Guid, int>();
         for (var i = 1; i < rows.Count; i++)
         {
             string Cell(int c) => c >= 0 && c < rows[i].Length ? rows[i][c].Trim() : "";
@@ -553,6 +574,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             var req = new JobUpsert(d.ToString("yyyy-MM-dd"), drv, donor, NullIf(Cell(cPhone)), NullIf(Cell(cAddr)), NullIf(Cell(cMap)), null, null,
                 NullIf(Cell(cItems)), NullIf(Cell(cNote)), int.TryParse(Cell(cSeq), out var sq) ? sq : i);
             var existing = await db.FleetJobs.FirstOrDefaultAsync(j => j.Date == d && j.DriverId == drv && j.DonorName == donor && j.Status == FleetJobStatus.Pending, ct);
+            if (existing is null && drv is Guid nd) newFor[nd] = newFor.GetValueOrDefault(nd) + 1;
             if (existing is not null) { Apply(existing, req, d); existing.UpdatedUtc = DateTime.UtcNow; updated++; continue; }
             var job = new FleetJob();
             Apply(job, req, d);
@@ -563,6 +585,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             added++;
         }
         audit.Log(me.Id, "FleetJobsImported", nameof(FleetJob), null, $"{file.FileName}: {added} added, {updated} updated");
+        foreach (var (drvId, n) in newFor)
+            audit.Notify(drvId, null, "New collections assigned", $"{n} new donor{(n == 1 ? "" : "s")} added to your schedule. Open Schedule to see them.", "fleet:schedule");
         await db.SaveChangesAsync(ct);
         return Ok(new { added, updated, problems });
     }
@@ -644,16 +668,21 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         List<FleetStop> stopRows = new();
         if (detail)
         {
-            route = (await db.FleetPoints.AsNoTracking().Where(p => p.DayId == d.Id).OrderBy(p => p.Utc).Select(p => new { p.Lat, p.Lng, p.Utc, p.SpeedKmh }).ToListAsync(ct));
+            var pts = await db.FleetPoints.AsNoTracking().Where(p => p.DayId == d.Id).OrderBy(p => p.Utc).Select(p => new { p.Lat, p.Lng, p.Utc, p.SpeedKmh }).ToListAsync(ct);
+            var step = Math.Max(1, pts.Count / 800);   // at most ~800 points for the maps
+            route = pts.Where((_, n) => n % step == 0 || n == pts.Count - 1).ToList();
             stopRows = await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id).OrderBy(s => s.FromUtc).ToListAsync(ct);
             stops = stopRows.Select(s => new { s.FromUtc, s.ToUtc, s.Lat, s.Lng, s.Minutes, s.JobId, donor = jobs.FirstOrDefault(j => j.Id == s.JobId)?.DonorName,
                 unplanned = s.JobId is null });
         }
         var current = running ? FleetCollectionService.Current(jobs) : null;
+        var live = running ? await LiveStatusAsync(d, current, ct) : null;
+        var attention = detail || running ? Attention(d, jobs, items, current) : null;
         var times = jobs.Select(j => FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc)).ToList();
         return new
         {
             d.Id, status = d.Status.ToString(), d.DriverId, driverName = names.GetValueOrDefault(d.DriverId),
+            driverPhone = running ? await db.Employees.AsNoTracking().Where(e => e.Id == d.DriverId).Select(e => e.Phone).FirstOrDefaultAsync(ct) : null,
             helpers = new[] { d.Helper1Id, d.Helper2Id }.Where(h => h != null).Select(h => new { id = h, name = names.GetValueOrDefault(h!.Value) }),
             vehicle = v is null ? null : new { v.Id, v.PlateNo, v.Name, v.Type, fuel = v.Fuel.ToString(), odometerDigitCount = v.OdometerDigitCount, odometerDisplayType = v.OdometerDisplayType, v.LastOdometerKm },
             d.StartUtc, d.EndUtc, d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiStartStatus, d.AiEndKm, d.AiEndStatus, d.AiSummaryEn, d.AiSummaryAr,
@@ -667,6 +696,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             collected = jobs.Count(j => j.Status == FleetJobStatus.Collected),
             // v0.12: the current leg, time breakdown, items and value
             current = current is null ? null : JobDto(current, names, items),
+            live, attention,
             canEnd = running && jobs.All(j => j.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading)),
             plannedKm = Math.Round(jobs.Sum(j => j.LegPlannedKm ?? 0), 1), actualLegKm = Math.Round(jobs.Sum(j => j.LegActualKm ?? 0), 1),
             plannedDriveMinutes = Math.Round(jobs.Sum(j => j.LegPlannedMinutes ?? 0)),
@@ -682,6 +712,70 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             jobs = jobs.Select(j => JobDto(j, names, items)), route, stops,
             items = detail ? items.OrderBy(i => i.CreatedUtc).Select(FleetItemsController.ItemDto) : null,
         };
+    }
+
+    // ------------------------------------------------------------------ v0.13.4: live status and attention list
+    /// <summary>Green / yellow / red for the live map (agreed 20 Dec 2026, looser limits): yellow from 20 minutes behind the plan or
+    /// stopped 20+ min away from a donor; red from 45 minutes, or no signal for 10+ minutes. Also the heading and the next stop.</summary>
+    private async Task<object> LiveStatusAsync(FleetDay d, FleetJob? current, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var silent = d.LastSeenUtc is DateTime ls ? (now - ls).TotalMinutes : (now - d.StartUtc).TotalMinutes;
+        double? late = null;
+        if (current is { Status: FleetJobStatus.Pending, LegStartUtc: DateTime legStart, LegPlannedMinutes: double planned })
+            late = Math.Round((now - legStart.AddMinutes(planned)).TotalMinutes);
+        var stop = await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id && s.JobId == null && s.ToUtc > now.AddMinutes(-4))
+            .OrderByDescending(s => s.ToUtc).FirstOrDefaultAsync(ct);
+        double? stoppedAway = null;
+        if (stop is not null && current?.Status != FleetJobStatus.Arrived && current?.Status != FleetJobStatus.Loading)
+        {
+            var nearDonor = current?.Lat is double jl && current.Lng is double jg && GeoMath.HaversineKm(stop.Lat, stop.Lng, jl, jg) < 0.3;
+            if (!nearDonor) stoppedAway = Math.Round(stop.Minutes);
+        }
+        var reasons = new List<string>();
+        var color = "green";
+        if (silent >= 10) { color = "red"; reasons.Add($"No signal for {Math.Round(silent)} min"); }
+        if (late >= 45 || stoppedAway >= 45) color = "red";
+        else if ((late >= 20 || stoppedAway >= 20) && color == "green") color = "yellow";
+        if (late >= 20) reasons.Add($"{late} min behind plan to {current!.DonorName}");
+        if (stoppedAway >= 20) reasons.Add($"Stopped {stoppedAway} min away from any donor");
+        // heading from the last two points
+        double? heading = null;
+        var two = await db.FleetPoints.AsNoTracking().Where(p => p.DayId == d.Id).OrderByDescending(p => p.Utc).Take(6).ToListAsync(ct);
+        if (two.Count >= 2)
+        {
+            var a = two.Last(); var b = two[0];
+            if (GeoMath.HaversineKm(a.Lat, a.Lng, b.Lat, b.Lng) > 0.02)
+            {
+                double R(double x) => x * Math.PI / 180;
+                var y = Math.Sin(R(b.Lng - a.Lng)) * Math.Cos(R(b.Lat));
+                var x = Math.Cos(R(a.Lat)) * Math.Sin(R(b.Lat)) - Math.Sin(R(a.Lat)) * Math.Cos(R(b.Lat)) * Math.Cos(R(b.Lng - a.Lng));
+                heading = Math.Round((Math.Atan2(y, x) * 180 / Math.PI + 360) % 360);
+            }
+        }
+        double? etaMin = current is { Status: FleetJobStatus.Pending, LegStartUtc: DateTime l2, LegPlannedMinutes: double p2 }
+            ? Math.Max(0, Math.Round((l2.AddMinutes(p2) - now).TotalMinutes)) : null;
+        return new
+        {
+            color, reasons, lateMinutes = late, stoppedAwayMinutes = stoppedAway, silentMinutes = Math.Round(silent), heading,
+            next = current is null ? null : new { current.Id, current.DonorName, current.Address, current.Lat, current.Lng, status = current.Status.ToString(), etaMinutes = etaMin },
+        };
+    }
+
+    /// <summary>What the driver should look at now (shown on Today and in My days), each with the stop it belongs to.</summary>
+    private static List<object> Attention(FleetDay d, List<FleetJob> jobs, List<FleetItem> items, FleetJob? current)
+    {
+        var list = new List<object>();
+        var unchecked_ = items.Count(i => !i.Confirmed);
+        if (unchecked_ > 0) list.Add(new { kind = "items", text = $"{unchecked_} item group(s) not checked yet", jobId = items.First(i => !i.Confirmed).JobId });
+        var untested = items.Where(i => i.IsElectrical && i.WorkingStatus == "NotTested" && i.Condition != ItemCondition.Rejected).ToList();
+        if (untested.Count > 0) list.Add(new { kind = "untested", text = $"{untested.Count} electrical item(s) not tested (value 0 until tested)", jobId = untested[0].JobId });
+        if (current is { Status: FleetJobStatus.Arrived } && current.ArrivedUtc is DateTime arr && (DateTime.UtcNow - arr).TotalMinutes >= 20)
+            list.Add(new { kind = "waiting", text = $"Waiting {Math.Round((DateTime.UtcNow - arr).TotalMinutes)} min at {current.DonorName}: call the donor or mark the outcome", jobId = current.Id });
+        var noPin = jobs.Where(j => j.Status == FleetJobStatus.Pending && j.Lat is null).ToList();
+        if (noPin.Count > 0) list.Add(new { kind = "nopin", text = $"{noPin.Count} donor(s) without a map location: call before driving", jobId = noPin[0].Id });
+        if (d.AiStartStatus is "Differs" or "Suspicious") list.Add(new { kind = "odometer", text = "Tarahum AI could not confirm the odometer photo out", jobId = (Guid?)null });
+        return list;
     }
 
     // ------------------------------------------------------------------ vehicles (supervisor, admin)
