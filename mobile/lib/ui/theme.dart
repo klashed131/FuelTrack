@@ -31,7 +31,7 @@ ThemeData buildTheme() {
     appBarTheme: const AppBarTheme(backgroundColor: Brand.bg, foregroundColor: Brand.ink, elevation: 0, centerTitle: false,
         scrolledUnderElevation: 0, surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: Brand.ink)),
-    cardTheme: CardTheme(color: Colors.white, elevation: 0, margin: EdgeInsets.zero,
+    cardTheme: CardThemeData(color: Colors.white, elevation: 0, margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: Brand.line))),
     inputDecorationTheme: InputDecorationTheme(filled: true, fillColor: Colors.white,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
