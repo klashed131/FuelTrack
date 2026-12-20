@@ -267,7 +267,14 @@ public class ReceiptsController(AppDbContext db, AccessService access, AuditServ
     {
         var r = await db.FuelReceipts.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (r is null) return NotFound();
-        if (!await access.CanApproveAsync(User, r.EmployeeId)) return Forbid();
+        // v0.13.6: an admin may reject any bill, their own too (rejecting pays nobody). Verifying your own bill stays with
+        // another approver (agreement clause 2.7: nobody approves their own item), and the reason is said plainly.
+        var own = r.EmployeeId == User.UserId();
+        var admin = User.Role() is UserRole.Admin or UserRole.Developer || User.IsSuper();
+        if (!(own && admin && !req.Accept) && !await access.CanApproveAsync(User, r.EmployeeId))
+            return BadRequest(new { message = own
+                ? "You can reject your own bill, but verifying it needs another approver (nobody approves their own item)."
+                : "Only this employee's manager, an admin or finance can verify or reject this bill." });
         r.Status = req.Accept ? ReceiptStatus.Verified : ReceiptStatus.Rejected;
         r.ReviewNote = req.Note; r.ReviewedById = User.UserId(); r.UpdatedUtc = DateTime.UtcNow;
         foreach (var f in await db.Flags.Where(f => f.ReceiptId == id && f.Status == FlagStatus.Open).ToListAsync(ct))
