@@ -751,7 +751,7 @@ function drawMap(track, t) {
   const box = $('#map');
   if (typeof L === 'undefined') { box.innerHTML = '<div class="empty">Map unavailable (no internet connection for map tiles).</div>'; return; }
   const map = L.map(box, { scrollWheelZoom: false });
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+  addBaseMap(map);
   const pts = track.map((p) => [p.lat, p.lng]);
   const dot = (color) => ({ radius: 8, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 });
   if (pts.length > 1) {

@@ -11,7 +11,10 @@ import 'theme.dart';
 const _html = r'''<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<style>html,body,#m{margin:0;height:100%;background:#0b1220}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
+<style>html,body,#m{margin:0;height:100%;background:#e8eef3}
 .dk{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.92) saturate(.55)}
 .pin{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 12px -apple-system,sans-serif;color:#fff;border:2px solid #fff;transform:translate(-50%,-50%);box-shadow:0 0 10px rgba(0,0,0,.5)}
 .van{position:relative;transform:translate(-50%,-50%)}.van .p{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:#3b82f6;opacity:.35;animation:p 2s infinite}
@@ -20,7 +23,12 @@ const _html = r'''<!DOCTYPE html><html><head><meta name="viewport" content="widt
 .leaflet-control-attribution{background:rgba(15,23,42,.6)!important;color:#64748b!important;font-size:9px}.leaflet-control-attribution a{color:#94a3b8!important}</style></head>
 <body><div id="m"></div><script>
 var map=L.map('m',{zoomControl:false,attributionControl:true}).setView([25.2321,55.5612],11);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,className:'dk',attribution:'© OpenStreetMap'}).addTo(map);
+(function(){var osm=function(){L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map)};
+ if(!(window.maplibregl&&L.maplibreGL))return osm();
+ try{var gl=L.maplibreGL({style:'https://tiles.openfreemap.org/styles/liberty',attribution:'© OpenFreeMap © OpenStreetMap'}).addTo(map),m=gl.getMaplibreMap();
+  var en=function(){(m.getStyle().layers||[]).forEach(function(l){if(l.type!=='symbol')return;var tf=m.getLayoutProperty(l.id,'text-field');
+   if(tf!=null&&JSON.stringify(tf).indexOf('name')>=0)m.setLayoutProperty(l.id,'text-field',['coalesce',['get','name:en'],['get','name_en'],['get','name']]);});};
+  m.on('style.load',en);}catch(e){osm();}})();
 var layer=L.layerGroup().addTo(map),fitted=false;
 function setData(d){layer.clearLayers();var pts=[];
  if(d.route&&d.route.length>1){var ll=d.route.map(function(p){return[p.lat,p.lng]});L.polyline(ll,{color:'#22d3ee',weight:4,opacity:.85}).addTo(layer);L.polyline(ll,{color:'#22d3ee',weight:12,opacity:.15}).addTo(layer);pts=pts.concat(ll);}

@@ -47,9 +47,7 @@ async function fleetLive(box) {
   const map = typeof L === 'undefined' ? null : L.map($('#lmMap'), { zoomControl: false, attributionControl: true }).setView([25.2321, 55.5612], 11);
   if (map) {
     L.control.zoom({ position: 'bottomleft' }).addTo(map);
-    // v0.13.6: CARTO's dark map now needs a paid key; free OpenStreetMap tiles shown dark instead
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'dark-tiles',
-      attribution: '© OpenStreetMap contributors' }).addTo(map);
+    addBaseMap(map);   // v0.13.8: clear street map like Google / Waze (free, no key), English names
   }
   const marks = {}; let fitted = false;
   const icon = (d) => {
@@ -186,6 +184,31 @@ async function fleetSchedule(box, q, office) {
   };
   const byId = Object.fromEntries(res.jobs.map((j) => [j.id, j]));
   $$('tr[data-job]', box).forEach((r) => r.onclick = () => { const j = byId[r.dataset.job]; FINISHED.includes(j.status) ? jobRecord(j) : edit(j); });
+}
+
+/**
+ * v0.13.8: a clear, modern street map in the style of Google Maps / Waze: OpenFreeMap "Liberty" vector map (free, no key,
+ * no limits) drawn by MapLibre inside Leaflet, with place and street names in English (Arabic when the portal is in Arabic).
+ * Falls back to the plain OpenStreetMap map when the vector map can't load.
+ */
+function addBaseMap(map) {
+  const osm = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+  if (!(window.maplibregl && L.maplibreGL)) return osm();
+  try {
+    const gl = L.maplibreGL({ style: 'https://tiles.openfreemap.org/styles/liberty', attribution: '© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors' }).addTo(map);
+    const m = gl.getMaplibreMap();
+    const key = LANG === 'ar' ? 'name:ar' : 'name:en';
+    const names = () => {
+      for (const l of m.getStyle()?.layers || []) {
+        if (l.type !== 'symbol') continue;
+        const tf = m.getLayoutProperty(l.id, 'text-field');
+        if (tf != null && JSON.stringify(tf).includes('name')) m.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', key], ['get', key.replace(':', '_')], ['get', 'name:en'], ['get', 'name']]);
+      }
+    };
+    m.on('style.load', names);
+    if (m.isStyleLoaded()) names();
+    return gl;
+  } catch { return osm(); }
 }
 
 /** v0.13.6: a donor with an outcome is a finished record: shown read-only with its collection report, never the edit form. */
@@ -366,7 +389,7 @@ async function pageFleetDay(el, id) {
   };
   if (typeof L === 'undefined') return;
   const map = L.map($('#map'), { scrollWheelZoom: false });
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+  addBaseMap(map);
   const pts = (d.route || []).map((p) => [p.lat, p.lng]);
   const dot = (c) => ({ radius: 8, color: '#fff', weight: 2, fillColor: c, fillOpacity: 1 });
   if (pts.length > 1) map.fitBounds(L.polyline(pts, { color: '#2563eb', weight: 4, opacity: .85 }).addTo(map).getBounds(), { padding: [30, 30] });
@@ -442,7 +465,7 @@ async function fleetReports(box, q) {
         <div id="lmap" style="height:260px;margin-top:8px"></div></div></div>`;
   if (typeof L !== 'undefined' && r.locations.length) {
     const map = L.map($('#lmap', body), { scrollWheelZoom: false });
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+    addBaseMap(map);
     const pts = r.locations.map((p) => [p.lat, p.lng]);
     pts.forEach((p) => L.circleMarker(p, { radius: 5, color: '#fff', weight: 1, fillColor: '#7c3aed', fillOpacity: 1 }).addTo(map));
     map.fitBounds(pts, { padding: [20, 20], maxZoom: 13 });
