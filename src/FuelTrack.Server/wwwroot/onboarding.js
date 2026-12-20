@@ -382,20 +382,20 @@ async function pageAllowance(el, _id, q) {
   if ($('#paid')) $('#paid').onclick = async () => {
     try { const r = await api('/api/allowance/paid', { method: 'POST', body: { month } }); toast(`${r.count} marked as paid`, 'ok'); route(); } catch (e) { fail(e); }
   };
-  $('#csv').onclick = () => {
-    const rows = [['Employee', 'Employee ID', 'Department', 'Month', 'Trips', 'Amount AED', 'Approved by', 'Approved', 'Paid']]
-      .concat(data.rows.map((r) => [r.employee, r.employeeNo, r.department || '', month, r.trips, r.amountAed, r.approved?.by || '', r.approved ? fmtDT(r.approved.utc) : '', r.approved?.paidUtc ? fmtDT(r.approved.paidUtc) : '']));
-    const csv = '﻿' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `Vehicle allowance ${month}.csv`; a.click();
-  };
+  exportButtons($('#csv'), () => tableModel(tr('Vehicle allowance'), monthLabel(month),
+    [['Employee'], ['Employee ID'], ['Department'], ['Trips', 'int'], ['Amount AED', 'aed'], ['Approved by'], ['Approved'], ['Paid']],
+    [...data.rows.map((r) => [r.employee, r.employeeNo, r.department || '', r.trips, r.amountAed, r.approved?.by || '', r.approved ? fmtDT(r.approved.utc) : '', r.approved?.paidUtc ? fmtDT(r.approved.paidUtc) : '']),
+      { cells: [tr('Total'), '', '', data.rows.reduce((t, r) => t + (r.trips || 0), 0), data.rows.reduce((t, r) => t + (r.amountAed || 0), 0), '', '', ''], style: 'total' }],
+    { fileName: `Vehicle allowance ${month}` }));
 }
 
 // ---------- signed agreements (HR / admin) ----------
-async function openForm(id) {
-  try {
-    const blob = await api(`/api/onboarding/signatures/${id}/form`, { raw: true }).then((r) => r.blob());
-    window.open(URL.createObjectURL(blob), '_blank');
-  } catch (e) { fail(e); }
+/** v0.13.27: the signed agreement opens in the popup; it downloads as a PDF only (no Excel for agreements). */
+function openForm(id) {
+  docView({ title: tr('Signed agreement'), view: () => ({ url: `/api/onboarding/signatures/${id}/form?format=html` }),
+    pdf: async () => { const r = await api(`/api/onboarding/signatures/${id}/pdf`, { raw: true });
+      const name = (r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'Signed agreement.pdf';
+      return { blob: await r.blob(), name: decodeURIComponent(name) }; } });
 }
 
 async function pageAgreements(el) {

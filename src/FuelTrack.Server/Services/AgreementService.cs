@@ -163,28 +163,5 @@ public class AgreementService(AppDbContext db, FileStorage files, AuditService a
         @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
     };
 
-    public static async Task<bool> HtmlToPdfAsync(string html, string pdf)
-    {
-        var exe = Browsers.FirstOrDefault(File.Exists);
-        if (exe is null) return false;
-        var profile = Path.Combine(Path.GetTempPath(), "fueltrack-pdf-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            if (File.Exists(pdf)) File.Delete(pdf);
-            var psi = new ProcessStartInfo(exe)
-            {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true,
-            };
-            foreach (var a in new[] { "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-                         "--no-pdf-header-footer", "--print-to-pdf-no-header", $"--user-data-dir={profile}", $"--print-to-pdf={pdf}",
-                         new Uri(html).AbsoluteUri })
-                psi.ArgumentList.Add(a);
-            using var p = Process.Start(psi);
-            if (p is null) return false;
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            try { await p.WaitForExitAsync(cts.Token); } catch (OperationCanceledException) { try { p.Kill(true); } catch { } return false; }
-            return File.Exists(pdf) && new FileInfo(pdf).Length > 1000;
-        }
-        finally { try { Directory.Delete(profile, true); } catch { } }
-    }
+    public static Task<bool> HtmlToPdfAsync(string html, string pdf) => PdfPrinter.PrintAsync(html, pdf);
 }

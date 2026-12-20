@@ -14,7 +14,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FuelTrack.Server.Services;
 
-public class FleetReportService(AppDbContext db, FileStorage files, IWebHostEnvironment env, ILogger<FleetReportService> log, AiService ai)
+public partial class FleetReportService(AppDbContext db, FileStorage files, IWebHostEnvironment env, ILogger<FleetReportService> log, AiService ai)
 {
     private string WebRoot => env.WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot");
 
@@ -408,35 +408,7 @@ document.querySelectorAll('img.ph').forEach(function (im) {
     }
 
     /// <summary>Prints an HTML file to PDF with Microsoft Edge or Google Chrome in the background. False when neither is installed.</summary>
-    public async Task<bool> PrintPdfAsync(string htmlPath, string pdfPath, CancellationToken ct = default)
-    {
-        var candidates = new[]
-        {
-            @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            @"C:\Program Files\Google\Chrome\Application\chrome.exe", @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/chromium", "/usr/bin/google-chrome", "/usr/bin/microsoft-edge",
-        };
-        var exe = candidates.FirstOrDefault(File.Exists);
-        if (exe is null) return false;
-        try
-        {
-            var userDir = files.Under("reports", ".browser");
-            Directory.CreateDirectory(userDir);
-            var psi = new ProcessStartInfo(exe)
-            {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true,
-            };
-            foreach (var a in new[] { "--headless=new", "--disable-gpu", "--no-first-run", "--no-pdf-header-footer", "--virtual-time-budget=8000", $"--user-data-dir={userDir}",
-                         $"--print-to-pdf={pdfPath}", new Uri(htmlPath).AbsoluteUri })
-                psi.ArgumentList.Add(a);
-            using var p = Process.Start(psi)!;
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(60));
-            await p.WaitForExitAsync(cts.Token);
-            return File.Exists(pdfPath) && new FileInfo(pdfPath).Length > 1000;
-        }
-        catch (Exception ex) { log.LogWarning(ex, "Printing the report to PDF failed"); return false; }
-    }
+    public Task<bool> PrintPdfAsync(string htmlPath, string pdfPath, CancellationToken ct = default) => PdfPrinter.PrintAsync(htmlPath, pdfPath, log, ct);
 
     // ------------------------------------------------------------------ reports over time (point 20)
     public record Filter(DateOnly From, DateOnly To, Guid? VehicleId, Guid? DriverId, string? Area);

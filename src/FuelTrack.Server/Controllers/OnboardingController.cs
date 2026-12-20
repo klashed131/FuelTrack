@@ -102,6 +102,24 @@ public class OnboardingController(AppDbContext db, AgreementService agreements, 
         return PhysicalFile(sig.FormPath, "text/html; charset=utf-8");
     }
 
+    /// <summary>v0.13.27: the signed agreement as a PDF, printed now if it was never printed (or the printer failed before).</summary>
+    [HttpGet("signatures/{id:guid}/pdf")]
+    public async Task<IActionResult> FormPdf(Guid id, [FromServices] AccessService access, CancellationToken ct)
+    {
+        var sig = await db.AgreementSignatures.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (sig is null) return NotFound();
+        if (sig.EmployeeId != User.UserId() && !User.IsAdmin() && !await access.CanViewAsync(User, sig.EmployeeId)) return NotFound();
+        if (sig.PdfPath is not string pdf || !System.IO.File.Exists(pdf))
+        {
+            if (!System.IO.File.Exists(sig.FormPath)) return NotFound();
+            pdf = Path.ChangeExtension(sig.FormPath, ".pdf");
+            if (!await FuelTrack.Server.Services.PdfPrinter.PrintAsync(sig.FormPath, pdf, null, ct))
+                return StatusCode(503, new { message = "The PDF could not be made on the server. " + (FuelTrack.Server.Services.PdfPrinter.LastError ?? "") });
+            sig.PdfPath = pdf; await db.SaveChangesAsync(ct);
+        }
+        return PhysicalFile(pdf, "application/pdf", $"{sig.ReferenceNo}.pdf");
+    }
+
     // One-time links so the phone app can open a signed form in the phone's browser (no sign-in there)
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Guid Id, DateTime Until)> FormLinks = new();
 

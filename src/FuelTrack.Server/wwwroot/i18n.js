@@ -12,6 +12,24 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.13.27 reports
+  'Build a report': 'إنشاء تقرير',
+  'Everything': 'الكل',
+  'Items collected (merged, by type)': 'المواد المستلمة (مجمّعة حسب النوع)',
+  'Donation requests not collected': 'طلبات التبرع التي لم تُجمع',
+  'Donors and locations': 'المتبرعون والمواقع',
+  'Vehicles and trips': 'المركبات والرحلات',
+  'everyone': 'الجميع',
+  'Tick at least one part of the report.': 'اختر جزءاً واحداً على الأقل من التقرير.',
+  'Collections report': 'تقرير التبرعات العينية',
+  'Vehicle report': 'تقرير المركبة',
+  'Download': 'تنزيل',
+  'Signed agreement': 'الاتفاقية الموقعة',
+  'Export': 'تصدير',
+  'Usage and driving': 'الاستخدام والقيادة',
+  'New first passwords': 'كلمات المرور الأولى الجديدة',
+  'First passwords': 'كلمات المرور الأولى',
+  'Download Excel': 'تنزيل Excel',
   // v0.13.26 fleet design C
   'Vehicles & costs': 'المركبات والتكاليف',
   'Late or no signal': 'متأخر أو بلا إشارة',

@@ -225,7 +225,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     // ================================================================== reports
     /// <summary>Cost and history report for one vehicle (point 27). Opens as a branded page that prints / saves as PDF.</summary>
     [HttpGet("vehicles/{id:guid}/report")]
-    public async Task<IActionResult> VehicleReport(Guid id, [FromQuery] string? from, [FromQuery] string? to, [FromQuery] string? lang, CancellationToken ct)
+    public async Task<IActionResult> VehicleReport(Guid id, [FromQuery] string? from, [FromQuery] string? to, [FromQuery] string? lang, [FromQuery] string? format, CancellationToken ct)
     {
         var me = await MeAsync(ct);
         if (!IsOffice(me)) return Forbid();
@@ -233,7 +233,17 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         if (v is null) return NotFound();
         var t = D(to) ?? Today();
         var f = D(from) ?? v.AcquiredDate ?? t.AddYears(-1).AddDays(1);
-        return Content(await vehicles.ReportHtmlAsync(v, f, t, lang == "ar", ct), "text/html; charset=utf-8");
+        var html = await vehicles.ReportHtmlAsync(v, f, t, lang == "ar", ct);
+        return await HtmlResult(html, DocRender.SafeName($"Vehicle report {v.PlateNo} {f:yyyy-MM-dd} to {t:yyyy-MM-dd}"), format, lang, ct);
+    }
+
+    /// <summary>v0.13.27: a report page as it is (view), printed to PDF, or its tables as Excel.</summary>
+    private async Task<IActionResult> HtmlResult(string html, string name, string? format, string? lang, CancellationToken ct)
+    {
+        if (format == "xlsx") return File(DocRender.Xlsx(DocRender.FromHtml(html, name, lang == "ar" ? "ar" : "en")), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name + ".xlsx");
+        if (format != "pdf") return Content(html, "text/html; charset=utf-8");
+        var pdf = await PdfPrinter.HtmlToPdfAsync(html, null, ct);
+        return pdf is null ? StatusCode(503, new { message = "The PDF could not be made on the server. " + (PdfPrinter.LastError ?? "") }) : File(pdf, "application/pdf", name + ".pdf");
     }
 
     [HttpGet("fleet-report")]
@@ -277,10 +287,12 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         // v0.13.26: one report per language (English made automatically, Arabic the first time someone asks for it)
         var l = lang == "ar" ? "ar" : "en";
         var rep = await db.FleetReports.AsNoTracking().Where(r => r.DayId == id && r.Language == l).OrderByDescending(r => r.CreatedUtc).FirstOrDefaultAsync(ct);
-        if (rep is null || !System.IO.File.Exists(rep.Path))
+        // v0.13.27: a report saved as a page (when the PDF printer failed) is printed again
+        if (rep is null || !rep.IsPdf || !System.IO.File.Exists(rep.Path))
         {
             if (d.Status != FleetDayStatus.Completed) return BadRequest(new { message = "The report is made when the working day ends." });
-            rep = l == "en" ? await reports.RefreshAsync(id, ct) : await reports.SaveDayReportAsync(id, me.Id, ct, l);
+            rep = await reports.SaveDayReportAsync(id, me.Id, ct, l);
+            if (!rep.IsPdf) return StatusCode(503, new { message = "The PDF could not be made on the server. " + (PdfPrinter.LastError ?? "") });
         }
         if (rep is null) return BadRequest(new { message = "The report is made when the working day ends." });
         return Ok(new { rep.Id, rep.IsPdf, rep.Language, rep.CreatedUtc });
@@ -305,6 +317,45 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
         return Content(await reports.DayHtmlAsync(id, ct, lang == "ar" ? "ar" : "en"), "text/html; charset=utf-8");
+    }
+
+    /// <summary>v0.13.27: the day's report as an Excel file.</summary>
+    [HttpGet("days/{id:guid}/report/xlsx")]
+    public async Task<IActionResult> DayReportXlsx(Guid id, [FromQuery] string? lang, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
+        var m = await reports.DayModelAsync(id, lang == "ar" ? "ar" : "en", ct);
+        return File(DocRender.Xlsx(m), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", (m.FileName ?? "Collection report") + ".xlsx");
+    }
+
+    /// <summary>v0.13.27 (agreed 21 Dec 2026): the period report - view (html), PDF or Excel - for any dates, everyone or one driver /
+    /// vehicle / area, with the sections the user ticked.</summary>
+    [HttpGet("period-report")]
+    public async Task<IActionResult> PeriodReport([FromQuery] string? from, [FromQuery] string? to, [FromQuery] Guid? driverId, [FromQuery] Guid? vehicleId,
+        [FromQuery] string? area, [FromQuery] string? sections, [FromQuery] string? lang, [FromQuery] string? format, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) driverId = me.Id;                               // a driver sees only their own work
+        var t = D(to) ?? Today();
+        var f = D(from) ?? new DateOnly(t.Year, t.Month, 1);
+        if (f > t) (f, t) = (t, f);
+        var secs = (sections ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(x => FleetReportService.PeriodSections.Contains(x)).ToHashSet();
+        var m = await reports.PeriodModelAsync(f, t, driverId, vehicleId, area, secs, lang == "ar" ? "ar" : "en", ct);
+        return await DocResult(m, format, ct);
+    }
+
+    private async Task<IActionResult> DocResult(DocModel m, string? format, CancellationToken ct)
+    {
+        var webRoot = HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>().WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        var name = m.FileName ?? DocRender.SafeName(m.Title);
+        if (format == "xlsx") return File(DocRender.Xlsx(m), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name + ".xlsx");
+        var html = DocRender.Html(m, webRoot);
+        if (format != "pdf") return Content(html, "text/html; charset=utf-8");
+        var pdf = await PdfPrinter.HtmlToPdfAsync(html, null, ct);
+        return pdf is null ? StatusCode(503, new { message = "The PDF could not be made on the server. " + (PdfPrinter.LastError ?? "") }) : File(pdf, "application/pdf", name + ".pdf");
     }
 
     [HttpGet("reports/summary")]

@@ -907,3 +907,14 @@ a.fx-bar:hover div { background: #818cf8; } a.fx-bar:hover { text-decoration: no
 .fx-flash { animation: fxflash 1.2s; border-radius: 12px; }
 @keyframes fxflash { 0%, 40% { box-shadow: 0 0 0 4px #c7d2fe; } 100% { box-shadow: 0 0 0 0 transparent; } }
 .fx-drv { align-items: stretch; justify-content: flex-start; min-width: 0; } .fx-drv-h { min-width: 0; }
+/* v0.13.27 report builder + export buttons */
+.fx-build .fx-secs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.fx-sec { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid var(--fx-line); border-radius: 12px; background: #f8fafc; cursor: pointer; font-size: 13px; }
+.fx-sec.all { background: var(--fx-pri-soft); border-color: #c7d2fe; }
+.fx-sec input { width: 16px; height: 16px; accent-color: var(--fx-pri); }
+.fx-build-a { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fx-b.xl { background: #107c41; border-color: #107c41; color: #fff; } .fx-b.xl:hover { background: #0b5f31; }
+.fx-rep-t { font-size: 15px; }
+.fx-rep-img { flex: 1; display: grid; place-items: center; overflow: auto; padding: 16px; } .fx-rep-img img { max-width: 100%; max-height: 100%; border-radius: 10px; box-shadow: 0 10px 30px -10px rgba(0,0,0,.3); }
+.exp-btns { display: inline-flex; gap: 6px; }
+.filters button.on { background: var(--fx-ink); color: #fff; border-color: var(--fx-ink); }

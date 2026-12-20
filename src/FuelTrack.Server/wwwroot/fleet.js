@@ -187,59 +187,32 @@ function reportRows(list) {
   return `<div class="table-wrap"><table class="fx-t"><thead><tr><th>${tr('Date')}</th><th>${tr('Driver · van')}</th><th>${tr('Time')}</th><th class="num">km</th><th class="num">${tr('Donors')}</th><th class="num">${tr('Items')}</th><th class="num">${tr('Value AED')}</th><th class="num">${tr('Report')}</th></tr></thead><tbody>
     ${list.map((d) => `<tr class="click" ${d.status === 'Active' ? `data-go="#/fleet?t=drivers&day=${d.id}"` : `data-row="${d.id}"`}><td>${fmtDate(d.startUtc)}</td><td><b>${esc(d.driverName || '')}</b> <span class="muted">· ${esc(d.vehicle?.plateNo || '')}</span></td><td>${fmtTime(d.startUtc)} – ${d.endUtc ? fmtTime(d.endUtc) : '…'}</td>
       <td class="num${d.odometerOk === false ? ' bad' : ''}">${n1(d.kmUsed)}</td><td class="num">${d.collected}/${d.jobsTotal}</td><td class="num">${n0(d.itemsCollected)}</td><td class="num">${n0(d.valueLowAed)}</td>
-      <td class="num">${d.status === 'Active' ? fxChip('warn', tr('On the road')) : `<span class="fx-btns"><button class="fx-b" data-view="${d.id}">${tr('View')}</button><button class="fx-b pri" data-pdf="${d.id}" data-name="${esc(fmtDate(d.startUtc) + ' ' + (d.vehicle?.plateNo || '') + ' ' + (d.driverName || ''))}">PDF</button></span>`}</td></tr>`).join('')}
+      <td class="num">${d.status === 'Active' ? fxChip('warn', tr('On the road')) : `<span class="fx-btns"><button class="fx-b" data-view="${d.id}" data-name="${esc(repNameOf(d))}">${tr('View')}</button><button class="fx-b pri" data-pdf="${d.id}" data-name="${esc(repNameOf(d))}">PDF</button><button class="fx-b xl" data-xlsx="${d.id}" data-name="${esc(repNameOf(d))}">Excel</button></span>`}</td></tr>`).join('')}
     </tbody></table></div>`;
 }
+const repNameOf = (d) => `${fmtDate(d.startUtc)} ${d.vehicle?.plateNo || ''} ${d.driverName || ''}`;
 function wireReportButtons(root) {
-  $$('[data-row]', root).forEach((r) => r.onclick = () => openReport(r.dataset.row));
+  $$('[data-row]', root).forEach((r) => r.onclick = () => openReport(r.dataset.row, undefined, $('[data-view]', r)?.dataset.name || ''));
   $$('tr[data-go]', root).forEach((r) => r.onclick = () => (location.hash = r.dataset.go));
-  $$('[data-view]', root).forEach((b) => b.onclick = (e) => { e.stopPropagation(); openReport(b.dataset.view); });
+  $$('[data-view]', root).forEach((b) => b.onclick = (e) => { e.stopPropagation(); openReport(b.dataset.view, undefined, b.dataset.name || ''); });
   $$('[data-pdf]', root).forEach((b) => b.onclick = (e) => { e.stopPropagation(); downloadReport(b.dataset.pdf, LANG === 'ar' ? 'ar' : 'en', b.dataset.name, b); });
+  $$('[data-xlsx]', root).forEach((b) => b.onclick = (e) => { e.stopPropagation(); downloadReport(b.dataset.xlsx, LANG === 'ar' ? 'ar' : 'en', b.dataset.name, b, 'xlsx'); });
 }
 
-/** v0.13.26: the report opens as a popup on the same page (no new window), with an English / Arabic switch and the PDF button. */
-function openReport(dayId, lang = LANG === 'ar' ? 'ar' : 'en', name = '') {
-  const back = document.createElement('div');
-  back.className = 'modal-back fx-rep-back';
-  back.innerHTML = `<div class="fx-rep" role="dialog" aria-label="${esc(tr('Collection report'))}"><header>
-      <div class="fx-seg"><button data-l="en" class="${lang === 'en' ? 'on' : ''}">English</button><button data-l="ar" class="${lang === 'ar' ? 'on' : ''}">عربي</button></div>
-      <span class="fx-grow"></span><button class="fx-b pri" data-dl>${tr('Download PDF')}</button><button class="fx-x" data-x aria-label="${esc(tr('Close'))}">✕</button></header>
-    <div class="fx-rep-body"><div class="fx-loading"><span class="spin"></span></div></div></div>`;
-  document.body.appendChild(back);
-  const close = () => { back.remove(); document.removeEventListener('keydown', esc_); };
-  const esc_ = (e) => { if (e.key === 'Escape') close(); };
-  document.addEventListener('keydown', esc_);
-  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
-  $('[data-x]', back).onclick = close;
-  let cur = lang;
-  const show = async () => {
-    $$('[data-l]', back).forEach((b) => b.classList.toggle('on', b.dataset.l === cur));
-    const body = $('.fx-rep-body', back);
-    body.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
-    try {
-      const r = await api(`/api/fleet/days/${dayId}/report?lang=${cur}`, { raw: true });
-      const url = URL.createObjectURL(new Blob([await r.text()], { type: 'text/html' }));
-      body.innerHTML = `<iframe title="${esc(tr('Collection report'))}" src="${url}"></iframe>`;
-    } catch (e) { body.innerHTML = `<div class="empty">${esc(e.message || tr('The report could not be opened.'))}</div>`; }
-  };
-  $$('[data-l]', back).forEach((b) => b.onclick = () => { cur = b.dataset.l; show(); });
-  $('[data-dl]', back).onclick = (e) => downloadReport(dayId, cur, name, e.currentTarget);
-  show();
+/** v0.13.27: the day's report opens as a popup on the same page (English / Arabic), with PDF and Excel downloads. */
+function openReport(dayId, lang, name = '') {
+  return docView({ title: tr('Collection report'), langs: true, lang,
+    view: (l) => ({ url: `/api/fleet/days/${dayId}/report?lang=${l}` }),
+    pdf: (l) => reportFile(dayId, l, name, 'pdf'), xlsx: (l) => reportFile(dayId, l, name, 'xlsx') });
 }
-
-async function downloadReport(dayId, lang, name, btn) {
-  const label = btn?.textContent;
-  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
-  try {
-    const r = await api(`/api/fleet/days/${dayId}/report?lang=${lang}`, { method: 'POST' });
-    const res = await api(`/api/fleet/reports/${r.id}/file`, { raw: true });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(await res.blob());
-    a.download = `Collection report ${name || ''} ${lang === 'ar' ? 'AR' : 'EN'}.${r.isPdf ? 'pdf' : 'html'}`.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ');
-    document.body.appendChild(a); a.click(); a.remove();
-    if (!r.isPdf) toast(tr('No PDF printer on the server: the report was downloaded as a page. Open it and choose Print → Save as PDF.'), 'info');
-  } catch (e) { fail(e); }
-  if (btn) { btn.disabled = false; btn.textContent = label; }
+async function reportFile(dayId, lang, name, fmt) {
+  const file = `Collection report ${name || ''} ${lang === 'ar' ? 'AR' : 'EN'}.${fmt}`;
+  if (fmt === 'xlsx') return { blob: await fetchBlob(`/api/fleet/days/${dayId}/report/xlsx?lang=${lang}`), name: file };
+  const r = await api(`/api/fleet/days/${dayId}/report?lang=${lang}`, { method: 'POST' });
+  return { blob: await fetchBlob(`/api/fleet/reports/${r.id}/file`), name: file };
+}
+async function downloadReport(dayId, lang, name, btn, fmt = 'pdf') {
+  await runBusy(btn, async () => { const f = await reportFile(dayId, lang, name, fmt); saveBlob(f.blob, f.name); });
 }
 
 // ---------------------------------------------------------------- drivers at work (design C, agreed 21 Dec 2026)
@@ -292,7 +265,7 @@ async function driverDay(el, id) {
   const shownPhoto = new Set();
   el.innerHTML = `<section class="fx-card fx-day">
     <div class="fx-day-h"><div><h2>${esc(d.driverName)}${LANG === 'ar' ? '' : "'s day"}</h2><div class="muted small">${esc(d.vehicle?.plateNo || '')} ${esc(d.vehicle?.name || '')} · ${tr('helpers')}: ${d.helpers.map((h) => esc(h.name)).join(', ') || tr('none')}${d.driverPhone ? ` · <bdi dir="ltr">${esc(d.driverPhone)}</bdi>` : ''}</div></div>
-      <div class="fx-btns">${d.driverPhone ? `<a class="fx-b" href="tel:${esc(d.driverPhone)}">${tr('Call driver')}</a>` : ''}<a class="fx-b" href="#/fleetday/${d.id}">${tr('All details')}</a>${live ? '' : `<button class="fx-b" data-view="${d.id}">${tr('View report')}</button><button class="fx-b pri" data-pdf="${d.id}" data-name="${esc(fmtDate(d.startUtc) + ' ' + (d.vehicle?.plateNo || '') + ' ' + (d.driverName || ''))}">${tr('Download PDF')}</button>`}</div></div>
+      <div class="fx-btns">${d.driverPhone ? `<a class="fx-b" href="tel:${esc(d.driverPhone)}">${tr('Call driver')}</a>` : ''}<a class="fx-b" href="#/fleetday/${d.id}">${tr('All details')}</a>${live ? '' : `<button class="fx-b" data-view="${d.id}" data-name="${esc(repNameOf(d))}">${tr('View report')}</button><button class="fx-b pri" data-pdf="${d.id}" data-name="${esc(repNameOf(d))}">PDF</button><button class="fx-b xl" data-xlsx="${d.id}" data-name="${esc(repNameOf(d))}">Excel</button>`}</div></div>
     <div class="fx-tiles">
       <a href="#" data-scroll="fxTl"><span>${tr('Out – in')}</span><b>${fmtTime(d.startUtc)} – ${d.endUtc ? fmtTime(d.endUtc) : '…'}</b><em>${mins(d.totalMinutes)}</em></a>
       <a href="#" data-scroll="fxOdo" class="${d.odometerOk === false ? 'warn' : ''}"><span>${tr('Distance')}</span><b>${n1(d.kmUsed)} km</b><em>${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</em></a>
@@ -468,7 +441,7 @@ async function jobRecord(j) {
     </tbody></table>
     ${items.length ? `<h3 style="margin-top:14px">${tr('Items')}</h3><div class="table-wrap"><table><thead><tr><th></th><th>${tr('Items')}</th><th>${tr('Condition')}</th><th class="num">${tr('Value AED (est.)')}</th></tr></thead><tbody>${itemRows}</tbody></table></div>` : ''}`,
     [...(j.dayId ? [{ label: tr('Open the working day'), onClick: async (m, close) => { close(); location.hash = '#/fleetday/' + j.dayId; } },
-      ...(d && d.status !== 'Active' ? [{ label: tr('View report'), cls: 'primary', onClick: async () => openBlob(`/api/fleet/days/${j.dayId}/report`) }] : [])] : []),
+      ...(d && d.status !== 'Active' ? [{ label: tr('View report'), cls: 'primary', onClick: async () => openReport(j.dayId, undefined, `${fmtDate(d.startUtc)} ${d.vehicle?.plateNo || ''} ${d.driverName || ''}`) }] : [])] : []),
       { label: tr('Close') }], { wide: true });
   loadPhotos(back);
   $$('[data-big]', back).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
@@ -551,7 +524,7 @@ async function pageFleetDay(el, id) {
   el.innerHTML = `<div class="page-head"><div><a href="#/fleet?t=days" class="small">‹ Working days</a><h1>${esc(d.driverName)} · ${fmtDate(d.startUtc)}</h1>
       <div class="muted">${esc(d.vehicle?.plateNo || '')} ${esc(d.vehicle?.name || '')} · helpers: ${d.helpers.map((h) => esc(h.name)).join(', ') || 'none'}</div></div>
       <div class="spacer"></div>${d.status === 'Active' ? '<span class="chip ok">Out now</span>' : '<span class="chip info">Finished</span>'}<span class="ai-chip big" title="${esc(tr('Item types, counts, condition and values are read from the photos by Tarahum AI; spoken notes are turned into text and translated by Tarahum AI.'))}">✦ Tarahum AI</span>
-      ${d.status === 'Active' ? '' : `<button id="viewRep">View report</button><button class="primary" id="dlRep">Download report (PDF)</button>`}</div>
+      ${d.status === 'Active' ? '' : `<button id="viewRep">View report</button><button class="primary" id="dlRep">Download PDF</button><button id="xlRep">Download Excel</button>`}</div>
     <div class="tiles fd-tiles">
       <div class="tile"><div class="label">${tr('Time out – in')}</div><div class="value">${fmtTime(d.startUtc)} – ${d.endUtc ? fmtTime(d.endUtc) : '…'}</div><div class="sub">${mins(d.totalMinutes)} ${tr('in total')}</div></div>
       <div class="tile${d.odometerOk === false ? ' warn' : ''}"><div class="label">${tr('Distance')}</div><div class="value">${n1(d.kmUsed)} km</div>${kmNote(d, true)}<div class="sub">${tr('Odometer')} ${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</div>${d.aiStartStatus || d.aiEndStatus ? `<div class="sub" style="margin-top:4px"><span class="ai-chip">✦ Tarahum AI</span> ${tr('out')}: ${d.aiStartStatus ? aiOdo(d.aiStartStatus, d.aiStartKm) : '…'} ${d.endOdometerKm != null ? `· ${tr('in')}: ${d.aiEndStatus ? aiOdo(d.aiEndStatus, d.aiEndKm) : '…'}` : ''}</div>` : ''}</div>
@@ -581,10 +554,11 @@ async function pageFleetDay(el, id) {
   $$('[data-ph]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); fleetPhoto('job', a.dataset.ph); });
   $$('[data-big]', el).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
   $$('[data-voice]', el).forEach((a) => a.onclick = async (e) => { e.preventDefault(); try { const r = await api(`/api/fleet/voice/${a.dataset.voice}/audio`, { raw: true }); new Audio(URL.createObjectURL(await r.blob())).play(); } catch (err) { fail(err); } });
-  $$('[data-rep]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); openBlob(`/api/fleet/reports/${a.dataset.rep}/file`); });
+  $$('[data-rep]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); openReport(id, a.dataset.lang || undefined, `${fmtDate(d.startUtc)} ${d.vehicle?.plateNo || ''} ${d.driverName || ''}`); });
   const repName = `${fmtDate(d.startUtc)} ${d.vehicle?.plateNo || ''} ${d.driverName || ''}`;
   if ($('#viewRep')) $('#viewRep').onclick = () => openReport(id, undefined, repName);
   if ($('#dlRep')) $('#dlRep').onclick = (e) => downloadReport(id, LANG === 'ar' ? 'ar' : 'en', repName, e.currentTarget);
+  if ($('#xlRep')) $('#xlRep').onclick = (e) => downloadReport(id, LANG === 'ar' ? 'ar' : 'en', repName, e.currentTarget, 'xlsx');
   $$('[data-work]', el).forEach((b) => b.onclick = async () => {
     const [itemId, st] = b.dataset.work.split('|');
     if (st === 'NotWorking' && !confirm(tr('Mark this item as not working? Its value becomes 0 and it is counted as rejected (reason: not working).'))) return;
@@ -612,17 +586,11 @@ async function pageFleetDay(el, id) {
   d.jobs.filter((j) => j.lat).forEach((j) => L.circleMarker([j.lat, j.lng], { ...dot('#7c3aed'), radius: 6 }).addTo(map).bindPopup('Donor: ' + esc(j.donorName)));
 }
 
-/** Opens a protected page or PDF (needs the sign-in) in a new tab. */
-async function openBlob(path) {
-  const w = window.open('', '_blank');
-  try {
-    const r = await api(path, { raw: true });
-    const url = URL.createObjectURL(await r.blob());
-    if (w) w.location = url; else location.href = url;
-  } catch (e) { if (w) w.close(); fail(e); }
-}
+const openBlob = (path) => openDocument(path, tr('Document'));
 
 // ---------------------------------------------------------------- collection reports (points 20, 21)
+const PERIOD_SECTIONS = [['summary', 'Summary'], ['items', 'Items collected (merged, by type)'], ['rejected', 'Rejected items'], ['requests', 'Donation requests not collected'],
+  ['donors', 'Donors and locations'], ['drivers', 'Drivers'], ['vehicles', 'Vehicles and trips'], ['days', 'Day by day']];
 async function fleetReports(box, q) {
   const t = q.get('to') || dubaiToday();
   const f = q.get('from') || t.slice(0, 8) + '01';
@@ -631,17 +599,39 @@ async function fleetReports(box, q) {
   const qs = `from=${f}&to=${t}${veh ? '&vehicleId=' + veh : ''}${drv ? '&driverId=' + drv : ''}${area ? '&area=' + encodeURIComponent(area) : ''}`;
   const [vehicles, crew, r] = await Promise.all([api('/api/fleet/vehicles?all=true'), api('/api/fleet/crew'), kind === 'days' ? api(`/api/fleet/days?from=${f}&to=${t}${drv ? '&driverId=' + drv : ''}`) : api(`/api/fleet/reports/${kind === 'rejected' ? 'rejected' : 'summary'}?${qs}`)]);
   const go = (patch) => { const p = new URLSearchParams({ t: 'reports', from: f, to: t, k: kind, veh, drv, area, ...patch }); location.hash = '#/fleet?' + p.toString(); };
-  const quick = [['This month', t.slice(0, 8) + '01', t], ['This year', t.slice(0, 5) + '01-01', t]];
+  const today = dubaiToday();
+  const dd = (x, n) => { const z = new Date(x + 'T12:00:00Z'); z.setUTCDate(z.getUTCDate() + n); return z.toISOString().slice(0, 10); };
+  const wk = dd(today, -((new Date(today + 'T12:00:00Z').getUTCDay() + 1) % 7));      // the week starts on Saturday
+  const lm = (() => { const z = new Date(today.slice(0, 8) + '01T12:00:00Z'); z.setUTCMonth(z.getUTCMonth() - 1); return z.toISOString().slice(0, 10); })();
+  const quick = [['This week', wk, today], ['This month', today.slice(0, 8) + '01', today], ['Last month', lm, dd(today.slice(0, 8) + '01', -1)], ['This year', today.slice(0, 5) + '01-01', today]];
   const catName = (x) => (LANG === 'ar' && x.categoryAr ? x.categoryAr : x.category);
   box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center;flex-wrap:wrap">
       <div class="tabs"><button data-k="days" class="${kind === 'days' ? 'active' : ''}">Day reports</button><button data-k="summary" class="${kind === 'summary' ? 'active' : ''}">Collections summary</button><button data-k="rejected" class="${kind === 'rejected' ? 'active' : ''}">Rejected items</button></div>
       From <input type="date" id="f1" value="${f}"> to <input type="date" id="f2" value="${t}">
-      ${quick.map(([l, a, b]) => `<button data-q="${a}|${b}">${l}</button>`).join('')}
+      ${quick.map(([l, a, b]) => `<button data-q="${a}|${b}" class="${a === f && b === t ? 'on' : ''}">${tr(l)}</button>`).join('')}
       <select id="veh"><option value="">All vehicles</option>${vehicles.map((v) => opt(v.id, v.plateNo, veh)).join('')}</select>
       <select id="drv"><option value="">All drivers</option>${crew.filter((c) => c.fleetRole === 'Driver').map((c) => opt(c.id, c.fullName, drv)).join('')}</select>
       <input id="area" placeholder="Area" value="${esc(area)}" style="width:130px"></div></div>
+    <section class="fx-card fx-build"><div class="fx-card-h"><h2>${tr('Build a report')}</h2><span class="small muted">${fmtDate(f + 'T08:00:00Z')} – ${fmtDate(t + 'T08:00:00Z')} · ${esc([drv && crew.find((c) => c.id === drv)?.fullName, veh && vehicles.find((v) => v.id === veh)?.plateNo, area].filter(Boolean).join(' · ') || tr('everyone'))}</span></div>
+      <div class="fx-secs"><label class="fx-sec all"><input type="checkbox" id="secAll" checked> <b>${tr('Everything')}</b></label>
+        ${PERIOD_SECTIONS.map(([k, l]) => `<label class="fx-sec"><input type="checkbox" data-sec="${k}" checked> ${tr(l)}</label>`).join('')}</div>
+      <div class="fx-build-a"><div class="fx-seg" id="pl"><button data-pl="en" class="${LANG === 'ar' ? '' : 'on'}">English</button><button data-pl="ar" class="${LANG === 'ar' ? 'on' : ''}">عربي</button></div>
+        <span class="fx-grow"></span><button class="fx-b" id="pView">${tr('View report')}</button><button class="fx-b pri" id="pPdf">${DL_ICON} PDF</button><button class="fx-b xl" id="pXl">${DL_ICON} Excel</button></div></section>
     <div id="rbody"></div>`;
   $$('[data-k]', box).forEach((b) => b.onclick = () => go({ k: b.dataset.k }));
+  // v0.13.27 (agreed 21 Dec 2026): the period report - everything in one, or only the ticked sections
+  let plang = LANG === 'ar' ? 'ar' : 'en';
+  $$('[data-pl]', box).forEach((b) => b.onclick = () => { plang = b.dataset.pl; $$('[data-pl]', box).forEach((x) => x.classList.toggle('on', x === b)); });
+  const secs = () => $$('[data-sec]', box).filter((c) => c.checked).map((c) => c.dataset.sec);
+  $('#secAll', box).onchange = (e) => $$('[data-sec]', box).forEach((c) => { c.checked = e.target.checked; });
+  $$('[data-sec]', box).forEach((c) => c.onchange = () => { const n = secs().length; $('#secAll', box).checked = n === PERIOD_SECTIONS.length; $('#secAll', box).indeterminate = n > 0 && n < PERIOD_SECTIONS.length; });
+  const purl = (l, fmt) => `/api/fleet/period-report?from=${f}&to=${t}${veh ? '&vehicleId=' + veh : ''}${drv ? '&driverId=' + drv : ''}${area ? '&area=' + encodeURIComponent(area) : ''}&sections=${secs().join(',')}&lang=${l}${fmt ? '&format=' + fmt : ''}`;
+  const pname = (l, ext) => `Collections report ${f} to ${t} ${[drv && crew.find((c) => c.id === drv)?.fullName, veh && vehicles.find((v) => v.id === veh)?.plateNo, area].filter(Boolean).join(' ')} ${l.toUpperCase()}.${ext}`;
+  const need = () => { if (!secs().length) { toast(tr('Tick at least one part of the report.'), 'bad'); return false; } return true; };
+  $('#pView', box).onclick = () => need() && docView({ title: tr('Collections report'), langs: true, lang: plang, view: (l) => ({ url: purl(l) }),
+    pdf: async (l) => ({ blob: await fetchBlob(purl(l, 'pdf')), name: pname(l, 'pdf') }), xlsx: async (l) => ({ blob: await fetchBlob(purl(l, 'xlsx')), name: pname(l, 'xlsx') }) });
+  $('#pPdf', box).onclick = (e) => need() && runBusy(e.currentTarget, async () => saveBlob(await fetchBlob(purl(plang, 'pdf')), pname(plang, 'pdf')));
+  $('#pXl', box).onclick = (e) => need() && runBusy(e.currentTarget, async () => saveBlob(await fetchBlob(purl(plang, 'xlsx')), pname(plang, 'xlsx')));
   $$('[data-q]', box).forEach((b) => b.onclick = () => { const [a, c] = b.dataset.q.split('|'); go({ from: a, to: c }); });
   $('#f1', box).onchange = (e) => go({ from: e.target.value });
   $('#f2', box).onchange = (e) => go({ to: e.target.value });
@@ -796,10 +786,14 @@ async function pageFleetVehicle(el, id) {
         : `<tr><td>${esc(x.date)}</td><td>Acquired by Tarahum</td><td></td><td></td><td class="num">${x.purchasePriceAed != null ? aed(x.purchasePriceAed) : ''}</td><td></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Nothing yet. Upload the vehicle\'s documents to build its history.</td></tr>'}</tbody></table></div></div>`;
   const recById = Object.fromEntries(r.timeline.filter((x) => x.type === 'record').map((x) => [x.id, x]));
   $('#saveReg').onclick = async () => { try { await api(`/api/fleet/vehicles/${id}/register`, { method: 'PUT', body: readForm($('#reg')) }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); } };
-  $('#rep').onclick = () => openBlob(`/api/fleet/vehicles/${id}/report?lang=en`);
-  $('#repAr').onclick = () => openBlob(`/api/fleet/vehicles/${id}/report?lang=ar`);
+  const vrep = (lang) => docView({ title: tr('Vehicle report'), langs: true, lang,
+    view: (l) => ({ url: `/api/fleet/vehicles/${id}/report?lang=${l}` }),
+    pdf: async (l) => ({ blob: await fetchBlob(`/api/fleet/vehicles/${id}/report?lang=${l}&format=pdf`), name: `Vehicle report ${r.vehicle?.plateNo || ''} ${l.toUpperCase()}.pdf` }),
+    xlsx: async (l) => ({ blob: await fetchBlob(`/api/fleet/vehicles/${id}/report?lang=${l}&format=xlsx`), name: `Vehicle report ${r.vehicle?.plateNo || ''} ${l.toUpperCase()}.xlsx` }) });
+  $('#rep').onclick = () => vrep('en');
+  $('#repAr').onclick = () => vrep('ar');
   $('#mv').onclick = async (e) => { const b = e.target; b.disabled = true; b.innerHTML = '<span class="spin"></span>'; try { await api(`/api/fleet/vehicles/${id}/market-value`, { method: 'POST' }); route(); } catch (err) { fail(err); b.disabled = false; b.textContent = 'Try again'; } };
-  $$('[data-doc]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); openBlob(`/api/fleet/records/${a.dataset.doc}/document`); });
+  $$('[data-doc]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); openDocument(`/api/fleet/records/${a.dataset.doc}/document`, tr('Document')); });
   $$('[data-rec]', el).forEach((b) => b.onclick = () => editRecord(id, recById[b.dataset.rec]));
   $('#addRec').onclick = () => editRecord(id, null);
   $('#doc').onclick = () => $('#docf').click();

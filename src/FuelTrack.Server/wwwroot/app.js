@@ -206,6 +206,120 @@ async function download(path, filename) {
   } catch (e) { fail(e); }
 }
 
+// =====================================================================
+// v0.13.27: every report and document opens in a popup on the same page, with PDF and Excel downloads
+// =====================================================================
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = String(name).replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+async function fetchBlob(path, opts = {}) { const r = await api(path, { raw: true, ...opts }); return r.blob(); }
+/** A document model (title, tiles, sections of tables) → the Tarahum page, PDF or Excel, made by the server. */
+async function exportModel(model, format) { return fetchBlob('/api/export?format=' + format, { method: 'POST', body: model }); }
+async function runBusy(btn, fn) {
+  const label = btn?.innerHTML;
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
+  try { await fn(); } catch (e) { fail(e); }
+  if (btn) { btn.disabled = false; btn.innerHTML = label; }
+}
+const DL_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>';
+
+/**
+ * The popup: view(lang) → { url } (a page from the server), { html }, or { blob } (PDF or picture);
+ * pdf(lang) / xlsx(lang) → { blob, name } (leave out to hide the button); langs: show the English / عربي switch.
+ */
+function docView({ title, view, pdf, xlsx, langs = false, lang, pdfLabel = 'PDF' }) {
+  let cur = lang || (LANG === 'ar' ? 'ar' : 'en');
+  const back = document.createElement('div');
+  back.className = 'modal-back fx-rep-back';
+  back.innerHTML = `<div class="fx-rep" role="dialog" aria-label="${esc(title)}"><header>
+      ${langs ? `<div class="fx-seg"><button data-l="en">English</button><button data-l="ar">عربي</button></div>` : `<b class="fx-rep-t">${esc(title)}</b>`}
+      <span class="fx-grow"></span>
+      ${pdf ? `<button class="fx-b pri" data-dl="pdf">${DL_ICON} ${esc(pdfLabel)}</button>` : ''}${xlsx ? `<button class="fx-b xl" data-dl="xlsx">${DL_ICON} Excel</button>` : ''}
+      <button class="fx-x" data-x aria-label="${esc(tr('Close'))}">✕</button></header>
+    <div class="fx-rep-body"><div class="fx-loading"><span class="spin"></span></div></div></div>`;
+  document.body.appendChild(back);
+  const urls = [];
+  const close = () => { back.remove(); document.removeEventListener('keydown', key); urls.forEach((u) => URL.revokeObjectURL(u)); };
+  const key = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', key);
+  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  $('[data-x]', back).onclick = close;
+  const show = async () => {
+    $$('[data-l]', back).forEach((b) => b.classList.toggle('on', b.dataset.l === cur));
+    const body = $('.fx-rep-body', back);
+    body.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+    try {
+      const v = await view(cur);
+      let blob = v.blob;
+      if (v.url) blob = await fetchBlob(v.url);
+      if (v.html != null) blob = new Blob([v.html], { type: 'text/html' });
+      if (blob.type.startsWith('text/html')) blob = new Blob([await blob.text()], { type: 'text/html' });
+      const url = URL.createObjectURL(blob); urls.push(url);
+      body.innerHTML = blob.type.startsWith('image/') ? `<div class="fx-rep-img"><img src="${url}" alt=""></div>` : `<iframe title="${esc(title)}" src="${url}"></iframe>`;
+    } catch (e) { body.innerHTML = `<div class="empty">${esc(e.message || tr('The report could not be opened.'))}</div>`; }
+  };
+  $$('[data-l]', back).forEach((b) => b.onclick = () => { cur = b.dataset.l; show(); });
+  $$('[data-dl]', back).forEach((b) => b.onclick = () => runBusy(b, async () => {
+    const r = await (b.dataset.dl === 'pdf' ? pdf : xlsx)(cur);
+    saveBlob(r.blob, r.name);
+  }));
+  show();
+  return { close };
+}
+
+/** v0.13.27: a stored document (PDF or photo) opens in the popup, with a download of the original file. */
+function openDocument(path, title) {
+  let kept = null;
+  return docView({ title, view: async () => { kept = await fetchBlob(path); return { blob: kept }; },
+    pdfLabel: tr('Download'), pdf: async () => { const b = kept || await fetchBlob(path); return { blob: b, name: `${title}.${b.type.includes('pdf') ? 'pdf' : b.type.includes('png') ? 'png' : 'jpg'}` }; } });
+}
+/** Replaces an old "Download CSV" button with View · PDF · Excel for a table the page builds as a document model. */
+function exportButtons(btn, getModel) {
+  if (!btn) return;
+  const box = document.createElement('span');
+  box.className = 'fx-btns exp-btns';
+  box.innerHTML = `<button class="fx-b" data-e="view">${tr('View')}</button><button class="fx-b pri" data-e="pdf">${DL_ICON} PDF</button><button class="fx-b xl" data-e="xlsx">${DL_ICON} Excel</button>`;
+  btn.replaceWith(box);
+  const name = (m) => (m.fileName || m.title);
+  let cache = null;
+  const model = async () => (cache ||= await getModel());
+  $('[data-e="view"]', box).onclick = (e) => runBusy(e.currentTarget, async () => { const m0 = await model(); docView({ title: m0.title,
+    view: async () => ({ blob: await exportModel(await model(), 'html') }),
+    pdf: async () => { const m = await model(); return { blob: await exportModel(m, 'pdf'), name: name(m) + '.pdf' }; },
+    xlsx: async () => { const m = await model(); return { blob: await exportModel(m, 'xlsx'), name: name(m) + '.xlsx' }; } }); });
+  $('[data-e="pdf"]', box).onclick = (e) => runBusy(e.currentTarget, async () => { const m = await model(); saveBlob(await exportModel(m, 'pdf'), name(m) + '.pdf'); });
+  $('[data-e="xlsx"]', box).onclick = (e) => runBusy(e.currentTarget, async () => { const m = await model(); saveBlob(await exportModel(m, 'xlsx'), name(m) + '.xlsx'); });
+}
+
+/** A CSV file from the server → document model (numbers detected per column). */
+function csvModel(text, title, subtitle) {
+  const rows = []; let row = [], cell = '', q = false;
+  text = text.replace(/^\ufeff/, '');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; }
+    else if (ch === '"') q = true; else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  const [head = [], ...body] = rows.filter((r) => r.some((c) => c !== ''));
+  const isNum = (x) => x !== '' && !isNaN(Number(x));
+  const fmts = head.map((_, i) => (body.some((r) => r[i] !== '' && r[i] != null) && body.every((r) => r[i] == null || r[i] === '' || isNum(r[i])) ? (body.some((r) => String(r[i]).includes('.')) ? 'aed' : 'int') : 'text'));
+  return tableModel(title, subtitle, head.map((h, i) => [h, fmts[i]]), body.map((r) => head.map((_, i) => (fmts[i] !== 'text' && isNum(r[i]) ? Number(r[i]) : r[i] ?? ''))));
+}
+
+/** A simple table → document model. cols: [header, format] with format text | int | dec1 | aed. */
+function tableModel(title, subtitle, cols, rows, extra = {}) {
+  const ok = (v) => (v === undefined || v === '' ? null : v);
+  return { title, subtitle, lang: LANG === 'ar' ? 'ar' : 'en', tiles: extra.tiles || null, fileName: extra.fileName || `${title} ${subtitle || ''}`.trim(),
+    sections: [{ heading: extra.heading || '', columns: cols.map(([h, f]) => ({ h: tr(h), fmt: f || 'text' })),
+      rows: rows.map((r) => ({ cells: r.cells ? r.cells.map(ok) : r.map(ok), style: r.style || null })) }, ...(extra.more || [])] };
+}
+
 const isRole = (...roles) => S.me && roles.includes(S.me.role);
 const OFFICE = ['Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManager', 'Developer'];
 const isDev = () => isRole('Developer') || !!(S.me && S.me.isSuperUser);   // super user: system settings
@@ -669,7 +783,7 @@ async function pageTrips(el, _id, q) {
   usageBlock(month, emp || (isOffice() || isRole('Manager') ? '' : S.me.id)).then((h) => { const u = $('#usage', el); if (u) u.innerHTML = h; });
   const go = () => (location.hash = `#/trips?month=${$('#m').value}&emp=${$('#emp')?.value || ''}&review=${$('#rev').value}`);
   $('#m').onchange = go; $('#rev').onchange = go; if ($('#emp')) $('#emp').onchange = go;
-  $('#exp').onclick = () => download(`/api/reports/export/trips?from=${from}&to=${to}`, `trips-${month}.csv`);
+  exportButtons($('#exp'), async () => csvModel(await (await api(`/api/reports/export/trips?from=${from}&to=${to}`, { raw: true })).text(), tr('Trips'), monthLabel(month)));
   wireTrips(el);
 }
 
@@ -849,7 +963,7 @@ async function pageBills(el, _id, q) {
     <div class="card">${billsTable(items)}</div>`;
   const go = () => (location.hash = `#/bills?month=${$('#m').value}&emp=${$('#emp')?.value || ''}&status=${$('#st').value}`);
   $('#m').onchange = go; $('#st').onchange = go; if ($('#emp')) $('#emp').onchange = go;
-  $('#exp').onclick = () => download(`/api/reports/export/receipts?from=${from}&to=${to}`, `fuel-bills-${month}.csv`);
+  exportButtons($('#exp'), async () => csvModel(await (await api(`/api/reports/export/receipts?from=${from}&to=${to}`, { raw: true })).text(), tr('Fuel bills'), monthLabel(month)));
   wireBills(el, () => route(), items);
   if (q.get('open')) openBill(q.get('open'), () => route(), items);
 }
@@ -1025,17 +1139,14 @@ function wireTopUpCards(el, all) {
     try {
       const r = await api(`/api/topups/${img.dataset.docimg}/documents/${encodeURIComponent(img.dataset.name)}`, { raw: true });
       img.src = URL.createObjectURL(await r.blob());
-      img.onclick = () => window.open(img.src, '_blank');
+      img.onclick = () => openDocument(`/api/topups/${img.dataset.docimg}/documents/${encodeURIComponent(img.dataset.name)}`, img.dataset.name || tr('Document'));
     } catch { /* ignore */ }
   });
   $$('[data-justify]', el).forEach((b) => b.onclick = () => justifyTopUp(byId[b.dataset.justify]));
   $$('[data-upload]', el).forEach((b) => b.onclick = () => justifyTopUp(byId[b.dataset.upload], true));
   $$('[data-doc]', el).forEach((a) => a.onclick = async (e) => {
     e.preventDefault();
-    try {
-      const r = await api(`/api/topups/${a.dataset.doc}/documents/${encodeURIComponent(a.dataset.name)}`, { raw: true });
-      window.open(URL.createObjectURL(await r.blob()), '_blank');
-    } catch (err) { fail(err); }
+    openDocument(`/api/topups/${a.dataset.doc}/documents/${encodeURIComponent(a.dataset.name)}`, a.dataset.name || tr('Document'));
   });
 }
 
@@ -1221,9 +1332,8 @@ async function pageEmployees(el, _id, q) {
       if (!confirm(tr('Their old first passwords will stop working. You will get the list of new ones once - download it and give each person theirs. Continue?'))) return;
       try {
         const r = await api('/api/admin/employees/old-first-passwords/replace', { method: 'POST' });
-        const csv = 'Employee ID,Name,First password\n' + r.newPasswords.map((p) => `${p.no},"${p.name}",${p.firstPassword}`).join('\n');
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = 'new-first-passwords.csv'; a.click();
+        saveBlob(await exportModel(tableModel(tr('New first passwords'), fmtDate(new Date().toISOString()), [['Employee ID'], ['Name'], ['First password']],
+          r.newPasswords.map((p) => [p.no, p.name, p.firstPassword])), 'xlsx'), 'New first passwords.xlsx');
         toast(`${r.count} ${tr('new first passwords made - the list was downloaded')}`, 'ok'); $('#oldPw').innerHTML = '';
       } catch (e) { fail(e); }
     };
@@ -1359,8 +1469,8 @@ function importEmployees(current) {
             ${r.notFound.length ? `<div class="notice warn">Manager not found for:<br>${r.notFound.map(esc).join('<br>')}</div>` : '<div class="ok-box">Every employee is linked to their direct manager.</div>'}
             ${r.newPasswords.length ? '<p class="muted" style="margin-top:12px">Download the list of first passwords to give to new staff.</p>' : ''}`,
             [...(r.newPasswords.length ? [{ label: 'Download first passwords', onClick: async () => {
-              const a = document.createElement('a');
-              a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = 'fueltrack-first-passwords.csv'; a.click();
+              saveBlob(await exportModel(tableModel(tr('First passwords'), fmtDate(new Date().toISOString()), [['Employee ID'], ['Name'], ['First password']],
+                r.newPasswords.map((p) => [p.no, p.name, p.firstPassword])), 'xlsx'), 'First passwords.xlsx');
               return false;
             } }] : []), { label: 'Done', cls: 'primary', onClick: async (mm, c) => { c(); route(); } }]);
         } }]);
@@ -1834,7 +1944,7 @@ async function pageReports(el, _id, q) {
   el.innerHTML = `
     <div class="page-head"><div><h1>Reports</h1><div class="muted">${esc(typeLabel)} · ${type === 'cards' ? 'current balances' : esc(label)}</div></div>
       <div class="spacer"></div>
-      <button id="csv">Export to Excel (CSV)</button><button id="prt" class="${type === 'driving' ? 'primary' : ''}">${type === 'driving' ? 'Download PDF statement' : 'Print / Save as PDF'}</button>
+      <button id="csv">Export</button>
       ${type === 'bills' ? '<button class="primary" id="pack">Download bills pack (photos + audit)</button>' : ''}</div>
     <div class="card no-print">
       <div class="rpt-types">${REPORT_TYPES.map(([k, l]) => `<button data-type="${k}" class="${k === type ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -1857,7 +1967,6 @@ async function pageReports(el, _id, q) {
   if ($('#t')) $('#t').onchange = (e) => go({ t: e.target.value });
   if ($('#emp')) $('#emp').onchange = (e) => go({ emp: e.target.value });
   if ($('#st')) $('#st').onchange = (e) => go({ st: e.target.value });
-  $('#prt').onclick = () => window.print();
   const qs = new URLSearchParams({ type, from, to, ...(emp ? { employeeId: emp } : {}), ...(st ? { status: st } : {}), ...(dep ? { department: dep } : {}) });
   if ($('#pack')) $('#pack').onclick = async () => {
     const b = $('#pack'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Preparing…';
@@ -1876,15 +1985,16 @@ async function pageReports(el, _id, q) {
       ${sums.some((x) => x != null) ? `<tfoot><tr>${shown.map((c, i) => `<td class="${c[2]}">${i === 0 ? `<b>Total · ${rows.length}</b>` : sums[i] != null ? `<b>${fmtSum(c, sums[i])}</b>` : ''}</td>`).join('')}</tr></tfoot>` : ''}
       </table></div>`
     : '<div class="empty">Nothing in this period.</div>';
-  $('#csv').onclick = () => {
+  // v0.13.27: View · PDF · Excel (the same table, Tarahum page, logo top right)
+  exportButtons($('#csv'), () => {
     const csvCols = cols.filter((c) => c[3]);
-    const cell = (v) => { const x = v == null ? '' : String(v); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
-    const lines = [csvCols.map((c) => cell(tr(c[0]))).join(','), ...rows.map((r) => csvCols.map((c) => cell(tr(String(c[3](r) ?? '')))).join(','))];
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-    a.download = `Tarahum Logistics ${typeLabel} ${type === 'cards' ? fmtDate(new Date().toISOString()) : label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
-    a.click();
-  };
+    const fmtOf = (c) => (!c[2].includes('num') && !c[4] ? 'text' : /AED|Difference|balance|used|since|Requested|Loaded/i.test(c[0]) ? 'aed' : /Km|Litres|\(L\)/.test(c[0]) ? 'dec1' : 'int');
+    const body = rows.map((r) => csvCols.map((c) => { const v = c[3](r); return fmtOf(c) === 'text' ? tr(String(v ?? '')) : v; }));
+    const totals = csvCols.map((c, i) => (i === 0 ? `${tr('Total')} · ${rows.length}` : c[4] === 'sum' ? rows.reduce((t, r) => t + (Number(c[3](r)) || 0), 0) : null));
+    return tableModel(typeLabel, type === 'cards' ? fmtDate(new Date().toISOString()) : label + (emp ? ' · ' + ((people.find((p) => p.id === emp) || {}).name || '') : ''),
+      csvCols.map((c) => [c[0], fmtOf(c)]), [...body, ...(csvCols.some((c) => c[4] === 'sum') ? [{ cells: totals, style: 'total' }] : [])],
+      { fileName: `Tarahum Logistics ${typeLabel} ${type === 'cards' ? '' : label}` });
+  });
 }
 
 
@@ -1947,21 +2057,20 @@ async function usageReport(box, from, to, emp, label, people) {
     ${r.places.length ? `<div class="card"><h2>Most visited places</h2><div class="table-wrap"><table><thead><tr><th>Place</th><th class="num">Visits</th><th class="num">Average time there</th></tr></thead>
       <tbody>${r.places.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${p.visits}</td><td class="num">${p.avgMinutes ? hm(p.avgMinutes) : '—'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
   $$('tr[data-emp]', box).forEach((t) => (t.onclick = () => { const h = new URLSearchParams(location.hash.split('?')[1] || ''); h.set('emp', t.dataset.emp); location.hash = '#/reports?' + h.toString(); }));
-  $('#csv').onclick = () => {
-    const cell = (v) => { const x = v == null ? '' : String(v); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
-    const head = ['Day', 'Trips', 'Km', 'Tarahum km', 'Personal km', 'Litres', 'Tarahum litres', 'Personal litres', 'AED', 'Tarahum AED', 'Personal AED',
-      'Avg km/h', 'Top km/h', 'Driving min', 'Idle min', 'Over 120 (times)', 'Harsh braking', 'Harsh acceleration', 'Long idling', 'Night min', 'Driving score', 'Places'];
-    const row = (d, x) => [d, x.trips, x.km, x.tarahumKm, x.personalKm, x.litres, x.tarahumLitres, x.personalLitres, x.costAed, x.tarahumAed, x.personalAed,
-      x.avgSpeedKmh, x.topSpeedKmh, x.drivingMinutes, x.idleMinutes, x.over120Count, x.harshBrakes, x.harshAccels, x.longIdles, x.nightMinutes, x.score];
-    const lines = [[`${who} · ${label}`].map(cell).join(','), head.map((h) => cell(tr(h))).join(','),
-      ...r.byDay.map((d) => [...row(d.day, d.summary), d.places.map((p) => `${p.name} (${p.minutes} min)`).join('; ')].map(cell).join(',')),
-      [...row(tr('Total'), u), ''].map(cell).join(',')];
-    if (r.byStaff) { lines.push(''); lines.push(['Staff', ...head.slice(1, 21)].map((h) => cell(tr(h))).join(',')); r.byStaff.forEach((x) => lines.push(row(x.name, x.summary).map(cell).join(','))); }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-    a.download = `Tarahum Logistics usage ${who} ${label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
-    a.click();
-  };
+  exportButtons($('#csv'), () => {
+    const head = [['Day'], ['Trips', 'int'], ['Km', 'dec1'], ['Tarahum km', 'dec1'], ['Personal km', 'dec1'], ['Litres', 'dec1'], ['AED', 'aed'], ['Tarahum AED', 'aed'], ['Personal AED', 'aed'],
+      ['Avg km/h', 'int'], ['Top km/h', 'int'], ['Driving min', 'int'], ['Idle min', 'int'], ['Over 120 (times)', 'int'], ['Harsh braking', 'int'], ['Harsh acceleration', 'int'], ['Night min', 'int'], ['Driving score', 'int'], ['Places']];
+    const row = (d, x) => [d, x.trips, x.km, x.tarahumKm, x.personalKm, x.litres, x.costAed, x.tarahumAed, x.personalAed, x.avgSpeedKmh, x.topSpeedKmh, x.drivingMinutes, x.idleMinutes,
+      x.over120Count, x.harshBrakes, x.harshAccels, x.nightMinutes, x.score];
+    const m = tableModel(tr('Usage and driving'), `${who} · ${label}`, head,
+      [...r.byDay.map((d) => [...row(fmtDate(d.day + 'T08:00:00Z'), d.summary), d.places.map((p) => `${p.name} (${p.minutes} min)`).join('; ')]), { cells: [...row(tr('Total'), u), ''], style: 'total' }],
+      { heading: tr('Day by day'), tiles: [{ label: tr('Tarahum use'), value: `${n0(u.tarahumKm)} km`, sub: `AED ${aed(u.tarahumAed)}` }, { label: tr('Personal use'), value: `${n0(u.personalKm)} km`, sub: `AED ${aed(u.personalAed)}` },
+        { label: tr('Petrol used'), value: `${n1(u.litres)} L`, sub: `AED ${aed(u.costAed)}` }, { label: tr('Driving time'), value: hm(u.drivingMinutes), sub: `${n0(u.trips)} ${tr('trips')}` },
+        { label: tr('Driving behaviour'), value: u.rating ? tr(u.rating) : '—', sub: u.score != null ? String(u.score) : null, hi: true }],
+        fileName: `Tarahum Logistics usage ${who} ${label}` });
+    if (r.byStaff) m.sections.push({ heading: tr('By staff'), columns: [['Staff'], ...head.slice(1, 18)].map(([h, f]) => ({ h: tr(h), fmt: f || 'text' })), rows: r.byStaff.map((x) => ({ cells: row(x.name, x.summary) })) });
+    return m;
+  });
 }
 
 
