@@ -138,8 +138,8 @@ warning • Unused import: 'camera_page.dart'. Try removing the import directive
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:128:53 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:184:28 • deprecated_member_use
 
-82 issues found. (ran in 10.2s)
+82 issues found. (ran in 9.9s)
 == Build
 == Package .ipa
--rw-r--r--  1 runner  staff  11286440 Dec 20 21:03 build/FuelTrack.ipa
+-rw-r--r--  1 runner  staff  11296272 Dec 20 22:31 build/FuelTrack.ipa
 == BUILD OK
