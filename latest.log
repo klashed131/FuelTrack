@@ -114,14 +114,15 @@ warning • Unused import: 'home_page.dart' • lib/ui/login_page.dart:7:8 • u
 warning • Unused import: 'package:ft_vision/ft_vision.dart' • lib/ui/receipt_page.dart:7:8 • unused_import
 warning • Unused import: 'camera_page.dart' • lib/ui/receipt_page.dart:13:8 • unused_import
 
-7 issues found. (ran in 16.8s)
+7 issues found. (ran in 13.8s)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                             10.4s
+Running pod install...                                              9.3s
 Running Xcode build...                                          
-Xcode build done.                                           198.1s
-✓ Built build/ios/iphoneos/Runner.app (93.4MB)
-== Package .ipa
--rw-r--r--  1 runner  staff  65995388 Dec 20 17:09 build/FuelTrack.ipa
-== BUILD OK
+Xcode build done.                                           39.8s
+Failed to build iOS app
+Swift Compiler Error (Xcode): The compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+/Users/runner/work/FuelTrack/FuelTrack/mobile/packages/ft_vision/ios/Classes/ItemScanner.swift:369:16
+
+Encountered error while building for device.
