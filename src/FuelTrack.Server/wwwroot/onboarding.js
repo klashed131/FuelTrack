@@ -297,7 +297,7 @@ function afterRender() {
     $('#bell').before(b);
   }
   if (S.onb && !S.onb.tourWebDone && !S.tourShown) { S.tourShown = true; setTimeout(startTour, 500); }
-  if (['settings', 'employees'].includes(location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) && isAdmin() && !$('#appFiles')) appFilesCard();
+  if (['settings'].includes(location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) && isAdmin() && !$('#appFiles')) appFilesCard();
   // Registration card postponed: a reminder button on My dashboard
   if (S.onb?.needsCar && !S.onb.noCarForWork && (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'me') === 'me' && !$('#addCard')) {
     const host = $('#content .page-head');

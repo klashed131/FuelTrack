@@ -41,7 +41,11 @@ public class FilesController(AppDbContext db, FileStorage files, AccessService a
                 {
                     rc.PhotoPath = p2;
                     rc.ImageHash = hash;
-                    await receipts.ProcessAsync(rc, ct); // re-check for duplicate photo
+                    // v0.13.6: the photo is kept first; a problem in the checks can no longer lose it
+                    await db.SaveChangesAsync(ct);
+                    try { await receipts.ProcessAsync(rc, ct); } // re-check for duplicate photo
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    { HttpContext.RequestServices.GetRequiredService<ILogger<FilesController>>().LogWarning(ex, "Receipt {Id}: checks after photo failed", id); }
                 }
                 break;
             case "odoref":

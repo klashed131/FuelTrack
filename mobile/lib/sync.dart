@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:sqflite/sqflite.dart';
 import 'package:ft_vision/ft_vision.dart';
+import 'package:path_provider/path_provider.dart';
 import 'app_update.dart';
 import 'api.dart';
 import 'app_state.dart';
@@ -97,10 +98,22 @@ class SyncService {
     }
   }
 
+  /// v0.13.6: iOS moves the app's folder when the app is updated or reinstalled, so a saved photo path can go stale.
+  /// The photo is then found again by its file name in the current folder.
+  static Future<String?> _findPhoto(String path) async {
+    if (File(path).existsSync()) return path;
+    final name = path.split('/').last;
+    final docs = await getApplicationDocumentsDirectory();
+    for (final c in ['${docs.path}/photos/$name', '${docs.path}/$name']) {
+      if (File(c).existsSync()) return c;
+    }
+    return null;
+  }
+
   static Future<void> _uploadPhotos(Database d) async {
     for (final r in await d.query('readings', where: 'synced = 1 AND photo_synced = 0 AND photo_path IS NOT NULL')) {
-      final path = r['photo_path'] as String;
-      if (!File(path).existsSync()) {
+      final path = await _findPhoto(r['photo_path'] as String);
+      if (path == null) {
         await d.update('readings', {'photo_synced': 1}, where: 'id = ?', whereArgs: [r['id']]);
         continue;
       }
@@ -110,11 +123,16 @@ class SyncService {
       } catch (_) {/* try again next sync */}
     }
     for (final r in await d.query('receipts', where: 'synced = 1 AND photo_synced = 0 AND photo_path IS NOT NULL')) {
-      final path = r['photo_path'] as String;
+      final path = await _findPhoto(r['photo_path'] as String);
+      if (path == null) {
+        // v0.13.6: never marked as sent without sending; the bill shows "photo missing" on the phone instead
+        await d.update('receipts', {'photo_synced': 2}, where: 'id = ?', whereArgs: [r['id']]);
+        continue;
+      }
       try {
         // receipts keep more detail so the small print stays readable
-        if (File(path).existsSync()) await Api.upload('/api/files/receipt/${r['id']}', await FtVision.shrink(path, maxSide: 2200));
-        await d.update('receipts', {'photo_synced': 1}, where: 'id = ?', whereArgs: [r['id']]);
+        await Api.upload('/api/files/receipt/${r['id']}', await FtVision.shrink(path, maxSide: 2200));
+        await d.update('receipts', {'photo_synced': 1, 'photo_path': path}, where: 'id = ?', whereArgs: [r['id']]);
       } catch (_) {/* try again next sync */}
     }
   }
