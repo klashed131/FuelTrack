@@ -100,7 +100,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    if motion.isGyroAvailable { motion.gyroUpdateInterval = 1.0 / 30; motion.startGyroUpdates() }
+    if motion.isDeviceMotionAvailable { motion.deviceMotionUpdateInterval = 1.0 / 30; motion.startDeviceMotionUpdates() }
     queue.async { if !self.session.isRunning { self.session.startRunning() } }
   }
 
@@ -326,7 +326,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
 
   /// How much the phone has turned since the last reading (radians, from the gyroscope).
   private var turned: Double = 0
-  private var lastGyro = Date()
+  private var scanAttitude: CMAttitude?
+  private var untaggedSince: Date?
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
     guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
@@ -339,12 +340,12 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     let visible = visibleArea(frameSize)
     let now = Date()
 
-    if let r = motion.gyroData?.rotationRate {
-      let speed: Double = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot()
-      let dt: Double = min(0.2, now.timeIntervalSince(lastGyro))
-      turned += speed * dt
+    // how far the phone points away from where the last reading was made (not small shakes adding up)
+    if let a = motion.deviceMotion?.attitude.copy() as? CMAttitude, let base = scanAttitude {
+      a.multiply(byInverseOf: base)
+      let w: Double = min(1, abs(a.quaternion.w))
+      turned = 2 * acos(w)
     }
-    lastGyro = now
 
     // follow every tagged item
     if !tracks.isEmpty {
@@ -370,17 +371,22 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     let centre = CGPoint(x: visible.midX, y: visible.midY)
     let middleTagged = tracks.contains { $0.box.insetBy(dx: -0.05, dy: -0.05).contains(centre) }
     var still = true
-    if let r = motion.gyroData?.rotationRate {
+    if let r = motion.deviceMotion?.rotationRate {
       let speed: Double = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot()
       still = speed < 0.35
     }
+    // v0.13.18: read again only when nothing is tagged, or the phone now points somewhere clearly new (about 30°) and the
+    // middle has had no tag for a moment. Holding still or moving a little on tagged items never starts a new reading.
+    if middleTagged { untaggedSince = nil } else if untaggedSince == nil { untaggedSince = now }
     let sinceScan: Double = now.timeIntervalSince(lastScan)
-    let due: Bool = tracks.isEmpty || turned > 0.45 || (!middleTagged && sinceScan > 2.5)
-    let ready: Bool = still && !scanning && sinceScan > 2.8 && !baseUrl.isEmpty
+    let middleEmpty: Double = untaggedSince.map { now.timeIntervalSince($0) } ?? 0
+    let due: Bool = tracks.isEmpty || (turned > 0.5 && middleEmpty > 1.0)
+    let ready: Bool = still && !scanning && sinceScan > 1.5 && !baseUrl.isEmpty
     if due && ready,
-       let jpeg = cropJpeg(pb, box: visible, maxSide: 1024) {
+       let jpeg = cropJpeg(pb, box: visible, maxSide: 768) {
       scanning = true
       lastScan = now
+      scanAttitude = motion.deviceMotion?.attitude.copy() as? CMAttitude
       turned = 0
       let area = visible
       send(jpeg) { [weak self] items in
@@ -646,7 +652,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   @objc private func onShutter() { capture(box: nil, title: nil) }
 
   @objc private func onDone() {
-    motion.stopGyroUpdates()
+    motion.stopDeviceMotionUpdates()
     session.stopRunning()
     dismiss(animated: true) { self.completion?(self.shots) }
   }

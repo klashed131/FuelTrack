@@ -164,6 +164,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
 
     // ================================================================== v0.13.13: live item camera
     private bool liteFirst;
+    private bool quick;
     public record LiveItem(int[] Box, string Type, string? Brand, int? Score, decimal? ValueLowAed, decimal? ValueHighAed, bool Branded, bool Electrical, int Count = 1);
 
     private static readonly Dictionary<string, JsonElement> LiveSchema = Schema("""
@@ -175,6 +176,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         """);
 
     public const string FakeGoodsRule = """
+        branded = true ONLY for fashion and luxury goods (handbags, wallets, watches, sunglasses, perfumes, shoes, jewellery,
+        designer clothes); always false for electronics, appliances, furniture and everything else.
         Branded fashion and luxury goods (handbags, wallets, watches, sunglasses, perfumes, shoes, jewellery, phones) are often
         copies ("first copy"). Never assume they are genuine: unless the photo clearly proves it (box, papers, serial, unmistakable
         quality), value them like a good unbranded item of the same kind, set branded true and add "(authenticity not checked)" to brand.
@@ -203,12 +206,15 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
               one entry for the whole group, with type naming what they are ("shirts and dresses") and count = how many you
               can see; count = 1 for a single item
             - brand if a logo or a clearly recognisable design is visible, else null
-            - score = condition 0-100; valueLowAed / valueHighAed = fair UAE value of the item (or the whole group) used, in
+            - score = condition 0-100 from what you can see: clean, undamaged and modern-looking = 85-95; light signs of use = 75-84;
+              clear wear = 65-74; damaged, broken, stained or very old = below 65
+            - valueLowAed / valueHighAed = fair UAE value of the item (or the whole group) used, in
               this condition, not a quick-sale price; electrical = needs power
             {FakeGoodsRule}
             Return only the JSON.
             """;
-        liteFirst = false;   // v0.13.17: Flash for every live reading (names and counts must be right)   // v0.13.16: the single middle item is read with Flash (more accurate); it is asked once per item
+        liteFirst = false;   // Flash for every live reading (names and counts must be right)
+        quick = true;
         try
         {
             var json = await AskAsync(prompt, LiveSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true);
@@ -224,7 +230,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             }
             return list;
         }
-        finally { liteFirst = false; }
+        finally { liteFirst = false; quick = false; }
     }
 
     // ================================================================== v0.13.10: item prices checked online
@@ -703,6 +709,11 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 ["contents"] = new[] { new { role = "user", parts } },
                 ["generationConfig"] = new { temperature = 0.2 },
             };
+            // v0.13.18: live camera readings skip the model's long "thinking" step (answers in about 1-2 s instead of 4-8 s)
+            if (quick && !model.Contains("pro"))
+                body["generationConfig"] = model.Contains("gemini-3")
+                    ? new { temperature = 0.2, thinkingConfig = new { thinkingLevel = "low" } }
+                    : (object)new { temperature = 0.2, thinkingConfig = new { thinkingBudget = 0 } };
             if (webSearch) body["tools"] = new[] { new { google_search = new { } } };
             var http = httpFactory.CreateClient("ai");
             using var req = new HttpRequestMessage(HttpMethod.Post, $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent")
