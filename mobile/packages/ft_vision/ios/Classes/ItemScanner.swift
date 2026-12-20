@@ -702,7 +702,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   /// Keeps only the tapped item: background removed (iOS 17+), otherwise cropped to the item with a small margin.
   static func isolate(_ cg: CGImage, box: CGRect) -> CGImage {
     let W = CGFloat(cg.width), H = CGFloat(cg.height)
-    let m: CGFloat = 0.08
+    let m: CGFloat = 0.04
     let crop = CGRect(x: (box.minX - box.width * m) * W, y: (box.minY - box.height * m) * H,
                       width: box.width * (1 + 2 * m) * W, height: box.height * (1 + 2 * m) * H)
       .intersection(CGRect(x: 0, y: 0, width: W, height: H)).integral
@@ -718,16 +718,35 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     let req = VNGenerateForegroundInstanceMaskRequest()
     let handler = VNImageRequestHandler(cgImage: cg, options: [:])
     guard (try? handler.perform([req])) != nil, let obs = req.results?.first, !obs.allInstances.isEmpty else { return nil }
-    // the instance in the middle of the crop is the tapped item; if the middle is background, take all found objects
-    var pick = obs.allInstances
+    // v0.13.18: keep the object(s) that sit inside the tapped item's border; drop anything mostly outside it
+    // (a monitor or a shelf next to the item). The crop has an 4% margin, so the item's own border is the inner part.
+    var pick = IndexSet()
     let mask = obs.instanceMask
     CVPixelBufferLockBaseAddress(mask, .readOnly)
     if let base = CVPixelBufferGetBaseAddress(mask) {
       let w = CVPixelBufferGetWidth(mask), h = CVPixelBufferGetHeight(mask), row = CVPixelBufferGetBytesPerRow(mask)
-      let v = base.load(fromByteOffset: (h / 2) * row + (w / 2), as: UInt8.self)
-      if v != 0 { pick = IndexSet(integer: Int(v)) }
+      let inner = CGRect(x: CGFloat(w) * 0.04, y: CGFloat(h) * 0.04, width: CGFloat(w) * 0.92, height: CGFloat(h) * 0.92)
+      var total: [Int: Int] = [:], inside: [Int: Int] = [:]
+      let step = max(1, min(w, h) / 160)
+      var y = 0
+      while y < h {
+        var x = 0
+        while x < w {
+          let v = Int(base.load(fromByteOffset: y * row + x, as: UInt8.self))
+          if v != 0 {
+            total[v, default: 0] += 1
+            if inner.contains(CGPoint(x: x, y: y)) { inside[v, default: 0] += 1 }
+          }
+          x += step
+        }
+        y += step
+      }
+      let biggest = total.max { $0.value < $1.value }?.key
+      for (k, n) in total where Double(inside[k] ?? 0) / Double(n) > 0.85 && n * 20 > (biggest.flatMap { total[$0] } ?? 0) { pick.insert(k) }
+      if pick.isEmpty, let c = biggest { pick.insert(c) }
     }
     CVPixelBufferUnlockBaseAddress(mask, .readOnly)
+    if pick.isEmpty { pick = obs.allInstances }
     guard let masked = try? obs.generateMaskedImage(ofInstances: pick, from: handler, croppedToInstancesExtent: true) else { return nil }
     let item = CIImage(cvPixelBuffer: masked)
     // white background with a small border around the item
