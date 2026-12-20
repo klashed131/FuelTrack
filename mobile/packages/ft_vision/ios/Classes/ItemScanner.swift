@@ -5,6 +5,10 @@
 //   are added to its card a moment later and kept for as long as the item stays in view.
 // • Tap an item: a sharp photo is taken and only that item is kept – on iOS 17+ the background is removed (white), on
 //   older iPhones the photo is cropped to the item. The round button keeps the whole view. The camera stays open.
+// v0.13.20 – live camera v4 (agreed 20 Dec 2026): like Google Lens. The item under the circle in the middle gets its exact
+// glowing outline at once and, on iOS 27 iPhones with Apple Intelligence, an instant name from the iPhone itself; Tarahum AI
+// (an open Gemini live session) adds brand, count, condition and price about a second later. A new reading starts as soon as
+// a new item is in the middle – no waiting for the phone to turn far. Tap: the item is cut out along its exact outline.
 // (c) 2026 Faraz Moula. All rights reserved.
 import AVFoundation
 import CoreImage
@@ -64,6 +68,17 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private let motion = CMMotionManager()
   private var scanning = false
   private var lastScan = Date.distantPast
+  // v0.13.20: the item in the middle (Apple Vision outline), its on-device name, and reading bookkeeping
+  private var centre: (box: CGRect, at: Date)?
+  private var centreName: (box: CGRect, name: String)?
+  private var naming = false
+  private var segBusy = false
+  private var lastSeg = Date.distantPast
+  private var centreUnknownSince: Date?
+  private var centreAtScan: CGRect?
+  private var lastFailed = false
+  private var speed: Double = 0
+  private var lastTook = ""
 
   // main thread
   private var layers: [Int: (frame: CAShapeLayer, card: UIVisualEffectView, stack: UIStackView, title: UILabel, line: UILabel)] = [:]
@@ -84,6 +99,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private let hint = UILabel()
   private let badge = UILabel()
   private let scanLine = CAGradientLayer()
+  private let glowLayer = CALayer()
+  private let reticle = CAShapeLayer()
   private let cyan = UIColor(red: 0.13, green: 0.83, blue: 0.93, alpha: 1)
   private let violet = UIColor(red: 0.55, green: 0.36, blue: 0.96, alpha: 1)
   private func L(_ en: String, _ ar: String) -> String { arabic ? ar : en }
@@ -97,6 +114,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     buildScreen()
     view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(onTap(_:))))
     view.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:))))
+    CentreFocus.prepare()
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -111,6 +129,11 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     let size = view.bounds.size
     queue.async { self.viewSize = size }
     scanLine.frame = CGRect(x: 0, y: view.bounds.height * 0.15, width: view.bounds.width, height: 2)
+    let c = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+    reticle.frame = view.bounds
+    let ring = UIBezierPath(arcCenter: c, radius: 26, startAngle: 0, endAngle: .pi * 2, clockwise: true)
+    ring.append(UIBezierPath(arcCenter: c, radius: 3, startAngle: 0, endAngle: .pi * 2, clockwise: true))
+    reticle.path = ring.cgPath
   }
 
   // MARK: camera
@@ -160,6 +183,14 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   }
 
   private func buildScreen() {
+    glowLayer.contentsGravity = .resize
+    glowLayer.isHidden = true
+    view.layer.addSublayer(glowLayer)
+    reticle.fillColor = UIColor.clear.cgColor
+    reticle.strokeColor = UIColor.white.withAlphaComponent(0.75).cgColor
+    reticle.lineWidth = 2
+    reticle.shadowColor = cyan.cgColor; reticle.shadowRadius = 6; reticle.shadowOpacity = 0.9; reticle.shadowOffset = .zero
+    view.layer.addSublayer(reticle)
     scanLine.colors = [UIColor.clear.cgColor, cyan.withAlphaComponent(0.9).cgColor, UIColor.clear.cgColor]
     scanLine.startPoint = CGPoint(x: 0, y: 0.5); scanLine.endPoint = CGPoint(x: 1, y: 0.5)
     scanLine.shadowColor = cyan.cgColor; scanLine.shadowRadius = 8; scanLine.shadowOpacity = 0.9; scanLine.shadowOffset = .zero
@@ -368,27 +399,69 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
       }
     }
 
-    // a new reading: at the start, when the camera has turned to something new, or when nothing is tagged in the middle
-    let centre = CGPoint(x: visible.midX, y: visible.midY)
-    let middleTagged = tracks.contains { $0.box.insetBy(dx: -0.05, dy: -0.05).contains(centre) }
+    let centrePt = CGPoint(x: visible.midX, y: visible.midY)
     var still = true
     if let r = motion.deviceMotion?.rotationRate {
-      let speed: Double = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot()
-      still = speed < 0.35
+      let sp: Double = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot()
+      speed = sp
+      still = sp < 0.35
     }
-    // v0.13.18: read again only when nothing is tagged, or the phone now points somewhere clearly new (about 30°) and the
-    // middle has had no tag for a moment. Holding still or moving a little on tagged items never starts a new reading.
+
+    // v0.13.20: the exact outline of the item under the circle, about 5 times a second (on the iPhone, no internet)
+    if !segBusy && now.timeIntervalSince(lastSeg) > 0.2 && speed < 1.2, let small = smallImage(pb, area: visible, maxSide: 384) {
+      segBusy = true
+      lastSeg = now
+      let area = visible
+      CentreFocus.object(in: small, at: CGPoint(x: 0.5, y: 0.5)) { [weak self] f in
+        guard let self = self else { return }
+        // a whole-screen "object" is the wall or the room, not an item
+        let ok = f.map { $0.share > 0.004 && $0.share < 0.8 && $0.box.width < 0.97 } ?? false
+        let glow = ok ? CentreFocus.glow(f!.mask, colour: self.cyan) : nil
+        self.queue.async {
+          self.segBusy = false
+          if ok, let f = f {
+            let b = CGRect(x: area.minX + f.box.minX * area.width, y: area.minY + f.box.minY * area.height,
+                           width: f.box.width * area.width, height: f.box.height * area.height)
+            self.centre = (b, Date())
+            self.nameCentre(small, box: f.box, frameBox: b)
+          } else {
+            self.centre = nil
+          }
+          let fs = self.frameSize
+          DispatchQueue.main.async { self.showGlow(glow, area: area, frame: fs) }
+        }
+      }
+    }
+    if let c = centre, now.timeIntervalSince(c.at) > 0.8 { centre = nil }
+
+    // is the item in the middle already tagged by Tarahum AI?
+    let centreTrack: Track? = centre.flatMap { c in
+      tracks.filter { iou($0.box, c.box) > 0.3 || $0.box.contains(CGPoint(x: c.box.midX, y: c.box.midY)) }
+        .max { iou($0.box, c.box) < iou($1.box, c.box) }
+    }
+    let middleTagged = centreTrack != nil || tracks.contains { $0.box.insetBy(dx: -0.05, dy: -0.05).contains(centrePt) }
     if middleTagged { untaggedSince = nil } else if untaggedSince == nil { untaggedSince = now }
+    if centre != nil && centreTrack == nil { if centreUnknownSince == nil { centreUnknownSince = now } } else { centreUnknownSince = nil }
+
+    // a new reading as soon as a new, untagged item is in the middle; never twice for the same view
     let sinceScan: Double = now.timeIntervalSince(lastScan)
     let middleEmpty: Double = untaggedSince.map { now.timeIntervalSince($0) } ?? 0
-    let due: Bool = tracks.isEmpty || (turned > 0.5 && middleEmpty > 1.0) || (turned > 0.12 && sinceScan > 8)
-    let ready: Bool = still && !scanning && sinceScan > 1.5 && !baseUrl.isEmpty
+    let unknownFor: Double = centreUnknownSince.map { now.timeIntervalSince($0) } ?? 0
+    let firstTime = lastScan == .distantPast
+    var newCentre = false
+    if let c = centre, unknownFor > 0.35 {
+      if let was = centreAtScan { newCentre = (turned > 0.12 && iou(was, c.box) < 0.4) || turned > 0.35 } else { newCentre = true }
+    }
+    let due: Bool = firstTime || newCentre || (lastFailed && sinceScan > 3)
+      || (tracks.isEmpty && turned > 0.2) || (turned > 0.5 && middleEmpty > 1.0) || (turned > 0.12 && sinceScan > 8)
+    let ready: Bool = still && !scanning && sinceScan > 1.0 && !baseUrl.isEmpty
     if due && ready,
        let jpeg = cropJpeg(pb, box: visible, maxSide: 768) {
       scanning = true
       lastScan = now
       scanAttitude = motion.deviceMotion?.attitude.copy() as? CMAttitude
       turned = 0
+      centreAtScan = centre?.box
       let area = visible
       // the exact frame that was read: new tags start on it, so they sit on the right items even if the phone moved since
       let sentFrame = smallFrame(pb)
@@ -397,29 +470,91 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         guard let self = self else { return }
         self.queue.async {
           self.scanning = false
-          guard let items = items else { return }
+          guard let items = items else { self.lastFailed = true; return }
+          self.lastFailed = false
           // the phone turned a lot while Tarahum AI was reading: the answer no longer fits the screen, read again
           if let a = self.motion.deviceMotion?.attitude.copy() as? CMAttitude, let b = sentAttitude {
             a.multiply(byInverseOf: b)
-            if 2 * acos(min(1, abs(a.quaternion.w))) > 0.3 { self.lastScan = .distantPast; return }
+            if 2 * acos(min(1, abs(a.quaternion.w))) > 0.3 { self.lastScan = .distantPast; self.centreAtScan = nil; return }
           }
           self.adopt(items, area: area, frame: sentFrame)
         }
       }
     }
 
-    // focus: the item in the middle of the screen
-    func dist(_ t: Track) -> CGFloat { hypot(t.box.midX - centre.x, t.box.midY - centre.y) }
-    var focus = tracks.first { $0.id == focusId }
-    if let best = tracks.min(by: { dist($0) < dist($1) }), focus == nil || dist(best) < dist(focus!) - 0.08 { focus = best }
+    // focus: the tagged item in the middle (by its outline), else the one nearest the middle
+    func dist(_ t: Track) -> CGFloat { hypot(t.box.midX - centrePt.x, t.box.midY - centrePt.y) }
+    var focus: Track? = centreTrack
+    if focus == nil {
+      focus = tracks.first { $0.id == focusId }
+      if let best = tracks.min(by: { dist($0) < dist($1) }), focus == nil || dist(best) < dist(focus!) - 0.08 { focus = best }
+      if centre != nil { focus = nil }   // an untagged item is in the middle: its own card is shown instead
+    }
     focusId = focus?.id
-    let snapshot: [Shown] = tracks.prefix(8).map { t in
+    var snapshot: [Shown] = tracks.prefix(8).map { t in
       let isFocus = t.id == focus?.id
       return Shown(id: t.id, box: t.box, title: t.title, line: isFocus ? t.line : "", focus: isFocus, hint: t.title)
     }
-    let status = tracks.isEmpty ? (scanning ? L("✦ Tarahum AI is looking…", "✦ ذكاء تراحم يبحث…") : L("Point at the items", "وجّه الكاميرا إلى المواد")) : nil
+    // the untagged item in the middle: its instant name (iOS 27) while Tarahum AI reads it
+    if let c = centre, centreTrack == nil {
+      let nm = centreName.flatMap { iou($0.box, c.box) > 0.4 ? $0.name : nil }
+      let reading = scanning || (due && !lastFailed)
+      if nm != nil || reading {
+        snapshot.insert(Shown(id: -1, box: c.box, title: nm ?? L("✦ Tarahum AI is reading…", "✦ ذكاء تراحم يقرأ…"),
+                              line: nm != nil && reading ? L("✦ checking brand, condition and price…", "✦ جارٍ فحص العلامة والحالة والسعر…") : "",
+                              focus: true, hint: nm ?? ""), at: 0)
+      }
+    }
+    let status: String? = tracks.isEmpty && centre == nil
+      ? (scanning ? L("✦ Tarahum AI is looking…", "✦ ذكاء تراحم يبحث…") : L("Point the circle at an item", "وجّه الدائرة إلى مادة")) : nil
     let fs = frameSize
-    DispatchQueue.main.async { self.draw(snapshot, frame: fs); self.showStatus(status) }
+    let moving = speed > 0.8
+    DispatchQueue.main.async { self.draw(snapshot, frame: fs); self.showStatus(status); self.glowLayer.opacity = moving ? 0 : 1 }
+  }
+
+  /// iOS 27 with Apple Intelligence: the iPhone names a new item in the middle at once (Tarahum AI adds the details).
+  private func nameCentre(_ small: CGImage, box: CGRect, frameBox: CGRect) {
+    if naming { return }
+    if let n = centreName, iou(n.box, frameBox) > 0.4 { return }
+    if tracks.contains(where: { iou($0.box, frameBox) > 0.3 }) { return }
+    let W = CGFloat(small.width), H = CGFloat(small.height)
+    let r = CGRect(x: (box.minX - 0.03) * W, y: (box.minY - 0.03) * H, width: (box.width + 0.06) * W, height: (box.height + 0.06) * H)
+      .intersection(CGRect(x: 0, y: 0, width: W, height: H)).integral
+    guard r.width > 24, r.height > 24, let crop = small.cropping(to: r) else { return }
+    naming = true
+    CentreFocus.name(crop) { [weak self] name in
+      guard let self = self else { return }
+      self.queue.async {
+        self.naming = false
+        if let n = name { self.centreName = (frameBox, n) }
+      }
+    }
+  }
+
+  /// The visible part of the camera frame, small and upright, for Apple Vision.
+  private func smallImage(_ pb: CVPixelBuffer, area: CGRect, maxSide: CGFloat) -> CGImage? {
+    let img = CIImage(cvPixelBuffer: pb)
+    let w = img.extent.width, h = img.extent.height
+    let r = CGRect(x: area.minX * w, y: (1 - area.maxY) * h, width: area.width * w, height: area.height * h).intersection(img.extent)
+    guard r.width > 20, r.height > 20 else { return nil }
+    let s = min(1, maxSide / max(r.width, r.height))
+    let part = img.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY)).transformed(by: CGAffineTransform(scaleX: s, y: s))
+    return ci.createCGImage(part, from: part.extent)
+  }
+
+  private func showGlow(_ img: CGImage?, area: CGRect, frame: CGSize) {
+    CATransaction.begin()
+    CATransaction.setAnimationDuration(0.12)
+    if let g = img {
+      glowLayer.frame = viewRect(area, frame: frame)
+      glowLayer.contents = g
+      glowLayer.isHidden = false
+      reticle.strokeColor = cyan.cgColor
+    } else {
+      glowLayer.isHidden = true
+      reticle.strokeColor = UIColor.white.withAlphaComponent(0.75).cgColor
+    }
+    CATransaction.commit()
   }
 
   /// Items read by Tarahum AI become tags; one that is already tagged (same place) keeps its tag and gets the new details.
@@ -502,6 +637,11 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     req.httpBody = body
     URLSession.shared.dataTask(with: req) { data, _, _ in
       guard let data = data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { done(nil); return }
+      if let took = (json["took"] as? NSNumber)?.doubleValue, took > 0 {
+        let eng = json["engine"] as? String == "stream" ? " ⚡" : ""
+        let t = String(format: "%.1f s", took / 1000) + eng
+        DispatchQueue.main.async { self.setBadge(t) }
+      }
       if json["ok"] as? Bool != true {
         if let m = json["message"] as? String { DispatchQueue.main.async { self.showStatus(m) } }
         done(nil); return
@@ -531,6 +671,13 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
       }
       done(out)
     }.resume()
+  }
+
+  private func setBadge(_ extra: String) {
+    let text = "●  ✦ Tarahum AI · " + L("Live", "مباشر") + "  ·  " + extra
+    let dot = NSMutableAttributedString(string: text)
+    dot.addAttribute(.foregroundColor, value: UIColor(red: 0.2, green: 0.83, blue: 0.6, alpha: 1), range: NSRange(location: 0, length: 1))
+    badge.attributedText = dot
   }
 
   private var statusPill: UIVisualEffectView?
@@ -602,7 +749,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
       guard let L1 = l else { continue }
       if r.isNull || r.width < 8 || r.height < 8 { L1.frame.isHidden = true; L1.card.isHidden = true; continue }
       // border: bright for the item in the middle, faint for the others
-      L1.frame.isHidden = false
+      // the untagged item in the middle has its glowing outline instead of corners
+      L1.frame.isHidden = it.id < 0
       L1.frame.frame = r
       L1.frame.path = corners(r).cgPath
       L1.frame.strokeColor = (it.focus ? cyan : cyan.withAlphaComponent(0.45)).cgColor
@@ -709,9 +857,9 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
     shotLock.lock(); let shot = pendingShot; pendingShot = nil; shotLock.unlock()
     guard let data = photo.fileDataRepresentation(), let ui = UIImage(data: data), let cg = FtVisionPlugin.upright(ui) else { return }
-    DispatchQueue.global(qos: .userInitiated).async {
+    Task.detached(priority: .userInitiated) {
       var out = cg
-      if let b = shot?.box { out = ItemScannerController.isolate(cg, box: b) }
+      if let b = shot?.box { out = await ItemScannerController.isolateExact(cg, box: b) }
       let img = UIImage(cgImage: out)
       guard let path = FtVisionPlugin.savePhoto(ItemScannerController.fit(img, maxSide: 1800), prefix: "item") else { return }
       DispatchQueue.main.async {
@@ -729,6 +877,17 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     if s >= 1 { return img }
     let size = CGSize(width: img.size.width * s, height: img.size.height * s)
     return UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+  }
+
+  /// v0.13.20: iOS 27 cuts the item out along its exact outline; otherwise as before.
+  static func isolateExact(_ cg: CGImage, box: CGRect) async -> CGImage {
+    let W = CGFloat(cg.width), H = CGFloat(cg.height)
+    let m: CGFloat = 0.04
+    let crop = CGRect(x: (box.minX - box.width * m) * W, y: (box.minY - box.height * m) * H,
+                      width: box.width * (1 + 2 * m) * W, height: box.height * (1 + 2 * m) * H)
+      .intersection(CGRect(x: 0, y: 0, width: W, height: H)).integral
+    if let cropped = cg.cropping(to: crop), let cut = await CentreFocus.cut(cropped) { return cut }
+    return isolate(cg, box: box)
   }
 
   /// Keeps only the tapped item: background removed (iOS 17+), otherwise cropped to the item with a small margin.

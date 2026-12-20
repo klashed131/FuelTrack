@@ -48,7 +48,7 @@ public record DocReading(string? Kind, string? Title, string? Date, string? Expi
 
 public record Translation(string? Language, string? Original, string En, string Ar, string? HintJson = null);
 
-public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<AiService> log)
+public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<AiService> log, GeminiLiveStream liveStream)
 {
     public const string SettingsKey = "ai_settings";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -184,7 +184,80 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         """;
 
     /// <summary>Quick look at one camera frame: the items in view with a box, type, brand, condition and value. Uses the fastest model.</summary>
-    public async Task<List<LiveItem>?> LiveScanAsync(byte[] jpeg, CancellationToken ct = default, bool single = false)
+    public async Task<List<LiveItem>?> LiveScanAsync(byte[] jpeg, CancellationToken ct = default, bool single = false, Guid user = default)
+    {
+        // v0.13.20: the open live session first (faster, exact borders); the normal reading if Google refuses it
+        if (!single && user != Guid.Empty && liveStream.Available)
+        {
+            var st = await GetSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(st.GeminiApiKey))
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var text = await liveStream.AskAsync(user, st.GeminiApiKey.Trim(), LiveSystem, LiveTurn, jpeg, ct);
+                if (text is not null && ParseLoose(text) is JsonElement lj && ParseLive(lj) is { } got)
+                {
+                    LastLiveEngine = "stream"; LastLiveMs = (int)sw.ElapsedMilliseconds;
+                    return got;
+                }
+                if (text is not null) log.LogInformation("Gemini live session answer not readable: {Text}", text.Length > 200 ? text[..200] : text);
+            }
+        }
+        var t0 = System.Diagnostics.Stopwatch.StartNew();
+        var res = await LiveScanOnceAsync(jpeg, ct, single);
+        LastLiveEngine = "flash"; LastLiveMs = (int)t0.ElapsedMilliseconds;
+        return res;
+    }
+
+    public static string LastLiveEngine { get; private set; } = "";
+    public static int LastLiveMs { get; private set; }
+
+    private const string LiveSystem = $"""
+        You are the eyes of a charity's collection team in the UAE, at a donor's home. Every message is ONE new camera frame.
+        Look only at the image in the latest message. List the items in view that could be donated (at most 8, the biggest and
+        most central first). Do NOT list walls, floor, ceiling, doors, windows, light switches, sockets, ceiling lights,
+        air-conditioner units fixed to the wall, curtain rails or people.
+        For each item:
+        - box = [ymin, xmin, ymax, xmax] on a 0-1000 scale of the latest image, tight around that item only
+        - type = a short, specific English name ("2-door wooden wardrobe", "55-inch LED TV", "white hard-shell suitcase",
+          "Creality 3D printer", "king-size bed"); for a group of the same things (clothes on a rail, plates, toys, shoes) one
+          entry for the whole group with count = how many you can see; count = 1 for a single item
+        - brand if a logo or a clearly recognisable design is visible, else null
+        - score = condition 0-100: clean, undamaged and modern-looking = 85-95; light signs of use = 75-84; clear wear = 65-74;
+          damaged, broken, stained or very old = below 65
+        - valueLowAed / valueHighAed = fair UAE value of the item (or the whole group) used, in this condition, not a quick-sale price
+        - electrical = needs power
+        {FakeGoodsRule}
+        Answer with ONE JSON object only, no other text, exactly in this form:
+        {"{"}"items":[{"{"}"box":[0,0,0,0],"type":"","count":1,"brand":null,"score":0,"valueLowAed":0,"valueHighAed":0,"branded":false,"electrical":false{"}"}]{"}"}
+        If nothing donatable is in view: {"{"}"items":[]{"}"}
+        """;
+    private const string LiveTurn = "New camera frame. List the donatable items in THIS image as the JSON object.";
+
+    /// <summary>The first JSON object in a model's text answer (it may wrap it in ```json … ```).</summary>
+    private static JsonElement? ParseLoose(string text)
+    {
+        var a = text.IndexOf('{'); var b = text.LastIndexOf('}');
+        if (a < 0 || b <= a) return null;
+        try { using var d = JsonDocument.Parse(text[a..(b + 1)]); return d.RootElement.Clone(); } catch { return null; }
+    }
+
+    private static List<LiveItem>? ParseLive(JsonElement j)
+    {
+        if (j.ValueKind != JsonValueKind.Object || !j.TryGetProperty("items", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+        var list = new List<LiveItem>();
+        foreach (var x in arr.EnumerateArray())
+        {
+            if (x.ValueKind != JsonValueKind.Object) continue;
+            var box = x.TryGetProperty("box", out var b) && b.ValueKind == JsonValueKind.Array ? b.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Number).Select(v => Math.Clamp((int)v.GetDouble(), 0, 1000)).ToArray() : [];
+            if (box.Length != 4 || box[2] <= box[0] || box[3] <= box[1]) continue;
+            list.Add(new LiveItem(box, Str(x, "type") ?? "Item", Str(x, "brand"), Int(x, "score"), Dec(x, "valueLowAed"), Dec(x, "valueHighAed"),
+                x.TryGetProperty("branded", out var br) && br.ValueKind == JsonValueKind.True, x.TryGetProperty("electrical", out var el) && el.ValueKind == JsonValueKind.True,
+                Math.Max(1, Int(x, "count") ?? 1)));
+        }
+        return list;
+    }
+
+    private async Task<List<LiveItem>?> LiveScanOnceAsync(byte[] jpeg, CancellationToken ct, bool single)
     {
         var prompt = single ? $"""
             This photo is cropped to ONE item (or one group of the same items, e.g. clothes on a rail, plates, toys) that a charity's
@@ -218,17 +291,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         try
         {
             var json = await AskAsync(prompt, LiveSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true);
-            if (json is not JsonElement j || !j.TryGetProperty("items", out var arr)) return null;
-            var list = new List<LiveItem>();
-            foreach (var x in arr.EnumerateArray())
-            {
-                var box = x.TryGetProperty("box", out var b) && b.ValueKind == JsonValueKind.Array ? b.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Number).Select(v => Math.Clamp((int)v.GetDouble(), 0, 1000)).ToArray() : [];
-                if (box.Length != 4) continue;
-                list.Add(new LiveItem(box, Str(x, "type") ?? "Item", Str(x, "brand"), Int(x, "score"), Dec(x, "valueLowAed"), Dec(x, "valueHighAed"),
-                    x.TryGetProperty("branded", out var br) && br.ValueKind == JsonValueKind.True, x.TryGetProperty("electrical", out var el) && el.ValueKind == JsonValueKind.True,
-                    Math.Max(1, Int(x, "count") ?? 1)));
-            }
-            return list;
+            return json is JsonElement j ? ParseLive(j) : null;
         }
         finally { liteFirst = false; quick = false; }
     }
