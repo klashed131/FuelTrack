@@ -702,3 +702,6 @@ table.kv td + td { padding-left: 16px; white-space: nowrap; text-align: end; }
 .fleetday table td, .fleetday table th { font-size: 13.5px; }
 .fleetday .card.notice { border-color: #f5c46b; background: #fffbeb; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .fleetday .grid.two img { max-height: 240px; width: 100% !important; object-fit: contain; background: #f3f5fa; }
+
+/* AI keys: shown as dots without being a password field, so the browser never fills in a saved password */
+input.secret { -webkit-text-security: disc; font-family: monospace; }

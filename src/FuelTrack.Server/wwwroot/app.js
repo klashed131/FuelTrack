@@ -1574,14 +1574,14 @@ async function pageSettings(el) {
         ${isAdmin() ? `<div class="card"><h2>AI services</h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
           <div class="form" id="aif">
-            ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="password" autocomplete="off" id="aiK4">', 'full')}
+            ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK4">', 'full')}
             ${field('Gemini model', '<input name="geminiModel" id="aiGM">')}
             <div class="full small muted">${tr('Optional paid services (used instead of Gemini when set):')}</div>
-            ${field('Anthropic (Claude) API key', '<input name="anthropicApiKey" type="password" autocomplete="off" id="aiK1">', 'full')}
+            ${field('Anthropic (Claude) API key', '<input name="anthropicApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK1">', 'full')}
             ${field('Claude model', '<input name="model" id="aiM">')}
             ${field('Speech-to-text model', '<input name="transcribeModel" id="aiT">')}
-            ${field('OpenAI API key (voice notes to text)', '<input name="openAiApiKey" type="password" autocomplete="off" id="aiK2">', 'full')}
-            ${field('Google Maps key (optional, road distances)', '<input name="googleMapsApiKey" type="password" autocomplete="off" id="aiK3">', 'full')}
+            ${field('OpenAI API key (voice notes to text)', '<input name="openAiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK2">', 'full')}
+            ${field('Google Maps key (optional, road distances)', '<input name="googleMapsApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK3">', 'full')}
             <div class="full small muted" id="aiState">…</div>
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="aiSave">Save AI settings</button><button id="aiTest">Test the AI key</button></div>
             <div class="full small" id="aiTestOut"></div></div></div>` : ''}
@@ -1619,8 +1619,13 @@ async function pageSettings(el) {
       catch (e) { fail(e); }
       b.disabled = false; b.textContent = tr('Test the AI key');
     };
+    // keys are sent only when typed or pasted by the person (never a value the browser filled in by itself)
+    ['#aiK1', '#aiK2', '#aiK3', '#aiK4'].forEach((k) => { const i = $(k); i.value = ''; i.dataset.typed = ''; i.addEventListener('input', () => (i.dataset.typed = '1')); });
     $('#aiSave').onclick = async () => {
-      try { await api('/api/fleet/ai-settings', { method: 'PUT', body: readForm($('#aif')) }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
+      const body = readForm($('#aif'));
+      for (const [k, n] of [['#aiK1', 'anthropicApiKey'], ['#aiK2', 'openAiApiKey'], ['#aiK3', 'googleMapsApiKey'], ['#aiK4', 'geminiApiKey']]) if (!$(k).dataset.typed) delete body[n];
+      if (body.geminiApiKey && !/^AIza[0-9A-Za-z_\-]{30,}$/.test(body.geminiApiKey.trim())) { toast(tr('That is not a Gemini key. A Gemini key starts with AIza. Copy it again from aistudio.google.com.'), 'bad'); return; }
+      try { await api('/api/fleet/ai-settings', { method: 'PUT', body }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
     };
   }
   if ($('#bkSave')) $('#bkSave').onclick = async () => {

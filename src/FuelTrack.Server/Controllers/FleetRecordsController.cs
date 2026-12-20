@@ -346,6 +346,8 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> SaveAi([FromBody] AiUpdate r, CancellationToken ct)
     {
+        if (!string.IsNullOrWhiteSpace(r.GeminiApiKey) && !r.GeminiApiKey.Trim().StartsWith("AIza", StringComparison.Ordinal))
+            return BadRequest(new { message = "That is not a Gemini key. A Gemini key starts with AIza. Copy it again from aistudio.google.com." });
         var s = await ai.GetSettingsAsync(ct);
         static string? Pick(string? input, string? saved, bool? clear) => clear == true ? null : string.IsNullOrWhiteSpace(input) ? saved : input.Trim();
         s = s with
