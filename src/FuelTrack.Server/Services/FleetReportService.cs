@@ -82,7 +82,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         ["Collection report"] = "تقرير جمع التبرعات", ["Driver"] = "السائق", ["Helpers"] = "المساعدون", ["Vehicle"] = "المركبة",
         ["Time out → in"] = "وقت الخروج ← العودة", ["Km"] = "كم", ["Stops"] = "المحطات", ["Collected"] = "تم الجمع", ["Rejected"] = "مرفوض",
         ["Items collected"] = "الأغراض المجمّعة", ["Items rejected"] = "الأغراض المرفوضة", ["Estimated value of in-kind donations collected"] = "القيمة التقديرية للتبرعات العينية المجمّعة",
-        ["Estimates: a share of the fair second-hand market price for each item's condition. Electrical items count only once tested as working."] = "تقديرات: نسبة من سعر السوق العادل للمستعمل حسب حالة كل غرض. الأجهزة الكهربائية تُحتسب فقط بعد اختبار أنها تعمل.",
+        ["Estimates: Tarahum AI finds each item's original new price in the UAE and values it for its condition. Electrical items count only once tested as working."] = "تقديرات: يجد ذكاء تراحم الاصطناعي السعر الأصلي الجديد لكل مادة في الإمارات ويقدّر قيمتها حسب حالتها. الأجهزة الكهربائية تُحتسب فقط بعد التأكد من أنها تعمل.",
         ["Arrived"] = "الوصول", ["Waiting"] = "الانتظار", ["Loading"] = "التحميل", ["Drive"] = "القيادة", ["Calls"] = "المكالمات",
         ["Contact"] = "رقم التواصل", ["Location"] = "الموقع", ["Outcome"] = "النتيجة", ["Value (estimate)"] = "القيمة (تقديرية)", ["Reason"] = "السبب",
         ["New"] = "جديد", ["Excellent"] = "ممتاز", ["Good"] = "جيد", ["Damaged"] = "تالف", ["TooOld"] = "قديم جداً", ["NotFitToDistribute"] = "غير مناسب", ["Other"] = "أخرى",
@@ -139,7 +139,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         sb.Append($"<div class=\"tile\">{L("Items collected")}<b>{collected}</b></div>");
         sb.Append($"<div class=\"tile\">{L("Items rejected")}<b>{rejected}</b></div>");
         sb.Append($"<div class=\"tile\">{L("Estimated value of in-kind donations collected")}<b>{Aed(value)} AED</b></div></div>");
-        sb.Append($"<div class=\"note\">{L("Estimates: a share of the fair second-hand market price for each item's condition. Electrical items count only once tested as working.")}</div>");
+        sb.Append($"<div class=\"note\">{L("Estimates: Tarahum AI finds each item's original new price in the UAE and values it for its condition. Electrical items count only once tested as working.")}</div>");
         if (items.Any(i => i.AiJson != null) || jobs.Any(j => j.OutcomeVoiceId != null))
             sb.Append("<div class=\"ainote\"><span class=\"aichip\">✦ Tarahum AI</span> Item types, counts, condition and values were read from the photos by Tarahum AI, and spoken notes were turned into text and translated by Tarahum AI. " +
                       "<span class=\"ar\" dir=\"rtl\" lang=\"ar\">/ قرأ ذكاء تراحم الاصطناعي أنواع الأغراض وأعدادها وحالتها وقيمها من الصور، وحوّل الملاحظات الصوتية إلى نص وترجمها.</span></div>");

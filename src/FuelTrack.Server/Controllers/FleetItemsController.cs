@@ -60,6 +60,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         i.Count, i.AiCount, condition = i.Condition.ToString(), i.AiScore, suggestReject = i.AiScore is int s && s < FleetCalc.MinCollectScore,
         rejectReason = i.RejectReason == RejectReason.None ? null : i.RejectReason.ToString(), i.RejectNote, i.RejectNoteAr,
         i.UnitValueLowAed, i.UnitValueHighAed, valueLowAed = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed),
+        newPriceAed = FleetCollectionService.NewPrice(i.AiJson),
         i.ValueEditedByUser, i.Confirmed, i.CreatedUtc, i.IsElectrical, i.WorkingStatus, i.NotWorkingFoundLater,
         byAi = i.AiJson != null, aiModel = AiModelOf(i.AiJson),
     };
@@ -167,8 +168,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         }
         else if (!item.ValueEditedByUser)
         {
-            var (tl, th) = FleetCollectionService.TypicalRange(item);
-            FleetCollectionService.SetValue(item, tl, th);   // condition changed: value follows the condition table
+            FleetCollectionService.SetValue(item);   // condition changed: value follows the condition
         }
         if (r.VoiceId is Guid vid && await db.VoiceNotes.FirstOrDefaultAsync(v => v.Id == vid, ct) is { } voice)
         {

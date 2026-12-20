@@ -35,6 +35,16 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
         var files = sp.GetRequiredService<FileStorage>();
         await RevalueOnceAsync(sp, db, ct);
         await RecalcFleetKmOnceAsync(sp, db, ct);
+        if (!await db.AppSettings.AnyAsync(x => x.Key == "Maint.OdoAi.v0.13.7", ct))
+        {
+            foreach (var d in await db.FleetDays.Where(d => d.AiStartStatus == "Suspicious" || d.AiEndStatus == "Suspicious" || d.AiStartStatus == "Unreadable" || d.AiEndStatus == "Unreadable").ToListAsync(ct))
+            {
+                if (d.AiStartStatus is "Suspicious" or "Unreadable") d.AiStartStatus = null;
+                if (d.AiEndStatus is "Suspicious" or "Unreadable") d.AiEndStatus = null;
+            }
+            db.AppSettings.Add(new AppSetting { Key = "Maint.OdoAi.v0.13.7", Value = DateTime.UtcNow.ToString("o") });
+            await db.SaveChangesAsync(ct);
+        }
         if (!await ai.VisionReadyAsync(ct)) return;
         var since = DateTime.UtcNow.AddDays(-14);
 
@@ -84,6 +94,8 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
                     status = res.Status == "Read" ? (Math.Abs(res.Km!.Value - saved.Value) <= 1 ? "Match" : "Differs") : res.Status;
                 }
                 if (start) { d.AiStartKm = km; d.AiStartStatus = status; } else { d.AiEndKm = km; d.AiEndStatus = status; }
+                // v0.13.7: the day's km and fuel use Tarahum AI's reading when the saved numbers don't make sense together
+                if (d.Status == FleetDayStatus.Completed) await sp.GetRequiredService<FleetCollectionService>().RecalcDayFuelAsync(d, ct);
                 if (status is "Differs" or "Suspicious")
                     db.Flags.Add(new Flag
                     {
@@ -164,8 +176,7 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
                 try { if (i.AiJson != null) el = JsonSerializer.Deserialize<ItemGroup>(i.AiJson)?.Electrical; } catch { }
                 FleetCollectionService.SetElectrical(i, el);
             }
-            var (lo, hi) = FleetCollectionService.TypicalRange(i);
-            FleetCollectionService.SetValue(i, lo, hi);
+            FleetCollectionService.SetValue(i);
         }
         db.AppSettings.Add(new AppSetting { Key = key, Value = DateTime.UtcNow.ToString("o") });
         await db.SaveChangesAsync(ct);

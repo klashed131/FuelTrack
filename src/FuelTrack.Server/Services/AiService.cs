@@ -36,7 +36,7 @@ public record AiSettings
 
 public record ItemGroup(string Category, string? CategoryAr, string? Description, string? DescriptionAr, string? Brand, string? Size,
     int Count, int? Score, string? ConditionNote, decimal? TypicalLowAed, decimal? TypicalHighAed, string? PriceNote, string? Model = null,
-    bool? Electrical = null);
+    bool? Electrical = null, decimal? NewPriceAed = null, decimal? ValueAed = null, decimal? ValueHighAed = null);
 
 public record DocReading(string? Kind, string? Title, string? Date, string? ExpiryDate, string? ReferenceNo, decimal? CostAed,
     double? OdometerKm, string? Workshop, string? PlateNo, string? Details);
@@ -95,22 +95,30 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         - count: how many
         - score: condition 0-100 (100 = new, 65 = the lowest condition fit to give to a family; below 65 = damaged, too old or unfit)
         - conditionNote: one short English line on what you see (stains, scratches, tears, missing parts)
-        - typicalLowAed / typicalHighAed: the fair second-hand market price range in AED for ONE such item in good used condition:
-          what similar items actually sell for on UAE second-hand sites (e.g. Dubizzle) - realistic selling prices, not new prices
-          and not inflated asking prices; null if you cannot tell
+        - newPriceAed: the ORIGINAL price in AED of ONE such item bought new in the UAE today: the same brand / model /
+          specification when you can see it (size, capacity, material, features), otherwise a typical mid-range item of this type
+          and size (as sold at e.g. Sharaf DG, Carrefour, IKEA, Home Centre, Pan Emirates, Amazon.ae). Always give a number:
+          when you cannot find this exact item, use the average new price of the most similar items of the same type, size and
+          quality, and say so in priceNote. Use null only when you cannot tell what the item is at all
+        - valueAed: what THIS item is worth now, worked out from its newPriceAed and the condition and age you see
+          (a fair price a buyer would pay for it as it is). As a guide: like new 70-85% of the new price, excellent 55-70%,
+          good 40-55%, visibly old or worn less. Not a quick-sale price and not the new price. Always give a number when
+          newPriceAed has one. valueHighAed: the top of a fair range
+        - typicalLowAed / typicalHighAed: what similar used items actually sell for on UAE second-hand sites (e.g. Dubizzle),
+          as a cross-check; null if you cannot tell
         - electrical: true if the item needs electricity or batteries to work (TV, fridge, washing machine, AC, microwave, laptop, fan, lamp...)
         - you can only judge how it LOOKS; never assume an electrical item works
-        - priceNote: where the price range comes from, in a few words
+        - priceNote: in a few words, the new price you used and why the value is that share of it
         Return only the JSON.
         """;
 
     private static readonly Dictionary<string, JsonElement> ItemSchema = Schema("""
         {"type":"object","additionalProperties":false,"required":["groups"],"properties":{"groups":{"type":"array","items":{
           "type":"object","additionalProperties":false,
-          "required":["category","categoryAr","description","descriptionAr","brand","size","count","score","conditionNote","typicalLowAed","typicalHighAed","priceNote","electrical"],
+          "required":["category","categoryAr","description","descriptionAr","brand","size","count","score","conditionNote","newPriceAed","valueAed","valueHighAed","typicalLowAed","typicalHighAed","priceNote","electrical"],
           "properties":{"category":{"type":"string"},"categoryAr":{"type":"string"},"description":{"type":"string"},"descriptionAr":{"type":"string"},
             "brand":{"type":"string"},"size":{"type":["string","null"]},"count":{"type":"integer"},"score":{"type":"integer"},
-            "conditionNote":{"type":"string"},"typicalLowAed":{"type":["number","null"]},"typicalHighAed":{"type":["number","null"]},
+            "conditionNote":{"type":"string"},"newPriceAed":{"type":["number","null"]},"valueAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},"typicalLowAed":{"type":["number","null"]},"typicalHighAed":{"type":["number","null"]},
             "priceNote":{"type":["string","null"]},"electrical":{"type":"boolean"}}}}}}
         """);
 
@@ -130,7 +138,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             list.Add(new ItemGroup(Str(g, "category") ?? "Item", Str(g, "categoryAr"), Str(g, "description"), Str(g, "descriptionAr"),
                 Str(g, "brand") ?? "Unknown", Str(g, "size"), count, Int(g, "score") is int sc ? Math.Clamp(sc, 0, 100) : null,
                 Str(g, "conditionNote"), Dec(g, "typicalLowAed"), Dec(g, "typicalHighAed"), Str(g, "priceNote"), model,
-                g.TryGetProperty("electrical", out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False ? el.GetBoolean() : null));
+                g.TryGetProperty("electrical", out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False ? el.GetBoolean() : null,
+                Dec(g, "newPriceAed"), Dec(g, "valueAed"), Dec(g, "valueHighAed")));
         }
         return list;
     }
@@ -228,7 +237,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Do NOT read the trip meter (TRIP / A / B, often with a decimal point), the clock (hh:mm), outside temperature (°),
             fuel range, speed, rpm, the gear or the speedometer scale (20, 40, 60...). Digital LCD digits: 1 and 7, 0 and 8, 5 and 6 look alike - look closely.
             odometerKm: the number only (no separators); null if it cannot be read with confidence. readable: true only if you are sure of every digit.
-            realDashboard: false if this looks like a photo of a screen, a printout or another photo, rather than a real dashboard.
+            realDashboard: false ONLY if this is clearly a photo of a phone or computer screen, a paper printout or another photo
+            (you can see a phone/monitor frame, screen pixels or moiré, paper edges). Many cars have digital LCD / TFT instrument
+            clusters: those ARE real dashboards (realDashboard true). Glare, reflections or a blurry photo are not reasons for false.
             unit: "km" or "mi" if shown. note: one short English line (what you read, or why not).
             """, schema, false, ct, [(jpeg, "image/jpeg")]);
         if (json is not JsonElement j) return null;
@@ -236,6 +247,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var readable = j.TryGetProperty("readable", out var rb) && rb.ValueKind == JsonValueKind.True;
         double? km = j.TryGetProperty("odometerKm", out var k) && k.ValueKind == JsonValueKind.Number ? k.GetDouble() : null;
         if (Str(j, "unit") == "mi" && km is double mi) km = Math.Round(mi * 1.609344);
+        // v0.13.7: a reading is kept even when the photo looks suspicious (the office still gets the warning)
         return new OdometerRead(readable ? km : null, !real ? "Suspicious" : readable && km is not null ? "Read" : "Unreadable", Str(j, "note"));
     }
 

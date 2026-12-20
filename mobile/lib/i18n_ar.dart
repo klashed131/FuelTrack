@@ -717,4 +717,9 @@ const arDict = <String, String>{
   "Still to cover": "المتبقي للتغطية",
   "Your fuel credit": "رصيد وقودك",
   "It covers your next personal driving.": "يُغطي قيادتك الشخصية القادمة.",
+  "Tarahum AI is checking the odometer number…": "ذكاء تراحم الاصطناعي يتحقق من رقم العداد…",
+  "Check the odometer": "تحقق من العداد",
+  "Tarahum AI reads": "يقرأ ذكاء تراحم الاصطناعي",
+  "on this photo, but": "في هذه الصورة، لكن",
+  "was entered. Which one is on the odometer?": "تم إدخاله. أيهما الظاهر على العداد؟",
 };

@@ -212,7 +212,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
                 };
                 if (cond == ItemCondition.Rejected) item.RejectReason = FleetCalc.MatchReason(g.ConditionNote) is var r && r != RejectReason.Other ? r : RejectReason.NotFitToDistribute;
                 SetElectrical(item, g.Electrical);
-                SetValue(item, g.TypicalLowAed, g.TypicalHighAed);
+                SetValue(item);
                 items.Add(item);
             }
         }
@@ -266,7 +266,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
                 };
                 if (cond == ItemCondition.Rejected) item.RejectReason = FleetCalc.MatchReason(g.ConditionNote) is var r && r != RejectReason.Other ? r : RejectReason.NotFitToDistribute;
                 SetElectrical(item, g.Electrical);
-                SetValue(item, g.TypicalLowAed, g.TypicalHighAed);
+                SetValue(item);
                 db.FleetItems.Add(item);
             }
             done++;
@@ -306,6 +306,36 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
     }
 
     /// <summary>The typical second-hand range the AI gave for this item (to re-value it when the condition changes).</summary>
+    /// <summary>
+    /// v0.13.7 (20 Dec 2026): Tarahum AI finds the item's original new price in the UAE and judges what this item is worth in
+    /// its condition. When the team changes the condition, the value moves with it. The admin's "Value of donated items (%)"
+    /// applies on top. Items read before 0.13.7 keep the second-hand range until their photos are read again.
+    /// </summary>
+    public static void SetValue(FleetItem item)
+    {
+        if (item.ValueEditedByUser) return;
+        ItemGroup? g = null;
+        try { if (!string.IsNullOrEmpty(item.AiJson)) g = System.Text.Json.JsonSerializer.Deserialize<ItemGroup>(item.AiJson); } catch { }
+        if (g?.ValueAed is decimal v && v > 0 && item.Condition != ItemCondition.Rejected && !(item.IsElectrical && item.WorkingStatus != "Works"))
+        {
+            static double Mid(ItemCondition c) { var (l, h) = FleetCalc.ConditionShare(c); return (l + h) / 2; }
+            var seen = FleetCalc.SuggestCondition(g.Score);
+            var f = seen == ItemCondition.Rejected || Mid(seen) == 0 ? 1m : (decimal)(Mid(item.Condition) / Mid(seen));
+            var hi = g.ValueHighAed is decimal h && h >= v ? h : v;
+            if (g.NewPriceAed is decimal np && np > 0) { v = Math.Min(v * f, np); hi = Math.Min(hi * f, np); } else { v *= f; hi *= f; }
+            item.UnitValueLowAed = Math.Round(v * ValueShare, 0); item.UnitValueHighAed = Math.Round(Math.Max(v, hi) * ValueShare, 0);
+            return;
+        }
+        var (tl, th) = TypicalRange(item);
+        SetValue(item, tl, th);
+    }
+
+    /// <summary>The original new price Tarahum AI found for the item (0.13.7 and later), for showing next to its value.</summary>
+    public static decimal? NewPrice(string? aiJson)
+    {
+        try { return string.IsNullOrEmpty(aiJson) ? null : System.Text.Json.JsonSerializer.Deserialize<ItemGroup>(aiJson)?.NewPriceAed; } catch { return null; }
+    }
+
     public static (decimal? Low, decimal? High) TypicalRange(FleetItem item)
     {
         if (string.IsNullOrEmpty(item.AiJson)) return (null, null);

@@ -11,6 +11,18 @@ namespace FuelTrack.Server.Controllers;
 [Route("api/ai")]
 public class AiController(AiService ai) : ControllerBase
 {
+    /// <summary>v0.13.7: reads the odometer photo right after the scan, so the driver can correct a misread number.</summary>
+    [HttpPost("read-odometer")]
+    [RequestSizeLimit(15_000_000)]
+    public async Task<IActionResult> ReadOdometer(IFormFile photo, [FromForm] int? digits, CancellationToken ct)
+    {
+        if (!await ai.VisionReadyAsync(ct)) return Ok(new { ok = false });
+        await using var ms = new MemoryStream();
+        await photo.CopyToAsync(ms, ct);
+        var r = await ai.ReadOdometerAsync(ms.ToArray(), digits, ct);
+        return Ok(new { ok = r?.Km is not null, km = r?.Km, status = r?.Status, note = r?.Note });
+    }
+
     /// <summary>Reads a fuel bill photo before it is saved, so the app can correct what the phone's own reading got wrong.</summary>
     [HttpPost("read-receipt")]
     [RequestSizeLimit(15_000_000)]
