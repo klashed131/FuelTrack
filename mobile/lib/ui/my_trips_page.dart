@@ -458,6 +458,7 @@ class _MonthUsageCardState extends State<MonthUsageCard> {
               col('Personal', personalColor, n('personalKm'), n('personalLitres'), n('personalAed'),
                   unlogged > 0 ? '${tr('incl.')} ${km1(unlogged)} km ${tr('without a trip')}' : null),
             ]),
+            if (r['ownFuel'] is Map) ...[const SizedBox(height: 10), _OwnFuelBox(Map<String, dynamic>.from(r['ownFuel'] as Map))],
             const SizedBox(height: 8),
             w.Text(
               '${tr('Fuel bills')}: ${km1(n('billsLitres'))} L · ${aed(n('billsAed'))} ${tr('AED')}   ·   '
@@ -466,6 +467,56 @@ class _MonthUsageCardState extends State<MonthUsageCard> {
           ]),
         );
       },
+    );
+  }
+}
+
+
+/// v0.13.6 (agreed 20 Dec 2026): fuel paid from the employee's own pocket against their personal use, kept apart from
+/// Tarahum's fuel. Left-over fuel is their credit and covers their next personal driving.
+class _OwnFuelBox extends StatelessWidget {
+  final Map<String, dynamic> o;
+  const _OwnFuelBox(this.o);
+
+  @override
+  Widget build(BuildContext context) {
+    num v(String k) => (o[k] as num?) ?? 0;
+    final bal = v('balanceAed');
+    final ok = bal >= 0;
+    final c = ok ? const Color(0xFF059669) : const Color(0xFFD97706);
+    Widget line(String label, String value) => Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Row(children: [
+            Expanded(child: w.Text(tr(label), style: const TextStyle(color: Brand.ink2, fontSize: 13))),
+            w.Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ]),
+        );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: c.withOpacity(.07), borderRadius: BorderRadius.circular(14), border: Border.all(color: c.withOpacity(.3))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        w.Text(tr('Your own fuel'), style: TextStyle(color: c, fontWeight: FontWeight.w800)),
+        if (v('carriedAed') != 0)
+          line(v('carriedAed') > 0 ? 'Credit from earlier months' : 'Not covered from earlier months',
+              '${km1(v('carriedLitres').abs())} L · ${aed(v('carriedAed').abs())} ${tr('AED')}'),
+        line('Paid by you this month', '${km1(v('paidLitres'))} L · ${aed(v('paidAed'))} ${tr('AED')}'),
+        line('Your personal use this month', '${km1(v('usedLitres'))} L · ${aed(v('usedAed'))} ${tr('AED')}'),
+        const Divider(height: 14),
+        Row(children: [
+          Icon(ok ? Icons.check_circle : Icons.error_outline, color: c, size: 18),
+          const SizedBox(width: 6),
+          Expanded(
+              child: w.Text(ok ? tr('Personal use covered by your own fuel') : '${tr('Still to cover')}: ${aed(-bal)} ${tr('AED')}',
+                  style: TextStyle(color: c, fontWeight: FontWeight.w700))),
+        ]),
+        if (ok && bal > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: w.Text('${tr('Your fuel credit')}: ${km1(v('balanceLitres'))} L · ${aed(bal)} ${tr('AED')}. ${tr('It covers your next personal driving.')}',
+                style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+          ),
+      ]),
     );
   }
 }

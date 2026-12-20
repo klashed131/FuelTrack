@@ -708,4 +708,13 @@ const arDict = <String, String>{
   "Odometer in": "العداد عند العودة",
   "Tarahum AI is reading the bill…": "ذكاء تراحم الاصطناعي يقرأ الفاتورة…",
   "Read by Tarahum AI. Check and correct if needed.": "قرأها ذكاء تراحم الاصطناعي. راجعها وصحّحها إن لزم.",
+  "Your own fuel": "وقودك الخاص",
+  "Credit from earlier months": "رصيد من الأشهر السابقة",
+  "Not covered from earlier months": "غير مغطى من الأشهر السابقة",
+  "Paid by you this month": "دفعته أنت هذا الشهر",
+  "Your personal use this month": "استخدامك الشخصي هذا الشهر",
+  "Personal use covered by your own fuel": "استخدامك الشخصي مغطى بوقودك الخاص",
+  "Still to cover": "المتبقي للتغطية",
+  "Your fuel credit": "رصيد وقودك",
+  "It covers your next personal driving.": "يُغطي قيادتك الشخصية القادمة.",
 };

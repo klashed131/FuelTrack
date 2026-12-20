@@ -630,6 +630,10 @@ async function usageBlock(month, employeeId) {
         <div class="tile warn"><div class="label">${tr('Personal')}</div><div class="value">${n1(x.personalKm)} km</div><div class="sub">${n1(x.personalLitres)} L · ${aed(x.personalAed)} AED${x.unloggedKm > 0 ? ` · ${tr('incl.')} ${n1(x.unloggedKm)} km ${tr('without a trip')}` : ''}</div></div>
         <div class="tile"><div class="label">${tr('Fuel bills')}</div><div class="value">${n1(x.billsLitres)} L</div><div class="sub">${aed(x.billsAed)} AED · ${x.bills} ${tr('bills')}${x.personalBillsLitres ? ` · ${n1(x.personalBillsLitres)} L ${tr('paid from own pocket')}` : ''}</div></div>
         <div class="tile"><div class="label">${tr('Car consumption')}</div><div class="value">${n1(x.lPer100Km)}</div><div class="sub">L/100 km ${src(x)}</div></div>
+        ${x.ownFuel ? (() => { const o = x.ownFuel; const ok = o.balanceAed >= 0; return `<div class="tile ${ok ? 'ok' : 'warn'}"><div class="label">${tr('Your own fuel')}</div>
+          <div class="value">${ok ? '✓ ' + tr('Covered') : aed(-o.balanceAed) + ' <small>AED</small>'}</div>
+          <div class="sub">${tr('Paid')} ${aed(o.paidAed)} · ${tr('personal use')} ${aed(o.usedAed)}${o.carriedAed ? ` · ${o.carriedAed > 0 ? tr('credit from earlier') : tr('not covered earlier')} ${aed(Math.abs(o.carriedAed))}` : ''} AED</div>
+          <div class="sub">${ok ? `${tr('Fuel credit')}: ${n1(o.balanceLitres)} L · ${aed(o.balanceAed)} AED` : tr('Still to cover')}</div></div>`; })() : ''}
       </div></div>`;
   }
   return `<div class="card" style="margin-top:16px"><h2>${tr('Tarahum work vs personal')} · ${monthLabel(month)}</h2>

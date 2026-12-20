@@ -12,6 +12,13 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'Your own fuel': 'وقودك الخاص',
+  'Covered': 'مغطى',
+  'personal use': 'الاستخدام الشخصي',
+  'credit from earlier': 'رصيد سابق',
+  'not covered earlier': 'غير مغطى سابقاً',
+  'Fuel credit': 'رصيد الوقود',
+  'Still to cover': 'المتبقي للتغطية',
   'day(s) with odometer readings to check': 'يوم/أيام بقراءات عداد تحتاج مراجعة',
   'collection record': 'سجل الاستلام',
   'Finished – read only': 'منتهٍ – للعرض فقط',
