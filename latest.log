@@ -108,23 +108,20 @@ Analyzing mobile...
 
 warning • The include file 'package:flutter_lints/flutter.yaml' in '/Users/runner/work/FuelTrack/FuelTrack/mobile/analysis_options.yaml' can't be found when analyzing '/Users/runner/work/FuelTrack/FuelTrack/mobile' • analysis_options.yaml:10:10 • include_file_not_found
 warning • Unused import: 'ui/home_page.dart' • lib/main.dart:12:8 • unused_import
-   info • The import of 'dart:typed_data' is unnecessary because all of the used elements are also provided by the import of 'package:flutter/services.dart' • lib/ui/fleet_items_page.dart:9:8 • unnecessary_import
-warning • The value of the field '_aiReady' isn't used • lib/ui/fleet_items_page.dart:43:8 • unused_field
+warning • The value of the field '_aiReady' isn't used • lib/ui/fleet_items_page.dart:42:8 • unused_field
 warning • Unused import: 'package:sqflite/sqflite.dart' • lib/ui/home_page.dart:5:8 • unused_import
-   info • The import of 'dart:typed_data' is unnecessary because all of the used elements are also provided by the import of 'package:flutter/foundation.dart' • lib/ui/live_item_camera.dart:9:8 • unnecessary_import
 warning • Unused import: 'home_page.dart' • lib/ui/login_page.dart:7:8 • unused_import
 warning • Unused import: 'package:ft_vision/ft_vision.dart' • lib/ui/receipt_page.dart:7:8 • unused_import
 warning • Unused import: 'camera_page.dart' • lib/ui/receipt_page.dart:13:8 • unused_import
 
-9 issues found. (ran in 23.0s)
+7 issues found. (ran in 18.5s)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                             11.1s
+Running pod install...                                             10.4s
 Running Xcode build...                                          
-Xcode build done.                                           25.9s
-Failed to build iOS app
-Swift Compiler Error (Xcode): Missing argument label 'arguments:' in call
-/Users/runner/work/FuelTrack/FuelTrack/mobile/packages/ft_vision/ios/Classes/FtVisionPlugin.swift:96:64
-
-Encountered error while building for device.
+Xcode build done.                                           184.6s
+✓ Built build/ios/iphoneos/Runner.app (36.9MB)
+== Package .ipa
+-rw-r--r--  1 runner  staff  13924676 Dec 20 16:18 build/FuelTrack.ipa
+== BUILD OK
