@@ -60,6 +60,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private var viewSize: CGSize = .zero
   private var focusId: Int?
   private let sequence = VNSequenceRequestHandler()
+  private let starter = VNSequenceRequestHandler()
   private let motion = CMMotionManager()
   private var scanning = false
   private var lastScan = Date.distantPast
@@ -356,12 +357,12 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         req.inputObservation = o
         let b = o.boundingBox
         t.box = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
-        if o.confidence < 0.3 { t.lost += 1 } else { t.lost = 0; t.lastSeen = now }
+        if o.confidence < 0.5 { t.lost += 1 } else { t.lost = 0; t.lastSeen = now }
       }
       // gone: lost by the tracker, or out of the screen
       tracks.removeAll { t in
         let inside = t.box.intersection(visible)
-        let gone = t.lost > 8 || inside.isNull || inside.width * inside.height < t.box.width * t.box.height * 0.35
+        let gone = t.lost > 4 || inside.isNull || inside.width * inside.height < t.box.width * t.box.height * 0.35
         if gone { t.tracker?.isLastFrame = true }
         return gone
       }
@@ -380,7 +381,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     if middleTagged { untaggedSince = nil } else if untaggedSince == nil { untaggedSince = now }
     let sinceScan: Double = now.timeIntervalSince(lastScan)
     let middleEmpty: Double = untaggedSince.map { now.timeIntervalSince($0) } ?? 0
-    let due: Bool = tracks.isEmpty || (turned > 0.5 && middleEmpty > 1.0)
+    let due: Bool = tracks.isEmpty || (turned > 0.5 && middleEmpty > 1.0) || (turned > 0.12 && sinceScan > 8)
     let ready: Bool = still && !scanning && sinceScan > 1.5 && !baseUrl.isEmpty
     if due && ready,
        let jpeg = cropJpeg(pb, box: visible, maxSide: 768) {
@@ -389,9 +390,21 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
       scanAttitude = motion.deviceMotion?.attitude.copy() as? CMAttitude
       turned = 0
       let area = visible
+      // the exact frame that was read: new tags start on it, so they sit on the right items even if the phone moved since
+      let sentFrame = smallFrame(pb)
+      let sentAttitude = scanAttitude
       send(jpeg) { [weak self] items in
         guard let self = self else { return }
-        self.queue.async { self.scanning = false; if let items = items { self.adopt(items, area: area) } }
+        self.queue.async {
+          self.scanning = false
+          guard let items = items else { return }
+          // the phone turned a lot while Tarahum AI was reading: the answer no longer fits the screen, read again
+          if let a = self.motion.deviceMotion?.attitude.copy() as? CMAttitude, let b = sentAttitude {
+            a.multiply(byInverseOf: b)
+            if 2 * acos(min(1, abs(a.quaternion.w))) > 0.3 { self.lastScan = .distantPast; return }
+          }
+          self.adopt(items, area: area, frame: sentFrame)
+        }
       }
     }
 
@@ -410,24 +423,43 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   }
 
   /// Items read by Tarahum AI become tags; one that is already tagged (same place) keeps its tag and gets the new details.
-  private func adopt(_ items: [AiItem], area: CGRect) {
+  /// A smaller copy of the camera frame (the tracker learns each item's look from the frame that was read).
+  private func smallFrame(_ pb: CVPixelBuffer) -> CGImage? {
+    let img = CIImage(cvPixelBuffer: pb)
+    let s = min(1, 720 / img.extent.width)
+    let small = img.transformed(by: CGAffineTransform(scaleX: s, y: s))
+    return ci.createCGImage(small, from: small.extent)
+  }
+
+  /// v0.13.19: a new reading replaces the tags in the area it covered: the same item keeps its tag (moved to the new, exact
+  /// place), tags Tarahum AI no longer sees there are removed, so tags never pile up or drift onto other things.
+  private func adopt(_ items: [AiItem], area: CGRect, frame: CGImage?) {
+    var keep = Set<Int>()
     for it in items {
       // the box is relative to the part of the frame that was sent (the visible area)
       let b = CGRect(x: area.minX + it.box.minX * area.width, y: area.minY + it.box.minY * area.height,
                      width: it.box.width * area.width, height: it.box.height * area.height)
       guard b.width > 0.02, b.height > 0.02 else { continue }
-      if let t = tracks.first(where: { iou($0.box, b) > 0.4 }) {
-        t.title = it.title; t.line = it.line
-        continue
-      }
-      let t = Track(id: nextId, box: b, label: it.title)
-      nextId += 1
-      t.title = it.title; t.line = it.line
+      let same = tracks.first { !keep.contains($0.id) && ($0.title.lowercased() == it.title.lowercased() || iou($0.box, b) > 0.3) }
+      let t: Track
+      if let s = same { t = s; t.tracker?.isLastFrame = true } else { t = Track(id: nextId, box: b, label: it.title); nextId += 1; tracks.append(t) }
+      t.box = b; t.title = it.title; t.line = it.line; t.lost = 0
       let obs = VNDetectedObjectObservation(boundingBox: CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height))
       let req = VNTrackObjectRequest(detectedObjectObservation: obs)
       req.trackingLevel = .accurate
+      if let f = frame {
+        // learn the item on the frame that was read, then follow it on the live frames
+        try? starter.perform([req], on: f, orientation: .up)
+        if let o = req.results?.first as? VNDetectedObjectObservation { req.inputObservation = o }
+      }
       t.tracker = req
-      tracks.append(t)
+      keep.insert(t.id)
+    }
+    // tags inside the read area that Tarahum AI did not confirm are removed
+    tracks.removeAll { t in
+      let drop = !keep.contains(t.id) && area.contains(CGPoint(x: t.box.midX, y: t.box.midY))
+      if drop { t.tracker?.isLastFrame = true }
+      return drop
     }
     // Apple's tracker follows up to about 10 items at once
     if tracks.count > 10 {
