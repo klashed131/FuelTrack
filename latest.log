@@ -114,14 +114,120 @@ warning • Unused import: 'home_page.dart' • lib/ui/login_page.dart:7:8 • u
 warning • Unused import: 'package:ft_vision/ft_vision.dart' • lib/ui/receipt_page.dart:7:8 • unused_import
 warning • Unused import: 'camera_page.dart' • lib/ui/receipt_page.dart:13:8 • unused_import
 
-7 issues found. (ran in 17.7s)
+7 issues found. (ran in 14.9s)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                              9.8s
+Running pod install...                                             10.2s
 Running Xcode build...                                          
-Xcode build done.                                           187.7s
-✓ Built build/ios/iphoneos/Runner.app (37.0MB)
-== Package .ipa
--rw-r--r--  1 runner  staff  13936109 Dec 20 17:46 build/FuelTrack.ipa
-== BUILD OK
+Xcode build done.                                            7.8s
+Failed to build iOS app
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 14.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Runner.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 11.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 11.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 14.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 14.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 14.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 14.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 14.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 9.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 14.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 12.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Target Integrity (Xcode): The iOS deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 14.0, but the range of supported deployment target versions is 15.0 to 27.1.x.
+/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/Pods/Pods.xcodeproj
+
+Encountered error while building for device.
