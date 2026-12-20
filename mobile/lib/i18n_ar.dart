@@ -706,4 +706,6 @@ const arDict = <String, String>{
   "Full map": "الخريطة كاملة",
   "Odometer out": "العداد عند الخروج",
   "Odometer in": "العداد عند العودة",
+  "Tarahum AI is reading the bill…": "ذكاء تراحم الاصطناعي يقرأ الفاتورة…",
+  "Read by Tarahum AI. Check and correct if needed.": "قرأها ذكاء تراحم الاصطناعي. راجعها وصحّحها إن لزم.",
 };

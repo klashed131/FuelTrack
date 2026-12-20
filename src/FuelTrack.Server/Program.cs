@@ -203,6 +203,31 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 
+// v0.13.5: every server error is written to logs\errors-yyyy-MM-dd.log and the app / portal get the real reason
+// (instead of only "Server error (500)"), so a problem can be found without remote access to the server.
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (Exception ex) when (!ctx.Response.HasStarted && ex is not OperationCanceledException)
+    {
+        var id = Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "logs");
+            Directory.CreateDirectory(dir);
+            await File.AppendAllTextAsync(Path.Combine(dir, $"errors-{DateTime.UtcNow.AddHours(4):yyyy-MM-dd}.log"),
+                $"{DateTime.UtcNow.AddHours(4):HH:mm:ss} [{id}] {ctx.Request.Method} {ctx.Request.Path}{Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch { }
+        app.Logger.LogError(ex, "Request {Path} failed ({Id})", ctx.Request.Path, id);
+        var inner = ex; while (inner.InnerException is not null) inner = inner.InnerException;
+        ctx.Response.StatusCode = 500;
+        ctx.Response.ContentType = "application/json";
+        var msg = $"Server error {id}: {inner.GetType().Name}: {inner.Message}";
+        await ctx.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new { message = msg.Length > 300 ? msg[..300] : msg }));
+    }
+});
+
 app.UseSwagger();
 app.UseSwaggerUI(c => c.DocumentTitle = "FuelTrack API");
 app.UseCors();

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
@@ -5,6 +6,7 @@ import '../i18n.dart';
 import 'package:flutter/services.dart';
 import 'package:ft_vision/ft_vision.dart';
 import 'package:intl/intl.dart';
+import '../api.dart';
 import '../app_state.dart';
 import '../db.dart';
 import '../trip_service.dart';
@@ -47,7 +49,12 @@ class ReceiptParse {
   static ReceiptParse parse(String text) {
     final r = ReceiptParse();
     final flat = text.toUpperCase().replaceAll(RegExp(r'\s+'), ' ');
-    final nums = RegExp(r'(?<![\d.,])(\d{1,4}[.,]\d{2,3})(?!\d)').allMatches(flat).map((m) => _num(m.group(1))).whereType<double>().toList();
+    final nums = RegExp(r'(?<![\d.,])(\d{1,4}[.,]\d{2,3})(?!\d)').allMatches(flat).map((m) => _num(m.group(1))).whereType<double>().toList(growable: true);
+    // v0.13.5: ENOC prints whole amounts without decimals ("TOTAL: AED 200"): those count too
+    for (final m in RegExp(r'(?:AED|TOTAL\s*:?)\s*(\d{1,4})(?![\d.,])').allMatches(flat)) {
+      final v = _num(m.group(1));
+      if (v != null && v >= 5) nums.add(v);
+    }
     final uniq = nums.toSet().toList();
     bool near(double a, double b, [double tol = 0.011]) => (a - b).abs() <= tol;
 
@@ -58,7 +65,7 @@ class ReceiptParse {
 
     final row = _re(r'(SPECIAL|SUPER|E[\s-]?PLUS|DIESEL|PETROL|GASOLINE)[^0-9]{0,12}(\d{1,3}[.,]\d{2,3})\s+(?:AED\s*)?(\d{1,4}[.,]\d{2})').firstMatch(flat);
     final rowLitres = _num(_g(row, 2)), rowAmount = _num(_g(row, 3));
-    final labelled = _re(r'(?<!SUB\s?)TOTAL\s*(?:AMOUNT)?\s*:?[^0-9]{0,24}?(\d{1,4}[.,]\d{2})(?!\d)')
+    final labelled = _re(r'(?<!SUB\s?)TOTAL\s*(?:AMOUNT)?\s*:?[^0-9]{0,24}?(\d{1,4}(?:[.,]\d{2})?)(?![\d.,%])')
         .allMatches(flat).map((m) => _num(m.group(1))).whereType<double>().toList();
     double? vat = _num(_g(_re(r'\bVAT(?!\s*(?:RATE|REG|NO|%|\d))\s*(?:AMOUNT)?\s*:?\s*(?:AED)?\s*(\d{1,3}[.,]\d{2})(?!\s*%)').firstMatch(flat)));
     double? litres, total, exVat = rowAmount;
@@ -112,7 +119,7 @@ class ReceiptParse {
       total = (counts.entries.toList()..sort((a, b) => b.value != a.value ? b.value.compareTo(a.value) : b.key.compareTo(a.key))).first.key;
     }
     if (total == null) {
-      final aed = _re(r'AED\s*(\d{1,4}[.,]\d{2})').allMatches(flat).map((m) => _num(m.group(1))).whereType<double>().toList();
+      final aed = _re(r'AED\s*(\d{1,4}(?:[.,]\d{2})?)(?![\d.,])').allMatches(flat).map((m) => _num(m.group(1))).whereType<double>().toList();
       if (aed.isNotEmpty) total = aed.reduce((a, b) => a > b ? a : b);
     }
     litres ??= rowLitres ??
@@ -146,7 +153,7 @@ class ReceiptParse {
     final vatReg = _g(_re(r'VAT\s*REG(?:ISTRATION)?\s*(?:NO)?\s*:?\s*(\d{15})').firstMatch(flat));
     final payment = _g(_re(r'PAYMENT\s*TRANS(?:ACTION)?\s*(?:NO)?\s*:?\s*(\d{6,})').firstMatch(flat));
     r.receiptNo = _g(_re(r'SALE\s*TRANS(?:ACTION)?\s*(?:NO)?\s*:?\s*(\d{10,})').firstMatch(flat)) ??
-        _g(_re(r'(?:RECEIPT|INVOICE|BILL|TRANS(?:ACTION)?)\s*(?:NO|NUMBER|#)\s*[:.#]?\s*([A-Z0-9-]{4,})').firstMatch(flat));
+        _g(_re(r'(?:RECEIPT|INVOICE|BILL|TRANS(?:ACTION)?)\s*(?:NO|NUMBER|#)\s*[:.#]?\s*([A-Z-]*\d[A-Z0-9-]{3,})').firstMatch(flat));
     if (r.receiptNo == null) {
       for (final m in RegExp(r'\b\d{16,22}\b').allMatches(flat)) {
         if (m.group(0) != vatReg && m.group(0) != payment) { r.receiptNo = m.group(0); break; }
@@ -212,6 +219,39 @@ class _ReceiptPageState extends State<ReceiptPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
   }
 
+  bool _aiReading = false, _aiRead = false;
+
+  /// v0.13.5: Tarahum AI reads the bill photo on the server (a few seconds) and corrects what the phone read.
+  Future<void> _aiCheck(String path) async {
+    setState(() { _aiReading = true; _aiRead = false; });
+    try {
+      final r = Map<String, dynamic>.from(await Api.multipart('/api/ai/read-receipt', {}, path, field: 'photo').timeout(const Duration(seconds: 40)) as Map);
+      if (!mounted || r['ok'] != true) return;
+      double? n(String k) => (r[k] as num?)?.toDouble();
+      final l = n('litres'), pr = n('pricePerLitre'), t = n('totalAed');
+      setState(() {
+        if (l != null) _litres.text = l.toStringAsFixed(2);
+        if (pr != null) _price.text = pr.toStringAsFixed(2);
+        if (t != null) _total.text = t.toStringAsFixed(2);
+        if ((r['receiptNo'] ?? '') != '') _no.text = r['receiptNo'] as String;
+        if ((r['station'] ?? '') != '' && _station.text.trim().isEmpty) _station.text = r['station'] as String;
+        final g = r['grade'] as String?;
+        if (g != null) {
+          final u = g.toUpperCase();
+          _grade = u.contains('98') || u.contains('SUPER') ? 'Super98' : u.contains('91') || u.contains('PLUS') ? 'EPlus91'
+              : u.contains('DIESEL') ? 'Diesel' : u.contains('95') || u.contains('SPECIAL') ? 'Special95' : _grade;
+        }
+        final w = DateTime.tryParse('${r['dateTime'] ?? ''}'.replaceAll(' ', 'T'));
+        if (w != null && w.isBefore(DateTime.now().add(const Duration(hours: 1)))) _when = w;
+        _aiRead = true;
+      });
+    } catch (_) {
+      // no AI or no connection: the phone's own reading stays
+    } finally {
+      if (mounted) setState(() => _aiReading = false);
+    }
+  }
+
   Future<void> _scan() async {
     // Scan with the camera or choose a photo already on the phone
     final res = await scanPaper(context, 'Fuel receipt');
@@ -230,6 +270,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
       if (p.when != null) _when = p.when!;
       // ENOC prints the plate of the car linked to the fuel card: pick that car, or warn if it isn't one of yours
       _plateWarning = null;
+      unawaited(_aiCheck(path));
       final num = ReceiptParse.plateNumber(p.plate);
       if (num.isNotEmpty && AppState.I.vehicles.isNotEmpty) {
         final match = AppState.I.vehicles.where((v) => ReceiptParse.plateNumber('${v['plateNumber']}') == num).firstOrNull;
@@ -308,6 +349,16 @@ class _ReceiptPageState extends State<ReceiptPage> {
               GestureDetector(onTap: _scan, child: ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.file(File(_photo!), height: 180, fit: BoxFit.cover))),
               const SizedBox(height: 6),
               const Text('Check the details read from the receipt. Tap the photo to retake it.', style: TextStyle(color: Brand.ink2, fontSize: 13)),
+              if (_aiReading)
+                const Padding(padding: EdgeInsets.only(top: 6), child: Row(children: [
+                  SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)), SizedBox(width: 8),
+                  Expanded(child: Text('Tarahum AI is reading the bill…', style: TextStyle(color: Brand.primary, fontSize: 13, fontWeight: FontWeight.w600))),
+                ]))
+              else if (_aiRead)
+                const Padding(padding: EdgeInsets.only(top: 6), child: Row(children: [
+                  TarahumAiChip(), SizedBox(width: 8),
+                  Expanded(child: Text('Read by Tarahum AI. Check and correct if needed.', style: TextStyle(color: Brand.ink2, fontSize: 13))),
+                ])),
               if (_parsed?.consistent == true) ...[
                 const SizedBox(height: 6),
                 const Row(children: [

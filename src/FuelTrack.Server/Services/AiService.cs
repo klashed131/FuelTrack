@@ -254,7 +254,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var json = await AskAsync("""
             This should be a fuel receipt (tax invoice) from a UAE fuel station (ENOC, EPPCO, ADNOC, Emarat...).
             isFuelReceipt: true only if it is a real fuel purchase receipt. Read: station (name/location), receiptNo, dateTime
-            (YYYY-MM-DD HH:mm), grade (Super 98, Special 95, E-Plus 91 or Diesel), litres, pricePerLitre (AED), totalAed (total paid incl. VAT).
+            (YYYY-MM-DD HH:mm), grade (Super 98, Special 95, E-Plus 91 or Diesel), litres, pricePerLitre (AED, the UNIT PRICE line),
+            totalAed = the TOTAL paid including VAT (e.g. "TOTAL: AED 200" means 200; never the VAT amount, never the amount before VAT).
+            receiptNo = the RECEIPT NO line (not the payment transaction number, terminal id or auth code).
+            Check: litres x pricePerLitre should be close to totalAed.
             Use null for anything you cannot read with confidence. note: one short English line (anything unusual, e.g. handwritten changes).
             """, schema, false, ct, [(jpeg, "image/jpeg")]);
         if (json is not JsonElement j) return null;
