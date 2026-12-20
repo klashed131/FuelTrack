@@ -269,13 +269,19 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     /// <summary>The day's report. It is made automatically when the day ends and again after any change, so this only
     /// returns the current one (it is made here only if it is missing, e.g. a day that ended before version 0.12.3).</summary>
     [HttpPost("days/{id:guid}/report")]
-    public async Task<IActionResult> GenerateDayReport(Guid id, CancellationToken ct)
+    public async Task<IActionResult> GenerateDayReport(Guid id, [FromQuery] string? lang, CancellationToken ct)
     {
         var me = await MeAsync(ct);
         var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
-        var rep = await db.FleetReports.AsNoTracking().Where(r => r.DayId == id).OrderByDescending(r => r.CreatedUtc).FirstOrDefaultAsync(ct);
-        if (rep is null || !System.IO.File.Exists(rep.Path)) rep = await reports.RefreshAsync(id, ct);
+        // v0.13.26: one report per language (English made automatically, Arabic the first time someone asks for it)
+        var l = lang == "ar" ? "ar" : "en";
+        var rep = await db.FleetReports.AsNoTracking().Where(r => r.DayId == id && r.Language == l).OrderByDescending(r => r.CreatedUtc).FirstOrDefaultAsync(ct);
+        if (rep is null || !System.IO.File.Exists(rep.Path))
+        {
+            if (d.Status != FleetDayStatus.Completed) return BadRequest(new { message = "The report is made when the working day ends." });
+            rep = l == "en" ? await reports.RefreshAsync(id, ct) : await reports.SaveDayReportAsync(id, me.Id, ct, l);
+        }
         if (rep is null) return BadRequest(new { message = "The report is made when the working day ends." });
         return Ok(new { rep.Id, rep.IsPdf, rep.Language, rep.CreatedUtc });
     }
@@ -293,12 +299,12 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
 
     /// <summary>The day's report as a page (to view or print without saving).</summary>
     [HttpGet("days/{id:guid}/report")]
-    public async Task<IActionResult> ViewDayReport(Guid id, CancellationToken ct)
+    public async Task<IActionResult> ViewDayReport(Guid id, [FromQuery] string? lang, CancellationToken ct)
     {
         var me = await MeAsync(ct);
         var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
-        return Content(await reports.DayHtmlAsync(id, ct), "text/html; charset=utf-8");
+        return Content(await reports.DayHtmlAsync(id, ct, lang == "ar" ? "ar" : "en"), "text/html; charset=utf-8");
     }
 
     [HttpGet("reports/summary")]

@@ -686,7 +686,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         return new
         {
             d.Id, status = d.Status.ToString(), d.DriverId, driverName = names.GetValueOrDefault(d.DriverId),
-            driverPhone = running ? await db.Employees.AsNoTracking().Where(e => e.Id == d.DriverId).Select(e => e.Phone).FirstOrDefaultAsync(ct) : null,
+            driverPhone = running || detail ? await db.Employees.AsNoTracking().Where(e => e.Id == d.DriverId).Select(e => e.Phone).FirstOrDefaultAsync(ct) : null,
             helpers = new[] { d.Helper1Id, d.Helper2Id }.Where(h => h != null).Select(h => new { id = h, name = names.GetValueOrDefault(h!.Value) }),
             vehicle = v is null ? null : new { v.Id, v.PlateNo, v.Name, v.Type, fuel = v.Fuel.ToString(), odometerDigitCount = v.OdometerDigitCount, odometerDisplayType = v.OdometerDisplayType, v.LastOdometerKm },
             d.StartUtc, d.EndUtc, d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiStartStatus, d.AiEndKm, d.AiEndStatus, d.AiSummaryEn, d.AiSummaryAr,

@@ -15,96 +15,321 @@ const dubaiToday = () => new Date(Date.now() + 4 * 3600000).toISOString().slice(
 
 async function pageFleet(el, _id, q) {
   const office = isFleetOffice();
-  const tab = q.get('t') || (office ? 'live' : 'schedule');
+  let tab = q.get('t') || (office ? 'today' : 'schedule');
+  if (tab === 'live') tab = 'today';
+  if (tab === 'costs') tab = 'vehicles';
+  // v0.13.26 (agreed 21 Dec 2026, design C): five clear sections; working days now live under Drivers and Reports
   const tabs = office
-    ? [['live', 'Live'], ['schedule', 'Donors / schedule'], ['days', 'Working days'], ['reports', 'Collection reports'], ['vehicles', 'Vehicles'], ['costs', 'Fleet costs']]
+    ? [['today', 'Today'], ['drivers', 'Drivers'], ['schedule', 'Donors'], ['reports', 'Reports'], ['vehicles', 'Vehicles & costs']]
     : [['schedule', 'My schedule'], ['days', 'My working days']];
-  el.innerHTML = `<div class="page-head"><div><h1>Fleet</h1><div class="muted">${office ? 'Vans and pickups: live view, donor collections and daily logs' : 'Your donor collections and working days'}</div></div></div>
-    <div class="filters"><div class="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'active' : ''}">${l}</button>`).join('')}</div></div>
+  el.classList.add('fx');
+  el.innerHTML = `<div class="fx-head"><div class="fx-title"><h1>${tr('Fleet')}</h1>
+      <div class="fx-tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-t="${k}" class="${k === tab ? 'on' : ''}">${tr(l)}</button>`).join('')}</div></div>
+</div>
     <div id="ftab"></div>`;
   $$('[data-t]', el).forEach((b) => b.onclick = () => (location.hash = '#/fleet?t=' + b.dataset.t));
   const box = $('#ftab', el);
-  if (tab === 'live' && office) return fleetLive(box);
-  if (tab === 'vehicles' && office) return fleetVehicles(box);
+  if (tab === 'today' && office) return fleetToday(box);
+  if (tab === 'drivers' && office) return fleetDrivers(box, q);
+  if (tab === 'vehicles' && office) { await fleetVehicles(box); const c = document.createElement('div'); box.appendChild(c); return fleetCosts(c, q); }
   if (tab === 'reports' && office) return fleetReports(box, q);
-  if (tab === 'costs' && office) return fleetCosts(box, q);
   if (tab === 'days') return fleetDays(box, q, office);
   return fleetSchedule(box, q, office);
 }
 
-// ---------------------------------------------------------------- live
-/** v0.13.4 live map (agreed 20 Dec 2026): dark map, moving vehicles with heading, green / yellow / red (20 / 45 min, no signal 10 min),
- *  side list with the red ones first, call button. Refreshes every 20 seconds without reloading the page. */
-async function fleetLive(box) {
-  const RANK = { red: 0, yellow: 1, green: 2 };
-  const COLOR = { green: '#22c55e', yellow: '#f59e0b', red: '#ef4444' };
-  box.innerHTML = `<div class="lm-wrap">
-      <div class="lm-stats" id="lmStats"></div>
-      <div class="lm-stage"><div id="lmMap"></div>
-        <div class="lm-side"><div class="lm-side-h"><span class="ai-dot"></span> ${tr('Live fleet')} <span class="small muted" id="lmAgo"></span></div><div id="lmList"></div></div></div>
-      <div class="small muted" style="margin-top:6px">${tr('Green: on time. Yellow: 20+ min behind plan or stopped 20+ min away from a donor. Red: 45+ min, or no signal for 10+ min.')}</div></div>`;
-  if (typeof L === 'undefined') { $('#lmMap').innerHTML = '<div class="empty">Map unavailable.</div>'; }
-  const map = typeof L === 'undefined' ? null : L.map($('#lmMap'), { zoomControl: false, attributionControl: true }).setView([25.2321, 55.5612], 11);
-  if (map) {
-    L.control.zoom({ position: 'bottomleft' }).addTo(map);
-    addBaseMap(map);   // v0.13.8: clear street map like Google / Waze (free, no key), English names
-  }
+// ---------------------------------------------------------------- today (supervisor dashboard)
+const LIVE_COLOR = { green: '#16a34a', yellow: '#f59e0b', red: '#ef4444' };
+const fxChip = (cls, text) => `<span class="fx-chip ${cls}">${esc(text)}</span>`;
+const localDay = (utc) => new Date(toDate(utc).getTime() + 4 * 3600000).toISOString().slice(0, 10);
+
+/** v0.13.26 design C: map across the top with the day's numbers on it, then what needs attention, every van, today's donors,
+ *  this month's costs, collections per day, drivers and the latest reports. The map and vans refresh every 20 seconds. */
+async function fleetToday(box) {
+  const today = dubaiToday();
+  const month = today.slice(0, 8) + '01';
+  const weekAgo = (() => { const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() - 6); return ymd(d); })();
+  const from = weekAgo < month ? weekAgo : month;
+  box.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+  const [days, vehicles, renewals, sched, costs] = await Promise.all([
+    api(`/api/fleet/days?from=${from}&to=${today}`), api('/api/fleet/vehicles?all=true'), api('/api/fleet/renewals?days=30').catch(() => []),
+    api(`/api/fleet/schedule?date=${today}`).catch(() => ({ jobs: [] })), api(`/api/fleet/fleet-report?from=${month}&to=${today}`).catch(() => null)]);
+  const todays = days.filter((d) => localDay(d.startUtc) === today);
+  const monthDays = days.filter((d) => localDay(d.startUtc) >= month);
+  const sum = (arr, k) => arr.reduce((a, d) => a + (d[k] || 0), 0);
+  const monthValue = sum(monthDays, 'valueLowAed');
+
+  // what needs the supervisor's attention
+  const att = [];
+  todays.filter((d) => d.status === 'Active' && d.live?.color && d.live.color !== 'green').forEach((d) => att.push({ lvl: d.live.color === 'red' ? 'bad' : 'warn', t: d.live.color === 'red' ? tr('Late or no signal') : tr('Behind plan'), s: `${d.vehicle?.plateNo || ''} · ${d.driverName || ''}${(d.live.reasons || [])[0] ? ' – ' + d.live.reasons[0] : ''}`, go: '#/fleet?t=drivers&day=' + d.id }));
+  days.filter((d) => d.odometerOk === false).slice(0, 3).forEach((d) => att.push({ lvl: 'bad', t: tr('Odometer check'), s: `${d.vehicle?.plateNo || ''} · ${fmtDate(d.startUtc)} · ${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}`, go: '#/fleetday/' + d.id }));
+  todays.forEach((d) => (d.attention || []).filter((a) => ['untested', 'waiting', 'nopin'].includes(a.kind)).forEach((a) => att.push({ lvl: 'warn', t: { untested: tr('Not tested'), waiting: tr('Waiting at donor'), nopin: tr('No map location') }[a.kind], s: `${d.driverName || ''}: ${a.text}`, go: '#/fleet?t=drivers&day=' + d.id })));
+  const resch = (sched.jobs || []).filter((j) => j.status === 'Rescheduled');
+  if (resch.length) att.push({ lvl: 'warn', t: tr('Rescheduled'), s: `${resch.length} ${tr('donor(s) need a new date')}`, go: '#/fleet?t=schedule' });
+  const unassigned = (sched.jobs || []).filter((j) => !j.driverId && j.status === 'Pending');
+  if (unassigned.length) att.push({ lvl: 'warn', t: tr('No driver'), s: `${unassigned.length} ${tr('donor(s) today have no driver yet')}`, go: '#/fleet?t=schedule' });
+  renewals.slice(0, 4).forEach((r) => att.push({ lvl: r.overdue ? 'bad' : 'info', t: r.what, s: `${r.plateNo} · ${r.due ? fmtDate(r.due) : n0(r.dueKm) + ' km'}${r.overdue ? ' · ' + tr('overdue') : ''}`, go: '#/fleetvehicle/' + r.vehicleId }));
+
+  // every van today
+  const vehRow = (v) => {
+    const d = todays.find((x) => x.vehicle?.id === v.id && x.status === 'Active') || todays.find((x) => x.vehicle?.id === v.id);
+    let st;
+    if (v.isActive === false) st = fxChip('bad', tr('Not in use'));
+    else if (!d) st = fxChip('grey', tr('At base'));
+    else if (d.status === 'Active') st = fxChip(d.live?.color === 'red' ? 'bad' : d.live?.color === 'yellow' ? 'warn' : 'ok', d.live?.color === 'red' ? tr('Late / no signal') : d.live?.color === 'yellow' ? tr('Behind plan') : tr('On time'));
+    else st = fxChip('grey', tr('Back') + ' ' + fmtTime(d.endUtc));
+    const now = !d ? (v.isActive === false ? '—' : tr('No job today')) : d.status === 'Active'
+      ? (d.atDonor ? `${tr('At')} ${esc(d.atDonor)}` : d.live?.next ? `${tr('Next')}: ${esc(d.live.next.donorName)}` : tr('All donors done'))
+      : `${d.collected}/${d.jobsTotal} ${tr('donors collected')}`;
+    return `<tr class="click" data-go="${d ? '#/fleet?t=drivers&day=' + d.id : '#/fleetvehicle/' + v.id}"><td><b>${esc(v.plateNo)}</b><div class="small muted">${esc(v.name || '')}</div></td><td>${d ? esc(d.driverName || '') : '—'}</td><td>${st}</td><td>${now}</td>
+      <td class="num">${d ? n1(d.kmUsed) : '—'}</td><td class="num">${d ? aed(d.fuelCostAed) : '—'}</td><td>${d?.status === 'Active' && d.last ? `<span class="${d.last.minutesAgo > 10 ? 'bad' : 'ok'}">${d.last.minutesAgo < 1 ? tr('now') : n0(d.last.minutesAgo) + ' min'}</span>` : '<span class="muted">—</span>'}</td></tr>`;
+  };
+  const vans = vehicles.filter((v) => v.isActive !== false || todays.some((d) => d.vehicle?.id === v.id));
+
+  // today's donors in order
+  const dot = { Collected: '#16a34a', Arrived: '#4f46e5', Loading: '#4f46e5', Pending: '#cbd5e1', Rescheduled: '#f59e0b', NotAvailable: '#f59e0b', Rejected: '#ef4444', Cancelled: '#ef4444' };
+  const plan = (sched.jobs || []).map((j) => `<a class="fx-plan" href="${j.dayId ? '#/fleet?t=drivers&day=' + j.dayId : '#/fleet?t=schedule'}"><span class="fx-dot" style="background:${dot[j.status] || '#cbd5e1'}"></span><span class="fx-grow"><b>${esc(j.donorName)}</b><span class="muted small"> · ${esc(j.driverName || tr('no driver'))}</span></span>
+      <span class="small ${j.status === 'Collected' ? 'ok' : ['Rejected', 'Cancelled'].includes(j.status) ? 'bad' : ''}">${esc(tr((JOB_STATUS[j.status] || [, j.status])[1]))}${j.doneUtc ? ' ' + fmtTime(j.doneUtc) : j.arrivedUtc ? ' ' + fmtTime(j.arrivedUtc) : ''}</span></a>`).join('');
+
+  // collections per day (last 7 days)
+  const week = [...Array(7)].map((_, i) => { const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() - 6 + i); return ymd(d); });
+  const perDay = week.map((k) => ({ k, n: days.filter((d) => localDay(d.startUtc) === k).reduce((a, d) => a + (d.collected || 0), 0) }));
+  const maxDay = Math.max(1, ...perDay.map((x) => x.n));
+
+  // drivers this month
+  const drv = {};
+  monthDays.forEach((d) => { const r = (drv[d.driverName || '—'] ||= { id: d.driverId, days: 0, donors: 0, items: 0, value: 0, km: 0 }); r.days++; r.donors += d.collected || 0; r.items += d.itemsCollected || 0; r.value += d.valueLowAed || 0; r.km += d.kmUsed || 0; });
+  const drivers = Object.entries(drv).sort((a, b) => b[1].donors - a[1].donors);
+
+  const ct = costs?.vehicles || [];
+  const fuel = ct.reduce((a, v) => a + (v.fuel || 0), 0), allCost = ct.reduce((a, v) => a + (v.total || 0), 0), km = ct.reduce((a, v) => a + (v.km || 0), 0), cols = ct.reduce((a, v) => a + (v.collections || 0), 0);
+  const recent = days.filter((d) => d.status !== 'Active').slice(0, 5);
+
+  box.innerHTML = `
+    <section class="fx-hero"><div id="lmMap"></div>
+      <div class="fx-kpis" id="fxKpis"></div>
+      <div class="fx-vans"><div class="fx-vans-h"><span class="ai-dot"></span> ${tr('Vans on the road')} <span class="small muted" id="lmAgo"></span></div><div id="lmList"></div></div></section>
+    ${att.length ? `<section class="fx-card"><div class="fx-card-h"><h2>${tr('Needs your attention')} <span class="fx-count">${att.length}</span></h2></div>
+      <div class="fx-att">${att.slice(0, 10).map((a) => `<a class="fx-att-i ${a.lvl}" href="${a.go}"><b>${esc(a.t)}</b><span>${esc(a.s)}</span></a>`).join('')}</div></section>` : ''}
+    <div class="fx-grid3">
+      <section class="fx-card fx-span2"><div class="fx-card-h"><h2>${tr('All vans today')}</h2></div><div class="table-wrap"><table class="fx-t"><thead><tr><th>${tr('Van')}</th><th>${tr('Driver')}</th><th>${tr('Status')}</th><th>${tr('Now / next')}</th><th class="num">km</th><th class="num">${tr('Fuel AED')}</th><th>${tr('Signal')}</th></tr></thead>
+        <tbody>${vans.map(vehRow).join('') || `<tr><td colspan="7" class="empty">${tr('No vehicles yet.')}</td></tr>`}</tbody></table></div></section>
+      <section class="fx-card"><div class="fx-card-h"><h2>${tr("Today's donors")}</h2><a class="small" href="#/fleet?t=schedule">${tr('Plan')} →</a></div>
+        ${plan || `<div class="empty">${tr('No donors planned for today.')}</div>`}
+        ${todays.length ? `<div class="fx-foot">${tr('Average at a donor')}: ${tr('waiting')} ${mins(sum(todays, 'waitingMinutes') / Math.max(1, sum(todays, 'collected')))} · ${tr('loading')} ${mins(sum(todays, 'loadingMinutes') / Math.max(1, sum(todays, 'collected')))}</div>` : ''}</section>
+    </div>
+    <div class="fx-grid3">
+      <section class="fx-card"><div class="fx-card-h"><h2>${tr('Fleet costs')} · ${esc(monthLabel(today.slice(0, 7)))}</h2><a class="small" href="#/fleet?t=vehicles">${tr('Details')} →</a></div>
+        <div class="fx-mini"><a href="#/fleet?t=vehicles"><span>${tr('Fuel spent')}</span><b>${n0(fuel)} <small>AED</small></b></a><a href="#/fleet?t=vehicles"><span>${tr('All costs')}</span><b>${n0(allCost)} <small>AED</small></b></a>
+        <a href="#/fleet?t=vehicles"><span>${tr('Distance')}</span><b>${n0(km)} km</b></a><a href="#/fleet?t=reports"><span>${tr('Cost per collection')}</span><b>${cols ? aed(allCost / cols) : '—'} <small>AED</small></b></a></div></section>
+      <section class="fx-card"><div class="fx-card-h"><h2>${tr('Donors collected per day')}</h2></div>
+        <div class="fx-bars">${perDay.map((x, i) => `<a class="fx-bar" href="#/fleet?t=drivers&d=${x.k}" title="${esc(fmtDate(x.k + 'T08:00:00Z'))}"><small>${x.n || ''}</small><div style="height:${Math.round(8 + 100 * x.n / maxDay)}px" class="${i === 6 ? 'now' : ''}"></div><span>${i === 6 ? tr('Today') : new Date(x.k + 'T12:00:00').toLocaleDateString(LOCALE, { weekday: 'short' })}</span></a>`).join('')}</div></section>
+      <section class="fx-card"><div class="fx-card-h"><h2>${tr('Drivers this month')}</h2></div>
+        <table class="fx-t"><thead><tr><th>${tr('Driver')}</th><th class="num">${tr('Days')}</th><th class="num">${tr('Donors')}</th><th class="num">${tr('Value AED')}</th></tr></thead>
+        <tbody>${drivers.map(([n, r]) => `<tr class="click" data-go="#/fleet?t=reports&k=days&from=${month}&to=${today}${r.id ? '&drv=' + r.id : ''}"><td>${esc(n)}</td><td class="num">${r.days}</td><td class="num">${r.donors}</td><td class="num">${n0(r.value)}</td></tr>`).join('') || `<tr><td colspan="4" class="empty">${tr('No working days this month.')}</td></tr>`}</tbody></table></section>
+    </div>
+    <section class="fx-card"><div class="fx-card-h"><h2>${tr('Latest collection reports')}</h2><a class="small" href="#/fleet?t=reports">${tr('All reports')} →</a></div>
+      ${reportRows(recent)}</section>`;
+  $$('[data-go]', box).forEach((r) => r.onclick = () => (location.hash = r.dataset.go));
+  wireReportButtons(box);
+
+  // live map and vans (refreshed every 20 seconds)
+  const map = typeof L === 'undefined' ? null : L.map($('#lmMap'), { zoomControl: false }).setView([25.2321, 55.5612], 11);
+  if (map) { L.control.zoom({ position: 'bottomleft' }).addTo(map); addBaseMap(map); }
+  else $('#lmMap').innerHTML = '<div class="empty">Map unavailable.</div>';
   const marks = {}; let fitted = false;
   const icon = (d) => {
-    const c = COLOR[d.live?.color || 'green'];
+    const c = LIVE_COLOR[d.live?.color || 'green'];
     const h = d.live?.heading;
-    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="lm-veh lm-${d.live?.color || 'green'}">
-      <div class="lm-pulse" style="background:${c}"></div>
-      <div class="lm-core" style="border-color:${c};box-shadow:0 0 14px ${c}">${h != null ? `<svg viewBox="0 0 24 24" style="transform:rotate(${h}deg)"><path d="M12 3l6 16-6-3-6 3z" fill="${c}"/></svg>` : '<span></span>'}</div>
-      <div class="lm-tag"><b>${esc(d.vehicle?.plateNo || '')}</b> ${esc((d.driverName || '').split(' ')[0])}</div></div>` });
+    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-veh"><div class="fx-veh-core" style="background:${c}">${h != null ? `<svg viewBox="0 0 24 24" style="transform:rotate(${h}deg)"><path d="M12 3l6 16-6-3-6 3z" fill="#fff"/></svg>` : ''}</div>
+      <div class="fx-veh-tag">${esc(d.vehicle?.plateNo || '')} · ${esc((d.driverName || '').split(' ')[0])}</div></div>` });
   };
-  const glide = (m, to) => {   // smooth move from the old to the new position
-    const from = m.getLatLng(); const t0 = performance.now();
-    const step = (t) => { const k = Math.min(1, (t - t0) / 1200); m.setLatLng([from.lat + (to[0] - from.lat) * k, from.lng + (to[1] - from.lng) * k]); if (k < 1) requestAnimationFrame(step); };
-    requestAnimationFrame(step);
-  };
-  const draw = (days) => {
-    const red = days.filter((d) => d.live?.color === 'red').length, yel = days.filter((d) => d.live?.color === 'yellow').length;
-    $('#lmStats').innerHTML = `<div class="lm-chip"><b>${days.length}</b> ${tr('out now')}</div>
-      <div class="lm-chip g"><b>${days.length - red - yel}</b> ${tr('on time')}</div><div class="lm-chip y"><b>${yel}</b> ${tr('attention')}</div>
-      <div class="lm-chip r"><b>${red}</b> ${tr('late / no signal')}</div>
-      <div class="lm-chip"><b>${days.reduce((a, d) => a + d.jobsDone, 0)} / ${days.reduce((a, d) => a + d.jobsTotal, 0)}</b> ${tr('donors done')}</div>
-      <div class="lm-chip"><b>${n0(days.reduce((a, d) => a + (d.itemsCollected || 0), 0))}</b> ${tr('items')}</div>`;
-    const sorted = [...days].sort((a, b) => (RANK[a.live?.color] ?? 2) - (RANK[b.live?.color] ?? 2));
-    $('#lmList').innerHTML = sorted.length ? sorted.map((d) => `<div class="lm-card lm-${d.live?.color || 'green'}" data-fly="${d.id}">
-        <div class="lm-card-h"><span class="lm-dot" style="background:${COLOR[d.live?.color || 'green']}"></span><b>${esc(d.vehicle?.plateNo || '')}</b> · ${esc(d.driverName || '')}</div>
-        <div class="small">${d.live?.next ? `${tr('Next')}: <b>${esc(d.live.next.donorName)}</b>${d.live.next.etaMinutes != null ? ` · ${tr('ETA')} ${d.live.next.etaMinutes} min` : ''}${d.live.next.status !== 'Pending' ? ` · ${tr('at the donor')}` : ''}` : tr('All donors done')}</div>
-        <div class="small muted">${d.jobsDone}/${d.jobsTotal} ${tr('donors')} · ${n1(d.gpsKm)} km · ${d.last ? (d.last.minutesAgo < 1 ? tr('just now') : n0(d.last.minutesAgo) + ' min ago') : '—'}</div>
-        ${(d.live?.reasons || []).map((r) => `<div class="lm-why">${esc(r)}</div>`).join('')}
-        <div class="lm-act">${d.driverPhone ? `<a class="mini-btn" href="tel:${esc(d.driverPhone)}">📞 ${tr('Call')}</a>` : ''}<a class="mini-btn" href="#/fleetday/${d.id}">${tr('Open day')}</a></div></div>`).join('')
-      : `<div class="empty" style="color:#94a3b8">${tr('No vehicle is out right now.')}</div>`;
+  const glide = (m, to) => { const f = m.getLatLng(); const t0 = performance.now(); const step = (t) => { const k = Math.min(1, (t - t0) / 1200); m.setLatLng([f.lat + (to[0] - f.lat) * k, f.lng + (to[1] - f.lng) * k]); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); };
+  const draw = (live) => {
+    const all = todays.length ? todays : live;
+    const done = all.reduce((a, d) => a + (d.collected || 0), 0), totalJobs = Math.max(all.reduce((a, d) => a + (d.jobsTotal || 0), 0), (sched.jobs || []).length);
+    const late = live.filter((d) => d.live?.color && d.live.color !== 'green').length;
+    $('#fxKpis').innerHTML = `<a class="fx-kpi" href="#/fleet?t=drivers"><span>${tr('Vans out')}</span><b>${live.length}</b><em class="${late ? 'warn' : 'ok'}">● ${late ? late + ' ' + tr('need attention') : tr('all on time')}</em></a>
+      <a class="fx-kpi" href="#/fleet?t=schedule"><span>${tr('Donors collected')}</span><b>${done}<small>/${totalJobs}</small></b><i><s style="width:${totalJobs ? Math.round(100 * done / totalJobs) : 0}%"></s></i></a>
+      <a class="fx-kpi" href="#/fleet?t=drivers"><span>${tr('Items today')}</span><b>${n0(all.reduce((a, d) => a + (d.itemsCollected || 0), 0))}</b><em>${n0(all.reduce((a, d) => a + (d.itemsRejected || 0), 0))} ${tr('rejected')}</em></a>
+      <a class="fx-kpi hi" href="#/fleet?t=reports&k=summary"><span>${tr('Value this month')}</span><b>${monthValue >= 10000 ? n1(monthValue / 1000) + 'k' : n0(monthValue)}</b><em>${tr('AED, estimated')}</em></a>`;
+    $('#lmList').innerHTML = live.length ? [...live].sort((a, b) => ({ red: 0, yellow: 1 }[a.live?.color] ?? 2) - ({ red: 0, yellow: 1 }[b.live?.color] ?? 2)).map((d) => `<div class="fx-van" data-fly="${d.id}">
+        <div class="fx-van-h"><b>${esc(d.vehicle?.plateNo || '')}</b> ${fxChip(d.live?.color === 'red' ? 'bad' : d.live?.color === 'yellow' ? 'warn' : 'ok', d.live?.color === 'red' ? tr('Late') : d.live?.color === 'yellow' ? tr('Behind') : tr('On time'))}</div>
+        <div class="small">${esc(d.driverName || '')} · ${d.live?.next ? `${tr('next')}: ${esc(d.live.next.donorName)}` : tr('all donors done')}</div>
+        <div class="small muted">${d.jobsDone}/${d.jobsTotal} ${tr('donors')} · ${d.last ? (d.last.minutesAgo < 1 ? tr('just now') : n0(d.last.minutesAgo) + ' min ago') : '—'}</div>
+        <div class="fx-van-a">${d.driverPhone ? `<a href="tel:${esc(d.driverPhone)}">${tr('Call')}</a>` : ''}<a href="#/fleet?t=drivers&day=${d.id}">${tr('Open day')} →</a></div></div>`).join('')
+      : `<div class="small muted" style="padding:6px 2px">${tr('No vehicle is out right now.')}</div>`;
     $$('[data-fly]', box).forEach((c) => c.onclick = (e) => { if (e.target.closest('a')) return; const m = marks[c.dataset.fly]; if (m && map) map.flyTo(m.getLatLng(), 15, { duration: .8 }); });
     if (!map) return;
     const seen = new Set();
-    days.filter((d) => d.last).forEach((d) => {
-      seen.add(d.id);
-      const pos = [d.last.lat, d.last.lng];
+    live.filter((d) => d.last).forEach((d) => {
+      seen.add(d.id); const pos = [d.last.lat, d.last.lng];
       if (marks[d.id]) { marks[d.id].setIcon(icon(d)); glide(marks[d.id], pos); }
-      else marks[d.id] = L.marker(pos, { icon: icon(d) }).addTo(map).on('click', () => (location.hash = '#/fleetday/' + d.id));
-      // dashed line to the next donor
+      else marks[d.id] = L.marker(pos, { icon: icon(d) }).addTo(map).on('click', () => (location.hash = '#/fleet?t=drivers&day=' + d.id));
       if (marks[d.id]._next) { map.removeLayer(marks[d.id]._next); marks[d.id]._next = null; }
       const nx = d.live?.next;
-      if (nx?.lat != null && nx.status === 'Pending') marks[d.id]._next = L.polyline([pos, [nx.lat, nx.lng]], { color: COLOR[d.live.color], weight: 2, opacity: .7, dashArray: '6 8' }).addTo(map);
+      if (nx?.lat != null && nx.status === 'Pending') marks[d.id]._next = L.polyline([pos, [nx.lat, nx.lng]], { color: LIVE_COLOR[d.live.color], weight: 3, opacity: .8, dashArray: '6 8' }).addTo(map);
     });
     Object.keys(marks).forEach((k) => { if (!seen.has(k)) { if (marks[k]._next) map.removeLayer(marks[k]._next); map.removeLayer(marks[k]); delete marks[k]; } });
-    const pts = days.filter((d) => d.last).map((d) => [d.last.lat, d.last.lng]);
-    // leave room for the side list (right in English, left in Arabic) so no vehicle hides behind it
-    const side = window.innerWidth > 860 ? 380 : 40, rtl = document.documentElement.dir === 'rtl';
-    if (!fitted && pts.length) { map.fitBounds(pts, { paddingTopLeft: [rtl ? side : 60, 60], paddingBottomRight: [rtl ? 60 : side, 60], maxZoom: 14 }); fitted = true; }
+    const pts = live.filter((d) => d.last).map((d) => [d.last.lat, d.last.lng]);
+    const wide = window.innerWidth > 980, rtl = document.documentElement.dir === 'rtl';
+    if (!fitted && pts.length) { map.fitBounds(pts, { paddingTopLeft: [wide && !rtl ? 420 : 40, 60], paddingBottomRight: [wide && rtl ? 420 : 40, 60].map((x, i) => i === 0 && wide ? Math.max(x, 320) : x), maxZoom: 14 }); fitted = true; }
   };
   let last = Date.now();
   const load = async () => { try { draw(await api('/api/fleet/live')); last = Date.now(); } catch { /* keep the last picture */ } };
   await load();
   const tick = setInterval(() => { if (!document.body.contains(box)) { clearInterval(tick); clearInterval(ago); return; } load(); }, 20000);
-  const ago = setInterval(() => { const el = $('#lmAgo'); if (!el) return; el.textContent = `· ${tr('updated')} ${Math.round((Date.now() - last) / 1000)} s`; }, 1000);
+  const ago = setInterval(() => { const e = $('#lmAgo'); if (e) e.textContent = `· ${tr('updated')} ${Math.round((Date.now() - last) / 1000)} s`; }, 1000);
 }
 
-/** What the team is doing now: driving to the next stop (with the leg estimate), nearby, waiting for the donor or loading. */
+/** The list of working days with their report buttons (View opens a popup on the same page; PDF downloads). */
+function reportRows(list) {
+  if (!list.length) return `<div class="empty">${tr('No finished working days in this period.')}</div>`;
+  return `<div class="table-wrap"><table class="fx-t"><thead><tr><th>${tr('Date')}</th><th>${tr('Driver · van')}</th><th>${tr('Time')}</th><th class="num">km</th><th class="num">${tr('Donors')}</th><th class="num">${tr('Items')}</th><th class="num">${tr('Value AED')}</th><th class="num">${tr('Report')}</th></tr></thead><tbody>
+    ${list.map((d) => `<tr class="click" ${d.status === 'Active' ? `data-go="#/fleet?t=drivers&day=${d.id}"` : `data-row="${d.id}"`}><td>${fmtDate(d.startUtc)}</td><td><b>${esc(d.driverName || '')}</b> <span class="muted">· ${esc(d.vehicle?.plateNo || '')}</span></td><td>${fmtTime(d.startUtc)} – ${d.endUtc ? fmtTime(d.endUtc) : '…'}</td>
+      <td class="num${d.odometerOk === false ? ' bad' : ''}">${n1(d.kmUsed)}</td><td class="num">${d.collected}/${d.jobsTotal}</td><td class="num">${n0(d.itemsCollected)}</td><td class="num">${n0(d.valueLowAed)}</td>
+      <td class="num">${d.status === 'Active' ? fxChip('warn', tr('On the road')) : `<span class="fx-btns"><button class="fx-b" data-view="${d.id}">${tr('View')}</button><button class="fx-b pri" data-pdf="${d.id}" data-name="${esc(fmtDate(d.startUtc) + ' ' + (d.vehicle?.plateNo || '') + ' ' + (d.driverName || ''))}">PDF</button></span>`}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+function wireReportButtons(root) {
+  $$('[data-row]', root).forEach((r) => r.onclick = () => openReport(r.dataset.row));
+  $$('tr[data-go]', root).forEach((r) => r.onclick = () => (location.hash = r.dataset.go));
+  $$('[data-view]', root).forEach((b) => b.onclick = (e) => { e.stopPropagation(); openReport(b.dataset.view); });
+  $$('[data-pdf]', root).forEach((b) => b.onclick = (e) => { e.stopPropagation(); downloadReport(b.dataset.pdf, LANG === 'ar' ? 'ar' : 'en', b.dataset.name, b); });
+}
+
+/** v0.13.26: the report opens as a popup on the same page (no new window), with an English / Arabic switch and the PDF button. */
+function openReport(dayId, lang = LANG === 'ar' ? 'ar' : 'en', name = '') {
+  const back = document.createElement('div');
+  back.className = 'modal-back fx-rep-back';
+  back.innerHTML = `<div class="fx-rep" role="dialog" aria-label="${esc(tr('Collection report'))}"><header>
+      <div class="fx-seg"><button data-l="en" class="${lang === 'en' ? 'on' : ''}">English</button><button data-l="ar" class="${lang === 'ar' ? 'on' : ''}">عربي</button></div>
+      <span class="fx-grow"></span><button class="fx-b pri" data-dl>${tr('Download PDF')}</button><button class="fx-x" data-x aria-label="${esc(tr('Close'))}">✕</button></header>
+    <div class="fx-rep-body"><div class="fx-loading"><span class="spin"></span></div></div></div>`;
+  document.body.appendChild(back);
+  const close = () => { back.remove(); document.removeEventListener('keydown', esc_); };
+  const esc_ = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', esc_);
+  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  $('[data-x]', back).onclick = close;
+  let cur = lang;
+  const show = async () => {
+    $$('[data-l]', back).forEach((b) => b.classList.toggle('on', b.dataset.l === cur));
+    const body = $('.fx-rep-body', back);
+    body.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+    try {
+      const r = await api(`/api/fleet/days/${dayId}/report?lang=${cur}`, { raw: true });
+      const url = URL.createObjectURL(new Blob([await r.text()], { type: 'text/html' }));
+      body.innerHTML = `<iframe title="${esc(tr('Collection report'))}" src="${url}"></iframe>`;
+    } catch (e) { body.innerHTML = `<div class="empty">${esc(e.message || tr('The report could not be opened.'))}</div>`; }
+  };
+  $$('[data-l]', back).forEach((b) => b.onclick = () => { cur = b.dataset.l; show(); });
+  $('[data-dl]', back).onclick = (e) => downloadReport(dayId, cur, name, e.currentTarget);
+  show();
+}
+
+async function downloadReport(dayId, lang, name, btn) {
+  const label = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
+  try {
+    const r = await api(`/api/fleet/days/${dayId}/report?lang=${lang}`, { method: 'POST' });
+    const res = await api(`/api/fleet/reports/${r.id}/file`, { raw: true });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = `Collection report ${name || ''} ${lang === 'ar' ? 'AR' : 'EN'}.${r.isPdf ? 'pdf' : 'html'}`.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ');
+    document.body.appendChild(a); a.click(); a.remove();
+    if (!r.isPdf) toast(tr('No PDF printer on the server: the report was downloaded as a page. Open it and choose Print → Save as PDF.'), 'info');
+  } catch (e) { fail(e); }
+  if (btn) { btn.disabled = false; btn.textContent = label; }
+}
+
+// ---------------------------------------------------------------- drivers at work (design C, agreed 21 Dec 2026)
+async function fleetDrivers(box, q) {
+  const date = q.get('d') || dubaiToday();
+  box.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+  const days = await api(`/api/fleet/days?from=${date}&to=${date}`);
+  const pick = q.get('day') || days.find((d) => d.status === 'Active')?.id || days[0]?.id;
+  const out = days.filter((d) => d.status === 'Active').length;
+  box.innerHTML = `<div class="fx-sub"><div><b>${days.length}</b> ${tr('driver(s) at work')} · ${out} ${tr('out')}, ${days.length - out} ${tr('back')}</div>
+      <label class="small muted">${tr('Day')} <input type="date" id="fxD" value="${date}"></label></div>
+    <div class="fx-drivers">${days.map((d) => {
+      const pct = d.jobsTotal ? Math.round(100 * d.jobsDone / d.jobsTotal) : (d.status === 'Active' ? 0 : 100);
+      const col = d.status !== 'Active' ? '#16a34a' : LIVE_COLOR[d.live?.color || 'green'];
+      const chip = d.status !== 'Active' ? fxChip('grey', tr('Back') + ' ' + fmtTime(d.endUtc)) : fxChip(d.live?.color === 'red' ? 'bad' : d.live?.color === 'yellow' ? 'warn' : 'ok', d.live?.color === 'red' ? tr('Late / no signal') : d.live?.color === 'yellow' ? tr('Behind plan') : tr('On time'));
+      const ini = (d.driverName || '?').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('');
+      return `<button class="fx-drv${d.id === pick ? ' on' : ''}" data-day="${d.id}"><div class="fx-drv-h"><span class="fx-av">${esc(ini)}</span><span class="fx-grow"><b>${esc(d.driverName || '')}</b><span class="small muted">${esc(d.vehicle?.plateNo || '')} ${esc(d.vehicle?.name || '')} · ${d.helpers.length} ${tr('helper(s)')}</span></span>${chip}</div>
+        <i class="fx-prog"><s style="width:${pct}%;background:${col}"></s></i>
+        <div class="fx-drv-f"><span>${d.jobsDone}/${d.jobsTotal} ${tr('donors')}</span><span>${n0(d.itemsCollected)} ${tr('items')}</span><span>${tr('Out')} ${fmtTime(d.startUtc)}</span></div></button>`;
+    }).join('') || `<div class="fx-card empty">${tr('Nobody started a working day on this date.')}</div>`}</div>
+    <div id="fxDay"></div>`;
+  $('#fxD', box).onchange = (e) => (location.hash = '#/fleet?t=drivers&d=' + e.target.value);
+  $$('[data-day]', box).forEach((b) => b.onclick = () => (location.hash = `#/fleet?t=drivers&d=${date}&day=${b.dataset.day}`));
+  if (pick) await driverDay($('#fxDay', box), pick);
+}
+
+/** One driver's day for the supervisor: actions, numbers, timeline, route, odometer photos, what to check and the items. */
+async function driverDay(el, id) {
+  el.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+  const d = await api('/api/fleet/days/' + id);
+  const items = d.items || [];
+  const live = d.status === 'Active';
+  // the timeline: leaving base, each donor and each stop that was not at a donor, in time order
+  const ev = [{ t: d.startUtc, kind: 'base', html: `<b>${tr('Left base')}</b><div class="small muted">${tr('Odometer')} ${n0(d.startOdometerKm)}${d.aiStartStatus === 'Match' ? ' · ✓' : d.aiStartStatus ? ' · ' + tr('check photo') : ''}</div>` }];
+  d.jobs.forEach((j) => {
+    const doneish = !['Pending'].includes(j.status);
+    const col = { Collected: 'ok', Rejected: 'bad', Cancelled: 'bad', Rescheduled: 'warn', NotAvailable: 'warn', Arrived: 'now', Loading: 'now' }[j.status] || 'plan';
+    const vals = j.status === 'Collected' ? ` · ${n0(j.itemsCollected)} ${tr('items')} · ${n0(j.valueLowAed)} AED` : '';
+    ev.push({ t: j.arrivedUtc || j.doneUtc || null, kind: col, html: `<b>${esc(j.donorName)}</b> ${doneish ? fxChip(col === 'now' ? 'pri' : col === 'plan' ? 'grey' : col, tr((JOB_STATUS[j.status] || [, j.status])[1])) : ''}
+      ${j.address ? `<div class="small muted">${esc(j.address)}</div>` : ''}
+      ${j.arrivedUtc ? `<div class="small">${tr('waiting')} ${mins(j.waitingMinutes)} · ${tr('loading')} ${mins(j.loadingMinutes)}${j.callCount ? ` · ${j.callCount} ${tr('calls')}` : ''}${vals}</div>` : `<div class="small muted">${live && d.current?.id === j.id ? tr('On the way') : tr('Planned')}</div>`}
+      ${noteOf(j) ? `<div class="fx-quote">“${esc(noteOf(j))}”</div>` : ''}` });
+  });
+  (d.stops || []).filter((s) => s.unplanned && s.minutes >= 5).forEach((s) => ev.push({ t: s.fromUtc, kind: 'warn', html: `<b>${tr('Stop not at a donor')}</b> ${fxChip('warn', mins(s.minutes))}<div class="small muted"><a href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">${tr('map')}</a></div>` }));
+  if (d.endUtc) ev.push({ t: d.endUtc, kind: 'base', html: `<b>${tr('Back at base')}</b><div class="small muted">${tr('Odometer')} ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</div>` });
+  const timed = ev.filter((e) => e.t).sort((a, b) => new Date(a.t) - new Date(b.t)), later = ev.filter((e) => !e.t);
+  const checks = [...(d.attention || []).map((a) => a.text)];
+  if (d.odometerOk === false) checks.push(tr('Odometer readings do not match the distance driven'));
+  if ((d.unplannedStops || 0) > 0) checks.push(`${d.unplannedStops} ${tr('stop(s) not at a donor')} (${mins(d.unplannedMinutes)})`);
+  const shownPhoto = new Set();
+  el.innerHTML = `<section class="fx-card fx-day">
+    <div class="fx-day-h"><div><h2>${esc(d.driverName)}${LANG === 'ar' ? '' : "'s day"}</h2><div class="muted small">${esc(d.vehicle?.plateNo || '')} ${esc(d.vehicle?.name || '')} · ${tr('helpers')}: ${d.helpers.map((h) => esc(h.name)).join(', ') || tr('none')}${d.driverPhone ? ` · <bdi dir="ltr">${esc(d.driverPhone)}</bdi>` : ''}</div></div>
+      <div class="fx-btns">${d.driverPhone ? `<a class="fx-b" href="tel:${esc(d.driverPhone)}">${tr('Call driver')}</a>` : ''}<a class="fx-b" href="#/fleetday/${d.id}">${tr('All details')}</a>${live ? '' : `<button class="fx-b" data-view="${d.id}">${tr('View report')}</button><button class="fx-b pri" data-pdf="${d.id}" data-name="${esc(fmtDate(d.startUtc) + ' ' + (d.vehicle?.plateNo || '') + ' ' + (d.driverName || ''))}">${tr('Download PDF')}</button>`}</div></div>
+    <div class="fx-tiles">
+      <a href="#" data-scroll="fxTl"><span>${tr('Out – in')}</span><b>${fmtTime(d.startUtc)} – ${d.endUtc ? fmtTime(d.endUtc) : '…'}</b><em>${mins(d.totalMinutes)}</em></a>
+      <a href="#" data-scroll="fxOdo" class="${d.odometerOk === false ? 'warn' : ''}"><span>${tr('Distance')}</span><b>${n1(d.kmUsed)} km</b><em>${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</em></a>
+      <a href="#" data-scroll="fxTl"><span>${tr('At donors')}</span><b>${mins((d.waitingMinutes || 0) + (d.loadingMinutes || 0))}</b><em>${d.calls ?? 0} ${tr('calls')}</em></a>
+      <a href="#" data-scroll="fxMap" class="${(d.unplannedStops || 0) > 0 ? 'warn' : ''}"><span>${tr('Other stops')}</span><b>${d.unplannedStops ?? 0}</b><em>${mins(d.unplannedMinutes)}</em></a>
+      <a href="#/fleetday/${d.id}"><span>${tr('Fuel (est.)')}</span><b>${n1(d.litres)} L</b><em>${aed(d.fuelCostAed)} AED</em></a>
+      <a href="#" data-scroll="fxItems" class="hi"><span>${tr(live ? 'Value so far' : 'Value collected')}</span><b>${n0(d.valueLowAed)}</b><em>AED · ${n0(d.itemsCollected)} ${tr('items')}</em></a></div>
+    <div class="fx-day-g"><div id="fxTl"><h3>${tr('Timeline')}</h3><div class="fx-tl">
+      ${timed.map((e) => `<div class="fx-tl-i ${e.kind}"><time>${fmtTime(e.t)}</time><i></i><div>${e.html}</div></div>`).join('')}
+      ${live ? `<div class="fx-tl-i now"><time>${tr('Now')}</time><i></i><div><b>${d.current ? `${{ Driving: tr('Driving to'), Nearby: tr('Nearby'), Waiting: tr('Waiting at'), Loading: tr('Loading at') }[d.current.stage] || ''} ${esc(d.current.donorName)}` : tr('All donors done')}</b></div></div>` : ''}
+      ${later.map((e) => `<div class="fx-tl-i plan"><time>${tr('later')}</time><i></i><div>${e.html}</div></div>`).join('')}</div></div>
+      <div class="fx-side"><div id="fxMap"></div>
+        <div class="fx-odo" id="fxOdo"><h3>${tr('Odometer photos')}</h3><div>${d.hasStartPhoto ? `<img data-src="/api/fleet/photo/start/${d.id}" data-odo="start" alt="${esc(tr('Odometer out'))}">` : `<span>${tr('Out')} – ${tr('no photo')}</span>`}${d.hasEndPhoto ? `<img data-src="/api/fleet/photo/end/${d.id}" data-odo="end" alt="${esc(tr('Odometer in'))}">` : `<span>${tr('In')} – ${tr(live ? 'not yet' : 'no photo')}</span>`}</div></div>
+        ${checks.length ? `<div class="fx-check"><b>${tr('To check')}</b>${checks.map((c) => `<div>${esc(c)}</div>`).join('')}</div>` : `<div class="fx-ok">✓ ${tr('Nothing to check')}</div>`}</div></div>
+    <h3 id="fxItems">${tr('Items collected')}${live ? ' ' + tr('so far') : ''}</h3>
+    ${items.length ? `<div class="table-wrap"><table class="fx-t"><thead><tr><th style="width:70px">${tr('Photo')}</th><th>${tr('Item')}</th><th>${tr('Donor')}</th><th class="num">${tr('Qty')}</th><th>${tr('Condition')}</th><th class="num">${tr('Value AED')}</th></tr></thead><tbody>
+      ${items.map((i) => { const first = i.hasPhoto && !shownPhoto.has(i.photoId) && (shownPhoto.add(i.photoId), true); const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
+        const cond = i.condition === 'Rejected' ? fxChip('bad', tr('Rejected')) : fxChip(i.isElectrical && i.workingStatus !== 'Works' ? 'warn' : 'ok', tr(i.condition) + (i.isElectrical ? ' · ' + (i.workingStatus === 'Works' ? tr('works') : i.workingStatus === 'NotWorking' ? tr('not working') : tr('not tested')) : ''));
+        return `<tr><td>${first ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}" data-big="${i.id}" alt="">` : i.hasPhoto ? `<span class="small muted">${tr('same photo')}</span>` : ''}</td>
+        <td><b>${i.category === 'Item' && i.aiScore == null ? tr('Not recognised yet') : esc(cat)}</b>${i.brand && i.brand !== 'Unknown' ? ` <span class="fx-brand">${esc(i.brand)}</span>` : ''}<div class="small muted">${esc((LANG === 'ar' && i.descriptionAr ? i.descriptionAr : i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
+        <td>${esc(d.jobs.find((j) => j.id === i.jobId)?.donorName || '')}</td><td class="num">${n0(i.count)}</td><td>${cond}</td><td class="num">${i.condition === 'Rejected' ? '—' : n0(i.valueLowAed)}</td></tr>`; }).join('')}
+    </tbody></table></div>` : `<div class="empty">${tr('No item photos yet.')}</div>`}</section>`;
+  loadPhotos(el);
+  wireReportButtons(el);
+  $$('[data-scroll]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); const t = document.getElementById(a.dataset.scroll); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.classList.remove('fx-flash'); void t.offsetWidth; t.classList.add('fx-flash'); } });
+  $$('[data-big]', el).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
+  $$('[data-odo]', el).forEach((img) => img.onclick = () => fleetPhoto(img.dataset.odo, d.id));
+  if (typeof L === 'undefined') return;
+  const map = L.map($('#fxMap', el), { scrollWheelZoom: false, zoomControl: false });
+  addBaseMap(map);
+  const pts = (d.route || []).map((p) => [p.lat, p.lng]);
+  if (pts.length > 1) map.fitBounds(L.polyline(pts, { color: '#4f46e5', weight: 4, opacity: .85 }).addTo(map).getBounds(), { padding: [20, 20] });
+  else map.setView(d.last ? [d.last.lat, d.last.lng] : [25.2321, 55.5612], 12);
+  d.jobs.filter((j) => j.lat).forEach((j) => L.circleMarker([j.lat, j.lng], { radius: 7, color: '#fff', weight: 2, fillColor: j.status === 'Collected' ? '#16a34a' : j.status === 'Pending' ? '#94a3b8' : '#f59e0b', fillOpacity: 1 }).addTo(map).bindPopup(esc(j.donorName)));
+  if (live && d.last) L.circleMarker([d.last.lat, d.last.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#4f46e5', fillOpacity: 1 }).addTo(map);
+}
+
 function stageCell(d) {
   const c = d.current;
   if (!c) return d.last && d.last.speedKmh > 5 ? `<span class="chip ok">Driving ${n0(d.last.speedKmh)} km/h</span>` : '<span class="chip info">Stopped</span>';
@@ -357,21 +582,9 @@ async function pageFleetDay(el, id) {
   $$('[data-big]', el).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
   $$('[data-voice]', el).forEach((a) => a.onclick = async (e) => { e.preventDefault(); try { const r = await api(`/api/fleet/voice/${a.dataset.voice}/audio`, { raw: true }); new Audio(URL.createObjectURL(await r.blob())).play(); } catch (err) { fail(err); } });
   $$('[data-rep]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); openBlob(`/api/fleet/reports/${a.dataset.rep}/file`); });
-  if ($('#viewRep')) $('#viewRep').onclick = () => openBlob(`/api/fleet/days/${id}/report`);
-  if ($('#dlRep')) $('#dlRep').onclick = async () => {
-    const b = $('#dlRep'); b.disabled = true; b.innerHTML = '<span class="spin"></span>';
-    try {
-      const r = await api(`/api/fleet/days/${id}/report`, { method: 'POST' });   // the current report (made automatically)
-      const res = await api(`/api/fleet/reports/${r.id}/file`, { raw: true });
-      const blob = await res.blob();
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `Collection report ${fmtDate(d.startUtc)} ${d.vehicle?.plateNo || ''} ${d.driverName || ''}.${r.isPdf ? 'pdf' : 'html'}`.replace(/[^\p{L}\p{N} ._-]/gu, '');
-      document.body.appendChild(a); a.click(); a.remove();
-      if (!r.isPdf) toast(tr('No PDF printer on the server: the report was downloaded as a page. Open it and choose Print → Save as PDF.'), 'info');
-    } catch (e) { fail(e); }
-    b.disabled = false; b.textContent = tr('Download report (PDF)');
-  };
+  const repName = `${fmtDate(d.startUtc)} ${d.vehicle?.plateNo || ''} ${d.driverName || ''}`;
+  if ($('#viewRep')) $('#viewRep').onclick = () => openReport(id, undefined, repName);
+  if ($('#dlRep')) $('#dlRep').onclick = (e) => downloadReport(id, LANG === 'ar' ? 'ar' : 'en', repName, e.currentTarget);
   $$('[data-work]', el).forEach((b) => b.onclick = async () => {
     const [itemId, st] = b.dataset.work.split('|');
     if (st === 'NotWorking' && !confirm(tr('Mark this item as not working? Its value becomes 0 and it is counted as rejected (reason: not working).'))) return;
@@ -413,15 +626,15 @@ async function openBlob(path) {
 async function fleetReports(box, q) {
   const t = q.get('to') || dubaiToday();
   const f = q.get('from') || t.slice(0, 8) + '01';
-  const kind = q.get('k') || 'summary';
+  const kind = q.get('k') || 'days';
   const veh = q.get('veh') || '', drv = q.get('drv') || '', area = q.get('area') || '';
   const qs = `from=${f}&to=${t}${veh ? '&vehicleId=' + veh : ''}${drv ? '&driverId=' + drv : ''}${area ? '&area=' + encodeURIComponent(area) : ''}`;
-  const [vehicles, crew, r] = await Promise.all([api('/api/fleet/vehicles?all=true'), api('/api/fleet/crew'), api(`/api/fleet/reports/${kind === 'rejected' ? 'rejected' : 'summary'}?${qs}`)]);
+  const [vehicles, crew, r] = await Promise.all([api('/api/fleet/vehicles?all=true'), api('/api/fleet/crew'), kind === 'days' ? api(`/api/fleet/days?from=${f}&to=${t}${drv ? '&driverId=' + drv : ''}`) : api(`/api/fleet/reports/${kind === 'rejected' ? 'rejected' : 'summary'}?${qs}`)]);
   const go = (patch) => { const p = new URLSearchParams({ t: 'reports', from: f, to: t, k: kind, veh, drv, area, ...patch }); location.hash = '#/fleet?' + p.toString(); };
   const quick = [['This month', t.slice(0, 8) + '01', t], ['This year', t.slice(0, 5) + '01-01', t]];
   const catName = (x) => (LANG === 'ar' && x.categoryAr ? x.categoryAr : x.category);
   box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center;flex-wrap:wrap">
-      <div class="tabs"><button data-k="summary" class="${kind === 'summary' ? 'active' : ''}">Collections</button><button data-k="rejected" class="${kind === 'rejected' ? 'active' : ''}">Rejected items</button></div>
+      <div class="tabs"><button data-k="days" class="${kind === 'days' ? 'active' : ''}">Day reports</button><button data-k="summary" class="${kind === 'summary' ? 'active' : ''}">Collections summary</button><button data-k="rejected" class="${kind === 'rejected' ? 'active' : ''}">Rejected items</button></div>
       From <input type="date" id="f1" value="${f}"> to <input type="date" id="f2" value="${t}">
       ${quick.map(([l, a, b]) => `<button data-q="${a}|${b}">${l}</button>`).join('')}
       <select id="veh"><option value="">All vehicles</option>${vehicles.map((v) => opt(v.id, v.plateNo, veh)).join('')}</select>
@@ -436,6 +649,15 @@ async function fleetReports(box, q) {
   $('#drv', box).onchange = (e) => go({ drv: e.target.value });
   $('#area', box).onchange = (e) => go({ area: e.target.value });
   const body = $('#rbody', box);
+  if (kind === 'days') {   // v0.13.26: every working day with its report: View opens a popup, PDF downloads
+    const list = r.filter((d) => (!veh || d.vehicle?.id === veh) && (!area || (d.jobs || []).some((j) => (j.address || '').toLowerCase().includes(area.toLowerCase()))));
+    const fin = list.filter((d) => d.status !== 'Active');
+    body.innerHTML = `<div class="fx-mini fx-card" style="grid-template-columns:repeat(4,1fr)"><div><span>${tr('Working days')}</span><b>${list.length}</b></div><div><span>${tr('Donors collected')}</span><b>${n0(list.reduce((a, d) => a + d.collected, 0))}</b></div>
+        <div><span>${tr('Items')}</span><b>${n0(list.reduce((a, d) => a + d.itemsCollected, 0))}</b></div><div><span>${tr('Value AED')}</span><b>${n0(list.reduce((a, d) => a + d.valueLowAed, 0))}</b></div></div>
+      <section class="fx-card"><div class="fx-card-h"><h2>${tr('Collection reports')}</h2><span class="small muted">${fin.length} ${tr('ready')}</span></div>${reportRows(list)}</section>`;
+    wireReportButtons(body);
+    return;
+  }
   if (kind === 'rejected') {
     body.innerHTML = `<div class="tiles"><div class="tile"><div class="label">Rejected items</div><div class="value">${n0(r.total)}</div></div>
         ${r.byReason.map((x) => `<div class="tile"><div class="label">${esc(REJECT[x.reason] || x.reason)}</div><div class="value">${n0(x.count)}</div></div>`).join('')}</div>

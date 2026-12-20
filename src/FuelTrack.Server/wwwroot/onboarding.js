@@ -88,6 +88,7 @@ function renderAgreement() {
       <tr><th>Job title</th><td data-noi18n>${esc(a.employee.jobTitle || '—')}</td><th>Department</th><td data-noi18n>${esc(a.employee.department || '—')}</td></tr></table>
     <div class="agreement-text" data-noi18n dir="${a.language === 'ar' ? 'rtl' : 'ltr'}">${mdToHtml(a.body)}</div>
     <div class="agreement-statements" data-noi18n dir="${a.language === 'ar' ? 'rtl' : 'ltr'}">
+      <label class="check all"><input type="checkbox" id="stAll"> <span><b>${a.language === 'ar' ? 'تحديد الكل: قرأت جميع البنود أدناه وأوافق عليها' : 'Select all: I have read and agree to all the statements below'}</b></span></label>
       ${a.statements.map((s, i) => `<label class="check"><input type="checkbox" class="st" data-i="${i}"> <span>${esc(s)}</span></label>`).join('')}
     </div>
     ${field('Declaration of interests (write "None" if there is nothing to declare)', '<textarea id="decl" rows="2" data-noi18n>' + (LANG === 'ar' ? 'لا يوجد' : 'None') + '</textarea>', 'full')}
@@ -96,7 +97,11 @@ function renderAgreement() {
     <div class="onb-actions"><button class="primary" id="signBtn" disabled>Sign and continue</button></div>`);
   const pad = signaturePad($('#sig'));
   const check = () => { $('#signBtn').disabled = $$('.st').some((c) => !c.checked) || pad.isEmpty(); };
-  $$('.st').forEach((c) => c.addEventListener('change', check));
+  // v0.13.26: one tick for all statements (each one can still be ticked or unticked on its own)
+  const all = $('#stAll');
+  const syncAll = () => { const n = $$('.st').filter((c) => c.checked).length; all.checked = n === $$('.st').length; all.indeterminate = n > 0 && !all.checked; };
+  all.addEventListener('change', () => { $$('.st').forEach((c) => { c.checked = all.checked; }); check(); });
+  $$('.st').forEach((c) => c.addEventListener('change', () => { syncAll(); check(); }));
   $('#sig').addEventListener('signed', check);
   $('#sigClear').onclick = () => pad.clear();
   $('#signBtn').onclick = async () => {
