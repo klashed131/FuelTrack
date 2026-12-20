@@ -1,0 +1,38 @@
+# Builds the on-device item detector (Core ML) once and publishes it as the release "item-model-v1".
+# The iPhone build downloads it from there. Run again only when tools/item-model/vocab.txt changes (bump the tag).
+name: Item detector model
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  model:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Export YOLO-World with the Tarahum item list
+        shell: bash
+        run: |
+          set -e
+          pip install -q "ultralytics==8.3.40" "coremltools==8.1" "git+https://github.com/ultralytics/CLIP.git"
+          cd tools/item-model
+          python export.py
+          ls -la
+          PKG=$(ls -d *.mlpackage | head -1)
+          xcrun coremlcompiler compile "$PKG" out
+          mv out/*.mlmodelc ItemDetector.mlmodelc
+          zip -qr ItemDetector.mlmodelc.zip ItemDetector.mlmodelc
+          ls -la ItemDetector.mlmodelc
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete item-model-v1 -y --cleanup-tag 2>/dev/null || true
+          gh release create item-model-v1 tools/item-model/ItemDetector.mlmodelc.zip --title "Item detector model v1" --notes "YOLO-World v2 (s) with Tarahum's donated-item list, Core ML + NMS. AGPL-3.0 (Ultralytics)." --prerelease
