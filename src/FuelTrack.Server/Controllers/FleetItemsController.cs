@@ -166,7 +166,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         }
         await fleet.ProcessVoiceAsync(note, ct);
         await db.SaveChangesAsync(ct);
-        return Ok(VoiceDto(note));
+        return Ok(VoiceDto(note, note.Done ? null : AiService.LastTranscribeError));
     }
 
     [HttpGet("voice/{id:guid}")]
@@ -187,9 +187,15 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         return System.IO.File.Exists(full) ? PhysicalFile(full, note.AudioPath.EndsWith(".wav") ? "audio/wav" : "audio/mp4") : NotFound();
     }
 
-    private static object VoiceDto(VoiceNote v) => new
+    private static object VoiceDto(VoiceNote v, string? why = null) => new
     {
         v.Id, v.Done, v.Language, v.Original, v.TextEn, v.TextAr, reason = v.Reason?.ToString(),
-        message = v.Done ? null : "Note saved. The text appears when the AI service is set up.",
+        sttReady = why != "no key",
+        message = v.Done ? null : why switch
+        {
+            "no key" => "Voice note saved, but speech-to-text is not switched on yet: an admin adds the OpenAI API key in the portal (Settings → AI services).",
+            null => "Voice note saved. The text will appear shortly.",
+            _ => $"Voice note saved, but it could not be turned into text: {why}. It will be tried again later.",
+        },
     };
 }

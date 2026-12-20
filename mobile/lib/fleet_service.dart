@@ -111,7 +111,16 @@ class FleetService extends ChangeNotifier {
   /// The current stop (the one the van is driving to or working at), as the server works it out.
   Map<String, dynamic>? get current => day?['current'] is Map ? Map<String, dynamic>.from(day!['current'] as Map) : null;
   /// End day is allowed only when every stop has an outcome.
-  bool get canEnd => day?['canEnd'] == true;
+  /// Worked out on the phone from the stops too, so the button never stays locked when every stop is done
+  /// (the server checks again when the day is ended).
+  bool get canEnd {
+    final d = day;
+    if (d == null) return false;
+    if (d['canEnd'] == true) return true;
+    final jobs = d['jobs'];
+    if (jobs is! List) return false;
+    return jobs.every((j) => j is Map && !const {'Pending', 'Arrived', 'Loading'}.contains(j['status']));
+  }
 
   /// The team was let in: loading starts (ends the waiting time).
   Future<void> startLoading(String jobId) async {
@@ -148,6 +157,9 @@ class FleetService extends ChangeNotifier {
       Map<String, dynamic>.from(await Api.post('/api/fleet/jobs/$jobId/items', item) as Map);
 
   Future<void> deleteItem(String id) => Api.delete('/api/fleet/items/$id');
+
+  /// A voice note's current state (its text once the server has it).
+  Future<Map<String, dynamic>> voice(String id) async => Map<String, dynamic>.from(await Api.get('/api/fleet/voice/$id') as Map);
 
   /// Uploads a voice note (made on the phone with its own id, so a resend is stored once). Returns the note with its text when ready.
   Future<Map<String, dynamic>> uploadVoice(String path, String voiceId, {String? jobId, String? itemId}) async =>

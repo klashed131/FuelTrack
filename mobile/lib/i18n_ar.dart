@@ -661,4 +661,5 @@ const arDict = <String, String>{
   "Fuel bill saved as paid from your own pocket. It will be sent to the office.": "حُفظت فاتورة الوقود كمدفوعة من حسابك الخاص، وسترسل إلى المكتب.",
   "Maker's figure from the car list": "معدل الشركة المصنّعة من قائمة السيارات",
   "Estimate from engine size": "تقدير حسب سعة المحرك",
+  "Voice notes need the office server upgrade (version 0.12 or later). Ask the admin to run the upgrade file.": "الملاحظات الصوتية تحتاج تحديث خادم المكتب (الإصدار 0.12 أو أحدث). اطلب من المسؤول تشغيل ملف التحديث.",
 };

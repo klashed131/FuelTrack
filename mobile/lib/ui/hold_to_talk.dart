@@ -8,6 +8,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:uuid/uuid.dart';
+import '../api.dart';
 import '../fleet_service.dart';
 import '../i18n.dart';
 import 't.dart';
@@ -17,7 +18,8 @@ import 'theme.dart';
 class VoiceResult {
   final String id;
   final String? text;      // in the app's language when ready, otherwise null
-  const VoiceResult(this.id, this.text);
+  final String? message;   // why there is no text yet (from the server)
+  const VoiceResult(this.id, this.text, [this.message]);
 }
 
 class HoldToTalk extends StatefulWidget {
@@ -84,11 +86,23 @@ class _HoldToTalkState extends State<HoldToTalk> {
         await Future.delayed(const Duration(seconds: 2));
         r = await FleetService.I.uploadVoice(path, id, jobId: widget.jobId, itemId: widget.itemId);
       }
-      final text = AppLang.isAr ? (r['textAr'] ?? r['textEn']) : (r['textEn'] ?? r['textAr']);
-      widget.onSaved(VoiceResult(id, text as String?));
+      String? pick(Map m) => (AppLang.isAr ? (m['textAr'] ?? m['textEn']) : (m['textEn'] ?? m['textAr'])) as String?;
+      var text = pick(r);
+      // the server may still be turning it into text: look again for a few seconds
+      for (var i = 0; text == null && r['sttReady'] != false && i < 3; i++) {
+        await Future.delayed(const Duration(seconds: 2));
+        try { r = await FleetService.I.voice(id); text = pick(r); } catch (_) { break; }
+      }
+      final msg = text == null ? (r['message'] as String? ?? tr('Voice note saved')) : null;
+      widget.onSaved(VoiceResult(id, text, msg));
+      if (msg != null && mounted) snack(context, msg, error: r['sttReady'] == false);
       unawaited(File(path).delete().catchError((_) => File(path)));
     } catch (e) {
-      if (mounted) snack(context, e.toString(), error: true);
+      if (mounted) {
+        snack(context, e is ApiException && (e.status == 404 || e.status == 405)
+            ? tr('Voice notes need the office server upgrade (version 0.12 or later). Ask the admin to run the upgrade file.')
+            : e.toString(), error: true);
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }

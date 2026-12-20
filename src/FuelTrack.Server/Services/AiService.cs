@@ -182,10 +182,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     }
 
     /// <summary>Speech to text (OpenAI transcription). Null when no key is set or the call fails.</summary>
+    /// <summary>Why the last voice note could not be turned into text (shown to the driver), or null when it worked.</summary>
+    public static string? LastTranscribeError { get; private set; }
+
     public async Task<string?> TranscribeAsync(byte[] audio, string fileName, CancellationToken ct = default)
     {
         var s = await GetSettingsAsync(ct);
-        if (string.IsNullOrWhiteSpace(s.OpenAiApiKey)) return null;
+        if (string.IsNullOrWhiteSpace(s.OpenAiApiKey)) { LastTranscribeError = "no key"; return null; }
         try
         {
             var http = httpFactory.CreateClient("ai");
@@ -200,11 +203,23 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", s.OpenAiApiKey);
             using var res = await http.SendAsync(req, ct);
             var body = await res.Content.ReadAsStringAsync(ct);
-            if (!res.IsSuccessStatusCode) { log.LogWarning("Transcription failed: {Status} {Body}", (int)res.StatusCode, body.Length > 300 ? body[..300] : body); return null; }
+            if (!res.IsSuccessStatusCode)
+            {
+                log.LogWarning("Transcription failed: {Status} {Body}", (int)res.StatusCode, body.Length > 300 ? body[..300] : body);
+                LastTranscribeError = (int)res.StatusCode switch
+                {
+                    401 or 403 => "the OpenAI key was refused (check it in Settings → AI services)",
+                    429 => "the OpenAI account has no credit or is busy",
+                    _ => $"OpenAI answered {(int)res.StatusCode}",
+                };
+                return null;
+            }
             using var doc = JsonDocument.Parse(body);
-            return doc.RootElement.TryGetProperty("text", out var t) ? t.GetString()?.Trim() : null;
+            var text = doc.RootElement.TryGetProperty("text", out var t) ? t.GetString()?.Trim() : null;
+            LastTranscribeError = string.IsNullOrWhiteSpace(text) ? "no speech was heard in the recording" : null;
+            return text;
         }
-        catch (Exception ex) { log.LogWarning(ex, "Transcription failed"); return null; }
+        catch (Exception ex) { log.LogWarning(ex, "Transcription failed"); LastTranscribeError = "the server could not reach OpenAI (internet)"; return null; }
     }
 
     // ================================================================== the call to Claude
