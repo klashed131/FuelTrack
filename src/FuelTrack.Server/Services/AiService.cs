@@ -134,10 +134,17 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         """);
 
     /// <summary>What is in the photo, counted per category, with condition and a typical price. Null when the AI is not set up or fails.</summary>
-    public async Task<List<ItemGroup>?> IdentifyItemsAsync(byte[] jpeg, CancellationToken ct = default)
+    public async Task<List<ItemGroup>?> IdentifyItemsAsync(byte[] jpeg, CancellationToken ct = default, string? focus = null)
     {
+        // v0.13.15: the item the team tapped in the live camera; only that item (or group) is listed
+        var prompt = string.IsNullOrWhiteSpace(focus) ? ItemPrompt : ItemPrompt + $"""
+
+            IMPORTANT: the team tapped ONE item in the live camera: "{focus.Replace("\"", "'")}". List ONLY that item (or, for a group
+            such as clothes, plates or toys, that one group with its exact count). Ignore everything else in the photo, including
+            things standing on it, next to it or behind it.
+            """;
         // no web search here: it made each photo take a minute; prices come from the model's own knowledge of UAE listings
-        var json = await AskAsync(ItemPrompt, ItemSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true, Image(jpeg, "image/jpeg"));
+        var json = await AskAsync(prompt, ItemSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true, Image(jpeg, "image/jpeg"));
         var s = await GetSettingsAsync(ct);
         var model = !string.IsNullOrWhiteSpace(s.AnthropicApiKey) ? s.Model : WorkingModel;
         if (json is not JsonElement j || !j.TryGetProperty("groups", out var groups)) return null;
@@ -177,7 +184,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     public async Task<List<LiveItem>?> LiveScanAsync(byte[] jpeg, CancellationToken ct = default, bool single = false)
     {
         var prompt = single ? $"""
-            This photo is cropped to ONE item a charity's collection team in the UAE is looking at. Return exactly one item:
+            This photo is cropped to ONE item (or one group of the same items, e.g. clothes on a rail, plates, toys) that a charity's
+            collection team in the UAE is looking at. Return exactly one entry; for a group, start type with the count you can see
+            ("17 shirts and dresses"):
             box = [0, 0, 1000, 1000]; type = a short specific English name with size or kind ("55-inch LED TV", "canister vacuum cleaner",
             "3-seater fabric sofa"); brand if a logo or a clearly recognisable design is visible, else null; score = condition 0-100;
             valueLowAed / valueHighAed = fair UAE value of this used item in this condition (not a quick-sale price); electrical = needs power.

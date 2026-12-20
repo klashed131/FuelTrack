@@ -63,9 +63,9 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     // v0.13.14: iPhone: native live camera (items named on the phone at once, Tarahum AI adds brand / condition / value)
     if (Platform.isIOS && Api.baseUrl != null) {
       try {
-        await FtVision.scanItems(baseUrl: Api.baseUrl!, token: Api.tokens.$1 ?? '', lang: AppLang.code.value, onShot: (path, _) {
+        await FtVision.scanItems(baseUrl: Api.baseUrl!, token: Api.tokens.$1 ?? '', lang: AppLang.code.value, onShot: (path, title) {
           if (!mounted) return;
-          setState(() => _pending.add(_Pending(path, const Uuid().v4())));
+          setState(() => _pending.add(_Pending(path, const Uuid().v4(), focus: title)));
           _pump();
         });
         return;
@@ -106,10 +106,10 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     try {
       (bool, List<Map<String, dynamic>>, String?) r;
       try {
-        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId);
+        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId, focus: p.focus);
       } catch (_) {
         await Future.delayed(const Duration(seconds: 2));
-        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId);   // same photo id: stored once
+        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId, focus: p.focus);   // same photo id: stored once
       }
       _aiReady = r.$1;
       if (!mounted) return;
@@ -425,5 +425,6 @@ class _Pending {
   final String photoId;
   String state = 'waiting';   // waiting | reading | failed
   String? error;
-  _Pending(this.path, this.photoId);
+  final String? focus;   // v0.13.15: the item tapped in the live camera
+  _Pending(this.path, this.photoId, {this.focus});
 }

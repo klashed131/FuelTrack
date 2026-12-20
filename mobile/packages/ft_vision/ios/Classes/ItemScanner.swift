@@ -11,6 +11,7 @@ import CoreImage
 import Flutter
 import UIKit
 import Vision
+import CoreML
 
 final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate, AVCapturePhotoCaptureDelegate {
   var baseUrl = ""
@@ -20,6 +21,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   var completion: ((Int) -> Void)?
 
   private struct Detail { let title: String; let line: String }
+  private struct Found { let box: CGRect; let label: String; let count: Int }
   private final class Track {
     let id: Int
     var box: CGRect            // 0..1 of the upright frame, origin top-left
@@ -28,7 +30,9 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     var lastSeen: Date
     var detail: Detail?
     var asked = false
+    var count = 1
     init(id: Int, box: CGRect, label: String) { self.id = id; self.box = box; self.label = label; firstSeen = Date(); lastSeen = Date() }
+    var name: String { count > 1 ? "\(label) ×\(count)" : label }
   }
 
   private let session = AVCaptureSession()
@@ -47,6 +51,24 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private var asking = false
   private var lastAsk = Date.distantPast
   private var latestBuffer: CVPixelBuffer?
+  /// v0.13.15: on-device item detector (YOLO-World with Tarahum's item list); nil = Apple's general detection
+  private lazy var detector: VNCoreMLModel? = {
+    let bundles = [Bundle(for: ItemScannerController.self), Bundle.main]
+    for b in bundles {
+      if let url = b.url(forResource: "ItemDetector", withExtension: "mlmodelc") {
+        let cfg = MLModelConfiguration()
+        cfg.computeUnits = .all
+        if let m = try? MLModel(contentsOf: url, configuration: cfg), let vm = try? VNCoreMLModel(for: m) { return vm }
+      }
+    }
+    return nil
+  }()
+  private static let groups: [String: String] = [
+    "clothes": "Clothes", "hanging clothes": "Clothes", "folded clothes": "Clothes", "dress": "Clothes", "jacket": "Clothes",
+    "shoes": "Shoes", "book": "Books", "plate": "Plates", "cup": "Cups", "bowl": "Bowls", "bottle": "Bottles",
+    "toy": "Toys", "stuffed toy": "Toys", "pillow": "Pillows", "box": "Boxes", "cooking pot": "Pots and pans",
+    "frying pan": "Pots and pans", "picture frame": "Picture frames", "chair": "Chairs",
+  ]
 
   // main thread
   private var layers: [Int: (frame: CAShapeLayer, card: UIVisualEffectView, stack: UIStackView, title: UILabel, line: UILabel)] = [:]
@@ -60,6 +82,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private var wideFactor: CGFloat = 1      // zoom factor of the main (1×) lens
   private var pinchStart: CGFloat = 1
   private let zoomBar = UIStackView()
+  private let torchButton = UIButton(type: .system)
+  private var torchOn = false
   private let thumb = UIImageView()
   private let countLabel = UILabel()
   private let hint = UILabel()
@@ -106,12 +130,15 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     output.setSampleBufferDelegate(self, queue: queue)
     if session.canAddOutput(output) { session.addOutput(output) }
     if session.canAddOutput(photoOut) { session.addOutput(photoOut) }
+    if #available(iOS 13.0, *) { photoOut.maxPhotoQualityPrioritization = .quality }   // the iPhone's best processing (also in the dark)
     if let c = output.connection(with: .video), c.isVideoOrientationSupported { c.videoOrientation = .portrait }
     if let c = photoOut.connection(with: .video), c.isVideoOrientationSupported { c.videoOrientation = .portrait }
     session.commitConfiguration()
     try? d.lockForConfiguration()
     if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
     if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
+    // dark rooms: brighter live picture when the iPhone supports it
+    if d.isLowLightBoostSupported { d.automaticallyEnablesLowLightBoostWhenAvailable = true }
     // dual-wide camera: factor 1 is the 0.5× lens, the main lens starts at the first switch-over
     wideFactor = (d.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue).map { CGFloat($0) } ?? 1
     d.videoZoomFactor = wideFactor
@@ -156,6 +183,16 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     badge.attributedText = dot
     badge.translatesAutoresizingMaskIntoConstraints = false
     top.contentView.addSubview(badge)
+
+    torchButton.translatesAutoresizingMaskIntoConstraints = false
+    torchButton.setImage(UIImage(systemName: "flashlight.off.fill"), for: .normal)
+    torchButton.tintColor = .white
+    torchButton.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+    torchButton.layer.cornerRadius = 22
+    torchButton.layer.borderWidth = 1
+    torchButton.layer.borderColor = cyan.withAlphaComponent(0.55).cgColor
+    torchButton.addTarget(self, action: #selector(onTorch), for: .touchUpInside)
+    view.addSubview(torchButton)
 
     let bottom = UIView()
     bottom.translatesAutoresizingMaskIntoConstraints = false
@@ -244,6 +281,10 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
       zoomBar.bottomAnchor.constraint(equalTo: hint.topAnchor, constant: -12),
       top.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
       top.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 14),
+      torchButton.centerYAnchor.constraint(equalTo: top.centerYAnchor),
+      torchButton.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -14),
+      torchButton.widthAnchor.constraint(equalToConstant: 44),
+      torchButton.heightAnchor.constraint(equalToConstant: 44),
       badge.topAnchor.constraint(equalTo: top.contentView.topAnchor, constant: 10),
       badge.bottomAnchor.constraint(equalTo: top.contentView.bottomAnchor, constant: -10),
       badge.leadingAnchor.constraint(equalTo: top.contentView.leadingAnchor, constant: 14),
@@ -292,26 +333,46 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     defer { busy = false }
 
     let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
-    let sal = VNGenerateObjectnessBasedSaliencyImageRequest()
-    try? handler.perform([sal])
-    var boxes: [CGRect] = []
-    if let r = sal.results?.first as? VNSaliencyImageObservation, let objs = r.salientObjects {
-      for o in objs.prefix(3) {
-        let b = o.boundingBox   // origin bottom-left
+    var found: [Found] = []
+    if let model = detector {
+      // Tarahum item detector: exact boxes and names many times a second, on the iPhone
+      let req = VNCoreMLRequest(model: model)
+      req.imageCropAndScaleOption = .scaleFill
+      try? handler.perform([req])
+      var single: [Found] = []
+      var grouped: [String: [CGRect]] = [:]
+      for o in (req.results as? [VNRecognizedObjectObservation] ?? []) {
+        guard let top = o.labels.first, top.confidence > 0.25 else { continue }
+        let b = o.boundingBox
         let tl = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
-        if tl.width * tl.height > 0.015 { boxes.append(tl) }
+        if let g = ItemScannerController.groups[top.identifier] { grouped[g, default: []].append(tl) }
+        else { single.append(Found(box: tl, label: ItemScannerController.pretty(top.identifier), count: 1)) }
+      }
+      for (g, boxes) in grouped {
+        if boxes.count == 1 { single.append(Found(box: boxes[0], label: g, count: 1)); continue }
+        let u = boxes.dropFirst().reduce(boxes[0]) { $0.union($1) }
+        found.append(Found(box: u, label: g, count: boxes.count))
+      }
+      // a big item containing a group (wardrobe with clothes) keeps both: the group is counted, the item named
+      found.append(contentsOf: single.sorted { $0.box.width * $0.box.height > $1.box.width * $1.box.height }.prefix(6))
+    } else {
+      // fallback: Apple's general object detection and naming
+      let sal = VNGenerateObjectnessBasedSaliencyImageRequest()
+      try? handler.perform([sal])
+      if let r = sal.results?.first as? VNSaliencyImageObservation, let objs = r.salientObjects {
+        for o in objs.prefix(3) {
+          let b = o.boundingBox
+          let tl = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+          guard tl.width * tl.height > 0.015 else { continue }
+          let req = VNClassifyImageRequest()
+          req.regionOfInterest = b
+          try? handler.perform([req])
+          let best = (req.results ?? []).first { !ItemScannerController.ignore.contains($0.identifier) && $0.confidence > 0.12 }
+          found.append(Found(box: tl, label: best.map { ItemScannerController.pretty($0.identifier) } ?? L("Item", "مادة"), count: 1))
+        }
       }
     }
-    // name each object with Apple's on-device classifier (only the area of that object)
-    var named: [(CGRect, String)] = []
-    for tl in boxes {
-      let req = VNClassifyImageRequest()
-      req.regionOfInterest = CGRect(x: tl.minX, y: 1 - tl.maxY, width: tl.width, height: tl.height)
-      try? handler.perform([req])
-      let best = (req.results ?? []).first { !ItemScannerController.ignore.contains($0.identifier) && $0.confidence > 0.12 }
-      named.append((tl, best.map { ItemScannerController.pretty($0.identifier) } ?? L("Item", "مادة")))
-    }
-    update(named, buffer: pb)
+    update(found, buffer: pb)
   }
 
   private func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
@@ -322,11 +383,14 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   }
 
   /// Matches the new boxes with the items already on screen, so cards follow the item; items not seen for a moment go.
-  private func update(_ found: [(CGRect, String)], buffer: CVPixelBuffer) {
+  private func update(_ found: [Found], buffer: CVPixelBuffer) {
     let now = Date()
     var used = Set<Int>()
-    for (box, label) in found {
-      if let t = tracks.filter({ !used.contains($0.id) }).max(by: { iou($0.box, box) < iou($1.box, box) }), iou(t.box, box) > 0.25 {
+    for f in found {
+      let box = f.box, label = f.label
+      let same = tracks.filter { !used.contains($0.id) && ($0.label == label || $0.detail != nil) }
+      if let t = same.max(by: { iou($0.box, box) < iou($1.box, box) }), iou(t.box, box) > 0.2 {
+        t.count = f.count
         t.box = CGRect(x: t.box.minX * 0.4 + box.minX * 0.6, y: t.box.minY * 0.4 + box.minY * 0.6,
                        width: t.box.width * 0.4 + box.width * 0.6, height: t.box.height * 0.4 + box.height * 0.6)
         if t.detail == nil { t.label = label }
@@ -334,6 +398,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         used.insert(t.id)
       } else {
         let t = Track(id: nextId, box: box, label: label)
+        t.count = f.count
         nextId += 1
         tracks.append(t)
         used.insert(t.id)
@@ -341,7 +406,10 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     }
     tracks.removeAll { now.timeIntervalSince($0.lastSeen) > 0.45 }
     askDetails(buffer)
-    let snapshot = tracks.map { ($0.id, $0.box, $0.detail?.title ?? $0.label, $0.detail?.line ?? ($0.asked ? L("✦ Reading…", "✦ جارٍ القراءة…") : "")) }
+    let snapshot = tracks.map { t -> (Int, CGRect, String, String) in
+      let title = t.detail.map { t.count > 1 ? "\($0.title) ×\(t.count)" : $0.title } ?? t.name
+      return (t.id, t.box, title, t.detail?.line ?? (t.asked ? L("✦ Reading…", "✦ جارٍ القراءة…") : ""))
+    }
     let fs = frameSize
     DispatchQueue.main.async { self.draw(snapshot, frame: fs) }
   }
@@ -400,9 +468,15 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
       let type = it["type"] as? String ?? ""
       let brand = (it["brand"] as? String).flatMap { $0.isEmpty ? nil : $0 }
       var parts: [String] = []
-      if let s = it["score"] as? NSNumber { parts.append(self.L("Condition", "الحالة") + " \(s.intValue)%") }
-      let lo = (it["valueLowAed"] as? NSNumber)?.intValue, hi = (it["valueHighAed"] as? NSNumber)?.intValue
-      if let lo = lo { parts.append(hi != nil && hi != lo ? "\(lo)–\(hi!) AED" : "\(lo) AED") }
+      let score = (it["score"] as? NSNumber)?.intValue
+      if let s = score { parts.append(self.L("Condition", "الحالة") + " \(s)%") }
+      if let s = score, s < 65 {
+        parts.append(self.L("Not fit to collect", "غير صالح للاستلام"))
+      } else {
+        let lo = (it["valueLowAed"] as? NSNumber)?.intValue, hi = (it["valueHighAed"] as? NSNumber)?.intValue
+        if let lo = lo { parts.append(hi != nil && hi != lo ? "\(lo)–\(hi!) AED" : "\(lo) AED") }
+      }
+      if it["branded"] as? Bool == true { parts.append(self.L("authenticity not checked", "لم يتم التحقق من الأصالة")) }
       done(Detail(title: brand == nil ? type : "\(type) · \(brand!)", line: parts.joined(separator: "  ·  ")))
     }.resume()
   }
@@ -460,8 +534,11 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
       let tw = max(L1.title.intrinsicContentSize.width, L1.line.isHidden ? 0 : L1.line.intrinsicContentSize.width) + 20
       let th: CGFloat = L1.line.isHidden ? 30 : 46
       let w = min(max(120, tw), view.bounds.width - 20)
+      // on the item: just above its border, or inside its top when there is no room; never over the bar or the buttons
+      let topLimit = view.safeAreaInsets.top + 60, bottomLimit = view.bounds.height - view.safeAreaInsets.bottom - 250
       var x = r.minX, y = r.minY - th - 6
-      if y < view.safeAreaInsets.top + 56 { y = r.minY + 6 }
+      if y < topLimit { y = max(topLimit, r.minY + 6) }
+      y = min(y, bottomLimit - th)
       x = min(max(10, x), view.bounds.width - w - 10)
       L1.card.frame = CGRect(x: x, y: y, width: w, height: th)
       L1.stack.frame = CGRect(x: 10, y: 6, width: w - 20, height: th - 12)
@@ -488,6 +565,17 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
       b.backgroundColor = on ? cyan.withAlphaComponent(0.85) : UIColor.black.withAlphaComponent(0.45)
       b.setTitleColor(on ? .black : .white, for: .normal)
     }
+  }
+
+  @objc private func onTorch() {
+    guard let d = device, d.hasTorch else { return }
+    torchOn.toggle()
+    try? d.lockForConfiguration()
+    d.torchMode = torchOn ? .on : .off
+    d.unlockForConfiguration()
+    torchButton.setImage(UIImage(systemName: torchOn ? "flashlight.on.fill" : "flashlight.off.fill"), for: .normal)
+    torchButton.tintColor = torchOn ? .black : .white
+    torchButton.backgroundColor = torchOn ? cyan : UIColor.black.withAlphaComponent(0.45)
   }
 
   @objc private func onZoomButton(_ b: UIButton) { setZoom(CGFloat(b.tag) / 10, animated: true) }
@@ -527,6 +615,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     UIView.animate(withDuration: 0.35, animations: { flash.alpha = 0 }) { _ in flash.removeFromSuperview() }
     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     let settings = AVCapturePhotoSettings()
+    if #available(iOS 13.0, *) { settings.photoQualityPrioritization = .quality }
+    if photoOut.supportedFlashModes.contains(.auto) && !torchOn { settings.flashMode = .auto }
     photoOut.capturePhoto(with: settings, delegate: self)
   }
 

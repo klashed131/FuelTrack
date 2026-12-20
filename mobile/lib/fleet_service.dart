@@ -143,8 +143,9 @@ class FleetService extends ChangeNotifier {
 
   /// One photo of the items: the groups found (or one empty group to fill in when the AI is not set up).
   /// (AI set up, the groups found, why they were not recognised when that happened)
-  Future<(bool, List<Map<String, dynamic>>, String?)> itemPhoto(String jobId, String photoPath, String photoId) async {
-    final r = Map<String, dynamic>.from(await Api.multipart('/api/fleet/jobs/$jobId/items/photo', {'photoId': photoId}, photoPath, field: 'photo') as Map);
+  Future<(bool, List<Map<String, dynamic>>, String?)> itemPhoto(String jobId, String photoPath, String photoId, {String? focus}) async {
+    final r = Map<String, dynamic>.from(await Api.multipart('/api/fleet/jobs/$jobId/items/photo',
+        {'photoId': photoId, if (focus != null && focus.isNotEmpty) 'focus': focus}, photoPath, field: 'photo') as Map);
     return (r['aiReady'] == true, (r['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList(), r['aiMessage'] as String?);
   }
 

@@ -8,9 +8,10 @@ Pod::Spec.new do |s|
   s.author           = { 'Faraz Moula' => 'faraz@tarahum.ae' }
   s.source           = { :path => '.' }
   s.source_files     = 'Classes/**/*'
+  s.resources        = ['Resources/*.mlmodelc']
   s.dependency 'Flutter'
   s.platform         = :ios, '14.0'
-  s.frameworks       = 'Vision', 'VisionKit', 'AVFoundation'
+  s.frameworks       = 'Vision', 'VisionKit', 'AVFoundation', 'CoreML'
   s.swift_version    = '5.0'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
 end

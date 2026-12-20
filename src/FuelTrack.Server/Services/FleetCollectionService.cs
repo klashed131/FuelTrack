@@ -183,14 +183,14 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
     /// score, suggested condition (Rejected below 65) and the value range for one item. The driver confirms or corrects.
     /// When the AI is not set up, one empty group is returned for the driver to fill in by tapping.
     /// </summary>
-    public async Task<List<FleetItem>> AnalysePhotoAsync(FleetJob job, Guid photoId, byte[] jpeg, Guid byId, CancellationToken ct = default)
+    public async Task<List<FleetItem>> AnalysePhotoAsync(FleetJob job, Guid photoId, byte[] jpeg, Guid byId, CancellationToken ct = default, string? focus = null)
     {
         // the same photo sent twice (weak signal) returns what was made the first time
         var have = await db.FleetItems.Where(i => i.PhotoId == photoId).ToListAsync(ct);
         if (have.Count > 0) return have;
         using var ms = new MemoryStream(jpeg);
         var path = (await files.SaveAsync("fleetitem", photoId, ms)).path;
-        var groups = await ai.IdentifyItemsAsync(jpeg, ct);
+        var groups = await ai.IdentifyItemsAsync(jpeg, ct, focus);
         var items = new List<FleetItem>();
         if (groups is null || groups.Count == 0)
         {
