@@ -11,7 +11,7 @@ import CoreImage
 import Flutter
 import UIKit
 import Vision
-import CoreML
+import CoreMotion
 
 final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate, AVCapturePhotoCaptureDelegate {
   var baseUrl = ""
@@ -33,6 +33,10 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     var asked = false
     var count = 1
     var hits = 1
+    var lost = 0
+    var title = ""
+    var line = ""
+    var tracker: VNTrackObjectRequest?
     init(id: Int, box: CGRect, label: String) { self.id = id; self.box = box; self.label = label; firstSeen = Date(); lastSeen = Date() }
     var name: String { count > 1 ? "\(label) ×\(count)" : label }
   }
@@ -55,24 +59,10 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private var latestBuffer: CVPixelBuffer?
   private var viewSize: CGSize = .zero
   private var focusId: Int?
-  /// v0.13.15: on-device item detector (YOLO-World with Tarahum's item list); nil = Apple's general detection
-  private lazy var detector: VNCoreMLModel? = {
-    let bundles = [Bundle(for: ItemScannerController.self), Bundle.main]
-    for b in bundles {
-      if let url = b.url(forResource: "ItemDetector", withExtension: "mlmodelc") {
-        let cfg = MLModelConfiguration()
-        cfg.computeUnits = .all
-        if let m = try? MLModel(contentsOf: url, configuration: cfg), let vm = try? VNCoreMLModel(for: m) { return vm }
-      }
-    }
-    return nil
-  }()
-  private static let groups: [String: String] = [
-    "clothes": "Clothes", "hanging clothes": "Clothes", "folded clothes": "Clothes", "dress": "Clothes", "jacket": "Clothes",
-    "shoes": "Shoes", "book": "Books", "plate": "Plates", "cup": "Cups", "bowl": "Bowls", "bottle": "Bottles",
-    "toy": "Toys", "stuffed toy": "Toys", "pillow": "Pillows", "box": "Boxes", "cooking pot": "Pots and pans",
-    "frying pan": "Pots and pans", "picture frame": "Picture frames", "chair": "Chairs",
-  ]
+  private let sequence = VNSequenceRequestHandler()
+  private let motion = CMMotionManager()
+  private var scanning = false
+  private var lastScan = Date.distantPast
 
   // main thread
   private var layers: [Int: (frame: CAShapeLayer, card: UIVisualEffectView, stack: UIStackView, title: UILabel, line: UILabel)] = [:]
@@ -110,6 +100,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    if motion.isGyroAvailable { motion.gyroUpdateInterval = 1.0 / 30; motion.startGyroUpdates() }
     queue.async { if !self.session.isRunning { self.session.startRunning() } }
   }
 
@@ -319,19 +310,10 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     ])
   }
 
-  // MARK: live detection (on the iPhone)
-  // v0.13.16: only what is visible on the screen, only steady and confident items, one full card (the item in the middle,
-  // like Google Lens), small name dots for the rest, groups only for items close together, Tarahum AI only for the middle item.
-
-  private static let ignore: Set<String> = ["indoor", "structure", "room", "interior_room", "wall", "floor", "wood_processed", "furniture",
-    "material", "textile", "machine", "consumer_electronics", "container", "people", "adult", "ceiling", "office_supplies", "housewares", "tableware",
-    // background words in the detector's list: they absorb false guesses and are never shown
-    "door", "window", "wall socket", "light switch", "ceiling light", "person", "hand", "clothes hanger"]
-
-  private static func pretty(_ id: String) -> String {
-    let s = id.replacingOccurrences(of: "_", with: " ")
-    return s.prefix(1).uppercased() + s.dropFirst()
-  }
+  // MARK: live reading
+  // v0.13.17: Tarahum AI (Gemini) finds, names and counts the items in view – the on-device guesses were too often wrong.
+  // Between readings the iPhone keeps each tag locked on its item with Apple's object tracker (many times a second, offline),
+  // so tags follow the camera. A new reading is made when the camera turns to something new, never more often than needed.
 
   /// Part of the camera frame (0..1) that is actually on the screen (the preview fills the screen and cuts the sides).
   private func visibleArea(_ frame: CGSize) -> CGRect {
@@ -342,65 +324,102 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     return CGRect(x: (1 - vw) / 2, y: (1 - vh) / 2, width: vw, height: vh)
   }
 
+  /// How much the phone has turned since the last reading (radians, from the gyroscope).
+  private var turned: Double = 0
+  private var lastGyro = Date()
+
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
     guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
     latestBuffer = pb
-    if busy || Date().timeIntervalSince(lastRun) < 0.1 { return }
+    if busy || Date().timeIntervalSince(lastRun) < 0.06 { return }
     busy = true
     lastRun = Date()
     frameSize = CGSize(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb))
     defer { busy = false }
     let visible = visibleArea(frameSize)
+    let now = Date()
 
-    let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
-    var raw: [(box: CGRect, label: String, conf: Float)] = []
-    if let model = detector {
-      let req = VNCoreMLRequest(model: model)
-      req.imageCropAndScaleOption = .scaleFill    // the model takes the same 3:4 shape as the frame: nothing is squashed
-      try? handler.perform([req])
-      for o in (req.results as? [VNRecognizedObjectObservation] ?? []) {
-        guard let top = o.labels.first, top.confidence >= 0.45, !ItemScannerController.ignore.contains(top.identifier) else { continue }
+    if let r = motion.gyroData?.rotationRate {
+      turned += (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot() * min(0.2, now.timeIntervalSince(lastGyro))
+    }
+    lastGyro = now
+
+    // follow every tagged item
+    if !tracks.isEmpty {
+      let reqs = tracks.compactMap { $0.tracker }
+      try? sequence.perform(reqs, on: pb, orientation: .up)
+      for t in tracks {
+        guard let req = t.tracker, let o = req.results?.first as? VNDetectedObjectObservation else { t.lost += 1; continue }
+        req.inputObservation = o
         let b = o.boundingBox
-        raw.append((CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), top.identifier, top.confidence))
+        t.box = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+        if o.confidence < 0.3 { t.lost += 1 } else { t.lost = 0; t.lastSeen = now }
       }
-    } else {
-      let sal = VNGenerateObjectnessBasedSaliencyImageRequest()
-      try? handler.perform([sal])
-      if let r = sal.results?.first as? VNSaliencyImageObservation, let objs = r.salientObjects {
-        for o in objs.prefix(2) {
-          let b = o.boundingBox
-          raw.append((CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), "item", 0.5))
-        }
+      // gone: lost by the tracker, or out of the screen
+      tracks.removeAll { t in
+        let inside = t.box.intersection(visible)
+        let gone = t.lost > 8 || inside.isNull || inside.width * inside.height < t.box.width * t.box.height * 0.35
+        if gone { t.tracker?.isLastFrame = true }
+        return gone
       }
     }
 
-    // only what is on the screen: mostly inside the visible part, clipped to it
-    var onScreen: [(box: CGRect, label: String, conf: Float)] = []
-    for r in raw {
-      let inside = r.box.intersection(visible)
-      guard !inside.isNull, inside.width * inside.height >= r.box.width * r.box.height * 0.6, visible.contains(CGPoint(x: r.box.midX, y: r.box.midY)) else { continue }
-      onScreen.append((inside, r.label, r.conf))
+    // a new reading: at the start, when the camera has turned to something new, or when nothing is tagged in the middle
+    let centre = CGPoint(x: visible.midX, y: visible.midY)
+    let middleTagged = tracks.contains { $0.box.insetBy(dx: -0.05, dy: -0.05).contains(centre) }
+    let still = (motion.gyroData?.rotationRate).map { ($0.x * $0.x + $0.y * $0.y + $0.z * $0.z).squareRoot() < 0.35 } ?? true
+    let due = tracks.isEmpty || turned > 0.45 || (!middleTagged && now.timeIntervalSince(lastScan) > 2.5)
+    if due && still && !scanning && now.timeIntervalSince(lastScan) > 2.8 && !baseUrl.isEmpty,
+       let jpeg = cropJpeg(pb, box: visible, maxSide: 1024) {
+      scanning = true
+      lastScan = now
+      turned = 0
+      let area = visible
+      send(jpeg) { [weak self] items in
+        guard let self = self else { return }
+        self.queue.async { self.scanning = false; if let items = items { self.adopt(items, area: area) } }
+      }
     }
 
-    // groups (clothes, plates, toys …): only items close to each other are joined and counted
-    var found: [Found] = []
-    var groups: [String: [CGRect]] = [:]
-    for r in onScreen {
-      if let g = ItemScannerController.groups[r.label] { groups[g, default: []].append(r.box) }
-      else { found.append(Found(box: r.box, label: ItemScannerController.pretty(r.label), count: 1, conf: r.conf)) }
+    // focus: the item in the middle of the screen
+    func dist(_ t: Track) -> CGFloat { hypot(t.box.midX - centre.x, t.box.midY - centre.y) }
+    var focus = tracks.first { $0.id == focusId }
+    if let best = tracks.min(by: { dist($0) < dist($1) }), focus == nil || dist(best) < dist(focus!) - 0.08 { focus = best }
+    focusId = focus?.id
+    let snapshot: [Shown] = tracks.prefix(8).map { t in
+      let isFocus = t.id == focus?.id
+      return Shown(id: t.id, box: t.box, title: t.title, line: isFocus ? t.line : "", focus: isFocus, hint: t.title)
     }
-    for (g, boxes) in groups {
-      var clusters: [[CGRect]] = []
-      for b in boxes {
-        let near = b.insetBy(dx: -max(0.04, b.width * 0.5), dy: -max(0.04, b.height * 0.3))
-        if let i = clusters.firstIndex(where: { $0.contains { $0.intersects(near) } }) { clusters[i].append(b) } else { clusters.append([b]) }
+    let status = tracks.isEmpty ? (scanning ? L("✦ Tarahum AI is looking…", "✦ ذكاء تراحم يبحث…") : L("Point at the items", "وجّه الكاميرا إلى المواد")) : nil
+    let fs = frameSize
+    DispatchQueue.main.async { self.draw(snapshot, frame: fs); self.showStatus(status) }
+  }
+
+  /// Items read by Tarahum AI become tags; one that is already tagged (same place) keeps its tag and gets the new details.
+  private func adopt(_ items: [AiItem], area: CGRect) {
+    for it in items {
+      // the box is relative to the part of the frame that was sent (the visible area)
+      let b = CGRect(x: area.minX + it.box.minX * area.width, y: area.minY + it.box.minY * area.height,
+                     width: it.box.width * area.width, height: it.box.height * area.height)
+      guard b.width > 0.02, b.height > 0.02 else { continue }
+      if let t = tracks.first(where: { iou($0.box, b) > 0.4 }) {
+        t.title = it.title; t.line = it.line
+        continue
       }
-      for c in clusters {
-        let u = c.dropFirst().reduce(c[0]) { $0.union($1) }
-        found.append(Found(box: u, label: g, count: c.count, conf: 0.6))
-      }
+      let t = Track(id: nextId, box: b, label: it.title)
+      nextId += 1
+      t.title = it.title; t.line = it.line
+      let obs = VNDetectedObjectObservation(boundingBox: CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height))
+      let req = VNTrackObjectRequest(detectedObjectObservation: obs)
+      req.trackingLevel = .accurate
+      t.tracker = req
+      tracks.append(t)
     }
-    update(found, buffer: pb, visible: visible)
+    // Apple's tracker follows up to about 10 items at once
+    if tracks.count > 10 {
+      for t in tracks.prefix(tracks.count - 10) { t.tracker?.isLastFrame = true }
+      tracks.removeFirst(tracks.count - 10)
+    }
   }
 
   private func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
@@ -410,110 +429,80 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     return inter / (a.width * a.height + b.width * b.height - inter)
   }
 
-  /// Each found item continues the track of the same item (same name, overlapping). Tracks are shown only once steady.
-  private func update(_ found: [Found], buffer: CVPixelBuffer, visible: CGRect) {
-    let now = Date()
-    var used = Set<Int>()
-    for f in found {
-      let candidates = tracks.filter { !used.contains($0.id) && ($0.label == f.label || ($0.detail != nil && iou($0.box, f.box) > 0.55)) }
-      if let t = candidates.max(by: { iou($0.box, f.box) < iou($1.box, f.box) }), iou(t.box, f.box) > 0.3 {
-        t.box = CGRect(x: t.box.minX * 0.5 + f.box.minX * 0.5, y: t.box.minY * 0.5 + f.box.minY * 0.5,
-                       width: t.box.width * 0.5 + f.box.width * 0.5, height: t.box.height * 0.5 + f.box.height * 0.5)
-        t.count = f.count
-        t.lastSeen = now
-        t.hits += 1
-        used.insert(t.id)
-      } else {
-        let t = Track(id: nextId, box: f.box, label: f.label)
-        t.count = f.count
-        nextId += 1
-        tracks.append(t)
-        used.insert(t.id)
-      }
-    }
-    tracks.removeAll { now.timeIntervalSince($0.lastSeen) > 0.5 }
-    let steady = tracks.filter { $0.hits >= 3 && now.timeIntervalSince($0.firstSeen) > 0.35 }
-
-    // the item in the middle of the screen gets the full card (kept unless another one is clearly more central)
-    let centre = CGPoint(x: visible.midX, y: visible.midY)
-    func dist(_ t: Track) -> CGFloat { hypot(t.box.midX - centre.x, t.box.midY - centre.y) }
-    var focus = steady.first { $0.id == focusId }
-    if let best = steady.min(by: { dist($0) < dist($1) }), focus == nil || dist(best) < dist(focus!) - 0.08 { focus = best }
-    focusId = focus?.id
-
-    if let f = focus { askDetails(f, buffer) }
-    let snapshot: [Shown] = steady.prefix(8).map { t in
-      let isFocus = t.id == focus?.id
-      let title = t.detail.map { t.count > 1 ? "\($0.title) ×\(t.count)" : $0.title } ?? (isFocus ? L("✦ Scanning…", "✦ جارٍ الفحص…") : t.name)
-      return Shown(id: t.id, box: t.box, title: title, line: isFocus ? (t.detail?.line ?? "") : "", focus: isFocus,
-                   hint: t.detail.map { t.count > 1 ? "\($0.title) ×\(t.count)" : $0.title } ?? t.name)
-    }
-    let fs = frameSize
-    DispatchQueue.main.async { self.draw(snapshot, frame: fs) }
-  }
-
-  // MARK: Tarahum AI for the item in the middle
-
-  private func askDetails(_ t: Track, _ buffer: CVPixelBuffer) {
-    guard t.detail == nil, !t.asked, !asking, Date().timeIntervalSince(lastAsk) > 1.1, !baseUrl.isEmpty,
-          let jpeg = cropJpeg(buffer, box: t.box, maxSide: 768) else { return }
-    asking = true
-    lastAsk = Date()
-    t.asked = true
-    let id = t.id
-    send(jpeg) { [weak self] detail in
-      guard let self = self else { return }
-      self.queue.async {
-        self.asking = false
-        if let tr = self.tracks.first(where: { $0.id == id }) {
-          if let d = detail { tr.detail = d } else { tr.asked = false }
-        }
-      }
-    }
-  }
-
   private func cropJpeg(_ buffer: CVPixelBuffer, box: CGRect, maxSide: CGFloat) -> Data? {
     let img = CIImage(cvPixelBuffer: buffer)
     let w = img.extent.width, h = img.extent.height
-    let m: CGFloat = 0.06
-    let r = CGRect(x: (box.minX - box.width * m) * w, y: (1 - box.maxY - box.height * m) * h,
-                   width: box.width * (1 + 2 * m) * w, height: box.height * (1 + 2 * m) * h).intersection(img.extent)
+    let r = CGRect(x: box.minX * w, y: (1 - box.maxY) * h, width: box.width * w, height: box.height * h).intersection(img.extent)
     guard r.width > 20, r.height > 20 else { return nil }
     let s = min(1, maxSide / max(r.width, r.height))
     let part = img.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY)).transformed(by: CGAffineTransform(scaleX: s, y: s))
     guard let cg = ci.createCGImage(part, from: part.extent) else { return nil }
-    return UIImage(cgImage: cg).jpegData(compressionQuality: 0.75)
+    return UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)
   }
 
-  private func send(_ jpeg: Data, done: @escaping (Detail?) -> Void) {
-    guard let url = URL(string: baseUrl + "/api/ai/live-scan?single=true") else { done(nil); return }
-    var req = URLRequest(url: url, timeoutInterval: 15)
+  private struct AiItem { let box: CGRect; let title: String; let line: String }
+
+  private func send(_ jpeg: Data, done: @escaping ([AiItem]?) -> Void) {
+    guard let url = URL(string: baseUrl + "/api/ai/live-scan") else { done(nil); return }
+    var req = URLRequest(url: url, timeoutInterval: 20)
     req.httpMethod = "POST"
     let boundary = "ft\(Int(Date().timeIntervalSince1970 * 1000))"
     req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
     if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     var body = Data()
-    body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"frame\"; filename=\"item.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".data(using: .utf8)!)
+    body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"frame\"; filename=\"view.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".data(using: .utf8)!)
     body.append(jpeg)
     body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
     req.httpBody = body
     URLSession.shared.dataTask(with: req) { data, _, _ in
-      guard let data = data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            json["ok"] as? Bool == true, let items = json["items"] as? [[String: Any]], let it = items.first else { done(nil); return }
-      let type = it["type"] as? String ?? ""
-      let brand = (it["brand"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-      var parts: [String] = []
-      let score = (it["score"] as? NSNumber)?.intValue
-      if let s = score { parts.append(self.L("Condition", "الحالة") + " \(s)%") }
-      if let s = score, s < 65 {
-        parts.append(self.L("Not fit to collect", "غير صالح للاستلام"))
-      } else {
-        let lo = (it["valueLowAed"] as? NSNumber)?.intValue, hi = (it["valueHighAed"] as? NSNumber)?.intValue
-        if let lo = lo { parts.append(hi != nil && hi != lo ? "\(lo)–\(hi!) AED" : "\(lo) AED") }
+      guard let data = data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { done(nil); return }
+      if json["ok"] as? Bool != true {
+        if let m = json["message"] as? String { DispatchQueue.main.async { self.showStatus(m) } }
+        done(nil); return
       }
-      if it["branded"] as? Bool == true { parts.append(self.L("authenticity not checked", "لم يتم التحقق من الأصالة")) }
-      done(Detail(title: brand == nil ? type : "\(type) · \(brand!)", line: parts.joined(separator: "  ·  ")))
+      var out: [AiItem] = []
+      for it in json["items"] as? [[String: Any]] ?? [] {
+        guard let bx = it["box"] as? [NSNumber], bx.count == 4 else { continue }
+        let y0 = CGFloat(bx[0].doubleValue) / 1000, x0 = CGFloat(bx[1].doubleValue) / 1000
+        let y1 = CGFloat(bx[2].doubleValue) / 1000, x1 = CGFloat(bx[3].doubleValue) / 1000
+        let type = it["type"] as? String ?? ""
+        let brand = (it["brand"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let count = (it["count"] as? NSNumber)?.intValue ?? 1
+        var parts: [String] = []
+        let score = (it["score"] as? NSNumber)?.intValue
+        if let s = score { parts.append(self.L("Condition", "الحالة") + " \(s)%") }
+        if let s = score, s < 65 {
+          parts.append(self.L("Not fit to collect", "غير صالح للاستلام"))
+        } else {
+          let lo = (it["valueLowAed"] as? NSNumber)?.intValue, hi = (it["valueHighAed"] as? NSNumber)?.intValue
+          if let lo = lo { parts.append(hi != nil && hi != lo ? "\(lo)–\(hi!) AED" : "\(lo) AED") }
+        }
+        if it["branded"] as? Bool == true { parts.append(self.L("authenticity not checked", "لم يتم التحقق من الأصالة")) }
+        var title = brand == nil ? type : "\(type) · \(brand!)"
+        if count > 1 { title += " ×\(count)" }
+        out.append(AiItem(box: CGRect(x: min(x0, x1), y: min(y0, y1), width: abs(x1 - x0), height: abs(y1 - y0)), title: title,
+                          line: parts.joined(separator: "  ·  ")))
+      }
+      done(out)
     }.resume()
+  }
+
+  private var statusPill: UIVisualEffectView?
+  private func showStatus(_ text: String?) {
+    if statusPill == nil {
+      let p = glass()
+      let l = UILabel(); l.tag = 5; l.textColor = .white; l.font = .systemFont(ofSize: 14, weight: .heavy); l.textAlignment = .center
+      p.contentView.addSubview(l)
+      p.isUserInteractionEnabled = false
+      view.insertSubview(p, belowSubview: hint)
+      statusPill = p
+    }
+    guard let p = statusPill, let l = p.contentView.viewWithTag(5) as? UILabel else { return }
+    p.isHidden = text == nil
+    l.text = text
+    let w = min(view.bounds.width - 40, l.intrinsicContentSize.width + 32)
+    p.frame = CGRect(x: (view.bounds.width - w) / 2, y: view.bounds.height * 0.45, width: w, height: 40)
+    l.frame = p.contentView.bounds
   }
 
   // MARK: drawing
@@ -649,6 +638,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   @objc private func onShutter() { capture(box: nil, title: nil) }
 
   @objc private func onDone() {
+    motion.stopGyroUpdates()
     session.stopRunning()
     dismiss(animated: true) { self.completion?(self.shots) }
   }

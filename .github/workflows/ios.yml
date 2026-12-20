@@ -25,33 +25,6 @@ jobs:
           channel: stable
           cache: true
 
-      # v0.13.15: on-device item detector for the live item camera. Built once (YOLO-World + Tarahum's item list → Core ML)
-      # and kept as the release "item-model-v2"; later builds only download it. Delete that release to build it again.
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Item detector model
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          DEST=mobile/packages/ft_vision/ios/Resources
-          mkdir -p "$DEST"
-          if gh release download item-model-v2 -p ItemDetector.mlmodelc.zip -D /tmp/model 2>/dev/null; then
-            echo "model downloaded"
-          else
-            pip install -q "torch==2.5.1" "torchvision==0.20.1" "numpy<2" "ultralytics==8.3.40" "coremltools==8.1" "git+https://github.com/ultralytics/CLIP.git"
-            (cd tools/item-model && python export.py && PKG=$(ls -d *.mlpackage | head -1) && python check.py "$PKG" test \
-              && xcrun coremlcompiler compile "$PKG" out \
-              && mv out/*.mlmodelc ItemDetector.mlmodelc && zip -qr ItemDetector.mlmodelc.zip ItemDetector.mlmodelc)
-            mkdir -p /tmp/model && cp tools/item-model/ItemDetector.mlmodelc.zip /tmp/model/
-            gh release create item-model-v2 /tmp/model/ItemDetector.mlmodelc.zip --title "Item detector model v2" \
-              --notes "YOLO-World v2 (s) with Tarahum's donated-item list, Core ML + NMS. Ultralytics, AGPL-3.0." --prerelease || true
-          fi
-          (cd "$DEST" && rm -rf ItemDetector.mlmodelc && unzip -q /tmp/model/ItemDetector.mlmodelc.zip)
-          ls -la "$DEST/ItemDetector.mlmodelc"
-
       - name: Build iPhone app
         shell: bash
         working-directory: mobile

@@ -164,12 +164,12 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
 
     // ================================================================== v0.13.13: live item camera
     private bool liteFirst;
-    public record LiveItem(int[] Box, string Type, string? Brand, int? Score, decimal? ValueLowAed, decimal? ValueHighAed, bool Branded, bool Electrical);
+    public record LiveItem(int[] Box, string Type, string? Brand, int? Score, decimal? ValueLowAed, decimal? ValueHighAed, bool Branded, bool Electrical, int Count = 1);
 
     private static readonly Dictionary<string, JsonElement> LiveSchema = Schema("""
         {"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object",
-          "required":["box","type","brand","score","valueLowAed","valueHighAed","branded","electrical"],
-          "properties":{"box":{"type":"array","items":{"type":"integer"}},"type":{"type":"string"},"brand":{"type":["string","null"]},
+          "required":["box","type","count","brand","score","valueLowAed","valueHighAed","branded","electrical"],
+          "properties":{"box":{"type":"array","items":{"type":"integer"}},"type":{"type":"string"},"count":{"type":"integer"},"brand":{"type":["string","null"]},
             "score":{"type":["integer","null"]},"valueLowAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},
             "branded":{"type":"boolean"},"electrical":{"type":"boolean"}}}}}}
         """);
@@ -193,14 +193,22 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             {FakeGoodsRule}
             Return only the JSON.
             """ : $"""
-            Live camera of a charity's collection team in the UAE. List the donated items in view (at most 6, largest first; ignore walls,
-            floor, people). For each: box = [ymin, xmin, ymax, xmax] on a 0-1000 scale; type = short English name ("55-inch TV", "3-seater sofa");
-            brand if a logo is visible, else null; score = condition 0-100; valueLowAed / valueHighAed = fair UAE value of this used item in
-            this condition (not a quick-sale price); electrical = needs power.
+            Live camera of a charity's collection team in the UAE, at a donor's home. List the items in view that could be donated
+            (at most 8, the biggest and most central first). Do NOT list walls, floor, ceiling, doors, windows, light switches,
+            sockets, ceiling lights, air-conditioner units fixed to the wall, curtains rails or people.
+            For each item:
+            - box = [ymin, xmin, ymax, xmax] on a 0-1000 scale, tight around that item only
+            - type = a short, specific English name ("2-door wooden wardrobe", "55-inch LED TV", "white hard-shell suitcase",
+              "Creality 3D printer", "king-size bed"); for a group of the same things (clothes on a rail, plates, toys, shoes)
+              one entry for the whole group, with type naming what they are ("shirts and dresses") and count = how many you
+              can see; count = 1 for a single item
+            - brand if a logo or a clearly recognisable design is visible, else null
+            - score = condition 0-100; valueLowAed / valueHighAed = fair UAE value of the item (or the whole group) used, in
+              this condition, not a quick-sale price; electrical = needs power
             {FakeGoodsRule}
             Return only the JSON.
             """;
-        liteFirst = !single;   // v0.13.16: the single middle item is read with Flash (more accurate); it is asked once per item
+        liteFirst = false;   // v0.13.17: Flash for every live reading (names and counts must be right)   // v0.13.16: the single middle item is read with Flash (more accurate); it is asked once per item
         try
         {
             var json = await AskAsync(prompt, LiveSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true);
@@ -211,7 +219,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 var box = x.TryGetProperty("box", out var b) && b.ValueKind == JsonValueKind.Array ? b.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Number).Select(v => Math.Clamp((int)v.GetDouble(), 0, 1000)).ToArray() : [];
                 if (box.Length != 4) continue;
                 list.Add(new LiveItem(box, Str(x, "type") ?? "Item", Str(x, "brand"), Int(x, "score"), Dec(x, "valueLowAed"), Dec(x, "valueHighAed"),
-                    x.TryGetProperty("branded", out var br) && br.ValueKind == JsonValueKind.True, x.TryGetProperty("electrical", out var el) && el.ValueKind == JsonValueKind.True));
+                    x.TryGetProperty("branded", out var br) && br.ValueKind == JsonValueKind.True, x.TryGetProperty("electrical", out var el) && el.ValueKind == JsonValueKind.True,
+                    Math.Max(1, Int(x, "count") ?? 1)));
             }
             return list;
         }
