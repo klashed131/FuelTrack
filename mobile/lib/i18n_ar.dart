@@ -675,7 +675,6 @@ const arDict = <String, String>{
   "Language, password, app version": "اللغة، كلمة المرور، إصدار التطبيق",
   "Decision": "القرار",
   "Accepted": "مقبول",
-  "Rejected": "مرفوض",
   "Does it work?": "هل يعمل؟",
   "Works": "يعمل",
   "Doesn't work": "لا يعمل",
