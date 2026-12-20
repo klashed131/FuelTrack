@@ -41,7 +41,7 @@ public record ItemGroup(string Category, string? CategoryAr, string? Description
 
 /// <summary>v0.13.10: today's UAE prices for one item, looked up online by Tarahum AI.</summary>
 public record PriceCheck(decimal? NewPriceAed, decimal? UsedLowAed, decimal? UsedHighAed, decimal? ValueAed, decimal? ValueHighAed,
-    string? Model, string? Note, bool Searched);
+    string? Model, string? Note, bool Searched, string? Brand = null, string? ProductName = null, bool Exact = false);
 
 public record DocReading(string? Kind, string? Title, string? Date, string? ExpiryDate, string? ReferenceNo, decimal? CostAed,
     double? OdometerKm, string? Workshop, string? PlateNo, string? Details);
@@ -95,6 +95,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         - category: a short English name (Sofa, Cupboard, TV, Bed, Mattress, Fridge, Washing machine, Toys, Plates, Boxes...)
         - categoryAr: the same in Arabic
         - description: short details, e.g. "5-seater sofa set", "cupboard, 6 doors", "TV, 55 inch"; descriptionAr in Arabic
+        - model: if a model number or product name is readable on the item or a sticker, add it to description
         - brand: look closely for a logo or name (TV bezel and stand, appliance door and control panel, furniture labels).
           When none is visible but the design clearly belongs to one maker, give it and add "(likely)"; otherwise "Unknown"
         - size: a rough size (e.g. "about 2 m wide") or null
@@ -153,8 +154,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
 
     // ================================================================== v0.13.10: item prices checked online
     private static readonly Dictionary<string, JsonElement> PriceSchema = Schema("""
-        {"type":"object","additionalProperties":false,"required":["model","newPriceAed","usedLowAed","usedHighAed","valueAed","valueHighAed","note"],
-         "properties":{"model":{"type":["string","null"]},"newPriceAed":{"type":["number","null"]},"usedLowAed":{"type":["number","null"]},
+        {"type":"object","additionalProperties":false,"required":["brand","productName","exact","model","newPriceAed","usedLowAed","usedHighAed","valueAed","valueHighAed","note"],
+         "properties":{"brand":{"type":["string","null"]},"productName":{"type":["string","null"]},"exact":{"type":"boolean"},"model":{"type":["string","null"]},"newPriceAed":{"type":["number","null"]},"usedLowAed":{"type":["number","null"]},
            "usedHighAed":{"type":["number","null"]},"valueAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},"note":{"type":"string"}}}
         """);
 
@@ -162,9 +163,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     /// Looks up today's UAE prices for a recognised item with Google Search (Gemini 2.5 Flash; the free key allows it):
     /// the new price, what the same item sells for used, and its value in the condition the team recorded.
     /// </summary>
-    public async Task<PriceCheck?> PriceCheckAsync(ItemGroup g, string condition, int? score, CancellationToken ct = default)
+    public async Task<PriceCheck?> PriceCheckAsync(ItemGroup g, string condition, int? score, CancellationToken ct = default, byte[]? photo = null)
     {
         var prompt = $"""
+            {(photo is null ? "" : "The photo shows the item. Look at its design, logos, labels and stickers.")}
             A charity in the UAE collected this donated item and needs its fair value today, in AED.
             Item: {g.Category}. Details: {g.Description}. Brand: {g.Brand}. Size: {g.Size ?? "unknown"}.
             Condition recorded by the team: {condition}{(score is int sc ? $" ({sc}/100)" : "")}. Notes: {g.ConditionNote}.
@@ -175,14 +177,20 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                (Dubizzle, Amazon.ae Renewed, used-goods shops) - real listing prices, typical range.
             3. valueAed / valueHighAed: the fair value of THIS item in the recorded condition: within the used range,
                towards its top for New / Excellent, the middle for Good. Never a quick-sale price and never above the new price.
+            First identify the item as exactly as you can (search the web with what you see: brand, design, size, labels):
+            brand: the maker (null if unknown). productName: the product's real name and specification, e.g.
+            "Samsung 55\" Crystal UHD 4K Smart TV (CU7000)" or "IKEA HEMNES 3-drawer chest, white". exact: true only when you are
+            confident it is this exact product (a visible model number, or a design that clearly matches); otherwise false and
+            productName is the closest match.
             model: the model you based the prices on (or "similar: ..."). note: one short English line naming where the prices
             come from. Return only the JSON.
             """;
         searchUsed = false;
-        var json = await AskAsync(prompt, PriceSchema, webSearch: true, ct, []);
+        var json = await AskAsync(prompt, PriceSchema, webSearch: true, ct, photo is null ? [] : [(photo, "image/jpeg")]);
         if (json is not JsonElement j) return null;
         return new PriceCheck(Dec(j, "newPriceAed"), Dec(j, "usedLowAed"), Dec(j, "usedHighAed"), Dec(j, "valueAed"), Dec(j, "valueHighAed"),
-            Str(j, "model"), Str(j, "note"), searchUsed);
+            Str(j, "model"), Str(j, "note"), searchUsed, Str(j, "brand"), Str(j, "productName"),
+            j.TryGetProperty("exact", out var ex) && ex.ValueKind == JsonValueKind.True);
     }
     private bool searchUsed;
 

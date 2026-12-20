@@ -346,6 +346,14 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
             ValueCondition = item.Condition.ToString(),
         };
         item.AiJson = System.Text.Json.JsonSerializer.Serialize(g);
+        // v0.13.12: the brand and real product name found online are written on the item (name stays the category)
+        if (!string.IsNullOrWhiteSpace(p.Brand) && (string.IsNullOrWhiteSpace(item.Brand) || item.Brand.StartsWith("Unknown", StringComparison.OrdinalIgnoreCase) || item.Brand.Contains("(likely)")))
+            item.Brand = Trim(p.Brand + (p.Exact ? "" : " (likely)"), 100);
+        if (!string.IsNullOrWhiteSpace(p.ProductName))
+        {
+            item.Description = Trim((p.Exact ? "" : "Closest match: ") + p.ProductName, 300);
+            item.DescriptionAr = null;
+        }
         SetValue(item);
     }
 

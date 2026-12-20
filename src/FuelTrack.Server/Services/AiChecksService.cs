@@ -170,7 +170,8 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             ItemGroup? g = null;
             try { g = JsonSerializer.Deserialize<ItemGroup>(i.AiJson!); } catch { }
             if (g is null || g.Category is "Item") continue;
-            var p = await ai.PriceCheckAsync(g, i.Condition.ToString(), i.AiScore, ct);
+            g = g with { Description = i.Description, Brand = i.Brand };
+            var p = await ai.PriceCheckAsync(g, i.Condition.ToString(), i.AiScore, ct, Read(files, i.PhotoPath));
             if (p is null) { await db.SaveChangesAsync(ct); break; }
             FleetCollectionService.ApplyPriceCheck(i, p);
             if (i.DayId is Guid dd) touchedDays.Add(dd);
