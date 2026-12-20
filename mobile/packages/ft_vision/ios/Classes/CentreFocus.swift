@@ -8,7 +8,7 @@
 import CoreImage
 import UIKit
 import Vision
-#if canImport(FoundationModels)
+#if compiler(>=6.4) && canImport(FoundationModels)
 import FoundationModels
 #endif
 
@@ -21,6 +21,7 @@ final class CentreFocus {
 
   /// iOS 27: Apple's segmentation model is downloaded the first time (a few MB); until then the older cut-out is used.
   static func prepare() {
+    #if compiler(>=6.4)
     if #available(iOS 27.0, *) {
       Task.detached(priority: .utility) {
         let r = GenerateIterativeSegmentationRequest(seedPoint: NormalizedPoint(x: 0.5, y: 0.5))
@@ -32,12 +33,14 @@ final class CentreFocus {
         }
       }
     }
+    #endif
   }
 
   // MARK: live outline of the item in the middle
 
   /// The object at point `p` (0..1, origin top-left) of a small camera picture.
   static func object(in img: CGImage, at p: CGPoint, done: @escaping (Found?) -> Void) {
+    #if compiler(>=6.4)
     if #available(iOS 27.0, *), ready27 {
       Task.detached(priority: .userInitiated) {
         var req = GenerateIterativeSegmentationRequest(seedPoint: NormalizedPoint(x: p.x, y: 1 - p.y))
@@ -48,6 +51,7 @@ final class CentreFocus {
       }
       return
     }
+    #endif
     done(fallback(img, at: p))
   }
 
@@ -77,8 +81,10 @@ final class CentreFocus {
   }
 
   private static func maskOf(_ b: CVPixelBuffer) -> Found? { gray(CIImage(cvPixelBuffer: b)) }
+  #if compiler(>=6.4)
   @available(iOS 26.0, *)
   private static func maskOf(_ b: CVReadOnlyPixelBuffer) -> Found? { b.withUnsafeBuffer { gray(CIImage(cvPixelBuffer: $0)) } }
+  #endif
 
   /// A small grey copy of the mask, with the object's box and size.
   private static func gray(_ m: CIImage) -> Found? {
@@ -131,7 +137,7 @@ final class CentreFocus {
   // MARK: on-device name (iOS 27, Apple Intelligence)
 
   static func name(_ img: CGImage, done: @escaping (String?) -> Void) {
-    #if canImport(FoundationModels)
+    #if compiler(>=6.4) && canImport(FoundationModels)
     if #available(iOS 27.0, *) {
       Task.detached(priority: .userInitiated) { done(await name27(img)) }
       return
@@ -140,7 +146,7 @@ final class CentreFocus {
     done(nil)
   }
 
-  #if canImport(FoundationModels)
+  #if compiler(>=6.4) && canImport(FoundationModels)
   @available(iOS 27.0, *)
   private static func name27(_ img: CGImage) async -> String? {
     guard SystemLanguageModel.default.isAvailable else { return nil }
@@ -163,6 +169,7 @@ final class CentreFocus {
 
   /// `img` is the photo cropped around the item with a 4% margin; the item is the inner part.
   static func cut(_ img: CGImage) async -> CGImage? {
+    #if compiler(>=6.4)
     guard #available(iOS 27.0, *), ready27 else { return nil }
     let m: CGFloat = 0.04 / 1.08
     var req = GenerateIterativeSegmentationRequest(seedBox: NormalizedRect(x: m, y: m, width: 1 - 2 * m, height: 1 - 2 * m))
@@ -170,12 +177,19 @@ final class CentreFocus {
     try? req.addIncludedPoint(NormalizedPoint(x: 0.5, y: 0.5))
     guard let o = try? await ImageRequestHandler(img).perform(req) else { return nil }
     return whiteBackground(img, o.pixelBuffer)
+    #else
+    return nil
+    #endif
   }
+
+  #if compiler(>=6.4)
 
   @available(iOS 27.0, *)
   private static func whiteBackground(_ img: CGImage, _ b: CVPixelBuffer) -> CGImage? { compose(img, CIImage(cvPixelBuffer: b)) }
   @available(iOS 27.0, *)
   private static func whiteBackground(_ img: CGImage, _ b: CVReadOnlyPixelBuffer) -> CGImage? { b.withUnsafeBuffer { compose(img, CIImage(cvPixelBuffer: $0)) } }
+
+  #endif
 
   /// The item on white, cropped to the item with a small border.
   private static func compose(_ img: CGImage, _ mask: CIImage) -> CGImage? {
