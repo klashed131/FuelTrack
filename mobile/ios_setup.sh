@@ -24,10 +24,24 @@ pb "Add :NSAppTransportSecurity dict"
 pb "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true"
 pb "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
 
-# Minimum iOS 14 (Apple Vision text recognition, camera & location plugins)
-sed -i '' "s/^# platform :ios.*/platform :ios, '14.0'/" ios/Podfile || true
-grep -q "^platform :ios" ios/Podfile || sed -i '' "1s/^/platform :ios, '14.0'\n/" ios/Podfile
-sed -i '' -E "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = 14.0;/g" ios/Runner.xcodeproj/project.pbxproj
+# Minimum iOS 15 (Xcode 27 builds iOS 15 and newer; Apple Vision, camera & location plugins)
+sed -i '' "s/^# platform :ios.*/platform :ios, '15.0'/" ios/Podfile || true
+grep -q "^platform :ios" ios/Podfile || sed -i '' "1s/^/platform :ios, '15.0'\n/" ios/Podfile
+sed -i '' -E "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g" ios/Runner.xcodeproj/project.pbxproj
+sed -i '' -E "s/MinimumOSVersion<\/key>[[:space:]]*<string>[0-9.]+/MinimumOSVersion<\/key><string>15.0/" ios/Flutter/AppFrameworkInfo.plist || true
+# every plugin (pod) too: older plugins ask for iOS 9 or 12, which Xcode 27 no longer builds
+python3 - <<'PY'
+p = 'ios/Podfile'
+s = open(p).read()
+hook = "    target.build_configurations.each { |c| c.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0' }\n"
+key = "flutter_additional_ios_build_settings(target)\n"
+if hook not in s:
+    if key in s:
+        s = s.replace(key, key + hook)
+    else:
+        s += "\npost_install do |installer|\n  installer.pods_project.targets.each do |target|\n" + hook + "  end\nend\n"
+open(p, 'w').write(s)
+PY
 
 # Tarahum app icon + launch screen emblem
 rm -rf ios/Runner/Assets.xcassets/AppIcon.appiconset ios/Runner/Assets.xcassets/LaunchImage.imageset
