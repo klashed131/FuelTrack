@@ -1,0 +1,13 @@
+== Flutter
+Flutter 3.50.3 • channel stable • https://github.com/flutter/flutter.git
+Framework • revision 493b58a7f9 (10 days ago) • 2026-12-10 11:52:49 -0800
+Engine • hash c2f14115add05f48beb96e5b5fbd13086b6e8dd7 (revision 9512202666) (11 days ago) • 2026-12-10 00:27:21.000Z
+Tools • Dart 3.14.3 • DevTools 2.61.0
+== Create iOS project files
+Because every version of flutter_localizations from sdk depends on intl ^0.20.3 and fueltrack depends on intl ^0.19.0, flutter_localizations from sdk is forbidden.
+So, because fueltrack depends on flutter_localizations from sdk, version solving failed.
+
+
+You can try the following suggestion to make the pubspec resolve:
+* Try upgrading your constraint on intl: flutter pub add intl:^0.20.3
+Failed to update packages.
