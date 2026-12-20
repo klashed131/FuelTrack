@@ -340,7 +340,9 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     let now = Date()
 
     if let r = motion.gyroData?.rotationRate {
-      turned += (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot() * min(0.2, now.timeIntervalSince(lastGyro))
+      let speed: Double = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot()
+      let dt: Double = min(0.2, now.timeIntervalSince(lastGyro))
+      turned += speed * dt
     }
     lastGyro = now
 
@@ -367,9 +369,15 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     // a new reading: at the start, when the camera has turned to something new, or when nothing is tagged in the middle
     let centre = CGPoint(x: visible.midX, y: visible.midY)
     let middleTagged = tracks.contains { $0.box.insetBy(dx: -0.05, dy: -0.05).contains(centre) }
-    let still = (motion.gyroData?.rotationRate).map { ($0.x * $0.x + $0.y * $0.y + $0.z * $0.z).squareRoot() < 0.35 } ?? true
-    let due = tracks.isEmpty || turned > 0.45 || (!middleTagged && now.timeIntervalSince(lastScan) > 2.5)
-    if due && still && !scanning && now.timeIntervalSince(lastScan) > 2.8 && !baseUrl.isEmpty,
+    var still = true
+    if let r = motion.gyroData?.rotationRate {
+      let speed: Double = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot()
+      still = speed < 0.35
+    }
+    let sinceScan: Double = now.timeIntervalSince(lastScan)
+    let due: Bool = tracks.isEmpty || turned > 0.45 || (!middleTagged && sinceScan > 2.5)
+    let ready: Bool = still && !scanning && sinceScan > 2.8 && !baseUrl.isEmpty
+    if due && ready,
        let jpeg = cropJpeg(pb, box: visible, maxSide: 1024) {
       scanning = true
       lastScan = now
