@@ -19,7 +19,9 @@ class VoiceResult {
   final String id;
   final String? text;      // in the app's language when ready, otherwise null
   final String? message;   // why there is no text yet (from the server)
-  const VoiceResult(this.id, this.text, [this.message]);
+  /// What Tarahum AI understood about the stop: {outcome, newDate, rejectReason} (v0.13), or null.
+  final Map<String, dynamic>? hint;
+  const VoiceResult(this.id, this.text, [this.message, this.hint]);
 }
 
 class HoldToTalk extends StatefulWidget {
@@ -95,7 +97,8 @@ class _HoldToTalkState extends State<HoldToTalk> {
         try { r = await FleetService.I.voice(id); text = pick(r); } catch (_) { break; }
       }
       final msg = text == null ? (r['message'] as String? ?? tr('Voice note saved')) : null;
-      widget.onSaved(VoiceResult(id, text, msg));
+      final hint = r['hint'] is Map ? Map<String, dynamic>.from(r['hint'] as Map) : null;
+      widget.onSaved(VoiceResult(id, text, msg, hint));
       if (msg != null && mounted) snack(context, msg, error: r['sttReady'] == false);
       unawaited(File(path).delete().catchError((_) => File(path)));
     } catch (e) {

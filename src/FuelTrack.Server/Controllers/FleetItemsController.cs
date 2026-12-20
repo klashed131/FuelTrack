@@ -315,6 +315,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
     private static object VoiceDto(VoiceNote v, string? why = null) => new
     {
         v.Id, v.Done, v.Language, v.Original, v.TextEn, v.TextAr, reason = v.Reason?.ToString(),
+        hint = v.HintJson is null ? (System.Text.Json.JsonElement?)null : System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(v.HintJson),
         sttReady = why != "no key",
         message = v.Done ? null : why switch
         {

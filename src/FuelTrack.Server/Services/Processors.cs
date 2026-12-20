@@ -281,6 +281,9 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         var open = await db.Flags
             .Where(f => (tripId != null && f.TripId == tripId) || (receiptId != null && f.ReceiptId == receiptId))
             .Where(f => f.Status == FlagStatus.Open).ToListAsync(ct);
+        // Tarahum AI's photo checks are made separately and stay until someone resolves them
+        open = open.Where(f => f.Code is not (FlagCode.AiOdometerDiffers or FlagCode.AiPhotoSuspicious or FlagCode.AiReceiptDiffers
+            or FlagCode.AiNotFuelReceipt or FlagCode.AiRegistrationDiffers)).ToList();
         db.Flags.RemoveRange(open);
 
         var added = results.Where(r => !resolvedCodes.Contains(r.Code)).Select(r => new Flag

@@ -12,6 +12,20 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'Bill photo matches': 'صورة الفاتورة مطابقة',
+  'Bill photo shows': 'صورة الفاتورة تُظهر',
+  'Not a fuel receipt': 'ليست فاتورة وقود',
+  'Could not read the photo': 'تعذّرت قراءة الصورة',
+  'Photo matches': 'الصورة مطابقة',
+  'Reads': 'يقرأ',
+  'Photo of a screen or printout?': 'صورة لشاشة أو مطبوعة؟',
+  'out': 'الخروج',
+  'in': 'العودة',
+  '✦ Tarahum AI: odometer differs': '✦ ذكاء تراحم: العداد مختلف',
+  '✦ Tarahum AI: suspicious photo': '✦ ذكاء تراحم: صورة مشبوهة',
+  '✦ Tarahum AI: bill differs': '✦ ذكاء تراحم: الفاتورة مختلفة',
+  '✦ Tarahum AI: not a fuel receipt': '✦ ذكاء تراحم: ليست فاتورة وقود',
+  '✦ Tarahum AI: registration differs': '✦ ذكاء تراحم: الملكية مختلفة',
   'Recognised by Tarahum AI': 'تعرّف عليه ذكاء تراحم الاصطناعي',
   'Spoken note turned into text and translated by Tarahum AI': 'ملاحظة صوتية حوّلها ذكاء تراحم الاصطناعي إلى نص وترجمها',
   'Item types, counts, condition and values are read from the photos by Tarahum AI; spoken notes are turned into text and translated by Tarahum AI.': 'يقرأ ذكاء تراحم الاصطناعي أنواع الأغراض وأعدادها وحالتها وقيمها من الصور، ويحوّل الملاحظات الصوتية إلى نص ويترجمها.',

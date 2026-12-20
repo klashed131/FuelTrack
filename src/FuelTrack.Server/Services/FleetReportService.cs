@@ -14,7 +14,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FuelTrack.Server.Services;
 
-public class FleetReportService(AppDbContext db, FileStorage files, IWebHostEnvironment env, ILogger<FleetReportService> log)
+public class FleetReportService(AppDbContext db, FileStorage files, IWebHostEnvironment env, ILogger<FleetReportService> log, AiService ai)
 {
     private string WebRoot => env.WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot");
 
@@ -117,14 +117,22 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         var stops = await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id && s.JobId == null).ToListAsync(ct);
 
         var sb = new StringBuilder();
+        string a1, a2;
         var helpers = string.Join(", ", new[] { d.Helper1Id, d.Helper2Id }.Where(h => h is not null).Select(h => names.GetValueOrDefault(h!.Value)));
         var km = d.EndOdometerKm is double e ? e - d.StartOdometerKm : d.GpsKm;
         var collected = items.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count);
         var rejected = items.Where(i => i.Condition == ItemCondition.Rejected).Sum(i => i.Count);
         var value = items.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed));
+        if (!string.IsNullOrWhiteSpace(d.AiSummaryEn))
+            sb.Append($"<div class=\"ainote\"><span class=\"aichip\">✦ Tarahum AI</span> <b>Summary</b> {E(d.AiSummaryEn)} <span class=\"ar\" dir=\"rtl\" lang=\"ar\">/ <b>ملخص</b> {E(d.AiSummaryAr)}</span></div>");
+        static string Odo(string? st, double? km) => st switch
+        {
+            "Match" => "✦ Tarahum AI ✓", "Differs" => $"✦ Tarahum AI reads {km:N0}", "Suspicious" => "✦ Tarahum AI: photo of a screen?", _ => "",
+        };
+        a1 = Odo(d.AiStartStatus, d.AiStartKm); a2 = Odo(d.AiEndStatus, d.AiEndKm);
         sb.Append($"<table><tr><th>{L("Driver")}</th><td>{E(names.GetValueOrDefault(d.DriverId))}</td><th>{L("Helpers")}</th><td>{E(helpers)}</td></tr>");
         sb.Append($"<tr><th>{L("Vehicle")}</th><td>{E(v?.PlateNo)} {E(v?.Name)}</td><th>{L("Time out → in")}</th><td>{Local(d.StartUtc)} → {Local(d.EndUtc)}</td></tr>");
-        sb.Append($"<tr><th>{L("Km")}</th><td>{d.StartOdometerKm:0} → {(d.EndOdometerKm is double en ? en.ToString("0") : "…")} ({km:0.#} km)</td><th>{L("Fuel (estimate)")}</th><td>{d.Litres:0.#} L · {d.FuelCostAed:0.00} AED</td></tr></table>");
+        sb.Append($"<tr><th>{L("Km")}</th><td>{d.StartOdometerKm:0} <small>{a1}</small> → {(d.EndOdometerKm is double en ? en.ToString("0") : "…")} <small>{a2}</small> ({km:0.#} km)</td><th>{L("Fuel (estimate)")}</th><td>{d.Litres:0.#} L · {d.FuelCostAed:0.00} AED</td></tr></table>");
         sb.Append("<div class=\"tiles\">");
         sb.Append($"<div class=\"tile\">{L("Stops")}<b>{jobs.Count(j => j.Status == FleetJobStatus.Collected)} / {jobs.Count}</b>{L("Collected")}</div>");
         sb.Append($"<div class=\"tile\">{L("Items collected")}<b>{collected}</b></div>");
@@ -171,6 +179,34 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         return Shell(WebRoot, ar, title, sub, sb.ToString());
     }
 
+    /// <summary>Tarahum AI's 2-3 sentence summary of the day, from the day's figures (one short request; skipped if the AI is off).</summary>
+    private async Task SummariseWithAiAsync(Guid dayId, CancellationToken ct)
+    {
+        try
+        {
+            if (!await ai.VisionReadyAsync(ct)) return;
+            var d = await db.FleetDays.FirstAsync(x => x.Id == dayId, ct);
+            var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == dayId).ToListAsync(ct);
+            var ids = jobs.Select(j => j.Id).ToList();
+            var items = await db.FleetItems.AsNoTracking().Where(i => ids.Contains(i.JobId)).ToListAsync(ct);
+            var other = await db.FleetStops.AsNoTracking().Where(x => x.DayId == dayId && x.JobId == null).ToListAsync(ct);
+            var facts = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                hours = Math.Round(((d.EndUtc ?? DateTime.UtcNow) - d.StartUtc).TotalHours, 1),
+                km = d.EndOdometerKm is double e ? e - d.StartOdometerKm : d.GpsKm,
+                stops = jobs.Select(j => new { donor = j.DonorName, outcome = j.Status.ToString(), note = j.OutcomeNote,
+                    waitingMin = FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc).WaitingMinutes }),
+                items = items.GroupBy(i => new { i.Category, rejected = i.Condition == ItemCondition.Rejected })
+                    .Select(g => new { g.Key.Category, g.Key.rejected, count = g.Sum(i => i.Count) }),
+                valueAed = items.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
+                stopsNotAtDonors = other.Select(o => new { minutes = Math.Round(o.Minutes) }),
+                odometerCheck = new { outPhoto = d.AiStartStatus, inPhoto = d.AiEndStatus },
+            });
+            if (await ai.DaySummaryAsync(facts, ct) is (string en, string arT)) { d.AiSummaryEn = en; d.AiSummaryAr = arT; }
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Tarahum AI day summary failed"); }
+    }
+
     /// <summary>The day's one report, made (or made again after a change) automatically. Earlier copies are replaced,
     /// so there is always exactly one current report per working day.</summary>
     public async Task<FleetReport?> RefreshAsync(Guid dayId, CancellationToken ct = default)
@@ -182,6 +218,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
             var old = await db.FleetReports.Where(r => r.DayId == dayId).ToListAsync(ct);
             foreach (var r in old) { try { if (File.Exists(r.Path)) File.Delete(r.Path); } catch { } }
             db.FleetReports.RemoveRange(old);
+            await SummariseWithAiAsync(dayId, ct);
             await db.SaveChangesAsync(ct);
             return await SaveDayReportAsync(dayId, d.DriverId, ct);
         }

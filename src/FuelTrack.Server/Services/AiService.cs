@@ -38,7 +38,7 @@ public record ItemGroup(string Category, string? CategoryAr, string? Description
 public record DocReading(string? Kind, string? Title, string? Date, string? ExpiryDate, string? ReferenceNo, decimal? CostAed,
     double? OdometerKm, string? Workshop, string? PlateNo, string? Details);
 
-public record Translation(string? Language, string? Original, string En, string Ar);
+public record Translation(string? Language, string? Original, string En, string Ar, string? HintJson = null);
 
 public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<AiService> log)
 {
@@ -200,6 +200,93 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         return new Translation(Str(j, "language"), text, Str(j, "en") ?? text, Str(j, "ar") ?? text);
     }
 
+    // ================================================================== v0.13: Tarahum AI checks of photos
+    public record OdometerRead(double? Km, string Status, string? Note);
+
+    /// <summary>Reads the odometer (total distance) from a dashboard photo. Status: Read | Unreadable | Suspicious.
+    /// The saved value is NOT given to the AI, so it reads the photo without being led.</summary>
+    public async Task<OdometerRead?> ReadOdometerAsync(byte[] jpeg, int? digits, CancellationToken ct = default)
+    {
+        var schema = Schema("""
+            {"type":"object","required":["odometerKm","readable","realDashboard","note"],"properties":{
+              "odometerKm":{"type":["number","null"]},"readable":{"type":"boolean"},"realDashboard":{"type":"boolean"},
+              "unit":{"type":["string","null"]},"note":{"type":"string"}}}
+            """);
+        var json = await AskAsync($"""
+            This is a photo of a vehicle's instrument cluster, taken by a driver to record the ODOMETER (total distance driven).
+            Read ONLY the odometer: the total distance, often marked ODO or with "km", usually the longest number ({(digits is int d ? $"normally {d} digits" : "5 to 7 digits")}).
+            Do NOT read the trip meter (TRIP / A / B, often with a decimal point), the clock (hh:mm), outside temperature (°),
+            fuel range, speed, rpm, the gear or the speedometer scale (20, 40, 60...). Digital LCD digits: 1 and 7, 0 and 8, 5 and 6 look alike - look closely.
+            odometerKm: the number only (no separators); null if it cannot be read with confidence. readable: true only if you are sure of every digit.
+            realDashboard: false if this looks like a photo of a screen, a printout or another photo, rather than a real dashboard.
+            unit: "km" or "mi" if shown. note: one short English line (what you read, or why not).
+            """, schema, false, ct, [(jpeg, "image/jpeg")]);
+        if (json is not JsonElement j) return null;
+        var real = !(j.TryGetProperty("realDashboard", out var rd) && rd.ValueKind == JsonValueKind.False);
+        var readable = j.TryGetProperty("readable", out var rb) && rb.ValueKind == JsonValueKind.True;
+        double? km = j.TryGetProperty("odometerKm", out var k) && k.ValueKind == JsonValueKind.Number ? k.GetDouble() : null;
+        if (Str(j, "unit") == "mi" && km is double mi) km = Math.Round(mi * 1.609344);
+        return new OdometerRead(readable ? km : null, !real ? "Suspicious" : readable && km is not null ? "Read" : "Unreadable", Str(j, "note"));
+    }
+
+    public record ReceiptRead(bool IsFuelReceipt, string? Station, string? ReceiptNo, string? DateTime, string? Grade, double? Litres,
+        decimal? PricePerLitre, decimal? TotalAed, string? Note);
+
+    /// <summary>Reads a UAE fuel bill photo (station, number, date, grade, litres, price, total).</summary>
+    public async Task<ReceiptRead?> ReadFuelReceiptAsync(byte[] jpeg, CancellationToken ct = default)
+    {
+        var schema = Schema("""
+            {"type":"object","required":["isFuelReceipt","note"],"properties":{"isFuelReceipt":{"type":"boolean"},
+              "station":{"type":["string","null"]},"receiptNo":{"type":["string","null"]},"dateTime":{"type":["string","null"]},
+              "grade":{"type":["string","null"]},"litres":{"type":["number","null"]},"pricePerLitre":{"type":["number","null"]},
+              "totalAed":{"type":["number","null"]},"note":{"type":"string"}}}
+            """);
+        var json = await AskAsync("""
+            This should be a fuel receipt (tax invoice) from a UAE fuel station (ENOC, EPPCO, ADNOC, Emarat...).
+            isFuelReceipt: true only if it is a real fuel purchase receipt. Read: station (name/location), receiptNo, dateTime
+            (YYYY-MM-DD HH:mm), grade (Super 98, Special 95, E-Plus 91 or Diesel), litres, pricePerLitre (AED), totalAed (total paid incl. VAT).
+            Use null for anything you cannot read with confidence. note: one short English line (anything unusual, e.g. handwritten changes).
+            """, schema, false, ct, [(jpeg, "image/jpeg")]);
+        if (json is not JsonElement j) return null;
+        double? Num(string n) => j.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+        decimal? Dm(string n) => Num(n) is double d ? (decimal)d : null;
+        return new ReceiptRead(!(j.TryGetProperty("isFuelReceipt", out var f) && f.ValueKind == JsonValueKind.False),
+            Str(j, "station"), Str(j, "receiptNo"), Str(j, "dateTime"), Str(j, "grade"), Num("litres"), Dm("pricePerLitre"), Dm("totalAed"), Str(j, "note"));
+    }
+
+    public record RegistrationRead(string? PlateNo, string? Emirate, string? Make, string? Model, int? Year, string? Expiry, string? Note);
+
+    /// <summary>Reads a UAE vehicle registration card (Mulkiya): plate, emirate, make, model, year, expiry. Vehicle data only.</summary>
+    public async Task<RegistrationRead?> ReadRegistrationAsync(byte[] jpeg, CancellationToken ct = default)
+    {
+        var schema = Schema("""
+            {"type":"object","required":["note"],"properties":{"plateNo":{"type":["string","null"]},"emirate":{"type":["string","null"]},
+              "make":{"type":["string","null"]},"model":{"type":["string","null"]},"year":{"type":["integer","null"]},
+              "expiry":{"type":["string","null"]},"note":{"type":"string"}}}
+            """);
+        var json = await AskAsync("""
+            This is a UAE vehicle registration card (Mulkiya). Read only the vehicle details: plateNo (plate code and number as printed,
+            e.g. "C 40112"), emirate, make, model, year (model year), expiry (YYYY-MM-DD). Do not return names or ID numbers of people.
+            Use null for anything you cannot read. note: one short English line.
+            """, schema, false, ct, [(jpeg, "image/jpeg")], fast: true);
+        if (json is not JsonElement j) return null;
+        return new RegistrationRead(Str(j, "plateNo"), Str(j, "emirate"), Str(j, "make"), Str(j, "model"), Int(j, "year"), Str(j, "expiry"), Str(j, "note"));
+    }
+
+    /// <summary>A short summary of a collection day for its report, in English and Arabic (from the day's figures, no photos).</summary>
+    public async Task<(string En, string Ar)?> DaySummaryAsync(string facts, CancellationToken ct = default)
+    {
+        var schema = Schema("""{"type":"object","required":["en","ar"],"properties":{"en":{"type":"string"},"ar":{"type":"string"}}}""");
+        var json = await AskAsync($"""
+            Write a short factual summary (2-3 sentences) of this Tarahum Charity Foundation donation-collection day for its report:
+            what was collected, what was not and why, notable waiting or stops, and anything the supervisor should look at.
+            Use only these facts; do not invent anything; no praise. en: English. ar: the same in Arabic.
+            Facts: {facts}
+            """, schema, false, ct, [], fast: true);
+        if (json is not JsonElement j || Str(j, "en") is not string en) return null;
+        return (en, Str(j, "ar") ?? en);
+    }
+
     /// <summary>A spoken note in one step: what was said (in its own language) plus clear English and Arabic.
     /// With the free Gemini key this is ONE request (listen + translate); with an OpenAI key it is transcription then translation.</summary>
     public async Task<Translation?> VoiceToTextAsync(byte[] audio, string fileName, CancellationToken ct = default)
@@ -210,19 +297,24 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             var mime = fileName.EndsWith(".wav") ? "audio/wav" : "audio/aac";
             var schema = Schema("""
                 {"type":"object","required":["language","original","en","ar"],"properties":{"language":{"type":"string"},
-                 "original":{"type":"string"},"en":{"type":"string"},"ar":{"type":"string"}}}
+                 "original":{"type":"string"},"en":{"type":"string"},"ar":{"type":"string"},
+                 "outcome":{"type":["string","null"]},"newDate":{"type":["string","null"]},"rejectReason":{"type":["string","null"]}}}
                 """);
-            var json = await AskAsync("""
+            var json = await AskAsync($"""
                 This is a short voice note from a Tarahum Charity Foundation van driver at a donor's home. It may be Urdu, Arabic,
                 English, Hindi or a mix. original: exactly what is said, in the language spoken (Urdu in Urdu script).
                 en: the same as one or two short, clear English sentences. ar: the same in clear Arabic. Keep names, numbers and item names.
                 language: the main language spoken (ur, ar, en or hi). If nothing is said, use empty strings.
+                If the driver says what happened at the stop, also fill: outcome = Collected, NotAvailable, Rescheduled, Cancelled or
+                Rejected (else null); newDate = the new collection date as YYYY-MM-DD if a day is mentioned (today is {DateTime.UtcNow.AddHours(4):yyyy-MM-dd},
+                {DateTime.UtcNow.AddHours(4):dddd}); rejectReason = Damaged, TooOld, NotFitToDistribute or Other when items were refused.
                 """, schema, false, ct, [(audio, mime)], fast: true);
             if (json is not JsonElement j) return null;
             var en = Str(j, "en");
             if (string.IsNullOrWhiteSpace(en)) { LastTranscribeError = "no speech was heard in the recording"; return null; }
             LastTranscribeError = null;
-            return new Translation(Str(j, "language"), Str(j, "original") ?? en, en, Str(j, "ar") ?? en);
+            var hint = Str(j, "outcome") is string o ? JsonSerializer.Serialize(new { outcome = o, newDate = Str(j, "newDate"), rejectReason = Str(j, "rejectReason") }) : null;
+            return new Translation(Str(j, "language"), Str(j, "original") ?? en, en, Str(j, "ar") ?? en, hint);
         }
         var text = await TranscribeAsync(audio, fileName, ct);
         if (string.IsNullOrWhiteSpace(text)) return null;

@@ -68,7 +68,13 @@ public enum FlagCode
     ReceiptDetailsMismatch,
     ManualTrip,
     // added v0.9.6 (kept at the end)
-    ImpossibleOdometer
+    ImpossibleOdometer,
+    // added v0.13: Tarahum AI checks of the photos (kept at the end)
+    AiOdometerDiffers,
+    AiPhotoSuspicious,
+    AiReceiptDiffers,
+    AiNotFuelReceipt,
+    AiRegistrationDiffers
 }
 
 // ---------- Fleet (vans / pickups, v0.10) ----------

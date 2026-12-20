@@ -107,8 +107,12 @@ const FLAG_NAMES = {
   RouteDetour: 'Detour', LowOcrConfidence: 'Unclear photo', DuplicateReceipt: 'Duplicate receipt', OverTankCapacity: 'More than tank',
   FuelGradeMismatch: 'Wrong fuel grade', PriceMismatch: 'Price mismatch', NoTripsAroundFill: 'No trips around fill',
   ReceiptEdited: 'Receipt corrected', ReceiptMathMismatch: 'Totals don’t add up', ReceiptVehicleMismatch: 'Receipt for another vehicle', ReceiptCustomerMismatch: 'Not a Tarahum card', ReceiptDetailsMismatch: 'Photo differs from bill', FrequentOdometerEdits: 'Frequent corrections',
+  AiOdometerDiffers: '✦ Tarahum AI: odometer differs', AiPhotoSuspicious: '✦ Tarahum AI: suspicious photo', AiReceiptDiffers: '✦ Tarahum AI: bill differs',
+  AiNotFuelReceipt: '✦ Tarahum AI: not a fuel receipt', AiRegistrationDiffers: '✦ Tarahum AI: registration differs',
   ConsumptionAboveNormal: 'High consumption', SpendAboveExpected: 'Spend above expected', EarlyTopUpRequest: 'Early top-up', FuelPriceMissing: 'Price missing',
 };
+const aiOdo = (st, km) => st === 'Match' ? `<span class="chip ok">✓ ${tr('Photo matches')}</span>` : st === 'Differs' ? `<span class="chip warn">${tr('Reads')} ${n0(km)} km</span>`
+  : st === 'Suspicious' ? `<span class="chip bad">${tr('Photo of a screen or printout?')}</span>` : `<span class="chip info">${tr('Could not read the photo')}</span>`;
 const sevChip = (s) => `<span class="chip ${s === 'Critical' ? 'bad' : s === 'Warning' ? 'warn' : 'info'}">${esc(s)}</span>`;
 function statusChip(s) {
   const map = {
@@ -722,6 +726,7 @@ async function pageTrip(el, id) {
       <dl class="kv small" style="margin:8px 0 0">
         <dt>Read by OCR</dt><dd>${n0(r.ocrValueKm)} km <span class="chip ${r.ocrConfidence === 'High' ? 'ok' : r.ocrConfidence === 'Medium' ? 'warn' : 'bad'}">${esc(r.ocrConfidence)}</span></dd>
         <dt>Confirmed</dt><dd>${n0(r.confirmedValueKm)} km ${r.wasEdited ? '<span class="chip warn">corrected by hand</span>' : ''}</dd>
+        ${r.aiStatus ? `<dt><span class="ai-chip">✦ Tarahum AI</span></dt><dd>${aiOdo(r.aiStatus, r.aiValueKm)}${r.aiNote ? `<div class="small muted">${esc(r.aiNote)}</div>` : ''}</dd>` : ''}
         ${r.expectedValueKm ? `<dt>Expected</dt><dd>≈ ${n0(r.expectedValueKm)} km</dd>` : ''}
       </dl></div>`).join('')}</div>` : '<div class="muted">No odometer photos for this trip.</div>'}</div>`;
   loadPhotos(el);
@@ -795,7 +800,10 @@ async function openBill(id, reload, items) {
         <dt>Receipt no.</dt><dd>${esc(r.receiptNumber || '—')}</dd><dt>Fuel</dt><dd>${esc(GRADES[r.fuelGrade] || '—')}</dd>
         <dt>Litres</dt><dd>${n1(r.litres)} L ${r.isFullTank ? '(full tank)' : ''}</dd><dt>Price</dt><dd>${Number(r.pricePerLitre).toFixed(2)} AED/L</dd>
         <dt>Total</dt><dd>${aed(r.totalAed)} AED${r.isPersonal ? ' <span class="chip info">Paid from own pocket</span>' : ''}</dd><dt>Odometer</dt><dd>${n0(r.odometerKm)} km</dd>
-        <dt>Status</dt><dd>${statusChip(r.status)} ${r.wasEdited ? '<span class="chip warn">edited by hand</span>' : ''}</dd></dl>
+        <dt>Status</dt><dd>${statusChip(r.status)} ${r.wasEdited ? '<span class="chip warn">edited by hand</span>' : ''}</dd>
+        ${r.aiStatus ? `<dt><span class="ai-chip">✦ Tarahum AI</span></dt><dd>${r.aiStatus === 'Match' ? `<span class="chip ok">${tr('Bill photo matches')}</span>`
+          : r.aiStatus === 'Differs' ? `<span class="chip warn">${tr('Bill photo shows')}: ${n1(r.ai?.litres ?? r.ai?.Litres)} L · ${aed(r.ai?.totalAed ?? r.ai?.TotalAed)} AED</span>`
+          : r.aiStatus === 'NotFuelReceipt' ? `<span class="chip bad">${tr('Not a fuel receipt')}</span>` : `<span class="chip info">${tr('Could not read the photo')}</span>`}</dd>` : ''}</dl>
         ${r.usage ? `<h3 style="margin-top:16px">Usage since the previous bill</h3><dl class="kv small">
           <dt>Km driven</dt><dd>${n0(r.usage.kmDriven)} km (${n0(r.usage.previousOdometerKm)} → ${n0(r.usage.odometerKm)}) in ${r.usage.days} days</dd>
           <dt>Work trips logged</dt><dd>${n0(r.usage.workKm)} km${r.usage.otherKm > 0 ? ` · <span class="chip ${r.usage.otherKm > r.usage.kmDriven * 0.3 ? 'warn' : 'info'}">${n0(r.usage.otherKm)} km not logged as work</span>` : ''}</dd>

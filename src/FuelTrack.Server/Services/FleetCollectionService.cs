@@ -151,6 +151,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         note.TextEn = tr.En;
         note.TextAr = tr.Ar;
         note.Reason = FleetCalc.MatchReason(note.TextEn + " " + note.Original);
+        note.HintJson = tr.HintJson;
         note.Done = true;
         note.UpdatedUtc = DateTime.UtcNow;
         await ApplyVoiceAsync(note, ct);

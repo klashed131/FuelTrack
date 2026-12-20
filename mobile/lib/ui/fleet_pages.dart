@@ -669,7 +669,18 @@ class _OutcomeSheetState extends State<_OutcomeSheet> {
         ],
         const SizedBox(height: 14),
         HoldToTalk(label: _voice == null ? 'Hold to add a voice note (optional)' : 'Hold to record again', jobId: widget.job['id'],
-            onSaved: (v) => setState(() => _voice = v)),
+            onSaved: (v) => setState(() {
+              _voice = v;
+              // Tarahum AI understood what happened ("not home, come Friday"): fill it in for the driver to check
+              final h = v.hint;
+              const known = {'Collected', 'NotAvailable', 'Rescheduled', 'Cancelled', 'Rejected'};
+              if (h != null && known.contains(h['outcome'])) {
+                _status = h['outcome'] as String;
+                final nd = DateTime.tryParse('${h['newDate'] ?? ''}');
+                if (_status == 'Rescheduled' && nd != null && nd.isAfter(DateTime.now())) _newDate = nd;
+                if (_status == 'Rejected' && h['rejectReason'] != null) _reason = h['rejectReason'] as String;
+              }
+            })),
         if (_voice != null) Padding(padding: const EdgeInsets.only(top: 6),
             child: Row(children: [
               const Icon(Icons.check_circle, color: Brand.ok, size: 18), const SizedBox(width: 6),

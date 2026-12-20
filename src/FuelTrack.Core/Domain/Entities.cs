@@ -247,6 +247,11 @@ public class OdometerReading : Entity
     /// <summary>Value confirmed by the staff member.</summary>
     public double ConfirmedValueKm { get; set; }
     public bool WasEdited { get; set; }
+    /// <summary>v0.13: Tarahum AI's own reading of the photo, done afterwards on the server (the driver never waits).
+    /// AiStatus: Match | Differs | Unreadable | Suspicious (photo of a screen / printout, not a real dashboard).</summary>
+    public double? AiValueKm { get; set; }
+    public string? AiStatus { get; set; }
+    public string? AiNote { get; set; }
 }
 
 public class FuelReceipt : Entity
@@ -272,6 +277,9 @@ public class FuelReceipt : Entity
     /// <summary>v0.12 (point 38): paid from the employee's own pocket. The litres are the employee's own fuel in the car,
     /// personal driving uses them first, and they are never counted as Tarahum card spend.</summary>
     public bool IsPersonal { get; set; }
+    /// <summary>v0.13: Tarahum AI's reading of the bill photo (Match | Differs | NotFuelReceipt | Unreadable) and what it read.</summary>
+    public string? AiStatus { get; set; }
+    public string? AiJson { get; set; }
     public ReceiptStatus Status { get; set; } = ReceiptStatus.Submitted;
     public Guid? ReviewedById { get; set; }
     public string? ReviewNote { get; set; }
@@ -589,6 +597,8 @@ public class VoiceNote : Entity
     public string? TextAr { get; set; }
     /// <summary>Reason picked from the list by what was said (rejected items), if any.</summary>
     public RejectReason? Reason { get; set; }
+    /// <summary>v0.13: what the driver said about the stop, as Tarahum AI understood it (outcome, new date, reason), JSON.</summary>
+    public string? HintJson { get; set; }
     /// <summary>Waiting = not transcribed yet (no AI service, or it failed; tried again later).</summary>
     public bool Done { get; set; }
 }
@@ -638,6 +648,14 @@ public class FleetReport : Entity
 /// <summary>A driver's working day with one vehicle: km out/in, time out/in, the route and every stop.</summary>
 public class FleetDay : Entity
 {
+    /// <summary>v0.13: Tarahum AI's reading of the odometer photos out / in (Match | Differs | Unreadable | Suspicious).</summary>
+    public double? AiStartKm { get; set; }
+    public string? AiStartStatus { get; set; }
+    public double? AiEndKm { get; set; }
+    public string? AiEndStatus { get; set; }
+    /// <summary>v0.13: Tarahum AI's short summary of the day for the report (English and Arabic).</summary>
+    public string? AiSummaryEn { get; set; }
+    public string? AiSummaryAr { get; set; }
     public Guid DriverId { get; set; }
     public Guid VehicleId { get; set; }
     public Guid? Helper1Id { get; set; }
