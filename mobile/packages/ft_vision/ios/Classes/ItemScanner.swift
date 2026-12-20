@@ -80,6 +80,11 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private var speed: Double = 0
   private var lastTook = ""
   private var failText: String?
+  // v0.13.23: items already read, recognised again by their look (Apple Vision feature print) – no tag-follower any more
+  private struct Known { let print: VNFeaturePrintObservation; let title: String; let line: String }
+  private var known: [Known] = []
+  private var centrePrint: VNFeaturePrintObservation?
+  private var centreHit: Known?
 
   // main thread
   private var layers: [Int: (frame: CAShapeLayer, card: UIVisualEffectView, stack: UIStackView, title: UILabel, line: UILabel)] = [:]
@@ -418,15 +423,22 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         // a whole-screen "object" is the wall or the room, not an item
         let ok = f.map { $0.share > 0.004 && $0.share < 0.8 && $0.box.width < 0.97 } ?? false
         let glow = ok ? CentreFocus.glow(f!.mask, colour: self.cyan) : nil
+        let print = ok ? ItemScannerController.printOf(small, box: f!.box) : nil
         self.queue.async {
           self.segBusy = false
           if ok, let f = f {
             let b = CGRect(x: area.minX + f.box.minX * area.width, y: area.minY + f.box.minY * area.height,
                            width: f.box.width * area.width, height: f.box.height * area.height)
+            if let was = self.centre?.box, self.iou(was, b) > 0.5, print == nil {} else {
+              self.centrePrint = print
+              self.centreHit = print.flatMap { self.match($0) }
+            }
             self.centre = (b, Date())
             self.nameCentre(small, box: f.box, frameBox: b)
           } else {
             self.centre = nil
+            self.centrePrint = nil
+            self.centreHit = nil
           }
           let fs = self.frameSize
           DispatchQueue.main.async { self.showGlow(glow, area: area, frame: fs) }
@@ -435,24 +447,18 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     }
     if let c = centre, now.timeIntervalSince(c.at) > 0.8 { centre = nil }
 
-    // is the item in the middle already tagged by Tarahum AI?
-    let centreTrack: Track? = centre.flatMap { c in
-      tracks.filter { iou($0.box, c.box) > 0.3 || $0.box.contains(CGPoint(x: c.box.midX, y: c.box.midY)) }
-        .max { iou($0.box, c.box) < iou($1.box, c.box) }
-    }
-    let middleTagged = centreTrack != nil || tracks.contains { $0.box.insetBy(dx: -0.05, dy: -0.05).contains(centrePt) }
-    if middleTagged { untaggedSince = nil } else if untaggedSince == nil { untaggedSince = now }
-    if centre != nil && centreTrack == nil { if centreUnknownSince == nil { centreUnknownSince = now } } else { centreUnknownSince = nil }
+    // v0.13.23: the name is shown only on the outline under the circle (it can never drift onto another item); an item
+    // read before is recognised by its look and shown again at once, without asking Tarahum AI again
+    let centreKnown: Known? = centre != nil ? centreHit : nil
+    if centre != nil && centreKnown == nil { if centreUnknownSince == nil { centreUnknownSince = now } } else { centreUnknownSince = nil }
 
-    // v0.13.22 – like Google Lens: only the item under the circle is read. Its own cut-out (not the whole view) goes to
-    // Tarahum AI, so the answer is short, quick and can only be about that item. Each item read keeps its tag while in view.
     let sinceScan: Double = now.timeIntervalSince(lastScan)
     let unknownFor: Double = centreUnknownSince.map { now.timeIntervalSince($0) } ?? 0
     var newCentre = false
-    if let c = centre, centreTrack == nil, unknownFor > 0.3 {
+    if let c = centre, centreKnown == nil, unknownFor > 0.3 {
       if let was = centreAtScan { newCentre = iou(was, c.box) < 0.5 || turned > 0.15 } else { newCentre = true }
     }
-    let retry: Bool = lastFailed && sinceScan > 2.5 && centre != nil && centreTrack == nil
+    let retry: Bool = lastFailed && sinceScan > 2.5 && centre != nil && centreKnown == nil
     let ready: Bool = still && !scanning && sinceScan > 0.6 && !baseUrl.isEmpty
     if (newCentre || retry) && ready, let c = centre {
       let crop = c.box.insetBy(dx: -c.box.width * 0.06, dy: -c.box.height * 0.06).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -462,8 +468,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         scanAttitude = motion.deviceMotion?.attitude.copy() as? CMAttitude
         turned = 0
         centreAtScan = c.box
-        // the tag starts on the exact frame that was read, so it sits on the right item even if the phone moved since
-        let sentFrame = smallFrame(pb)
+        let sentPrint = centrePrint
         let box = c.box
         send(jpeg, single: true) { [weak self] items in
           guard let self = self else { return }
@@ -473,37 +478,36 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
             self.lastFailed = false
             self.failText = nil
             guard let first = items.first else { return }
-            self.adoptOne(first, box: box, frame: sentFrame)
+            if let p = sentPrint {
+              self.known.append(Known(print: p, title: first.title, line: first.line))
+              if self.known.count > 60 { self.known.removeFirst() }
+            }
+            // still the same item in the middle: show it now
+            if let c = self.centre, self.iou(c.box, box) > 0.35 {
+              self.centreHit = sentPrint.map { Known(print: $0, title: first.title, line: first.line) }
+                ?? self.centrePrint.map { Known(print: $0, title: first.title, line: first.line) }
+            }
           }
         }
       }
     }
 
-    // focus: the tagged item in the middle (by its outline), else the one nearest the middle
-    func dist(_ t: Track) -> CGFloat { hypot(t.box.midX - centrePt.x, t.box.midY - centrePt.y) }
-    var focus: Track? = centreTrack
-    if focus == nil {
-      focus = tracks.first { $0.id == focusId }
-      if let best = tracks.min(by: { dist($0) < dist($1) }), focus == nil || dist(best) < dist(focus!) - 0.08 { focus = best }
-      if centre != nil { focus = nil }   // an untagged item is in the middle: its own card is shown instead
-    }
-    focusId = focus?.id
-    var snapshot: [Shown] = tracks.prefix(8).map { t in
-      let isFocus = t.id == focus?.id
-      return Shown(id: t.id, box: t.box, title: t.title, line: isFocus ? t.line : "", focus: isFocus, hint: t.title)
-    }
-    // the untagged item in the middle: its instant name (iOS 27) while Tarahum AI reads it
-    if let c = centre, centreTrack == nil {
-      let nm = centreName.flatMap { iou($0.box, c.box) > 0.4 ? $0.name : nil }
-      let reading = scanning || newCentre
-      let err = lastFailed ? failText : nil
-      if nm != nil || reading || err != nil {
-        snapshot.insert(Shown(id: -1, box: c.box, title: nm ?? L("✦ Tarahum AI is reading…", "✦ ذكاء تراحم يقرأ…"),
-                              line: err.map { "⚠︎ " + $0 } ?? (nm != nil && reading ? L("✦ checking brand, condition and price…", "✦ جارٍ فحص العلامة والحالة والسعر…") : ""),
-                              focus: true, hint: nm ?? ""), at: 0)
+    var snapshot: [Shown] = []
+    if let c = centre {
+      if let k = centreKnown {
+        snapshot = [Shown(id: -1, box: c.box, title: k.title, line: k.line, focus: true, hint: k.title)]
+      } else {
+        let nm = centreName.flatMap { iou($0.box, c.box) > 0.4 ? $0.name : nil }
+        let reading = scanning || newCentre
+        let err = lastFailed ? failText : nil
+        if nm != nil || reading || err != nil {
+          snapshot = [Shown(id: -1, box: c.box, title: nm ?? L("✦ Tarahum AI is reading…", "✦ ذكاء تراحم يقرأ…"),
+                            line: err.map { "⚠︎ " + $0 } ?? (nm != nil && reading ? L("✦ checking brand, condition and price…", "✦ جارٍ فحص العلامة والحالة والسعر…") : ""),
+                            focus: true, hint: nm ?? "")]
+        }
       }
     }
-    let status: String? = tracks.isEmpty && centre == nil
+    let status: String? = centre == nil
       ? (scanning ? L("✦ Tarahum AI is reading…", "✦ ذكاء تراحم يقرأ…") : lastFailed && failText != nil ? "⚠︎ " + failText! : L("Point the circle at an item", "وجّه الدائرة إلى مادة")) : nil
     let fs = frameSize
     let moving = speed > 0.8
@@ -626,6 +630,27 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     }
   }
 
+  /// Apple Vision's "look" of the item (works without internet, a few milliseconds).
+  static func printOf(_ img: CGImage, box: CGRect) -> VNFeaturePrintObservation? {
+    let W = CGFloat(img.width), H = CGFloat(img.height)
+    let r = CGRect(x: (box.minX - 0.02) * W, y: (box.minY - 0.02) * H, width: (box.width + 0.04) * W, height: (box.height + 0.04) * H)
+      .intersection(CGRect(x: 0, y: 0, width: W, height: H)).integral
+    guard r.width > 16, r.height > 16, let crop = img.cropping(to: r) else { return nil }
+    let req = VNGenerateImageFeaturePrintRequest()
+    try? VNImageRequestHandler(cgImage: crop, options: [:]).perform([req])
+    return req.results?.first as? VNFeaturePrintObservation
+  }
+
+  /// The item already read that looks like this one, if any.
+  private func match(_ p: VNFeaturePrintObservation) -> Known? {
+    var best: (Known, Float)?
+    for k in known {
+      var d: Float = 99
+      if (try? k.print.computeDistance(&d, to: p)) != nil, d < (best?.1 ?? 0.5) { best = (k, d) }
+    }
+    return best?.0
+  }
+
   private func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
     let i = a.intersection(b)
     if i.isNull { return 0 }
@@ -695,6 +720,13 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
           if let lo = lo { parts.append(hi != nil && hi != lo ? "\(lo)–\(hi!) AED" : "\(lo) AED") }
         }
         if it["branded"] as? Bool == true { parts.append(self.L("authenticity not checked", "لم يتم التحقق من الأصالة")) }
+        // v0.13.23: parts of the building and people are named but never offered for collection
+        if type.lowercased().contains("(fixed)") || type.lowercased() == "person" {
+          let name = type.replacingOccurrences(of: " (fixed)", with: "").replacingOccurrences(of: "(fixed)", with: "")
+          out.append(AiItem(box: CGRect(x: 0, y: 0, width: 1, height: 1), title: name.prefix(1).uppercased() + name.dropFirst(),
+                            line: type.lowercased() == "person" ? self.L("Not an item", "ليست مادة") : self.L("Part of the building – not collected", "جزء من المبنى – لا يُستلم")))
+          continue
+        }
         var title = brand == nil ? type : "\(type) · \(brand!)"
         if count > 1 { title += " ×\(count)" }
         out.append(AiItem(box: CGRect(x: min(x0, x1), y: min(y0, y1), width: abs(x1 - x0), height: abs(y1 - y0)), title: title,

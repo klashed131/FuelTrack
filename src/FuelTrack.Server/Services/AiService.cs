@@ -268,7 +268,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             This photo is cropped to ONE item (or one group of the same items, e.g. clothes on a rail, plates, toys) that a charity's
             collection team in the UAE is looking at. The item is the one in the MIDDLE that fills most of the photo; ignore
             anything cut off at the edges and anything behind it. Return exactly one entry; for a group, count = how many you can
-            see and start type with that count ("17 shirts and dresses"); count = 1 for a single item:
+            see and start type with that count ("17 shirts and dresses"); count = 1 for a single item.
+            If the item is part of the building (door, window, wall-mounted air conditioner, ceiling fan, built-in cupboard,
+            light switch, socket, wall tiles) type = its name followed by " (fixed)", e.g. "wooden door (fixed)". If it is a person
+            or part of a person (hand, arm, face) type = "person". Otherwise:
             box = [0, 0, 1000, 1000]; type = a short specific English name with size or kind ("55-inch LED TV", "canister vacuum cleaner",
             "3-seater fabric sofa"); brand if a logo or a clearly recognisable design is visible, else null; score = condition 0-100
             (clean, undamaged and modern-looking = 85-95; light signs of use = 75-84; clear wear = 65-74; damaged or very old = below 65);
