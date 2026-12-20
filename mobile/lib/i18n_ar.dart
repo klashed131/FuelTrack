@@ -722,4 +722,9 @@ const arDict = <String, String>{
   "Tarahum AI reads": "يقرأ ذكاء تراحم الاصطناعي",
   "on this photo, but": "في هذه الصورة، لكن",
   "was entered. Which one is on the odometer?": "تم إدخاله. أيهما الظاهر على العداد؟",
+  "Add description and estimated value": "أضف الوصف والقيمة التقديرية",
+  "Item details": "تفاصيل المادة",
+  "Description (what it is, brand, size)": "الوصف (ما هي، العلامة التجارية، الحجم)",
+  "Estimated value of one (AED)": "القيمة التقديرية للقطعة الواحدة (درهم)",
+  "Put 0 if you don't know the price": "ضع 0 إذا كنت لا تعرف السعر",
 };

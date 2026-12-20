@@ -254,6 +254,28 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     )));
   }
 
+  /// v0.13.10: for an item Tarahum AI could not identify, the team adds a description and an estimated value (0 if unknown).
+  Future<void> _details(Map<String, dynamic> i) async {
+    final d = TextEditingController(text: '${i['description'] ?? ''}');
+    final v = TextEditingController(text: (i['unitValueLowAed'] as num?)?.toStringAsFixed(0) ?? '');
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: Text(tr('Item details')),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: d, maxLines: 2, decoration: InputDecoration(labelText: tr('Description (what it is, brand, size)'))),
+        const SizedBox(height: 10),
+        TextField(controller: v, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: tr('Estimated value of one (AED)'), helperText: tr('Put 0 if you don\'t know the price'))),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Cancel'))),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Save'))),
+      ],
+    ));
+    if (ok != true) return;
+    final val = double.tryParse(v.text.trim().replaceAll(',', '')) ?? 0;
+    await _change(i, {'description': d.text.trim(), 'unitValueLowAed': val, 'unitValueHighAed': val, 'confirmed': true});
+  }
+
   /// One row of the list (v0.13.1): photo, name, details, condition %, price, Accepted / Rejected, reason, and "Does it work?".
   Widget _card(Map<String, dynamic> i) {
     final cond = i['condition'] as String? ?? 'Good';
@@ -275,12 +297,12 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
             const SizedBox(width: 12),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               InkWell(
-                onTap: () async { final k = await _chooseKind(); if (k != null) await _change(i, {'category': k}); },
+                // v0.13.10: only an item Tarahum AI could not identify is named and priced by the team
+                onTap: i['byAi'] == true && i['category'] != 'Item' ? null : () async { final k = await _chooseKind(); if (k != null) await _change(i, {'category': k}); },
                 child: Row(children: [
                   Flexible(child: Text(i['category'] == 'Item' ? tr('Tap to choose the kind of item') : '$count × ${title ?? ''}',
                       style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: i['category'] == 'Item' ? Brand.primary : Brand.ink))),
-                  const SizedBox(width: 4),
-                  const Icon(Icons.edit_outlined, size: 15, color: Brand.ink2),
+                  if (!(i['byAi'] == true && i['category'] != 'Item')) ...[const SizedBox(width: 4), const Icon(Icons.edit_outlined, size: 15, color: Brand.ink2)],
                 ]),
               ),
               if ((desc ?? '') != '') Text('$desc', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
@@ -295,6 +317,15 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
             ])),
             IconButton(onPressed: () => _delete(i), icon: const Icon(Icons.delete_outline, color: Brand.ink2)),
           ]),
+          if (!(i['byAi'] == true && i['category'] != 'Item') && !rejected)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: OutlinedButton.icon(
+                onPressed: () => _details(i),
+                icon: const Icon(Icons.edit_note, size: 18),
+                label: Text(tr('Add description and estimated value')),
+              ),
+            ),
           if (i['suggestReject'] == true && !rejected)
             Padding(padding: const EdgeInsets.only(top: 6), child: Text('The photo suggests these may not be fit to collect. Check them.',
                 style: const TextStyle(color: Brand.bad, fontWeight: FontWeight.w600, fontSize: 13))),

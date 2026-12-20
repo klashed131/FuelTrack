@@ -113,6 +113,8 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == dayId, ct);
         if (day is null || (!IsOffice(me) && day.DriverId != me.Id)) return NotFound();
         if (!await ai.VisionReadyAsync(ct)) return BadRequest(new { message = "Add the free Gemini key in Settings → AI services first." });
+        // v0.13.10: reading every photo again (and so the prices) is for the super user only
+        if (all && !User.IsSuper()) return BadRequest(new { message = "Only the super user can read all photos again." });
         var (done, failed) = await fleet.RecogniseAgainAsync(dayId, all, ct);
         await db.SaveChangesAsync(ct);
         if (done > 0) await reports.RefreshAsync(dayId, ct);
@@ -141,6 +143,11 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         var item = await db.FleetItems.FirstOrDefaultAsync(i => i.Id == id, ct);
         var job = item is null ? null : await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(j => j.Id == item.JobId, ct);
         if (item is null || job is null || !await MayWorkOnAsync(me, job, ct)) return NotFound();
+        // v0.13.10 (agreed 20 Dec 2026): items Tarahum AI recognised keep its name, details and price. Only an item it could not
+        // identify gets a description and an estimated value from the team (0 when they don't know the price).
+        var recognised = item.AiJson != null && item.Category != "Item";
+        if (recognised && (!string.IsNullOrWhiteSpace(r.Category) || r.Description is not null || r.UnitValueLowAed is not null))
+            return BadRequest(new { message = "Tarahum AI recognised this item, so its name, details and value can't be typed by hand. Change its condition, count or decision instead." });
         if (r.Count is int c) item.Count = Math.Clamp(c, 0, 100000);
         if (!string.IsNullOrWhiteSpace(r.Category)) { item.Category = r.Category.Trim(); item.CategoryAr = CategoryAr(item.Category); if (item.AiJson is null) FleetCollectionService.SetElectrical(item, null); }
         if (Enum.TryParse<ItemCondition>(r.Condition, true, out var cond)) item.Condition = cond;
