@@ -213,3 +213,19 @@ class BrandTitle extends StatelessWidget {
     );
   }
 }
+
+
+/// "✦ Tarahum AI" badge: shows clearly where Tarahum AI did the work (items read from photos, spoken notes written down).
+class TarahumAiChip extends StatelessWidget {
+  const TarahumAiChip({super.key});
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsetsDirectional.only(start: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          gradient: const LinearGradient(colors: [Color(0xFF6D28D9), Color(0xFF2563EB), Color(0xFF0891B2)]),
+        ),
+        child: const Text('✦ Tarahum AI', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+      );
+}

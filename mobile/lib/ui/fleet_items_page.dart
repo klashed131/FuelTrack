@@ -188,6 +188,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
                 const Icon(Icons.edit_outlined, size: 16, color: Brand.ink2),
               ]),
             )),
+            if (i['byAi'] == true) const TarahumAiChip(),
             if (i['confirmed'] == true) const Icon(Icons.check_circle, color: Brand.ok, size: 20),
             IconButton(onPressed: () => _delete(i), icon: const Icon(Icons.delete_outline, color: Brand.ink2)),
           ]),

@@ -1571,7 +1571,7 @@ async function pageSettings(el) {
             ${field('Copy folder (optional)', `<input id="bkFolder" placeholder="e.g. D:\\Backups\\FuelTrack or \\\\server\\share\\FuelTrack" value="${esc(bk.copyFolder || '')}">`, 'full')}
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button id="bkSave">Save folder</button><button class="primary" id="bkRun">Back up now</button></div></div>
           ${bk.files.length ? `<details style="margin-top:10px"><summary class="small">Backup files (${bk.files.length})</summary><ul class="small">${bk.files.map((f) => `<li>${esc(f.name)} · ${f.sizeMb} MB</li>`).join('')}</ul></details>` : ''}</div>` : ''}
-        ${isAdmin() ? `<div class="card"><h2>AI services <span class="ai-chip big">✦ AI</span></h2>
+        ${isAdmin() ? `<div class="card"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
           <div class="form" id="aif">
             ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK4">', 'full')}
@@ -1583,8 +1583,9 @@ async function pageSettings(el) {
             ${field('OpenAI API key (voice notes to text)', '<input name="openAiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK2">', 'full')}
             ${field('Google Maps key (optional, road distances)', '<input name="googleMapsApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK3">', 'full')}
             <div class="full small muted" id="aiState">…</div>
-            <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="aiSave">Save AI settings</button><button id="aiTest">Test the AI key</button></div>
-            <div class="full small" id="aiTestOut"></div></div></div>` : ''}
+            <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="aiSave">Save AI settings</button><button id="aiTest">Test Tarahum AI</button></div>
+            <div class="full small" id="aiTestOut"></div>
+            <div class="full small" id="voiceState"></div></div></div>` : ''}
         ${isDev() && demo.exists ? `<div class="card"><h2>Sample data</h2>
           <p class="muted">Sample staff, cars, trips and bills from testing are still in the system. Remove them before real use. Your real staff and data are not touched.</p>
           <button class="danger" id="demoDel">Remove sample data</button></div>` : ''}
@@ -1613,11 +1614,23 @@ async function pageSettings(el) {
       $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set';
       $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
     }).catch(() => ($('#aiState').textContent = ''));
+    const voiceState = async () => {
+      try {
+        const v = await api('/api/fleet/voice/waiting');
+        $('#voiceState').innerHTML = v.waiting ? `${tr('Voice notes waiting for text')}: <b>${v.waiting}</b> <button id="vRetry">${tr('Turn them into text now')}</button> <span id="vOut"></span>` : `${tr('Voice notes: all turned into text.')}`;
+        if ($('#vRetry')) $('#vRetry').onclick = async () => {
+          const b = $('#vRetry'); b.disabled = true; b.innerHTML = '<span class="spin"></span>';
+          try { const r = await api('/api/fleet/voice/retry', { method: 'POST' }); toast(r.message, r.left ? 'bad' : 'ok'); $('#vOut').textContent = r.message; if (!r.left) voiceState(); } catch (e) { fail(e); }
+          b.disabled = false; b.textContent = tr('Turn them into text now');
+        };
+      } catch { $('#voiceState').textContent = ''; }
+    };
+    voiceState();
     $('#aiTest').onclick = async () => {
       const b = $('#aiTest'); b.disabled = true; b.innerHTML = '<span class="spin"></span>';
       try { const r = await api('/api/fleet/ai-settings/test', { method: 'POST' }); $('#aiTestOut').innerHTML = `<span class="chip ${r.ok ? 'ok' : 'bad'}">${esc(tr(r.ok ? 'Working' : 'Not working'))}</span> ${esc(r.message)}`; }
       catch (e) { fail(e); }
-      b.disabled = false; b.textContent = tr('Test the AI key');
+      b.disabled = false; b.textContent = tr('Test Tarahum AI');
     };
     // keys are sent only when typed or pasted by the person (never a value the browser filled in by itself)
     ['#aiK1', '#aiK2', '#aiK3', '#aiK4'].forEach((k) => { const i = $(k); i.value = ''; i.dataset.typed = ''; i.addEventListener('input', () => (i.dataset.typed = '1')); });

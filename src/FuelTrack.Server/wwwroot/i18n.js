@@ -12,6 +12,18 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'Recognised by Tarahum AI': 'تعرّف عليه ذكاء تراحم الاصطناعي',
+  'Spoken note turned into text and translated by Tarahum AI': 'ملاحظة صوتية حوّلها ذكاء تراحم الاصطناعي إلى نص وترجمها',
+  'Item types, counts, condition and values are read from the photos by Tarahum AI; spoken notes are turned into text and translated by Tarahum AI.': 'يقرأ ذكاء تراحم الاصطناعي أنواع الأغراض وأعدادها وحالتها وقيمها من الصور، ويحوّل الملاحظات الصوتية إلى نص ويترجمها.',
+  'Not right? Read every photo again with the newest Tarahum AI model. Items the team already checked by hand are kept.': 'غير صحيح؟ أعد قراءة كل الصور بأحدث نموذج من ذكاء تراحم الاصطناعي. تُحفظ الأغراض التي راجعها الفريق يدوياً.',
+  'Read all photos again with Tarahum AI': 'أعد قراءة كل الصور بذكاء تراحم الاصطناعي',
+  '(taken before Tarahum AI was set up, or it did not answer).': '(التُقطت قبل إعداد ذكاء تراحم الاصطناعي، أو لم يُجب).',
+  'Recognise with Tarahum AI': 'تعرّف عليها بذكاء تراحم الاصطناعي',
+  'settings': 'الإعدادات',
+  'Test Tarahum AI': 'اختبار ذكاء تراحم الاصطناعي',
+  'Voice notes waiting for text': 'ملاحظات صوتية بانتظار النص',
+  'Turn them into text now': 'حوّلها إلى نص الآن',
+  'Voice notes: all turned into text.': 'الملاحظات الصوتية: تم تحويلها كلها إلى نص.',
   'Recognised by AI': 'تم التعرف عليه بالذكاء الاصطناعي',
   'Spoken note turned into text and translated by AI': 'ملاحظة صوتية حوّلها الذكاء الاصطناعي إلى نص وترجمها',
   'AI-assisted': 'بمساعدة الذكاء الاصطناعي',

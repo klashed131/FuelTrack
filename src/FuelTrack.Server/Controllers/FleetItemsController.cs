@@ -16,7 +16,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/fleet")]
-public class FleetItemsController(AppDbContext db, FileStorage files, FleetCollectionService fleet, AiService ai, AuditService audit, FleetReportService reports) : ControllerBase
+public class FleetItemsController(AppDbContext db, FileStorage files, FleetCollectionService fleet, AiService ai, AuditService audit, FleetReportService reports, IServiceScopeFactory scopes, ILogger<FleetItemsController> log) : ControllerBase
 {
     private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
     private bool IsOffice(Employee me) => me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
@@ -92,7 +92,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         await AfterChangeAsync(job.DayId, ct);
         var recognised = items.Any(i => i.AiJson != null);
         return Ok(new { aiReady = await ai.VisionReadyAsync(ct), recognised,
-            aiMessage = recognised ? null : AiService.LastGeminiError is string e ? $"The items could not be recognised: {e}. Choose them from the list." : null,
+            aiMessage = recognised ? null : AiService.LastGeminiError is string e ? $"Tarahum AI could not recognise the items: {e}. Choose them from the list." : null,
             items = items.Select(ItemDto) });
     }
 
@@ -108,7 +108,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         var (done, failed) = await fleet.RecogniseAgainAsync(dayId, all, ct);
         await db.SaveChangesAsync(ct);
         if (done > 0) await reports.RefreshAsync(dayId, ct);
-        return Ok(new { done, failed, message = failed > 0 && done == 0 ? $"Not recognised: {AiService.LastGeminiError}" : done == 0 && failed == 0 ? "Nothing to read again: every photo is already recognised or was checked by hand." : $"{done} photo(s) read by AI{(AiService.WorkingModel is string m ? $" ({m})" : "")}." });
+        return Ok(new { done, failed, message = failed > 0 && done == 0 ? $"Not recognised: {AiService.LastGeminiError}" : done == 0 && failed == 0 ? "Nothing to read again: every photo is already recognised or was checked by hand." : $"{done} photo(s) read by Tarahum AI{(AiService.WorkingModel is string m ? $" ({m})" : "")}." });
     }
 
     [HttpGet("jobs/{id:guid}/items")]
@@ -223,9 +223,75 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
             db.VoiceNotes.Add(note);
             await db.SaveChangesAsync(ct);
         }
-        await fleet.ProcessVoiceAsync(note, ct);
-        await db.SaveChangesAsync(ct);
-        return Ok(VoiceDto(note, note.Done ? null : AiService.LastTranscribeError));
+        // the phone waits at most ~25 s; if Tarahum AI needs longer, it finishes in the background and the text is added then
+        string? why = null;
+        try
+        {
+            using var quick = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            quick.CancelAfter(TimeSpan.FromSeconds(25));
+            await fleet.ProcessVoiceAsync(note, quick.Token);
+            await db.SaveChangesAsync(ct);
+            why = note.Done ? null : AiService.LastTranscribeError;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { why = null; }
+        if (!note.Done && why != "no key") FinishVoiceLater(note.Id);
+        return Ok(VoiceDto(note, note.Done ? null : why));
+    }
+
+    /// <summary>Keeps trying a voice note in the background (now, after 1 minute, after 5 minutes) until it has its text.</summary>
+    private void FinishVoiceLater(Guid id) => _ = Task.Run(async () =>
+    {
+        foreach (var wait in new[] { 0, 60, 300 })
+        {
+            try
+            {
+                if (wait > 0) await Task.Delay(TimeSpan.FromSeconds(wait));
+                using var scope = scopes.CreateScope();
+                var sdb = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var sfleet = scope.ServiceProvider.GetRequiredService<FleetCollectionService>();
+                var n = await sdb.VoiceNotes.FirstOrDefaultAsync(v => v.Id == id);
+                if (n is null || n.Done) return;
+                await sfleet.ProcessVoiceAsync(n);
+                await sdb.SaveChangesAsync();
+                if (n.Done)
+                {
+                    var dayId = n.JobId is Guid j ? await sdb.FleetJobs.Where(x => x.Id == j).Select(x => x.DayId).FirstOrDefaultAsync() : null;
+                    if (dayId is Guid d && await sdb.FleetDays.AnyAsync(x => x.Id == d && x.Status == FleetDayStatus.Completed))
+                        await scope.ServiceProvider.GetRequiredService<FleetReportService>().RefreshAsync(d);
+                    return;
+                }
+            }
+            catch (Exception ex) { log.LogWarning(ex, "Voice note {Id} could not be finished", id); }
+        }
+    });
+
+    /// <summary>Settings → Tarahum AI: voice notes still without text, and a button to turn them into text now (shows the real reason if it fails).</summary>
+    [HttpGet("voice/waiting")]
+    public async Task<IActionResult> VoiceWaiting(CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        return Ok(new { waiting = await db.VoiceNotes.CountAsync(v => !v.Done && v.CreatedUtc > DateTime.UtcNow.AddDays(-30), ct) });
+    }
+
+    [HttpPost("voice/retry")]
+    public async Task<IActionResult> VoiceRetry(CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var list = await db.VoiceNotes.Where(v => !v.Done && v.CreatedUtc > DateTime.UtcNow.AddDays(-30)).OrderByDescending(v => v.CreatedUtc).Take(10).ToListAsync(ct);
+        var done = 0;
+        foreach (var n in list)
+        {
+            await fleet.ProcessVoiceAsync(n, ct);
+            await db.SaveChangesAsync(ct);
+            if (n.Done) done++;
+            else break;   // the same reason would stop the rest: show it
+        }
+        var left = await db.VoiceNotes.CountAsync(v => !v.Done && v.CreatedUtc > DateTime.UtcNow.AddDays(-30), ct);
+        return Ok(new { done, left, message = list.Count == 0 ? "No voice notes are waiting."
+            : done == list.Count ? $"{done} voice note(s) turned into text by Tarahum AI."
+            : $"{done} turned into text; {left} still waiting. Reason: {AiService.LastTranscribeError ?? "the recording could not be read"}." });
     }
 
     [HttpGet("voice/{id:guid}")]
@@ -252,7 +318,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         sttReady = why != "no key",
         message = v.Done ? null : why switch
         {
-            "no key" => "Voice note saved, but speech-to-text is not switched on yet: an admin adds the free Gemini key in the portal (Settings → AI services).",
+            "no key" => "Voice note saved, but Tarahum AI is not switched on yet: an admin adds the free Gemini key in the portal (Settings → Tarahum AI).",
             null => "Voice note saved. The text will appear shortly.",
             _ => $"Voice note saved, but it could not be turned into text: {why}. It will be tried again later.",
         },

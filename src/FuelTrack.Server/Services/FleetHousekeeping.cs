@@ -12,12 +12,27 @@ public class FleetHousekeeping(IServiceScopeFactory scopes, ILogger<FleetHouseke
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         await Task.Delay(TimeSpan.FromMinutes(2), stop);
+        var tick = 0;
         while (!stop.IsCancellationRequested)
         {
-            try { await RunOnceAsync(stop); }
+            try
+            {
+                if (tick % 24 == 0) await RunOnceAsync(stop);   // everything, every 6 hours
+                else await VoiceOnlyAsync(stop);                // voice notes still without text, every 15 minutes
+            }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Fleet housekeeping failed"); }
-            await Task.Delay(TimeSpan.FromHours(6), stop);
+            tick++;
+            await Task.Delay(TimeSpan.FromMinutes(15), stop);
         }
+    }
+
+    private async Task VoiceOnlyAsync(CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var fleet = scope.ServiceProvider.GetRequiredService<FleetCollectionService>();
+        var waiting = await db.VoiceNotes.Where(v => !v.Done && v.CreatedUtc > DateTime.UtcNow.AddDays(-30)).OrderBy(v => v.CreatedUtc).Take(20).ToListAsync(ct);
+        foreach (var v in waiting) { await fleet.ProcessVoiceAsync(v, ct); await db.SaveChangesAsync(ct); if (!v.Done) break; }
     }
 
     public async Task RunOnceAsync(CancellationToken ct)

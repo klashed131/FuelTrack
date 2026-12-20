@@ -674,6 +674,7 @@ class _OutcomeSheetState extends State<_OutcomeSheet> {
             child: Row(children: [
               const Icon(Icons.check_circle, color: Brand.ok, size: 18), const SizedBox(width: 6),
               Expanded(child: Text(_voice!.text ?? _voice!.message ?? tr('Voice note saved'), style: const TextStyle(color: Brand.ink2, fontStyle: FontStyle.italic))),
+              if (_voice!.text != null) const TarahumAiChip(),
             ])),
         const SizedBox(height: 8),
         Row(children: [

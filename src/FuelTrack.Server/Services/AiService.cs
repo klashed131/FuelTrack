@@ -200,6 +200,35 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         return new Translation(Str(j, "language"), text, Str(j, "en") ?? text, Str(j, "ar") ?? text);
     }
 
+    /// <summary>A spoken note in one step: what was said (in its own language) plus clear English and Arabic.
+    /// With the free Gemini key this is ONE request (listen + translate); with an OpenAI key it is transcription then translation.</summary>
+    public async Task<Translation?> VoiceToTextAsync(byte[] audio, string fileName, CancellationToken ct = default)
+    {
+        var s = await GetSettingsAsync(ct);
+        if (string.IsNullOrWhiteSpace(s.OpenAiApiKey) && !string.IsNullOrWhiteSpace(s.GeminiApiKey) && string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+        {
+            var mime = fileName.EndsWith(".wav") ? "audio/wav" : "audio/aac";
+            var schema = Schema("""
+                {"type":"object","required":["language","original","en","ar"],"properties":{"language":{"type":"string"},
+                 "original":{"type":"string"},"en":{"type":"string"},"ar":{"type":"string"}}}
+                """);
+            var json = await AskAsync("""
+                This is a short voice note from a Tarahum Charity Foundation van driver at a donor's home. It may be Urdu, Arabic,
+                English, Hindi or a mix. original: exactly what is said, in the language spoken (Urdu in Urdu script).
+                en: the same as one or two short, clear English sentences. ar: the same in clear Arabic. Keep names, numbers and item names.
+                language: the main language spoken (ur, ar, en or hi). If nothing is said, use empty strings.
+                """, schema, false, ct, [(audio, mime)], fast: true);
+            if (json is not JsonElement j) return null;
+            var en = Str(j, "en");
+            if (string.IsNullOrWhiteSpace(en)) { LastTranscribeError = "no speech was heard in the recording"; return null; }
+            LastTranscribeError = null;
+            return new Translation(Str(j, "language"), Str(j, "original") ?? en, en, Str(j, "ar") ?? en);
+        }
+        var text = await TranscribeAsync(audio, fileName, ct);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return await TranslateAsync(text, ct) ?? new Translation(null, text, text, text);
+    }
+
     /// <summary>Speech to text (OpenAI transcription). Null when no key is set or the call fails.</summary>
     /// <summary>Why the last voice note could not be turned into text (shown to the driver), or null when it worked.</summary>
     public static string? LastTranscribeError { get; private set; }
@@ -407,10 +436,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         if (!string.IsNullOrWhiteSpace(s.AnthropicApiKey))
         {
             var j = await AskAsync("Reply with {\"ok\":true}.", Schema("""{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}"""), false, ct, []);
-            return j is null ? (false, "Claude did not answer (check the Claude key).") : (true, "Claude works.");
+            return j is null ? (false, "Claude did not answer (check the Claude key).") : (true, "Tarahum AI works (Claude).");
         }
         var t = await GeminiAsync(s, "Reply with the single word OK.", false, ct, []);
-        return t is null ? (false, $"Gemini did not work: {LastGeminiError}") : (true, $"Gemini works (model {workingModel}).");
+        return t is null ? (false, $"Tarahum AI did not work: {LastGeminiError}") : (true, $"Tarahum AI works (Google Gemini, model {workingModel}).");
     }
 
     private async Task<(bool Ok, string Text, int Status, string Error)> GeminiCallAsync(string key, string model, string prompt, bool webSearch,

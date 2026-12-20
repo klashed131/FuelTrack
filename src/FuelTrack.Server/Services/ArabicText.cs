@@ -18,8 +18,8 @@ public static class ArabicText
         ["A fake-GPS (mock location) app was active during this trip, so the route cannot be trusted."] = "كان تطبيق موقع مزيّف يعمل أثناء هذه الرحلة، لذلك لا يمكن الاعتماد على المسار.",
         ["Above limits — explanation provided, please review."] = "فوق الحدود — تم تقديم توضيح، يرجى المراجعة.",
         ["Within limits."] = "ضمن الحدود.",
-        ["Voice note saved, but speech-to-text is not switched on yet: an admin adds the free Gemini key in the portal (Settings → AI services)."] =
-            "تم حفظ الملاحظة الصوتية، لكن تحويل الكلام إلى نص غير مفعّل بعد: يضيف المسؤول مفتاح Gemini المجاني في البوابة (الإعدادات ← خدمات الذكاء الاصطناعي).",
+        ["Voice note saved, but Tarahum AI is not switched on yet: an admin adds the free Gemini key in the portal (Settings → Tarahum AI)."] =
+            "تم حفظ الملاحظة الصوتية، لكن ذكاء تراحم الاصطناعي غير مفعّل بعد: يضيف المسؤول مفتاح Gemini المجاني في البوابة (الإعدادات ← ذكاء تراحم الاصطناعي).",
         ["Voice note saved. The text will appear shortly."] = "تم حفظ الملاحظة الصوتية. سيظهر النص قريباً.",
         ["Approved by your manager"] = "تم الاعتماد من مديرك",
         ["Account locked"] = "تم قفل الحساب",
@@ -169,6 +169,7 @@ public static class ArabicText
         (@"^Submitted (?<a>\d+) fuel bills?: (?<b>[\d.]+) L for (?<c>[\d.]+) AED\. Card top-ups in the period: (?<d>[\d.]+) AED\.$", "قدّم ${a} فاتورة وقود: ${b} لتر بقيمة ${c} درهم. تعبئات البطاقة في الفترة: ${d} درهم."),
         (@"^Fuel bought vs\. trips: (?<a>[+\-]?\d+)%\.$", "الوقود المشترى مقابل الرحلات: ${a}%."),
         (@"^Status: (?<a>.+)\.$", "الحالة: ${a}."),
+        (@"^Tarahum AI could not recognise the items: (?<a>.+)\. Choose them from the list\.$", "لم يتعرّف ذكاء تراحم الاصطناعي على الأغراض (${a}). اخترها من القائمة."),
         (@"^Voice note saved, but it could not be turned into text: (?<a>.+)\. It will be tried again later\.$", "تم حفظ الملاحظة الصوتية، لكن تعذّر تحويلها إلى نص (${a}). ستتم المحاولة لاحقاً."),
     }.Select(r => (new Regex(r.Item1, RegexOptions.Compiled | RegexOptions.CultureInvariant), r.Item2)).ToArray();
 

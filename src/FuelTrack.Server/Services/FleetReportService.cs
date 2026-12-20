@@ -132,8 +132,8 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         sb.Append($"<div class=\"tile\">{L("Estimated value of in-kind donations collected")}<b>{Aed(value)} AED</b></div></div>");
         sb.Append($"<div class=\"note\">{L("Values are estimates at the low end of typical UAE second-hand prices for each item's condition.")}</div>");
         if (items.Any(i => i.AiJson != null) || jobs.Any(j => j.OutcomeVoiceId != null))
-            sb.Append("<div class=\"ainote\"><span class=\"aichip\">✦ AI</span> AI-assisted report: item types, counts, condition and values were read from the photos by AI, and spoken notes were turned into text and translated by AI. " +
-                      "<span class=\"ar\" dir=\"rtl\" lang=\"ar\">/ تقرير بمساعدة الذكاء الاصطناعي: قرأ الذكاء الاصطناعي أنواع الأغراض وأعدادها وحالتها وقيمها من الصور، وحوّل الملاحظات الصوتية إلى نص وترجمها.</span></div>");
+            sb.Append("<div class=\"ainote\"><span class=\"aichip\">✦ Tarahum AI</span> Item types, counts, condition and values were read from the photos by Tarahum AI, and spoken notes were turned into text and translated by Tarahum AI. " +
+                      "<span class=\"ar\" dir=\"rtl\" lang=\"ar\">/ قرأ ذكاء تراحم الاصطناعي أنواع الأغراض وأعدادها وحالتها وقيمها من الصور، وحوّل الملاحظات الصوتية إلى نص وترجمها.</span></div>");
 
         var n = 0;
         foreach (var j in jobs)
@@ -145,7 +145,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
             sb.Append($"<div class=\"stop\"><div class=\"h\"><span>{n}. {E(j.DonorName)}</span><span>{L(j.Status.ToString())}{(j.RejectReason != RejectReason.None ? " · " + L(j.RejectReason.ToString()) : "")}</span></div>");
             sb.Append($"<div>{L("Contact")}: <bdi dir=\"ltr\">{E(j.DonorPhone)}</bdi> · {L("Location")}: {E(j.Address)} {(j.ArrivedLat is double la ? $"({la:0.00000}, {j.ArrivedLng:0.00000})" : j.Lat is double pl ? $"({pl:0.00000}, {j.Lng:0.00000})" : "")}</div>");
             sb.Append($"<div>{L("Arrived")} {Local(j.ArrivedUtc)} · {L("Drive")} {Min(t.DriveMinutes)} · {L("Waiting")} {Min(t.WaitingMinutes)} · {L("Loading")} {Min(t.LoadingMinutes)} · {L("Calls")} {j.CallCount}</div>");
-            if (noteHtml.Length > 0) sb.Append($"<div class=\"note\">{(j.OutcomeVoiceId != null ? "<span class=\"aichip\">✦ AI</span> " : "")}{noteHtml}</div>");
+            if (noteHtml.Length > 0) sb.Append($"<div class=\"note\">{(j.OutcomeVoiceId != null ? "<span class=\"aichip\">✦ Tarahum AI</span> " : "")}{noteHtml}</div>");
             if (mine.Count > 0)
             {
                 sb.Append("<div class=\"items\">");
@@ -157,7 +157,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
                     var cls = i.Condition == ItemCondition.Rejected ? " rej" : "";
                     var val = i.Condition == ItemCondition.Rejected ? $"{L("Reason")}: {L(i.RejectReason.ToString())}{(string.IsNullOrWhiteSpace(i.RejectNote) ? "" : " – " + Both(i.RejectNote, i.RejectNoteAr))}"
                         : $"{L("Value (estimate)")}: {Aed(FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed))} AED";
-                    sb.Append($"<div class=\"item{cls}\">{img}<b>{i.Count} × {catHtml}</b>{(i.AiJson != null ? " <span class=\"aichip\">✦ AI</span>" : "")}<br>{descHtml}{(i.Size is null ? "" : " · " + E(i.Size))}{(i.Brand is "Unknown" or null ? "" : " · " + E(i.Brand))}<br>{L(i.Condition.ToString())}{(i.AiScore is int sc ? $" ({sc}/100)" : "")}<br>{val}</div>");
+                    sb.Append($"<div class=\"item{cls}\">{img}<b>{i.Count} × {catHtml}</b>{(i.AiJson != null ? " <span class=\"aichip\">✦ Tarahum AI</span>" : "")}<br>{descHtml}{(i.Size is null ? "" : " · " + E(i.Size))}{(i.Brand is "Unknown" or null ? "" : " · " + E(i.Brand))}<br>{L(i.Condition.ToString())}{(i.AiScore is int sc ? $" ({sc}/100)" : "")}<br>{val}</div>");
                 }
                 sb.Append("</div>");
             }
