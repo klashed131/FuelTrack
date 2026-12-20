@@ -15,7 +15,7 @@ public static class FuelCalculator
     /// GPS is used as a cross-check, or as the distance when there is no odometer pair.
     /// </summary>
     public static DistanceDecision DecideDistance(double? gpsKm, double? odometerKm, double tolerancePct, double minAbsKm = 3,
-        double? durationHours = null, bool gpsTracked = false, double maxPlausibleKmh = 160)
+        double? durationHours = null, bool gpsTracked = false, double maxPlausibleKmh = 160, bool officeConfirmed = false)
     {
         var hasGps = gpsKm is > 0;
         var hasOdo = odometerKm is >= 0;
@@ -40,6 +40,9 @@ public static class FuelCalculator
             var diffPct = Math.Abs(odometerKm!.Value - gpsKm!.Value) / Math.Max(odometerKm.Value, gpsKm.Value) * 100;
             // Both the % and the km difference must be meaningful (short trips / whole-km odometers are not flagged)
             var mismatch = diffPct > tolerancePct && Math.Abs(odometerKm.Value - gpsKm.Value) > minAbsKm;
+            // v0.12 (point 36): when they disagree, the lower distance counts until the office confirms the odometer photo
+            if (mismatch && !officeConfirmed && gpsKm.Value < odometerKm.Value)
+                return new DistanceDecision(Math.Round(gpsKm.Value, 2), DistanceSource.Gps, true, Math.Round(diffPct, 1));
             return new DistanceDecision(odometerKm, DistanceSource.Odometer, mismatch, Math.Round(diffPct, 1));
         }
         if (hasOdo) return new DistanceDecision(odometerKm, DistanceSource.Odometer, false, null);
@@ -47,10 +50,11 @@ public static class FuelCalculator
         return new DistanceDecision(null, DistanceSource.None, false, null);
     }
 
-    /// <summary>Litres per 100 km to use: learned real figure if known, otherwise rated × city factor.</summary>
-    /// <summary>Measured from the car's own bills first; then full-tank learning; then the provisional starting figure.</summary>
-    public static double EffectiveLPer100Km(Vehicle v) =>
-        v.MeasuredLPer100Km ?? v.LearnedLPer100Km ?? Math.Round(v.RatedLPer100Km * v.CityFactor, 2);
+    /// <summary>
+    /// v0.12 (point 32, agreed 19 Dec 2026): one fixed figure per car = the maker's official combined figure × the UAE driving
+    /// factor in the policy (CityFactor, the same for every car). The car's bills are only a check: they never change it.
+    /// </summary>
+    public static double EffectiveLPer100Km(Vehicle v) => Math.Round(v.RatedLPer100Km * v.CityFactor, 2);
 
     public static FuelEstimate Estimate(double km, double lPer100Km, decimal pricePerLitre)
     {
@@ -66,13 +70,15 @@ public static class FuelCalculator
     /// </summary>
     public static double? LearnConsumption(IEnumerable<FullTankFill> fills, int maxIntervals = 5)
     {
-        var list = fills.Where(f => f.OdometerKm > 0).OrderBy(f => f.OdometerKm).ToList();
+        // v0.12 fix: every fill counts, including fills with no odometer reading typed on them. Only full-tank fills that
+        // have an odometer reading can start or end an interval; the litres of all fills in between were burned over it.
+        var list = fills.Where(f => f.Litres > 0).OrderBy(f => f.Utc).ToList();
         var results = new List<double>();
         int? lastFullIdx = null;
 
         for (int i = 0; i < list.Count; i++)
         {
-            if (!list[i].IsFullTank) continue;
+            if (!list[i].IsFullTank || list[i].OdometerKm <= 0) continue;
             if (lastFullIdx is int start)
             {
                 var km = list[i].OdometerKm - list[start].OdometerKm;

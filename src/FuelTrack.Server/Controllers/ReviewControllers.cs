@@ -57,7 +57,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         var track = await db.GpsPoints.AsNoTracking().Where(p => p.TripId == id).OrderBy(p => p.TimestampUtc)
             .Select(p => new { t = p.TimestampUtc, lat = p.Lat, lng = p.Lng, acc = p.AccuracyM, speed = p.SpeedKmh }).ToListAsync(ct);
         var readings = await db.OdometerReadings.AsNoTracking().Where(r => r.TripId == id)
-            .Select(r => new { r.Id, r.Kind, r.CapturedUtc, r.OcrValueKm, r.OcrConfidence, r.ConfirmedValueKm, r.WasEdited, r.ExpectedValueKm,
+            .Select(r => new { r.Id, r.Kind, r.CapturedUtc, r.OcrValueKm, r.OcrConfidence, r.ConfirmedValueKm, r.WasEdited, r.ExpectedValueKm, r.AiValueKm, r.AiStatus, r.AiNote,
                 Photo = r.PhotoPath == null ? null : $"/api/files/odometer/{r.Id}" }).ToListAsync(ct);
         var flags = await db.Flags.AsNoTracking().Where(f => f.TripId == id).OrderByDescending(f => f.Severity).ToListAsync(ct);
         var stay = (await places.StaysBeforeAsync(new[] { (t.Id, t.EmployeeId, t.StartUtc, t.StartLat, t.StartLng) }, ct)).GetValueOrDefault(t.Id);
@@ -236,7 +236,7 @@ public class ReceiptsController(AppDbContext db, AccessService access, AuditServ
             .Join(db.Employees, r => r.EmployeeId, emp => emp.Id, (r, emp) => new
             {
                 r.Id, r.EmployeeId, r.VehicleId, Employee = emp.FullName, r.ReceiptUtc, r.StationName, r.ReceiptNumber, r.FuelGrade, r.Litres,
-                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.OdometerKm, r.Status, r.WasEdited,
+                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.IsPersonal, r.OdometerKm, r.Status, r.WasEdited, r.AiStatus, r.AiJson,
                 Photo = r.PhotoPath == null ? null : "/api/files/receipt/" + r.Id,
                 Flags = db.Flags.Where(fl => fl.ReceiptId == r.Id && fl.Status == FlagStatus.Open)
                     .Select(fl => new { fl.Code, fl.Severity, fl.Message }).ToList(),
@@ -250,7 +250,8 @@ public class ReceiptsController(AppDbContext db, AccessService access, AuditServ
             return new
             {
                 r.Id, r.EmployeeId, r.Employee, r.ReceiptUtc, r.StationName, r.ReceiptNumber, r.FuelGrade, r.Litres,
-                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.OdometerKm, r.Status, r.WasEdited, r.Photo, r.Flags,
+                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.IsPersonal, r.OdometerKm, r.Status, r.WasEdited, r.Photo, r.Flags,
+                r.AiStatus, ai = r.AiJson == null ? (System.Text.Json.JsonElement?)null : System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(r.AiJson),
                 usage = use.GetValueOrDefault(r.Id),
                 fromPhoto = string.IsNullOrWhiteSpace(r.OcrRawText) ? null : new
                 {
@@ -266,7 +267,14 @@ public class ReceiptsController(AppDbContext db, AccessService access, AuditServ
     {
         var r = await db.FuelReceipts.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (r is null) return NotFound();
-        if (!await access.CanApproveAsync(User, r.EmployeeId)) return Forbid();
+        // v0.13.6: an admin may reject any bill, their own too (rejecting pays nobody). Verifying your own bill stays with
+        // another approver (agreement clause 2.7: nobody approves their own item), and the reason is said plainly.
+        var own = r.EmployeeId == User.UserId();
+        var admin = User.Role() is UserRole.Admin or UserRole.Developer || User.IsSuper();
+        if (!(own && admin && !req.Accept) && !await access.CanApproveAsync(User, r.EmployeeId))
+            return BadRequest(new { message = own
+                ? "You can reject your own bill, but verifying it needs another approver (nobody approves their own item)."
+                : "Only this employee's manager, an admin or finance can verify or reject this bill." });
         r.Status = req.Accept ? ReceiptStatus.Verified : ReceiptStatus.Rejected;
         r.ReviewNote = req.Note; r.ReviewedById = User.UserId(); r.UpdatedUtc = DateTime.UtcNow;
         foreach (var f in await db.Flags.Where(f => f.ReceiptId == id && f.Status == FlagStatus.Open).ToListAsync(ct))

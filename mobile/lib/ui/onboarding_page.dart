@@ -174,6 +174,19 @@ class _AgreementPageState extends State<AgreementPage> {
             child: MarkdownText('${a['body'] ?? ''}'),
           ),
           const SizedBox(height: 14),
+          // v0.13.26: one tick for all the statements
+          Container(
+            decoration: BoxDecoration(color: const Color(0xFFEEF2FF), border: Border.all(color: const Color(0xFFC7D2FE)), borderRadius: BorderRadius.circular(12)),
+            child: CheckboxListTile(
+              tristate: true,
+              value: _ticks.every((t) => t) ? true : _ticks.any((t) => t) ? null : false,
+              controlAffinity: ListTileControlAffinity.leading, contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+              onChanged: (_) => setState(() { final v = !_ticks.every((t) => t); _ticks = List.filled(_statements.length, v); }),
+              title: w.Text(_a['language'] == 'ar' ? 'تحديد الكل: قرأت جميع البنود أدناه وأوافق عليها' : 'Select all: I have read and agree to all the statements below',
+                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, height: 1.35)),
+            ),
+          ),
+          const SizedBox(height: 4),
           for (var i = 0; i < _statements.length; i++)
             CheckboxListTile(
               value: _ticks[i], contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading,
@@ -583,7 +596,7 @@ class AppTour {
   static bool skipNext = false;
 
   static const steps = <(String, String, String)>[
-    ('', 'Welcome to FuelTrack', 'This short tour shows where everything is. Tap Next, or Skip at any time.'),
+    ('', 'Welcome to Tarahum Logistics', 'This short tour shows where everything is. Tap Next, or Skip at any time.'),
     ('start', 'Start a trip', 'Before you drive for work, tap Start trip and scan the odometer. Tap Stop when you arrive. Only work trips, never personal driving.'),
     ('fuel', 'Tarahum fuel in your car', 'An estimate of the Tarahum fuel left in your car and how many work kilometres it covers, based on your car model and your trips.'),
     ('card', 'Card and top-ups', 'Your fuel card balance. Request a top-up here before it runs low. It is your responsibility to request on time.'),

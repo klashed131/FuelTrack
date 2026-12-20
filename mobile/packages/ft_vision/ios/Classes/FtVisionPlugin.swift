@@ -14,10 +14,12 @@ import VisionKit
 public class FtVisionPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "ft_vision", binaryMessenger: registrar.messenger())
+    FtVisionPlugin.channel = channel
     registrar.addMethodCallDelegate(FtVisionPlugin(), channel: channel)
   }
 
   private var docDelegate: DocDelegate?
+  static var channel: FlutterMethodChannel?
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
@@ -33,7 +35,7 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       }
     case "appInfo":
       result(FtVisionPlugin.appInfo())
-    case "scannerSupported", "scanOdometer", "scanDocument":
+    case "scannerSupported", "scanOdometer", "scanDocument", "scanItems":
       // VisionKit / UIKit must be used on the main thread
       Task { @MainActor in self.handleUI(call.method, args, result) }
     default:
@@ -79,6 +81,21 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       vc.arabic = (args["lang"] as? String) == "ar"
       vc.style = args["style"] as? String ?? ""
       vc.completion = { res in result(res) }
+      vc.modalPresentationStyle = .fullScreen
+      AVCaptureDevice.requestAccess(for: .video) { granted in
+        DispatchQueue.main.async {
+          if granted { FtVisionPlugin.topController()?.present(vc, animated: true) }
+          else { result(FlutterError(code: "camera", message: "Camera access is off. Open iPhone Settings → FuelTrack → Camera.", details: nil)) }
+        }
+      }
+    case "scanItems":
+      // v0.13.14: live item camera; each photo is sent to Flutter at once ("itemShot"), the count when closed
+      let vc = ItemScannerController()
+      vc.baseUrl = args["baseUrl"] as? String ?? ""
+      vc.token = args["token"] as? String ?? ""
+      vc.arabic = (args["lang"] as? String) == "ar"
+      vc.onShot = { info in FtVisionPlugin.channel?.invokeMethod("itemShot", arguments: info) }
+      vc.completion = { n in result(n) }
       vc.modalPresentationStyle = .fullScreen
       AVCaptureDevice.requestAccess(for: .video) { granted in
         DispatchQueue.main.async {
@@ -557,6 +574,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   private var latest: CIImage?
   /// A copy of the exact camera frame the current reading came from (camera buffers are reused, so it is copied at once)
   private var readFrame: CGImage?
+  private var manual = false
   private var readValue: Int?
   /// Set when capture was pressed with no matching reading: the next camera frame is copied and used
   private var pending: (value: Int?, steady: Bool, readPhoto: Bool)?
@@ -1021,7 +1039,8 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   @objc private func onUse() { if let v = current { finish(value: v, steady: false) } }
   /// Shutter: the number on screen if there is one, otherwise one quick read of the current picture.
   @objc private func onShutter() { finish(value: current, steady: false) }
-  @objc private func onManual() { finish(value: nil, steady: false, readPhoto: false) }
+  // v0.13.27: "Type it" keeps a photo of what the camera sees now (as proof) and opens the number to type, keyboard ready
+  @objc private func onManual() { manual = true; finish(value: nil, steady: false, readPhoto: false) }
   @objc private func onCancel() {
     queue.async { self.finished = true }
     motion.stopGyroUpdates()
@@ -1051,7 +1070,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     statusLabel.text = L("Got it", "تم")
     useButton.isEnabled = false
     shutter.isEnabled = false
-    let needFrame = value == nil && readPhoto
+    let needFrame = value == nil && (readPhoto || manual)
     queue.async {
       if needFrame { self.pending = (value, steady, readPhoto) }          // shutter with no number: read the next frame
       else { self.complete(full: nil, photo: self.readFrame, value: value, steady: steady, readPhoto: false) }
@@ -1104,7 +1123,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
       }
     }
     if let cg = cg { path = FtVisionPlugin.savePhoto(UIImage(cgImage: OdoParse.enhance(cg)), prefix: "odometer") }
-    var res: [String: Any] = ["texts": seenTexts + photoTexts, "steady": steady, "miles": milesSeen]
+    var res: [String: Any] = ["texts": seenTexts + photoTexts, "steady": steady, "miles": milesSeen, "manual": manual]
     if let p = path { res["path"] = p }
     if let v = finalValue { res["value"] = String(v) }
     session.stopRunning()

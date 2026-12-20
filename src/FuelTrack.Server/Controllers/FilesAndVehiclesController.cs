@@ -41,7 +41,11 @@ public class FilesController(AppDbContext db, FileStorage files, AccessService a
                 {
                     rc.PhotoPath = p2;
                     rc.ImageHash = hash;
-                    await receipts.ProcessAsync(rc, ct); // re-check for duplicate photo
+                    // v0.13.6: the photo is kept first; a problem in the checks can no longer lose it
+                    await db.SaveChangesAsync(ct);
+                    try { await receipts.ProcessAsync(rc, ct); } // re-check for duplicate photo
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    { HttpContext.RequestServices.GetRequiredService<ILogger<FilesController>>().LogWarning(ex, "Receipt {Id}: checks after photo failed", id); }
                 }
                 break;
             case "odoref":
@@ -76,7 +80,7 @@ public class FilesController(AppDbContext db, FileStorage files, AccessService a
 [ApiController]
 [Authorize]
 [Route("api/vehicles")]
-public class VehiclesController(AppDbContext db, AuditService audit, ConsumptionService consumption) : ControllerBase
+public class VehiclesController(AppDbContext db, AuditService audit, ConsumptionService consumption, TripProcessor trips) : ControllerBase
 {
     [HttpPost]
     public async Task<ActionResult<Guid>> Create(VehicleUpsert v, [FromQuery] Guid? id, CancellationToken ct)
@@ -100,13 +104,32 @@ public class VehiclesController(AppDbContext db, AuditService audit, Consumption
         if (vehicle is null) return NotFound();
         if (vehicle.EmployeeId != User.UserId() && !User.SeesEveryone()) return Forbid();
         var modelChanged = vehicle.Make != v.Make.Trim() || vehicle.Model != v.Model.Trim() || vehicle.EngineLitres != v.EngineLitres || vehicle.Cylinders != v.Cylinders;
+        var before = FuelTrack.Core.Calc.FuelCalculator.EffectiveLPer100Km(vehicle);
         // only office staff (portal) can set a car's figure by hand; drivers pick the model and engine
-        Apply(vehicle, v, manualFigure: User.SeesEveryone() && vehicle.EmployeeId != User.UserId());
+        var office = User.SeesEveryone() && vehicle.EmployeeId != User.UserId();
+        if (office && !modelChanged && Math.Abs(vehicle.RatedLPer100Km - v.RatedLPer100Km) > 0.05 && string.IsNullOrWhiteSpace(v.FigureSource))
+            return BadRequest(new { message = "Say where the maker's figure comes from (for example the maker's specification sheet), so the figure can't be questioned." });
+        Apply(vehicle, v, manualFigure: office);
         if (modelChanged && vehicle.StartingFigureSource != "manual") vehicle.StartingFigureSource = null;   // pick the figure for the new model
         await consumption.RefreshAsync(vehicle, ct);
         audit.Log(User.UserId(), "VehicleUpdated", nameof(Vehicle), id);
+        // v0.12 (point 35): when the figure changes, trips from that date are recalculated and the change is logged
+        var after = FuelTrack.Core.Calc.FuelCalculator.EffectiveLPer100Km(vehicle);
+        var redone = 0;
+        if (Math.Abs(after - before) > 0.005)
+        {
+            var fromLocal = DateOnly.TryParseExact(v.FigureFrom ?? "", "yyyy-MM-dd", null, System.Globalization.DateTimeStyles.None, out var fd)
+                ? fd : new DateOnly(DateTime.UtcNow.AddHours(4).Year, DateTime.UtcNow.AddHours(4).Month, 1);
+            var fromUtc = fromLocal.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc).AddHours(-4);
+            audit.Log(User.UserId(), "FuelFigureChanged", nameof(Vehicle), id,
+                $"{vehicle.PlateNumber}: {before:0.00} → {after:0.00} L/100 km from {fromLocal:yyyy-MM-dd}. Source: {vehicle.FigureSourceNote}");
+            await db.SaveChangesAsync(ct);
+            var ids = await db.Trips.Where(t => t.VehicleId == id && t.StartUtc >= fromUtc && t.EndUtc != null &&
+                (t.Status == TripStatus.Completed || t.Status == TripStatus.AutoEnded)).OrderBy(t => t.StartUtc).Select(t => t.Id).ToListAsync(ct);
+            foreach (var tid in ids) { await trips.ProcessAsync(await db.Trips.FirstAsync(t => t.Id == tid, ct), ct); redone++; }
+        }
         await db.SaveChangesAsync(ct);
-        return NoContent();
+        return redone > 0 ? Ok(new { recalculatedTrips = redone }) : NoContent();
     }
 
     /// <summary>Saves the marked odometer area (from the reference photo) and display type for this car.</summary>
@@ -146,11 +169,12 @@ public class VehiclesController(AppDbContext db, AuditService audit, Consumption
         if (v.EngineLitres is double el) vehicle.EngineLitres = Math.Clamp(Math.Round(el, 1), 0.6, 8.0);
         if (v.Cylinders is int cy) vehicle.Cylinders = Math.Clamp(cy, 2, 16);
         // The starting figure now comes from the model/engine (ConsumptionService); a figure typed by an admin is kept as "manual"
-        if (manualFigure && Math.Abs(vehicle.RatedLPer100Km * vehicle.CityFactor - v.RatedLPer100Km * (v.CityFactor ?? vehicle.CityFactor)) > 0.05)
+        // v0.12 (point 32): the office enters the maker's official figure with its source; the UAE factor is the same for every car
+        if (manualFigure && !string.IsNullOrWhiteSpace(v.FigureSource) && Math.Abs(vehicle.RatedLPer100Km - v.RatedLPer100Km) > 0.05)
         {
             vehicle.RatedLPer100Km = Math.Clamp(v.RatedLPer100Km, 3, 40);
-            if (v.CityFactor is double f) vehicle.CityFactor = Math.Clamp(f, 1.0, 1.6);
             vehicle.StartingFigureSource = "manual";
+            vehicle.FigureSourceNote = $"Maker's figure set by the office: {v.FigureSource?.Trim()}";
         }
         vehicle.UpdatedUtc = DateTime.UtcNow;
     }

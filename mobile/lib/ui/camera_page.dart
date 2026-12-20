@@ -12,7 +12,7 @@ import 'theme.dart';
 
 /// Result of an odometer photo.
 class OdometerCapture {
-  final String photoPath;
+  final String? photoPath;   // v0.13.27: null when the driver typed the number and the camera gave no picture
   final double? ocrValue;
   final OcrConfidence confidence;
   final double? expected;
@@ -73,7 +73,7 @@ class _CameraPageState extends State<CameraPage> {
       setState(() => _cam = c);
     } on CameraException catch (e) {
       setState(() => _error = e.code == 'CameraAccessDenied'
-          ? (Platform.isAndroid ? 'Camera access is off. Open Settings → Apps → FuelTrack → Permissions → Camera.' : 'Camera access is off. Open iPhone Settings → FuelTrack → Camera.')
+          ? (Platform.isAndroid ? 'Camera access is off. Open Settings → Apps → Tarahum Logistics → Permissions → Camera.' : 'Camera access is off. Open iPhone Settings → Tarahum Logistics → Camera.')
           : 'Camera error: ${e.description}');
     }
   }
@@ -233,18 +233,19 @@ class _Shade extends CustomPainter {
 
 /// Shows what was read; the driver confirms or corrects it.
 class ConfirmReadingPage extends StatefulWidget {
-  final String photo;
+  final String? photo;
   final OdometerResult result;
   final List<VisionText> texts;
   final Rect box;
-  const ConfirmReadingPage({super.key, required this.photo, required this.result, required this.texts, required this.box});
+  final bool typed;   // opened from "Type it": empty number, keyboard ready
+  const ConfirmReadingPage({super.key, required this.photo, required this.result, required this.texts, required this.box, this.typed = false});
   @override
   State<ConfirmReadingPage> createState() => _ConfirmReadingState();
 }
 
 class _ConfirmReadingState extends State<ConfirmReadingPage> {
   late final TextEditingController _ctl =
-      TextEditingController(text: widget.result.value?.toStringAsFixed(0) ?? '');
+      TextEditingController(text: widget.typed ? '' : widget.result.value?.toStringAsFixed(0) ?? '');
 
   @override
   Widget build(BuildContext context) {
@@ -256,11 +257,11 @@ class _ConfirmReadingState extends State<ConfirmReadingPage> {
       _ => (Brand.bad, 'Could not read'),
     };
     return Scaffold(
-      appBar: AppBar(title: const Text('Confirm odometer')),
+      appBar: AppBar(title: Text(widget.typed ? 'Type the odometer reading' : 'Confirm odometer')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
-        ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.file(File(widget.photo), height: 220, fit: BoxFit.cover)),
+        if (widget.photo != null) ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.file(File(widget.photo!), height: 220, fit: BoxFit.cover)),
         const SizedBox(height: 18),
-        Row(children: [
+        if (!widget.typed) Row(children: [
           Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(color: color.withOpacity(.12), borderRadius: BorderRadius.circular(99)),
               child: Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w600))),
@@ -269,7 +270,7 @@ class _ConfirmReadingState extends State<ConfirmReadingPage> {
         ]),
         const SizedBox(height: 16),
         TextField(
-          controller: _ctl, autofocus: r.confidence != OcrConfidence.high,
+          controller: _ctl, autofocus: widget.typed || r.confidence != OcrConfidence.high,
           keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w700, letterSpacing: 2, fontFeatures: [FontFeature.tabularFigures()]),
           textAlign: TextAlign.center,
@@ -286,7 +287,7 @@ class _ConfirmReadingState extends State<ConfirmReadingPage> {
           },
           child: const Text('Confirm reading', style: TextStyle(fontSize: 17)),
         ),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Retake photo')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(widget.typed ? 'Back to the camera' : 'Retake photo')),
       ]),
     );
   }

@@ -1,0 +1,936 @@
+// Online AI for fleet collections and vehicle records (v0.12), agreed with Faraz Moula on 19 Dec 2026:
+// item photos (what, how many, condition, typical UAE second-hand price), vehicle documents (dates, amounts, numbers),
+// a vehicle's market value, and turning a spoken note (Urdu, Arabic or English) into English and Arabic text.
+//  - Vision, reading, prices and translation: Claude (Anthropic API), model claude-opus-5-5, with web search for prices.
+//  - Speech to text: OpenAI transcription (Claude does not take audio). Optional: without it voice notes are kept as
+//    recordings and transcribed as soon as a key is added.
+// Keys are entered by an admin in Settings → AI services (stored in the database, never sent to the phones).
+// Everything the AI fills in is a suggestion: the team or the office can change it, and values are always "Estimate".
+// (c) 2026 Faraz Moula. All rights reserved.
+using System.Net.Http.Headers;
+using System.Text.Json;
+using Anthropic;
+using Anthropic.Models.Beta.Messages;
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Services;
+
+/// <summary>Admin-entered AI settings (Settings → AI services).</summary>
+public record AiSettings
+{
+    public string? AnthropicApiKey { get; init; }
+    public string Model { get; init; } = "claude-opus-5-5";
+    public string? OpenAiApiKey { get; init; }
+    public string TranscribeModel { get; init; } = "gpt-4o-transcribe";
+    /// <summary>Optional Google Maps key: leg distance and drive time from Google instead of OpenStreetMap.</summary>
+    public string? GoogleMapsApiKey { get; init; }
+    /// <summary>Free Google Gemini key (aistudio.google.com): photos, documents, prices, translation AND voice notes, no card needed.
+    /// Used when no Claude / OpenAI key is set.</summary>
+    public string? GeminiApiKey { get; init; }
+    public string GeminiModel { get; init; } = "auto";
+    /// <summary>Charity valuation: % of the computed value counted for donated items (100 = as computed).</summary>
+    public int ValuePercent { get; init; } = 100;
+    /// <summary>v0.13.24: live prices on the camera - "auto" (while Gemini has allowance or credit), "on" (always), "off".</summary>
+    public string LivePrices { get; init; } = "auto";
+    /// <summary>v0.13.25 (agreed: smart mix): which Gemini models are used - "smart" (quick, low-cost model for the live
+    /// camera; the strongest Flash for kept photos, bills, odometers and prices), "economy", "balanced", "best".</summary>
+    public string Quality { get; init; } = "smart";
+}
+
+public record ItemGroup(string Category, string? CategoryAr, string? Description, string? DescriptionAr, string? Brand, string? Size,
+    int Count, int? Score, string? ConditionNote, decimal? TypicalLowAed, decimal? TypicalHighAed, string? PriceNote, string? Model = null,
+    bool? Electrical = null, decimal? NewPriceAed = null, decimal? ValueAed = null, decimal? ValueHighAed = null,
+    bool? PriceChecked = null, string? ValueCondition = null, decimal? UsedLowAed = null, decimal? UsedHighAed = null);
+
+/// <summary>v0.13.10: today's UAE prices for one item, looked up online by Tarahum AI.</summary>
+public record PriceCheck(decimal? NewPriceAed, decimal? UsedLowAed, decimal? UsedHighAed, decimal? ValueAed, decimal? ValueHighAed,
+    string? Model, string? Note, bool Searched, string? Brand = null, string? ProductName = null, bool Exact = false);
+
+public record DocReading(string? Kind, string? Title, string? Date, string? ExpiryDate, string? ReferenceNo, decimal? CostAed,
+    double? OdometerKm, string? Workshop, string? PlateNo, string? Details);
+
+public record Translation(string? Language, string? Original, string En, string Ar, string? HintJson = null);
+
+public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<AiService> log, GeminiLiveStream liveStream)
+{
+    public const string SettingsKey = "ai_settings";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private AiSettings? cachedSettings;   // read once per request, so several photos can be read at the same time
+
+    public async Task<AiSettings> GetSettingsAsync(CancellationToken ct = default)
+    {
+        if (cachedSettings is not null) return cachedSettings;
+        var row = await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == SettingsKey, ct);
+        cachedSettings = row is null ? new AiSettings() : JsonSerializer.Deserialize<AiSettings>(row.Value, Json) ?? new AiSettings();
+        FleetCollectionService.ValueShare = Math.Clamp(cachedSettings.ValuePercent, 10, 200) / 100m;
+        return cachedSettings;
+    }
+
+    public async Task SaveSettingsAsync(AiSettings s, CancellationToken ct = default)
+    {
+        cachedSettings = s;
+        FleetCollectionService.ValueShare = Math.Clamp(s.ValuePercent, 10, 200) / 100m;
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == SettingsKey, ct);
+        var json = JsonSerializer.Serialize(s, Json);
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = SettingsKey, Value = json }); else row.Value = json;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<bool> VisionReadyAsync(CancellationToken ct = default)
+    { var s = await GetSettingsAsync(ct); return !string.IsNullOrWhiteSpace(s.AnthropicApiKey) || !string.IsNullOrWhiteSpace(s.GeminiApiKey); }
+    public async Task<bool> SpeechReadyAsync(CancellationToken ct = default)
+    { var s = await GetSettingsAsync(ct); return !string.IsNullOrWhiteSpace(s.OpenAiApiKey) || !string.IsNullOrWhiteSpace(s.GeminiApiKey); }
+
+    // ================================================================== items from a photo
+    private const string ItemPrompt = """
+        You help Tarahum Charity Foundation (UAE) record donated household items collected from donors' homes.
+        The photo was taken by the collection team to record what the donor is GIVING. List only the donated items:
+        the main object(s) in the photo, normally in the middle or front, the ones the photo is clearly about.
+        Do NOT list the room around them (walls, floor, carpet, curtains, windows, lamps, built-in furniture, the furniture the
+        item stands or lies on, people, phones or bags of the team) unless that thing is itself clearly the subject of the photo.
+        Example: a laptop photographed lying on a sofa is "1 Laptop", not a laptop and a sofa.
+        If you are not sure what an item is, describe what you see (e.g. "Small wooden side table") instead of guessing a brand.
+        Look at the photo and list every group of donated items. Put mixed items into categories
+        (for example Toys by type, Plates, Cups, Spoons, Forks, Boxes) and COUNT each category carefully,
+        one by one. Counts must be exact; if part of a pile is hidden, count what you can see and say so in conditionNote.
+        For each group give:
+        - category: a short English name (Sofa, Cupboard, TV, Bed, Mattress, Fridge, Washing machine, Toys, Plates, Boxes...)
+        - categoryAr: the same in Arabic
+        - description: short details, e.g. "5-seater sofa set", "cupboard, 6 doors", "TV, 55 inch"; descriptionAr in Arabic
+        - branded fashion and luxury goods (handbags, wallets, watches, sunglasses, perfumes, shoes, jewellery) are often copies
+          ("first copy"): never assume they are genuine. Unless the photo clearly proves it, price them like a good unbranded item
+          of the same kind and add "(authenticity not checked)" to brand
+        - model: if a model number or product name is readable on the item or a sticker, add it to description
+        - brand: look closely for a logo or name (TV bezel and stand, appliance door and control panel, furniture labels).
+          When none is visible but the design clearly belongs to one maker, give it and add "(likely)"; otherwise "Unknown"
+        - size: a rough size (e.g. "about 2 m wide") or null
+        - count: how many
+        - score: condition 0-100 (100 = new, 65 = the lowest condition fit to give to a family; below 65 = damaged, too old or unfit)
+        - conditionNote: one short English line on what you see (stains, scratches, tears, missing parts)
+        - newPriceAed: the ORIGINAL price in AED of ONE such item bought new in the UAE today: the same brand / model /
+          specification when you can see it (size, capacity, material, features), otherwise a typical mid-range item of this type
+          and size (as sold at e.g. Sharaf DG, Carrefour, IKEA, Home Centre, Pan Emirates, Amazon.ae). Always give a number:
+          when you cannot find this exact item, use the average new price of the most similar items of the same type, size and
+          quality, and say so in priceNote. Use null only when you cannot tell what the item is at all
+        - valueAed: what THIS item is worth now, worked out from its newPriceAed and the condition and age you see
+          (a fair price a buyer would pay for it as it is). As a guide: like new 70-85% of the new price, excellent 55-70%,
+          good 40-55%, visibly old or worn less. Never below what the same item in the same condition really sells for on
+          UAE second-hand sites. Not a quick-sale price and not the new price. Always give a number when newPriceAed has one.
+          valueHighAed: the top of a fair range
+        - typicalLowAed / typicalHighAed: what similar used items actually sell for on UAE second-hand sites (e.g. Dubizzle),
+          as a cross-check; null if you cannot tell
+        - electrical: true if the item needs electricity or batteries to work (TV, fridge, washing machine, AC, microwave, laptop, fan, lamp...)
+        - you can only judge how it LOOKS; never assume an electrical item works
+        - priceNote: in a few words, the new price you used and why the value is that share of it
+        Return only the JSON.
+        """;
+
+    private static readonly Dictionary<string, JsonElement> ItemSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["groups"],"properties":{"groups":{"type":"array","items":{
+          "type":"object","additionalProperties":false,
+          "required":["category","categoryAr","description","descriptionAr","brand","size","count","score","conditionNote","newPriceAed","valueAed","valueHighAed","typicalLowAed","typicalHighAed","priceNote","electrical"],
+          "properties":{"category":{"type":"string"},"categoryAr":{"type":"string"},"description":{"type":"string"},"descriptionAr":{"type":"string"},
+            "brand":{"type":"string"},"size":{"type":["string","null"]},"count":{"type":"integer"},"score":{"type":"integer"},
+            "conditionNote":{"type":"string"},"newPriceAed":{"type":["number","null"]},"valueAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},"typicalLowAed":{"type":["number","null"]},"typicalHighAed":{"type":["number","null"]},
+            "priceNote":{"type":["string","null"]},"electrical":{"type":"boolean"}}}}}}
+        """);
+
+    /// <summary>What is in the photo, counted per category, with condition and a typical price. Null when the AI is not set up or fails.</summary>
+    public async Task<List<ItemGroup>?> IdentifyItemsAsync(byte[] jpeg, CancellationToken ct = default, string? focus = null)
+    {
+        // v0.13.15: the item the team tapped in the live camera; only that item (or group) is listed
+        var prompt = string.IsNullOrWhiteSpace(focus) ? ItemPrompt : ItemPrompt + $"""
+
+            IMPORTANT: the team tapped ONE item in the live camera: "{focus.Replace("\"", "'")}". List ONLY that item (or, for a group
+            such as clothes, plates or toys, that one group with its exact count). Ignore everything else in the photo, including
+            things standing on it, next to it or behind it.
+            """;
+        // no web search here: it made each photo take a minute; prices come from the model's own knowledge of UAE listings
+        var json = await AskAsync(prompt, ItemSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true, Image(jpeg, "image/jpeg"));
+        var s = await GetSettingsAsync(ct);
+        var model = !string.IsNullOrWhiteSpace(s.AnthropicApiKey) ? s.Model : WorkingModel;
+        if (json is not JsonElement j || !j.TryGetProperty("groups", out var groups)) return null;
+        var list = new List<ItemGroup>();
+        foreach (var g in groups.EnumerateArray())
+        {
+            var count = Int(g, "count") ?? 1;
+            if (count < 1) continue;
+            list.Add(new ItemGroup(Str(g, "category") ?? "Item", Str(g, "categoryAr"), Str(g, "description"), Str(g, "descriptionAr"),
+                Str(g, "brand") ?? "Unknown", Str(g, "size"), count, Int(g, "score") is int sc ? Math.Clamp(sc, 0, 100) : null,
+                Str(g, "conditionNote"), Dec(g, "typicalLowAed"), Dec(g, "typicalHighAed"), Str(g, "priceNote"), model,
+                g.TryGetProperty("electrical", out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False ? el.GetBoolean() : null,
+                Dec(g, "newPriceAed"), Dec(g, "valueAed"), Dec(g, "valueHighAed")));
+        }
+        return list;
+    }
+
+    // ================================================================== v0.13.13: live item camera
+    private bool liteFirst;
+    private bool quick;
+    private bool camera;   // v0.13.21: a live camera reading - spread over every free model that can see photos
+    private static int cameraTurn;
+    private static List<string>? cameraModels;
+    /// <summary>v0.13.21: while someone uses the live camera, background AI checks wait (they share the free limits).</summary>
+    public static DateTime CameraActiveUntil { get; private set; }
+    public record LiveItem(int[] Box, string Type, string? Brand, int? Score, decimal? ValueLowAed, decimal? ValueHighAed, bool Branded, bool Electrical, int Count = 1);
+
+    private static readonly Dictionary<string, JsonElement> LiveSchema = Schema("""
+        {"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object",
+          "required":["box","type","count","brand","score","valueLowAed","valueHighAed","branded","electrical"],
+          "properties":{"box":{"type":"array","items":{"type":"integer"}},"type":{"type":"string"},"count":{"type":"integer"},"brand":{"type":["string","null"]},
+            "score":{"type":["integer","null"]},"valueLowAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},
+            "branded":{"type":"boolean"},"electrical":{"type":"boolean"}}}}}}
+        """);
+
+    public const string FakeGoodsRule = """
+        branded = true ONLY for fashion and luxury goods (handbags, wallets, watches, sunglasses, perfumes, shoes, jewellery,
+        designer clothes); always false for electronics, appliances, furniture and everything else.
+        Branded fashion and luxury goods (handbags, wallets, watches, sunglasses, perfumes, shoes, jewellery, phones) are often
+        copies ("first copy"). Never assume they are genuine: unless the photo clearly proves it (box, papers, serial, unmistakable
+        quality), value them like a good unbranded item of the same kind, set branded true and add "(authenticity not checked)" to brand.
+        """;
+
+    /// <summary>Quick look at one camera frame: the items in view with a box, type, brand, condition and value. Uses the fastest model.</summary>
+    public async Task<List<LiveItem>?> LiveScanAsync(byte[] jpeg, CancellationToken ct = default, bool single = false, Guid user = default)
+    {
+        // v0.13.20: the open live session first (faster, exact borders); the normal reading if Google refuses it
+        if (!single && user != Guid.Empty && liveStream.Available)
+        {
+            var st = await GetSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(st.GeminiApiKey))
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var text = await liveStream.AskAsync(user, st.GeminiApiKey.Trim(), LiveSystem, LiveTurn, jpeg, ct);
+                if (text is not null && ParseLoose(text) is JsonElement lj && ParseLive(lj) is { } got)
+                {
+                    LastLiveEngine = "stream"; LastLiveMs = (int)sw.ElapsedMilliseconds;
+                    return got;
+                }
+                if (text is not null) log.LogInformation("Gemini live session answer not readable: {Text}", text.Length > 200 ? text[..200] : text);
+            }
+        }
+        var t0 = System.Diagnostics.Stopwatch.StartNew();
+        var res = await LiveScanOnceAsync(jpeg, ct, single);
+        LastLiveEngine = "flash"; LastLiveMs = (int)t0.ElapsedMilliseconds;
+        return res;
+    }
+
+    public static string LastLiveEngine { get; private set; } = "";
+    public static int LastLiveMs { get; private set; }
+
+    private const string LiveSystem = $"""
+        You are the eyes of a charity's collection team in the UAE, at a donor's home. Every message is ONE new camera frame.
+        Look only at the image in the latest message. List the items in view that could be donated (at most 8, the biggest and
+        most central first). Do NOT list walls, floor, ceiling, doors, windows, light switches, sockets, ceiling lights,
+        air-conditioner units fixed to the wall, curtain rails or people.
+        For each item:
+        - box = [ymin, xmin, ymax, xmax] on a 0-1000 scale of the latest image, tight around that item only
+        - type = a short, specific English name ("2-door wooden wardrobe", "55-inch LED TV", "white hard-shell suitcase",
+          "Creality 3D printer", "king-size bed"); for a group of the same things (clothes on a rail, plates, toys, shoes) one
+          entry for the whole group with count = how many you can see; count = 1 for a single item
+        - brand if a logo or a clearly recognisable design is visible, else null
+        - score = condition 0-100: clean, undamaged and modern-looking = 85-95; light signs of use = 75-84; clear wear = 65-74;
+          damaged, broken, stained or very old = below 65
+        - valueLowAed / valueHighAed = fair UAE value of the item (or the whole group) used, in this condition, not a quick-sale price
+        - electrical = needs power
+        {FakeGoodsRule}
+        Answer with ONE JSON object only, no other text, exactly in this form:
+        {"{"}"items":[{"{"}"box":[0,0,0,0],"type":"","count":1,"brand":null,"score":0,"valueLowAed":0,"valueHighAed":0,"branded":false,"electrical":false{"}"}]{"}"}
+        If nothing donatable is in view: {"{"}"items":[]{"}"}
+        """;
+    private const string LiveTurn = "New camera frame. List the donatable items in THIS image as the JSON object.";
+
+    /// <summary>The first JSON object in a model's text answer (it may wrap it in ```json … ```).</summary>
+    private static JsonElement? ParseLoose(string text)
+    {
+        var a = text.IndexOf('{'); var b = text.LastIndexOf('}');
+        if (a < 0 || b <= a) return null;
+        try { using var d = JsonDocument.Parse(text[a..(b + 1)]); return d.RootElement.Clone(); } catch { return null; }
+    }
+
+    private static List<LiveItem>? ParseLive(JsonElement j)
+    {
+        if (j.ValueKind != JsonValueKind.Object || !j.TryGetProperty("items", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+        var list = new List<LiveItem>();
+        foreach (var x in arr.EnumerateArray())
+        {
+            if (x.ValueKind != JsonValueKind.Object) continue;
+            var box = x.TryGetProperty("box", out var b) && b.ValueKind == JsonValueKind.Array ? b.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Number).Select(v => Math.Clamp((int)v.GetDouble(), 0, 1000)).ToArray() : [];
+            if (box.Length != 4 || box[2] <= box[0] || box[3] <= box[1]) continue;
+            list.Add(new LiveItem(box, Str(x, "type") ?? "Item", Str(x, "brand"), Int(x, "score"), Dec(x, "valueLowAed"), Dec(x, "valueHighAed"),
+                x.TryGetProperty("branded", out var br) && br.ValueKind == JsonValueKind.True, x.TryGetProperty("electrical", out var el) && el.ValueKind == JsonValueKind.True,
+                Math.Max(1, Int(x, "count") ?? 1)));
+        }
+        return list;
+    }
+
+    private async Task<List<LiveItem>?> LiveScanOnceAsync(byte[] jpeg, CancellationToken ct, bool single)
+    {
+        var prompt = single ? $"""
+            This photo is cropped to ONE item (or one group of the same items, e.g. clothes on a rail, plates, toys) that a charity's
+            collection team in the UAE is looking at. The item is the one in the MIDDLE that fills most of the photo; ignore
+            anything cut off at the edges and anything behind it. Return exactly one entry; for a group, count = how many you can
+            see and start type with that count ("17 shirts and dresses"); count = 1 for a single item.
+            If the item is part of the building (door, window, wall-mounted air conditioner, ceiling fan, built-in cupboard,
+            light switch, socket, wall tiles) type = its name followed by " (fixed)", e.g. "wooden door (fixed)". If it is a person
+            or part of a person (hand, arm, face) type = "person". Otherwise:
+            box = [0, 0, 1000, 1000]; type = a short specific English name with size or kind ("55-inch LED TV", "canister vacuum cleaner",
+            "3-seater fabric sofa"); brand if a logo or a clearly recognisable design is visible, else null; score = condition 0-100
+            (clean, undamaged and modern-looking = 85-95; light signs of use = 75-84; clear wear = 65-74; damaged or very old = below 65);
+            valueLowAed / valueHighAed = fair UAE value of this used item in this condition (not a quick-sale price); electrical = needs power.
+            {FakeGoodsRule}
+            Return only the JSON.
+            """ : $"""
+            Live camera of a charity's collection team in the UAE, at a donor's home. List the items in view that could be donated
+            (at most 8, the biggest and most central first). Do NOT list walls, floor, ceiling, doors, windows, light switches,
+            sockets, ceiling lights, air-conditioner units fixed to the wall, curtains rails or people.
+            For each item:
+            - box = [ymin, xmin, ymax, xmax] on a 0-1000 scale, tight around that item only
+            - type = a short, specific English name ("2-door wooden wardrobe", "55-inch LED TV", "white hard-shell suitcase",
+              "Creality 3D printer", "king-size bed"); for a group of the same things (clothes on a rail, plates, toys, shoes)
+              one entry for the whole group, with type naming what they are ("shirts and dresses") and count = how many you
+              can see; count = 1 for a single item
+            - brand if a logo or a clearly recognisable design is visible, else null
+            - score = condition 0-100 from what you can see: clean, undamaged and modern-looking = 85-95; light signs of use = 75-84;
+              clear wear = 65-74; damaged, broken, stained or very old = below 65
+            - valueLowAed / valueHighAed = fair UAE value of the item (or the whole group) used, in
+              this condition, not a quick-sale price; electrical = needs power
+            {FakeGoodsRule}
+            Return only the JSON.
+            """;
+        liteFirst = false;
+        quick = true;
+        camera = true;
+        CameraActiveUntil = DateTime.UtcNow.AddSeconds(90);
+        try
+        {
+            var json = await AskAsync(prompt, LiveSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true);
+            return json is JsonElement j ? ParseLive(j) : null;
+        }
+        finally { liteFirst = false; quick = false; camera = false; }
+    }
+
+    // ================================================================== v0.13.10: item prices checked online
+    private static readonly Dictionary<string, JsonElement> PriceSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["brand","productName","exact","model","newPriceAed","usedLowAed","usedHighAed","valueAed","valueHighAed","note"],
+         "properties":{"brand":{"type":["string","null"]},"productName":{"type":["string","null"]},"exact":{"type":"boolean"},"model":{"type":["string","null"]},"newPriceAed":{"type":["number","null"]},"usedLowAed":{"type":["number","null"]},
+           "usedHighAed":{"type":["number","null"]},"valueAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},"note":{"type":"string"}}}
+        """);
+
+    /// <summary>
+    /// Looks up today's UAE prices for a recognised item with Google Search (Gemini 2.5 Flash; the free key allows it):
+    /// the new price, what the same item sells for used, and its value in the condition the team recorded.
+    /// </summary>
+    public async Task<PriceCheck?> PriceCheckAsync(ItemGroup g, string condition, int? score, CancellationToken ct = default, byte[]? photo = null)
+    {
+        var prompt = $"""
+            {(photo is null ? "" : "The photo shows the item. Look at its design, logos, labels and stickers.")}
+            A charity in the UAE collected this donated item and needs its fair value today, in AED.
+            Item: {g.Category}. Details: {g.Description}. Brand: {g.Brand}. Size: {g.Size ?? "unknown"}.
+            Condition recorded by the team: {condition}{(score is int sc ? $" ({sc}/100)" : "")}. Notes: {g.ConditionNote}.
+            Search the web now for UAE prices:
+            1. newPriceAed: the price of this item (or, if the exact model is unknown, the most similar current models of the same
+               brand, type and size) bought NEW in the UAE (Amazon.ae, Noon, Sharaf DG, Carrefour, IKEA, Home Centre ...).
+            2. usedLowAed / usedHighAed: what the same or the most similar items sell for USED or refurbished in the UAE
+               (Dubizzle, Amazon.ae Renewed, used-goods shops) - real listing prices, typical range.
+            3. valueAed / valueHighAed: the fair value of THIS item in the recorded condition: within the used range,
+               towards its top for New / Excellent, the middle for Good. Never a quick-sale price and never above the new price.
+            {FakeGoodsRule}
+            First identify the item as exactly as you can (search the web with what you see: brand, design, size, labels):
+            brand: the maker (null if unknown). productName: the product's real name and specification, e.g.
+            "Samsung 55\" Crystal UHD 4K Smart TV (CU7000)" or "IKEA HEMNES 3-drawer chest, white". exact: true only when you are
+            confident it is this exact product (a visible model number, or a design that clearly matches); otherwise false and
+            productName is the closest match.
+            model: the model you based the prices on (or "similar: ..."). note: one short English line naming where the prices
+            come from. Return only the JSON.
+            """;
+        searchUsed = false;
+        var json = await AskAsync(prompt, PriceSchema, webSearch: true, ct, photo is null ? [] : [(photo, "image/jpeg")]);
+        if (json is not JsonElement j) return null;
+        return new PriceCheck(Dec(j, "newPriceAed"), Dec(j, "usedLowAed"), Dec(j, "usedHighAed"), Dec(j, "valueAed"), Dec(j, "valueHighAed"),
+            Str(j, "model"), Str(j, "note"), searchUsed, Str(j, "brand"), Str(j, "productName"),
+            j.TryGetProperty("exact", out var ex) && ex.ValueKind == JsonValueKind.True);
+    }
+    private bool searchUsed;
+
+    // ================================================================== vehicle documents
+    private const string DocPrompt = """
+        This is a document of a Tarahum Charity Foundation vehicle in the UAE (for example a registration card / Mulkiya,
+        an insurance policy, a workshop invoice, a permit, a fine). Read it and return:
+        kind: one of Registration, Insurance, Permit, Service, Repair, Tyres, Purchase, Fine, Accident, Other;
+        title: a short English title (e.g. "Insurance renewal - Oman Insurance", "Service at 120,000 km");
+        date: the document date (YYYY-MM-DD); expiryDate: valid-until date for registration, insurance or permits (YYYY-MM-DD);
+        referenceNo: policy, invoice or registration number; costAed: total amount paid in AED including VAT;
+        odometerKm: odometer reading shown, if any; workshop: workshop or company name; plateNo: plate number shown;
+        details: one or two short English lines on what was done or covered.
+        Use null for anything not shown. Do not guess. Return only the JSON.
+        """;
+
+    private static readonly Dictionary<string, JsonElement> DocSchema = Schema("""
+        {"type":"object","additionalProperties":false,
+         "required":["kind","title","date","expiryDate","referenceNo","costAed","odometerKm","workshop","plateNo","details"],
+         "properties":{"kind":{"type":["string","null"]},"title":{"type":["string","null"]},"date":{"type":["string","null"]},
+           "expiryDate":{"type":["string","null"]},"referenceNo":{"type":["string","null"]},"costAed":{"type":["number","null"]},
+           "odometerKm":{"type":["number","null"]},"workshop":{"type":["string","null"]},"plateNo":{"type":["string","null"]},
+           "details":{"type":["string","null"]}}}
+        """);
+
+    public async Task<DocReading?> ReadDocumentAsync(byte[] bytes, string mime, CancellationToken ct = default)
+    {
+        BetaContentBlockParam block = mime == "application/pdf"
+            ? new BetaRequestDocumentBlock { Source = new BetaBase64PdfSource { Data = Convert.ToBase64String(bytes) } }
+            : Image(bytes, mime);
+        var json = await AskAsync(DocPrompt, DocSchema, webSearch: false, ct, [(bytes, mime)], block);
+        if (json is not JsonElement j) return null;
+        return new DocReading(Str(j, "kind"), Str(j, "title"), Str(j, "date"), Str(j, "expiryDate"), Str(j, "referenceNo"),
+            Dec(j, "costAed"), j.TryGetProperty("odometerKm", out var o) && o.ValueKind == JsonValueKind.Number ? o.GetDouble() : null,
+            Str(j, "workshop"), Str(j, "plateNo"), Str(j, "details"));
+    }
+
+    // ================================================================== vehicle market value
+    private static readonly Dictionary<string, JsonElement> ValueSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["lowAed","highAed","note"],
+         "properties":{"lowAed":{"type":["number","null"]},"highAed":{"type":["number","null"]},"note":{"type":"string"}}}
+        """);
+
+    public async Task<(decimal? Low, decimal? High, string? Note)> MarketValueAsync(string vehicle, int? year, double? km, string? condition, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            Estimate what this used commercial vehicle would sell for today in the UAE, in AED, as a realistic range.
+            Search current UAE listings (for example Dubizzle, YallaMotor) for the same make, model and year.
+            Vehicle: {vehicle}. Year: {year?.ToString() ?? "unknown"}. Odometer: {(km is double k ? $"{k:N0} km" : "unknown")}.
+            Condition: {condition ?? "normal working condition, used daily"}.
+            note: one short English line on what the range is based on. Return only the JSON.
+            """;
+        var json = await AskAsync(prompt, ValueSchema, webSearch: true, ct, []);
+        if (json is not JsonElement j) return (null, null, null);
+        return (Dec(j, "lowAed"), Dec(j, "highAed"), Str(j, "note"));
+    }
+
+    // ================================================================== spoken notes
+    private static readonly Dictionary<string, JsonElement> TranslateSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["language","en","ar"],
+         "properties":{"language":{"type":"string"},"en":{"type":"string"},"ar":{"type":"string"}}}
+        """);
+
+    /// <summary>A driver's note (Urdu, Arabic or English) in clear English and Arabic.</summary>
+    public async Task<Translation?> TranslateAsync(string text, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            A Tarahum Charity Foundation van driver spoke this short note at a donor's home (it may be Urdu, Arabic, English
+            or a mix, written down by speech recognition). Write it as one or two short, clear sentences in English (en) and in
+            Arabic (ar), keeping names, numbers and item names. language: the main language spoken (ur, ar or en).
+            Note: <note>{text}</note>
+            Return only the JSON.
+            """;
+        var json = await AskAsync(prompt, TranslateSchema, webSearch: false, ct, [], fast: true);
+        if (json is not JsonElement j) return null;
+        return new Translation(Str(j, "language"), text, Str(j, "en") ?? text, Str(j, "ar") ?? text);
+    }
+
+    // ================================================================== v0.13: Tarahum AI checks of photos
+    public record OdometerRead(double? Km, string Status, string? Note);
+
+    /// <summary>Reads the odometer (total distance) from a dashboard photo. Status: Read | Unreadable | Suspicious.
+    /// The saved value is NOT given to the AI, so it reads the photo without being led.</summary>
+    public async Task<OdometerRead?> ReadOdometerAsync(byte[] jpeg, int? digits, CancellationToken ct = default)
+    {
+        var schema = Schema("""
+            {"type":"object","required":["odometerKm","readable","realDashboard","note"],"properties":{
+              "odometerKm":{"type":["number","null"]},"readable":{"type":"boolean"},"realDashboard":{"type":"boolean"},
+              "unit":{"type":["string","null"]},"note":{"type":"string"}}}
+            """);
+        var json = await AskAsync($"""
+            This is a photo of a vehicle's instrument cluster, taken by a driver to record the ODOMETER (total distance driven).
+            Read ONLY the odometer: the total distance, often marked ODO or with "km", usually the longest number ({(digits is int d ? $"normally {d} digits" : "5 to 7 digits")}).
+            Do NOT read the trip meter (TRIP / A / B, often with a decimal point), the clock (hh:mm), outside temperature (°),
+            fuel range, speed, rpm, the gear or the speedometer scale (20, 40, 60...). Digital LCD digits: 1 and 7, 0 and 8, 5 and 6 look alike - look closely.
+            odometerKm: the number only (no separators); null if it cannot be read with confidence. readable: true only if you are sure of every digit.
+            realDashboard: false ONLY if this is clearly a photo of a phone or computer screen, a paper printout or another photo
+            (you can see a phone/monitor frame, screen pixels or moiré, paper edges). Many cars have digital LCD / TFT instrument
+            clusters: those ARE real dashboards (realDashboard true). Glare, reflections or a blurry photo are not reasons for false.
+            unit: "km" or "mi" if shown. note: one short English line (what you read, or why not).
+            """, schema, false, ct, [(jpeg, "image/jpeg")]);
+        if (json is not JsonElement j) return null;
+        var real = !(j.TryGetProperty("realDashboard", out var rd) && rd.ValueKind == JsonValueKind.False);
+        var readable = j.TryGetProperty("readable", out var rb) && rb.ValueKind == JsonValueKind.True;
+        double? km = j.TryGetProperty("odometerKm", out var k) && k.ValueKind == JsonValueKind.Number ? k.GetDouble() : null;
+        if (Str(j, "unit") == "mi" && km is double mi) km = Math.Round(mi * 1.609344);
+        // v0.13.7: a reading is kept even when the photo looks suspicious (the office still gets the warning)
+        return new OdometerRead(readable ? km : null, !real ? "Suspicious" : readable && km is not null ? "Read" : "Unreadable", Str(j, "note"));
+    }
+
+    public record ReceiptRead(bool IsFuelReceipt, string? Station, string? ReceiptNo, string? DateTime, string? Grade, double? Litres,
+        decimal? PricePerLitre, decimal? TotalAed, string? Note);
+
+    /// <summary>Reads a UAE fuel bill photo (station, number, date, grade, litres, price, total).</summary>
+    public async Task<ReceiptRead?> ReadFuelReceiptAsync(byte[] jpeg, CancellationToken ct = default)
+    {
+        var schema = Schema("""
+            {"type":"object","required":["isFuelReceipt","note"],"properties":{"isFuelReceipt":{"type":"boolean"},
+              "station":{"type":["string","null"]},"receiptNo":{"type":["string","null"]},"dateTime":{"type":["string","null"]},
+              "grade":{"type":["string","null"]},"litres":{"type":["number","null"]},"pricePerLitre":{"type":["number","null"]},
+              "totalAed":{"type":["number","null"]},"note":{"type":"string"}}}
+            """);
+        var json = await AskAsync("""
+            This should be a fuel receipt (tax invoice) from a UAE fuel station (ENOC, EPPCO, ADNOC, Emarat...).
+            isFuelReceipt: true only if it is a real fuel purchase receipt. Read: station (name/location), receiptNo, dateTime
+            (YYYY-MM-DD HH:mm), grade (Super 98, Special 95, E-Plus 91 or Diesel), litres, pricePerLitre (AED, the UNIT PRICE line),
+            totalAed = the TOTAL paid including VAT (e.g. "TOTAL: AED 200" means 200; never the VAT amount, never the amount before VAT).
+            receiptNo = the RECEIPT NO line (not the payment transaction number, terminal id or auth code).
+            Check: litres x pricePerLitre should be close to totalAed.
+            Use null for anything you cannot read with confidence. note: one short English line (anything unusual, e.g. handwritten changes).
+            """, schema, false, ct, [(jpeg, "image/jpeg")]);
+        if (json is not JsonElement j) return null;
+        double? Num(string n) => j.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+        decimal? Dm(string n) => Num(n) is double d ? (decimal)d : null;
+        return new ReceiptRead(!(j.TryGetProperty("isFuelReceipt", out var f) && f.ValueKind == JsonValueKind.False),
+            Str(j, "station"), Str(j, "receiptNo"), Str(j, "dateTime"), Str(j, "grade"), Num("litres"), Dm("pricePerLitre"), Dm("totalAed"), Str(j, "note"));
+    }
+
+    public record RegistrationRead(string? PlateNo, string? Emirate, string? Make, string? Model, int? Year, string? Expiry, string? Note);
+
+    /// <summary>Reads a UAE vehicle registration card (Mulkiya): plate, emirate, make, model, year, expiry. Vehicle data only.</summary>
+    public async Task<RegistrationRead?> ReadRegistrationAsync(byte[] jpeg, CancellationToken ct = default)
+    {
+        var schema = Schema("""
+            {"type":"object","required":["note"],"properties":{"plateNo":{"type":["string","null"]},"emirate":{"type":["string","null"]},
+              "make":{"type":["string","null"]},"model":{"type":["string","null"]},"year":{"type":["integer","null"]},
+              "expiry":{"type":["string","null"]},"note":{"type":"string"}}}
+            """);
+        var json = await AskAsync("""
+            This is a UAE vehicle registration card (Mulkiya). Read only the vehicle details: plateNo (plate code and number as printed,
+            e.g. "C 40112"), emirate, make, model, year (model year), expiry (YYYY-MM-DD). Do not return names or ID numbers of people.
+            Use null for anything you cannot read. note: one short English line.
+            """, schema, false, ct, [(jpeg, "image/jpeg")], fast: true);
+        if (json is not JsonElement j) return null;
+        return new RegistrationRead(Str(j, "plateNo"), Str(j, "emirate"), Str(j, "make"), Str(j, "model"), Int(j, "year"), Str(j, "expiry"), Str(j, "note"));
+    }
+
+    /// <summary>A short summary of a collection day for its report, in English and Arabic (from the day's figures, no photos).</summary>
+    public async Task<(string En, string Ar)?> DaySummaryAsync(string facts, CancellationToken ct = default)
+    {
+        var schema = Schema("""{"type":"object","required":["en","ar"],"properties":{"en":{"type":"string"},"ar":{"type":"string"}}}""");
+        var json = await AskAsync($"""
+            Write a short factual summary (2-3 sentences) of this Tarahum Charity Foundation donation-collection day for its report:
+            what was collected, what was not and why, notable waiting or stops, and anything the supervisor should look at.
+            Use only these facts; do not invent anything; no praise. en: English. ar: the same in Arabic.
+            Facts: {facts}
+            """, schema, false, ct, [], fast: true);
+        if (json is not JsonElement j || Str(j, "en") is not string en) return null;
+        return (en, Str(j, "ar") ?? en);
+    }
+
+    /// <summary>A spoken note in one step: what was said (in its own language) plus clear English and Arabic.
+    /// With the free Gemini key this is ONE request (listen + translate); with an OpenAI key it is transcription then translation.</summary>
+    public async Task<Translation?> VoiceToTextAsync(byte[] audio, string fileName, CancellationToken ct = default)
+    {
+        var s = await GetSettingsAsync(ct);
+        if (string.IsNullOrWhiteSpace(s.OpenAiApiKey) && !string.IsNullOrWhiteSpace(s.GeminiApiKey) && string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+        {
+            var mime = fileName.EndsWith(".wav") ? "audio/wav" : "audio/aac";
+            var schema = Schema("""
+                {"type":"object","required":["language","original","en","ar"],"properties":{"language":{"type":"string"},
+                 "original":{"type":"string"},"en":{"type":"string"},"ar":{"type":"string"},
+                 "outcome":{"type":["string","null"]},"newDate":{"type":["string","null"]},"rejectReason":{"type":["string","null"]}}}
+                """);
+            var json = await AskAsync($"""
+                This is a short voice note from a Tarahum Charity Foundation van driver at a donor's home. It may be Urdu, Arabic,
+                English, Hindi or a mix. original: exactly what is said, in the language spoken (Urdu in Urdu script).
+                en: the same as one or two short, clear English sentences. ar: the same in clear Arabic. Keep names, numbers and item names.
+                language: the main language spoken (ur, ar, en or hi). If nothing is said, use empty strings.
+                If the driver says what happened at the stop, also fill: outcome = Collected, NotAvailable, Rescheduled, Cancelled or
+                Rejected (else null); newDate = the new collection date as YYYY-MM-DD if a day is mentioned (today is {DateTime.UtcNow.AddHours(4):yyyy-MM-dd},
+                {DateTime.UtcNow.AddHours(4):dddd}); rejectReason = Damaged, TooOld, NotFitToDistribute or Other when items were refused.
+                """, schema, false, ct, [(audio, mime)], fast: true);
+            if (json is not JsonElement j) return null;
+            var en = Str(j, "en");
+            if (string.IsNullOrWhiteSpace(en)) { LastTranscribeError = "no speech was heard in the recording"; return null; }
+            LastTranscribeError = null;
+            var hint = Str(j, "outcome") is string o ? JsonSerializer.Serialize(new { outcome = o, newDate = Str(j, "newDate"), rejectReason = Str(j, "rejectReason") }) : null;
+            return new Translation(Str(j, "language"), Str(j, "original") ?? en, en, Str(j, "ar") ?? en, hint);
+        }
+        var text = await TranscribeAsync(audio, fileName, ct);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return await TranslateAsync(text, ct) ?? new Translation(null, text, text, text);
+    }
+
+    /// <summary>Speech to text (OpenAI transcription). Null when no key is set or the call fails.</summary>
+    /// <summary>Why the last voice note could not be turned into text (shown to the driver), or null when it worked.</summary>
+    public static string? LastTranscribeError { get; private set; }
+
+    public async Task<string?> TranscribeAsync(byte[] audio, string fileName, CancellationToken ct = default)
+    {
+        var s = await GetSettingsAsync(ct);
+        if (string.IsNullOrWhiteSpace(s.OpenAiApiKey))
+        {
+            if (string.IsNullOrWhiteSpace(s.GeminiApiKey)) { LastTranscribeError = "no key"; return null; }
+            var mime = fileName.EndsWith(".wav") ? "audio/wav" : "audio/aac";
+            var said = await GeminiAsync(s, """
+                Write down exactly what is said in this short voice note from a Tarahum Charity Foundation van driver at a donor's home.
+                It may be Urdu, Arabic, English or a mix; write it in the language spoken (Urdu in Urdu script).
+                If nothing is said, answer with an empty text. Answer with the words only, no comments.
+                """, false, ct, [(audio, mime)], fast: true);
+            if (said is null) return null;
+            LastTranscribeError = string.IsNullOrWhiteSpace(said) ? "no speech was heard in the recording" : null;
+            return string.IsNullOrWhiteSpace(said) ? null : said.Trim();
+        }
+        try
+        {
+            var http = httpFactory.CreateClient("ai");
+            using var form = new MultipartFormDataContent();
+            var file = new ByteArrayContent(audio);
+            file.Headers.ContentType = new MediaTypeHeaderValue(fileName.EndsWith(".wav") ? "audio/wav" : "audio/mp4");
+            form.Add(file, "file", fileName);
+            form.Add(new StringContent(s.TranscribeModel), "model");
+            // a hint about the words drivers use; the language is detected (Urdu, Arabic or English)
+            form.Add(new StringContent("Tarahum donation collection: sofa, cupboard, TV, fridge, mattress, toys, damaged, old, not available, reschedule."), "prompt");
+            using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/audio/transcriptions") { Content = form };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", s.OpenAiApiKey);
+            using var res = await http.SendAsync(req, ct);
+            var body = await res.Content.ReadAsStringAsync(ct);
+            if (!res.IsSuccessStatusCode)
+            {
+                log.LogWarning("Transcription failed: {Status} {Body}", (int)res.StatusCode, body.Length > 300 ? body[..300] : body);
+                LastTranscribeError = (int)res.StatusCode switch
+                {
+                    401 or 403 => "the OpenAI key was refused (check it in Settings → AI services)",
+                    429 => "the OpenAI account has no credit or is busy",
+                    _ => $"OpenAI answered {(int)res.StatusCode}",
+                };
+                return null;
+            }
+            using var doc = JsonDocument.Parse(body);
+            var text = doc.RootElement.TryGetProperty("text", out var t) ? t.GetString()?.Trim() : null;
+            LastTranscribeError = string.IsNullOrWhiteSpace(text) ? "no speech was heard in the recording" : null;
+            return text;
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Transcription failed"); LastTranscribeError = "the server could not reach OpenAI (internet)"; return null; }
+    }
+
+    // ================================================================== the call to Claude
+    /// <summary>
+    /// One request with a JSON answer (structured output). Returns null when the AI is not set up, the call fails,
+    /// or the model declines: every caller then falls back to the team filling in the details by hand.
+    /// </summary>
+    private async Task<JsonElement?> AskAsync(string prompt, Dictionary<string, JsonElement> schema, bool webSearch, CancellationToken ct,
+        (byte[] Data, string Mime)[] files, params BetaContentBlockParam[] attachments) => await AskAsync(prompt, schema, webSearch, ct, files, false, attachments);
+
+    private async Task<JsonElement?> AskAsync(string prompt, Dictionary<string, JsonElement> schema, bool webSearch, CancellationToken ct,
+        (byte[] Data, string Mime)[] files, bool fast, params BetaContentBlockParam[] attachments)
+    {
+        var s = await GetSettingsAsync(ct);
+        if (string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+        {
+            if (string.IsNullOrWhiteSpace(s.GeminiApiKey)) return null;
+            // Gemini: the JSON shape goes in the prompt; the answer is read from the first { to the last }
+            var shape = JsonSerializer.Serialize(schema);
+            var text = await GeminiAsync(s, prompt + "\nAnswer with one JSON object only, matching this JSON schema:\n" + shape, webSearch, ct, files, fast);
+            if (text is null) return null;
+            var a = text.IndexOf('{'); var b = text.LastIndexOf('}');
+            if (a < 0 || b <= a) return null;
+            try { using var d = JsonDocument.Parse(text[a..(b + 1)]); return d.RootElement.Clone(); }
+            catch (JsonException) { log.LogWarning("Gemini answer was not JSON"); return null; }
+        }
+        try
+        {
+            AnthropicClient client = new() { ApiKey = s.AnthropicApiKey };
+            var content = new List<BetaContentBlockParam>(attachments) { new BetaTextBlockParam { Text = prompt } };
+            var p = new MessageCreateParams
+            {
+                Model = s.Model,
+                MaxTokens = 16000,
+                // a declined request is answered by the recommended fallback model instead of failing
+                Betas = ["server-side-fallback-2026-07-01"],
+                Fallbacks = new Default(),
+                OutputConfig = new BetaOutputConfig { Effort = Effort.Medium, Format = new BetaJsonOutputFormat { Schema = schema } },
+                Messages = [new BetaUserMessageParam { Content = content }],
+                Tools = webSearch ? [new BetaToolUnion(new BetaWebSearchTool20260318 { MaxUses = 3 })] : null,
+            };
+            var r = await client.Beta.Messages.Create(p, ct);
+            if (r.StopReason == "refusal" || r.StopReason == "max_tokens") { log.LogWarning("AI answer stopped: {Reason}", r.StopReason); return null; }
+            var text = string.Concat(r.Content.Select(b => b.Value).OfType<BetaTextBlock>().Select(t => t.Text)).Trim();
+            var start = text.IndexOf('{');
+            var end = text.LastIndexOf('}');
+            if (start < 0 || end <= start) return null;
+            using var doc = JsonDocument.Parse(text[start..(end + 1)]);
+            return doc.RootElement.Clone();
+        }
+        catch (Exception ex) { log.LogWarning(ex, "AI request failed"); return null; }
+    }
+
+    /// <summary>Why the last Gemini request failed (for messages), or null.</summary>
+    public static string? LastGeminiError { get; private set; }
+    public static int LastGeminiStatus { get; private set; }
+    public static bool LastGeminiDaily { get; private set; }
+
+    /// <summary>The Gemini model that answered last (shown in Settings and on what the AI filled in).</summary>
+    private static string? workingModel;
+    public static string? WorkingModel => workingModel;
+    /// <summary>Models that just said "busy / free limit used up / not allowed for this key": skipped for a while.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> resting = new();
+    private static List<string>? rankedModels;
+    private static DateTime rankedAt;
+
+    /// <summary>
+    /// One request to Google Gemini (free tier works). "auto" (the default) uses the newest, most capable model the key may
+    /// use - Pro first, then Flash, then Flash-Lite - and moves down the list by itself when one is busy or not allowed.
+    /// </summary>
+    private async Task<string?> GeminiAsync(AiSettings s, string prompt, bool webSearch, CancellationToken ct, (byte[] Data, string Mime)[] files,
+        bool fast = false)
+    {
+        var key = s.GeminiApiKey!.Trim();
+        var chosen = (s.GeminiModel ?? "").Trim();
+        var auto = chosen.Length == 0 || chosen is "auto" or "gemini-flash-latest" or "gemini-flash-lite-latest";
+        var ranked = await RankedModelsAsync(key, ct);
+        if (fast) ranked = ranked.Where(m => !m.Contains("pro")).Concat(ranked.Where(m => m.Contains("pro"))).ToList();   // short jobs: Flash first
+        if (liteFirst) ranked = ranked.Where(m => m.Contains("lite")).Concat(ranked.Where(m => !m.Contains("lite") && !m.Contains("pro"))).ToList();   // live camera: quickest
+        var list = auto ? ranked : new[] { chosen }.Concat(ranked.Where(m => m != chosen)).ToList();
+        if (webSearch)   // v0.13.10: Google Search with a free key works on Gemini 2.5 Flash / Flash-Lite
+            list = list.Where(m => m.Contains("2.5-flash") && !m.Contains("lite")).Concat(list.Where(m => m.Contains("2.5-flash-lite")))
+                .Concat(new[] { "gemini-2.5-flash" }).Concat(list).Distinct().ToList();
+        if (auto)
+        {
+            // v0.13.25: the quality setting decides which model is tried first (the others stay as fallbacks)
+            var want = Preferred(s.Quality, camera);
+            var first = want.Select(p => ranked.FirstOrDefault(m => Matches(m, p)) ?? (cameraModels ?? []).FirstOrDefault(m => Matches(m, p)))
+                .Where(m => m is not null).Select(m => m!).Distinct().ToList();
+            if (first.Count > 0)
+            {
+                list = first.Concat(list.Where(m => !first.Contains(m))).ToList();   // with web search too (paid keys search on every model)
+            }
+        }
+        if (camera && cameraModels is { Count: > 0 } pool && s.Quality == "free")
+        {
+            // v0.13.21: each free model has its own per-minute allowance; the camera takes turns over all of them, Google's
+            // camera model (Robotics ER 2) first, so a few seconds of camera use no longer blocks one model after another
+            var turn = Interlocked.Increment(ref cameraTurn);
+            var robo = pool.Where(m => m.Contains("robotics")).ToList();
+            var rest = pool.Where(m => !m.Contains("robotics")).ToList();
+            var rotated = rest.Count == 0 ? rest : rest.Skip(turn % rest.Count).Concat(rest.Take(turn % rest.Count)).ToList();
+            // receipts, odometer and pricing keep the strongest models: the camera uses them only as a last resort
+            list = robo.Concat(rotated).Concat(list.Where(m => !pool.Contains(m))).Distinct().ToList();
+        }
+        int status = 0; string err = "no Gemini model answered";
+        var tries = 0;
+        foreach (var model in list)
+        {
+            if (resting.TryGetValue(model, out var until) && until > DateTime.UtcNow) continue;
+            if (++tries > (camera ? 4 : 5)) break;
+            var r = await GeminiCallAsync(key, model, prompt, webSearch, ct, files);
+            if (!r.Ok && quick && r.Status == 400 && !KeyProblem(r.Error))
+            {   // this model does not take the "no thinking" setting: ask it again without
+                quick = false;
+                try { r = await GeminiCallAsync(key, model, prompt, webSearch, ct, files); } finally { quick = true; }
+            }
+            var searched = webSearch;
+            if (!r.Ok && webSearch && r.Status is 400 or 403 or 429 && !KeyProblem(r.Error))
+            { r = await GeminiCallAsync(key, model, prompt, false, ct, files); searched = false; }   // without web search
+            if (r.Ok) { workingModel = model; LastGeminiError = null; searchUsed = searched; return r.Text; }
+            (status, err) = (r.Status, r.Error);
+            if (KeyProblem(err) || !Busy(status, err)) break;
+            resting[model] = RestUntil(status, err);
+            log.LogInformation("Gemini {Model} not available now ({Status}), trying the next model", model, status);
+        }
+        LastGeminiStatus = status;
+        LastGeminiDaily = err.Contains("PerDay", StringComparison.OrdinalIgnoreCase) || err.Contains("per day", StringComparison.OrdinalIgnoreCase);
+        LastGeminiError = status switch
+        {
+            0 => "the server could not reach Google (internet)",
+            _ when KeyProblem(err) => "the Gemini key was refused (check it in Settings → AI services)",
+            402 => "the Gemini credit is used up (top it up on the Billing page in AI Studio)",
+            429 when LastGeminiDaily => "today's Gemini limit is used up (it resets at 12:00 noon)",
+            429 => "the Gemini limit for now is used up (try again in a minute)",
+            _ => $"Gemini said: {(err.Length > 160 ? err[..160] : err)}",
+        };
+        LastTranscribeError = LastGeminiError;
+        return null;
+    }
+
+    /// <summary>Model families in the order they are tried, by quality setting and job.</summary>
+    private static string[] Preferred(string? quality, bool camera) => (quality ?? "smart") switch
+    {
+        "economy" => ["2.5-flash-lite", "3.1-flash-lite"],
+        "balanced" => camera ? ["3.1-flash-lite", "2.5-flash-lite"] : ["3-flash", "3.1-flash-lite"],
+        "best" => camera ? ["3-flash", "3.1-flash-lite"] : ["3.5-flash", "3-flash"],
+        _ => camera ? ["3.1-flash-lite", "2.5-flash-lite"] : ["3.5-flash", "3-flash"],
+    };
+
+    /// <summary>"3-flash" matches gemini-3-flash(-preview) but not gemini-3.5-flash; "-flash" never matches a flash-lite model.</summary>
+    private static bool Matches(string model, string family)
+    {
+        var i = model.IndexOf("gemini-" + family, StringComparison.Ordinal);
+        if (i < 0) return false;
+        var rest = model[(i + 7 + family.Length)..];
+        return family.EndsWith("lite") || !rest.StartsWith("-lite");
+    }
+
+    /// <summary>v0.13.21: how long a model is skipped. A per-minute limit only for a minute (it was 30 minutes, which wasted the
+    /// free allowance); a used-up daily limit until Google resets it (midnight Pacific time = 12:00 noon in Dubai).</summary>
+    private static DateTime RestUntil(int status, string err)
+    {
+        var now = DateTime.UtcNow;
+        if (status == 429)
+        {
+            var daily = err.Contains("per day", StringComparison.OrdinalIgnoreCase) || err.Contains("PerDay", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("daily", StringComparison.OrdinalIgnoreCase);
+            if (!daily) return now.AddSeconds(65);
+            var reset = now.Date.AddHours(8);
+            return reset > now ? reset : reset.AddDays(1);
+        }
+        return status is 403 or 404 or 400 ? now.AddHours(6) : now.AddMinutes(3);
+    }
+
+    /// <summary>Worth trying another model: busy, free limit used up, or this model not allowed for the key (the key itself is fine).</summary>
+    private static bool Busy(int status, string err) => status is 429 or 500 or 503 or 504
+        || err.Contains("high demand", StringComparison.OrdinalIgnoreCase) || err.Contains("overloaded", StringComparison.OrdinalIgnoreCase)
+        || (status is 400 or 403 or 404 && !KeyProblem(err));
+    private static bool KeyProblem(string err) =>
+        err.Contains("API key not valid", StringComparison.OrdinalIgnoreCase) || err.Contains("API_KEY_INVALID", StringComparison.Ordinal)
+        || err.Contains("API key expired", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gemini models this key can use, best first: newest Pro, then newest Flash, then Flash-Lite (from Google's own list,
+    /// checked every 6 hours, so a newly released model is used without an upgrade).</summary>
+    private async Task<List<string>> RankedModelsAsync(string key, CancellationToken ct)
+    {
+        if (rankedModels is { Count: > 0 } && DateTime.UtcNow - rankedAt < TimeSpan.FromHours(6)) return rankedModels;
+        var names = new List<string>();
+        var cam = new List<string>();
+        try
+        {
+            var http = httpFactory.CreateClient("ai");
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200");
+            req.Headers.Add("x-goog-api-key", key);
+            using var res = await http.SendAsync(req, ct);
+            if (res.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+                foreach (var m in doc.RootElement.GetProperty("models").EnumerateArray())
+                {
+                    var name = m.GetProperty("name").GetString()?.Replace("models/", "") ?? "";
+                    var gen = m.TryGetProperty("supportedGenerationMethods", out var g) && g.EnumerateArray().Any(x => x.GetString() == "generateContent");
+                    // v0.13.21: models the live camera may take turns on (they can see photos; Pro is kept for harder work)
+                    if (gen && !name.Contains("pro") && !name.Contains("streaming")
+                        && new[] { "image", "tts", "live", "audio", "embedding", "computer", "native", "transcribe", "customtools", "lyria", "veo", "imagen", "nano" }.All(x => !name.Contains(x))
+                        && (name.StartsWith("gemini-robotics-er-2") || name.StartsWith("gemma-4") || (name.StartsWith("gemini-") && !name.Contains("robotics"))))
+                        cam.Add(name);
+                    if (!gen || !name.StartsWith("gemini") || !(name.Contains("pro") || name.Contains("flash"))) continue;
+                    if (new[] { "image", "tts", "live", "audio", "embedding", "thinking", "computer", "robotics", "exp", "customtools", "native" }.Any(name.Contains)) continue;
+                    names.Add(name);
+                }
+            }
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Gemini model list failed"); }
+        static double Ver(string n) { var m = System.Text.RegularExpressions.Regex.Match(n, @"(\d+(\.\d+)?)"); return m.Success ? double.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture) : 0; }
+        static int Tier(string n) => n.Contains("lite") ? 2 : n.Contains("pro") ? 0 : 1;
+        var ranked = names.Distinct()
+            .OrderBy(Tier).ThenByDescending(n => n.Contains("latest") ? 0 : Ver(n)).ThenBy(n => n.Contains("preview") ? 1 : 0).ThenBy(n => n.Length)
+            .ToList();
+        foreach (var k in new[] { "gemini-pro-latest", "gemini-flash-latest", "gemini-flash-lite-latest" }) if (!ranked.Contains(k)) ranked.Add(k);
+        rankedModels = ranked; rankedAt = DateTime.UtcNow;
+        // newest first; never more than 12 so a failing camera reading stops trying quickly
+        cameraModels = cam.Distinct().OrderByDescending(n => n.Contains("robotics")).ThenBy(n => n.Contains("lite") ? 1 : 0).ThenByDescending(Ver).Take(12).ToList();
+        return ranked;
+    }
+
+    /// <summary>A quick check from Settings → AI services: does the key work, and which model answers.</summary>
+    public async Task<(bool Ok, string Message)> TestAsync(CancellationToken ct = default)
+    {
+        var s = await GetSettingsAsync(ct);
+        if (string.IsNullOrWhiteSpace(s.GeminiApiKey) && string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+            return (false, "No AI key is saved yet.");
+        if (!string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+        {
+            var j = await AskAsync("Reply with {\"ok\":true}.", Schema("""{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}"""), false, ct, []);
+            return j is null ? (false, "Claude did not answer (check the Claude key).") : (true, "Tarahum AI works (Claude).");
+        }
+        var t = await GeminiAsync(s, "Reply with the single word OK.", false, ct, []);
+        return t is null ? (false, $"Tarahum AI did not work: {LastGeminiError}") : (true, $"Tarahum AI works (Google Gemini, model {workingModel}).");
+    }
+
+    private async Task<(bool Ok, string Text, int Status, string Error)> GeminiCallAsync(string key, string model, string prompt, bool webSearch,
+        CancellationToken ct, (byte[] Data, string Mime)[] files)
+    {
+        try
+        {
+            var parts = new List<object>();
+            foreach (var f in files) parts.Add(new { inline_data = new { mime_type = f.Mime, data = Convert.ToBase64String(f.Data) } });
+            parts.Add(new { text = prompt });
+            var body = new Dictionary<string, object>
+            {
+                ["contents"] = new[] { new { role = "user", parts } },
+                ["generationConfig"] = new { temperature = 0.2 },
+            };
+            // v0.13.18: live camera readings skip the model's long "thinking" step (answers in about 1-2 s instead of 4-8 s)
+            if (quick && !model.Contains("pro") && !model.StartsWith("gemma"))
+                body["generationConfig"] = model.StartsWith("gemini-2") || model.Contains("robotics")
+                    ? new { temperature = 0.2, thinkingConfig = new { thinkingBudget = 0 } }
+                    : (object)new { temperature = 0.2, thinkingConfig = new { thinkingLevel = "low" } };
+            if (webSearch) body["tools"] = new[] { new { google_search = new { } } };
+            var http = httpFactory.CreateClient("ai");
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent")
+            { Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json") };
+            req.Headers.Add("x-goog-api-key", key);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(60));   // a model that hangs is skipped, not waited for
+            using var res = await http.SendAsync(req, cts.Token);
+            var raw = await res.Content.ReadAsStringAsync(cts.Token);
+            if (!res.IsSuccessStatusCode)
+            {
+                log.LogWarning("Gemini {Model} failed: {Status} {Body}", model, (int)res.StatusCode, raw.Length > 400 ? raw[..400] : raw);
+                var msg = raw;
+                try { using var e = JsonDocument.Parse(raw); msg = e.RootElement.GetProperty("error").GetProperty("message").GetString() ?? raw; } catch { }
+                if (raw.Contains("PerDay", StringComparison.OrdinalIgnoreCase)) msg += " (PerDay)";
+                return (false, "", (int)res.StatusCode, msg);
+            }
+            using var doc = JsonDocument.Parse(raw);
+            var sb = new System.Text.StringBuilder();
+            if (doc.RootElement.TryGetProperty("candidates", out var cands) && cands.GetArrayLength() > 0
+                && cands[0].TryGetProperty("content", out var content) && content.TryGetProperty("parts", out var ps))
+                foreach (var p in ps.EnumerateArray())
+                    if (p.TryGetProperty("text", out var t) && !(p.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True))
+                        sb.Append(t.GetString());
+            if (sb.Length == 0)
+            {
+                var why = doc.RootElement.TryGetProperty("promptFeedback", out var pf) ? pf.ToString() : "empty answer";
+                return (false, "", 500, why);
+            }
+            return (true, sb.ToString(), 200, "");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("Gemini {Model} took over 60 s", model);
+            return (false, "", 504, "took too long");
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Gemini request failed");
+            return (false, "", 0, ex.Message);
+        }
+    }
+
+    private static BetaContentBlockParam Image(byte[] bytes, string mime) => new BetaImageBlockParam
+    {
+        Source = new BetaBase64ImageSource
+        {
+            Data = Convert.ToBase64String(bytes),
+            MediaType = mime switch { "image/png" => MediaType.ImagePng, "image/webp" => MediaType.ImageWebP, _ => MediaType.ImageJpeg },
+        },
+    };
+
+    private static Dictionary<string, JsonElement> Schema(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
+    }
+
+    private static string? Str(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()) ? v.GetString()!.Trim() : null;
+    private static int? Int(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? (int)Math.Round(v.GetDouble()) : null;
+    private static decimal? Dec(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.GetDecimal() > 0 ? Math.Round(v.GetDecimal(), 0) : null;
+}

@@ -118,7 +118,7 @@ class _HomeLocationTileState extends State<HomeLocationTile> {
   Future<void> _setHere() async {
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       title: const Text('Save this place as your home?'),
-      content: const Text('Do this only when you are at home. It is private: it only tells FuelTrack when a trip starts or ends at home, so you are not asked every time.'),
+      content: const Text('Do this only when you are at home. It is private: it only tells Tarahum Logistics when a trip starts or ends at home, so you are not asked every time.'),
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('I am at home: save'))],
     ));

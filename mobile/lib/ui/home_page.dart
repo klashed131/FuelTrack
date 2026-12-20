@@ -118,16 +118,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<double?> _lastOdometer(String vehicleId) async {
-    final d = await LocalDb.db;
-    final local = Sqflite.firstIntValue(await d.rawQuery('SELECT CAST(MAX(confirmed) AS INTEGER) FROM readings WHERE vehicle_id = ?', [vehicleId]));
-    final server = (AppState.I.vehicle(vehicleId)?['lastOdometerKm'] as num?)?.toDouble();
-    final l = local?.toDouble();
-    if (l == null) return server;
-    if (server == null) return l;
-    return l > server ? l : server;
-  }
-
   Future<String> _saveReading(OdometerCapture c, String vehicleId, String kind, double? lat, double? lng) async {
     final id = uuid.v4();
     await (await LocalDb.db).insert('readings', {
@@ -158,9 +148,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // Official or personal, purpose and destination are asked now, at the start
     final intent = await askTripIntent(context, at: posFuture);
     if (intent == null || !mounted) return;
-    final last = await _lastOdometer(v['id']);
-    if (!mounted) return;
-    final cap = await captureOdometer(context, title: 'Start: odometer', vehicle: v, lastKm: last);
+    // v0.13.6: the start reading is read as it is, without comparing it with an earlier trip (another car may have been used)
+    final cap = await captureOdometer(context, title: 'Start: odometer', vehicle: v);
     if (cap == null) return;
     final pos = await posFuture;
     if (pos == null) { if (mounted) snack(context, 'Could not get your location. Try again outside.', error: true); return; }

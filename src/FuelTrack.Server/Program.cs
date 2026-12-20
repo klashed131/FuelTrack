@@ -60,6 +60,15 @@ builder.Services.AddScoped<FuelAccountService>();
 builder.Services.AddScoped<ReportService>();
 builder.Services.AddScoped<DemoDataService>();
 builder.Services.AddScoped<CardStatusService>();
+// v0.12 fleet collections, vehicle records and the online AI
+builder.Services.AddScoped<AiService>();
+builder.Services.AddSingleton<GeminiLiveStream>();
+builder.Services.AddScoped<FleetCollectionService>();
+builder.Services.AddScoped<FleetReportService>();
+builder.Services.AddScoped<FleetVehicleService>();
+builder.Services.AddHttpClient("ai", c => c.Timeout = TimeSpan.FromSeconds(120));
+builder.Services.AddHostedService<FleetHousekeeping>();
+builder.Services.AddHostedService<AiChecksService>();   // v0.13: Tarahum AI checks of odometer photos, fuel bills, registration cards
 builder.Services.AddSingleton<LivePositions>();
 builder.Services.AddSingleton<FileStorage>();
 builder.Services.AddHttpClient<RouteService>(c => c.Timeout = TimeSpan.FromSeconds(8));
@@ -121,7 +130,9 @@ using (var scope = app.Services.CreateScope())
 // personal split, impossible-odometer check). Runs in the background so the portal is available straight away.
 app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
 {
-    const string key = "Maint.Recalculate.v0.11";   // v0.11: driving behaviour + place names on existing trips
+    // v0.12: fixed figure per car (maker's × UAE factor), no traffic weight, lower distance on odometer/GPS mismatch,
+    // personal fuel bills - every recent trip is recalculated once with the agreed rules
+    const string key = "Maint.Recalculate.v0.12";
     try
     {
         using var scope = app.Services.CreateScope();
@@ -190,6 +201,31 @@ app.UseStaticFiles(new StaticFileOptions
         var versioned = c.Context.Request.Query["v"].ToString() == webVersion;
         if (name.EndsWith(".js") || name.EndsWith(".css") || name.EndsWith(".html"))
             c.Context.Response.Headers.CacheControl = versioned ? "public, max-age=31536000, immutable" : "no-cache";
+    }
+});
+
+// v0.13.5: every server error is written to logs\errors-yyyy-MM-dd.log and the app / portal get the real reason
+// (instead of only "Server error (500)"), so a problem can be found without remote access to the server.
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (Exception ex) when (!ctx.Response.HasStarted && ex is not OperationCanceledException)
+    {
+        var id = Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "logs");
+            Directory.CreateDirectory(dir);
+            await File.AppendAllTextAsync(Path.Combine(dir, $"errors-{DateTime.UtcNow.AddHours(4):yyyy-MM-dd}.log"),
+                $"{DateTime.UtcNow.AddHours(4):HH:mm:ss} [{id}] {ctx.Request.Method} {ctx.Request.Path}{Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch { }
+        app.Logger.LogError(ex, "Request {Path} failed ({Id})", ctx.Request.Path, id);
+        var inner = ex; while (inner.InnerException is not null) inner = inner.InnerException;
+        ctx.Response.StatusCode = 500;
+        ctx.Response.ContentType = "application/json";
+        var msg = $"Server error {id}: {inner.GetType().Name}: {inner.Message}";
+        await ctx.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new { message = msg.Length > 300 ? msg[..300] : msg }));
     }
 });
 

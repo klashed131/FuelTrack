@@ -131,6 +131,9 @@ public class SyncController(
             e.FuelGrade = r.FuelGrade; e.Litres = r.Litres; e.PricePerLitre = r.PricePerLitre; e.TotalAed = r.TotalAed;
             e.IsFullTank = r.IsFullTank; e.OdometerKm = r.OdometerKm; e.UploadLat = r.UploadLat; e.UploadLng = r.UploadLng;
             e.OcrRawText = r.OcrRawText; e.WasEdited = r.WasEdited;
+            // v0.12 (point 38): paid from the employee's own pocket; not linked to the Tarahum card
+            e.IsPersonal = r.IsPersonal;
+            if (e.IsPersonal) e.FuelCardId = null;
             if (files.Exists("receipt", e.Id)) e.PhotoPath = FileStorage.RelativePath("receipt", e.Id);
             e.UpdatedUtc = DateTime.UtcNow;
             newReceipts.Add(e);
@@ -142,11 +145,26 @@ public class SyncController(
         var tripResults = new List<TripResultDto>();
         foreach (var t in finishedTrips)
         {
-            var flags = await tripProcessor.ProcessAsync(t, ct);
+            List<Flag> flags;
+            try { flags = await tripProcessor.ProcessAsync(t, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {   // v0.13.5: the trip is saved; its calculation is retried later instead of blocking the upload
+                errors.Add($"Trip {t.Id}: saved, calculation will be retried ({ex.GetBaseException().Message})");
+                db.ChangeTracker.Clear();
+                continue;
+            }
             tripResults.Add(new TripResultDto(t.Id, t.FinalDistanceKm, t.DistanceSource, t.EstimatedLitres, t.EstimatedCostAed, t.ReviewStatus,
                 flags.Select(f => new FlagDto(f.Id, f.Code, f.Severity, f.Message, f.Status, f.TripId, f.ReceiptId, f.CreatedUtc)).ToList()));
         }
-        foreach (var r in newReceipts) await receiptProcessor.ProcessAsync(r, ct);
+        foreach (var r in newReceipts)
+        {
+            try { await receiptProcessor.ProcessAsync(r, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {   // v0.13.5: the bill is saved; its checks are retried later instead of blocking the upload
+                errors.Add($"Bill {r.Id}: saved, checks will be retried ({ex.GetBaseException().Message})");
+                db.ChangeTracker.Clear();
+            }
+        }
 
         // 7. Device record
         var dev = await db.DeviceSyncs.FirstOrDefaultAsync(d => d.EmployeeId == me && d.DeviceId == push.DeviceId, ct);
@@ -196,14 +214,17 @@ public class SyncController(
         var vehicles = await db.Vehicles.AsNoTracking().Where(v => v.EmployeeId == me && v.IsActive)
             .Select(v => new VehicleDto(v.Id, v.PlateNumber, v.Make, v.Model, v.Year, v.FuelGrade, v.TankCapacityLitres,
                 v.RatedLPer100Km, v.LearnedLPer100Km, v.LastOdometerKm, v.OdometerDisplayType, v.OdometerDigitCount,
-                v.OdoRegionX, v.OdoRegionY, v.OdoRegionW, v.OdoRegionH, v.OdometerReferencePhoto != null))
+                v.OdoRegionX, v.OdoRegionY, v.OdoRegionW, v.OdoRegionH, v.OdometerReferencePhoto != null,
+                Math.Round(v.RatedLPer100Km * v.CityFactor, 2),
+                v.FigureSourceNote ?? (v.StartingFigureSource == "catalog" ? "Maker's figure from the car list" : v.StartingFigureSource == "engine size" ? "Estimate from engine size" : null),
+                v.CityFactor))
             .ToListAsync(ct);
 
         var cards = new List<CardDto>();
         foreach (var c in await db.FuelCards.AsNoTracking().Where(c => c.AssignedEmployeeId == me && c.IsActive).ToListAsync(ct))
         {
             var topUps = await db.CardTopUps.Where(t => t.FuelCardId == c.Id).SumAsync(t => (decimal?)t.AmountAed, ct) ?? 0;
-            var spent = await db.FuelReceipts.Where(r => r.FuelCardId == c.Id && r.Status != ReceiptStatus.Rejected).SumAsync(r => (decimal?)r.TotalAed, ct) ?? 0;
+            var spent = await db.FuelReceipts.Where(r => r.FuelCardId == c.Id && r.Status != ReceiptStatus.Rejected && !r.IsPersonal).SumAsync(r => (decimal?)r.TotalAed, ct) ?? 0;
             cards.Add(new CardDto(c.Id, c.Provider, c.CardLast4, c.Label, c.StandardTopUpAed, Math.Max(0, topUps - spent)));
         }
 

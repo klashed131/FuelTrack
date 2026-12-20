@@ -1,5 +1,5 @@
 import 'dart:async';
-// FuelTrack — fuel card & trip tracking for Tarahum Charity Foundation.
+// Tarahum Logistics — fuel card & trip tracking for Tarahum Charity Foundation.
 // © Faraz Moula. All rights reserved.
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -33,7 +33,7 @@ class FuelTrackApp extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<String>(
         valueListenable: AppLang.code,
         builder: (context, lang, _) => MaterialApp(
-          title: 'FuelTrack',
+          title: 'Tarahum Logistics',
           debugShowCheckedModeBanner: false,
           theme: buildTheme(),
           locale: Locale(lang),

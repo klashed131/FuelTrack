@@ -128,7 +128,7 @@ class AppState extends ChangeNotifier {
       'trips': ((row['n'] as num?) ?? 0).toDouble(), 'km': ((row['km'] as num?) ?? 0).toDouble(),
       'litres': ((row['l'] as num?) ?? 0).toDouble(), 'cost': ((row['c'] as num?) ?? 0).toDouble(),
     };
-    final b = await d.rawQuery('SELECT SUM(COALESCE(total,0)) t FROM receipts WHERE synced = 0');
+    final b = await d.rawQuery('SELECT SUM(COALESCE(total,0)) t FROM receipts WHERE synced = 0 AND COALESCE(personal,0) = 0');
     unsentBillsAed = ((b.first['t'] as num?) ?? 0).toDouble();
   }
 

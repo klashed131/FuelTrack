@@ -99,11 +99,77 @@ class FleetService extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> outcome(String jobId, {required String status, String? note, String? rescheduleDate, bool? vehicleFull, String? photoPath}) async {
+  Future<void> outcome(String jobId, {required String status, String? note, String? rescheduleDate, bool? vehicleFull, String? photoPath,
+      String? rejectReason, String? voiceId}) async {
     await Api.form('/api/fleet/jobs/$jobId/outcome', {
-      'status': status, 'note': note, 'rescheduleDate': rescheduleDate, 'vehicleFull': vehicleFull,
+      'status': status, 'note': note, 'rescheduleDate': rescheduleDate, 'vehicleFull': vehicleFull, 'rejectReason': rejectReason, 'voiceId': voiceId,
     }, photoPath: photoPath);
     await refresh();
+  }
+
+  // ------------------------------------------------------------ v0.12: stop steps, items, voice notes, reports
+  /// The current stop (the one the van is driving to or working at), as the server works it out.
+  Map<String, dynamic>? get current => day?['current'] is Map ? Map<String, dynamic>.from(day!['current'] as Map) : null;
+  /// End day is allowed only when every stop has an outcome.
+  /// Worked out on the phone from the stops too, so the button never stays locked when every stop is done
+  /// (the server checks again when the day is ended).
+  bool get canEnd {
+    final d = day;
+    if (d == null) return false;
+    if (d['canEnd'] == true) return true;
+    final jobs = d['jobs'];
+    if (jobs is! List) return false;
+    return jobs.every((j) => j is Map && !const {'Pending', 'Arrived', 'Loading'}.contains(j['status']));
+  }
+
+  /// The team was let in: loading starts (ends the waiting time).
+  Future<void> startLoading(String jobId) async {
+    await Api.post('/api/fleet/jobs/$jobId/loading');
+    await refresh();
+  }
+
+  /// Every call to a donor from the app is counted, then the phone dials.
+  Future<void> logCall(String jobId) async {
+    try { await Api.post('/api/fleet/jobs/$jobId/call'); } catch (_) {}
+  }
+
+  /// Reorders the stops still to do: 'nearest' or 'farthest' first.
+  Future<void> order(String mode) async {
+    final r = await Api.post('/api/fleet/day/${day!['id']}/order', {'mode': mode});
+    if (r is Map) day = Map<String, dynamic>.from(r);
+    await LocalDb.put('fleet_day', day);
+    notifyListeners();
+  }
+
+  /// One photo of the items: the groups found (or one empty group to fill in when the AI is not set up).
+  /// (AI set up, the groups found, why they were not recognised when that happened)
+  Future<(bool, List<Map<String, dynamic>>, String?)> itemPhoto(String jobId, String photoPath, String photoId, {String? focus}) async {
+    final r = Map<String, dynamic>.from(await Api.multipart('/api/fleet/jobs/$jobId/items/photo',
+        {'photoId': photoId, if (focus != null && focus.isNotEmpty) 'focus': focus}, photoPath, field: 'photo') as Map);
+    return (r['aiReady'] == true, (r['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList(), r['aiMessage'] as String?);
+  }
+
+  Future<List<Map<String, dynamic>>> items(String jobId) async =>
+      (await Api.get('/api/fleet/jobs/$jobId/items') as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+  Future<Map<String, dynamic>> updateItem(String id, Map<String, dynamic> change) async =>
+      Map<String, dynamic>.from(await Api.put('/api/fleet/items/$id', change) as Map);
+
+  Future<Map<String, dynamic>> addItem(String jobId, Map<String, dynamic> item) async =>
+      Map<String, dynamic>.from(await Api.post('/api/fleet/jobs/$jobId/items', item) as Map);
+
+  Future<void> deleteItem(String id) => Api.delete('/api/fleet/items/$id');
+
+  /// A voice note's current state (its text once the server has it).
+  Future<Map<String, dynamic>> voice(String id) async => Map<String, dynamic>.from(await Api.get('/api/fleet/voice/$id') as Map);
+
+  /// Uploads a voice note (made on the phone with its own id, so a resend is stored once). Returns the note with its text when ready.
+  Future<Map<String, dynamic>> uploadVoice(String path, String voiceId, {String? jobId, String? itemId}) async =>
+      Map<String, dynamic>.from(await Api.multipart('/api/fleet/voice', {'voiceId': voiceId, 'jobId': jobId, 'itemId': itemId}, path, field: 'audio') as Map);
+
+  /// Saves the day's branded report on the server (English or Arabic).
+  Future<void> generateReport(String dayId, {required bool arabic}) async {
+    await Api.post('/api/fleet/days/$dayId/report?lang=${arabic ? 'ar' : 'en'}');
   }
 
   // ------------------------------------------------------------ route recording
@@ -115,7 +181,7 @@ class FleetService extends ChangeNotifier {
             distanceFilter: 20,
             intervalDuration: const Duration(seconds: 10),
             foregroundNotificationConfig: ForegroundNotificationConfig(
-              notificationTitle: tr('FuelTrack is recording your working day'),
+              notificationTitle: tr('Tarahum Logistics is recording your working day'),
               notificationText: tr('Your route is recorded until you end the day at Tarahum.'),
               notificationIcon: const AndroidResource(name: 'ic_stat_fueltrack', defType: 'drawable'),
               enableWakeLock: true,

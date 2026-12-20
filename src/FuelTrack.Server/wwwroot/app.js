@@ -107,8 +107,12 @@ const FLAG_NAMES = {
   RouteDetour: 'Detour', LowOcrConfidence: 'Unclear photo', DuplicateReceipt: 'Duplicate receipt', OverTankCapacity: 'More than tank',
   FuelGradeMismatch: 'Wrong fuel grade', PriceMismatch: 'Price mismatch', NoTripsAroundFill: 'No trips around fill',
   ReceiptEdited: 'Receipt corrected', ReceiptMathMismatch: 'Totals don’t add up', ReceiptVehicleMismatch: 'Receipt for another vehicle', ReceiptCustomerMismatch: 'Not a Tarahum card', ReceiptDetailsMismatch: 'Photo differs from bill', FrequentOdometerEdits: 'Frequent corrections',
+  AiOdometerDiffers: '✦ Tarahum AI: odometer differs', AiPhotoSuspicious: '✦ Tarahum AI: suspicious photo', AiReceiptDiffers: '✦ Tarahum AI: bill differs',
+  AiNotFuelReceipt: '✦ Tarahum AI: not a fuel receipt', AiRegistrationDiffers: '✦ Tarahum AI: registration differs',
   ConsumptionAboveNormal: 'High consumption', SpendAboveExpected: 'Spend above expected', EarlyTopUpRequest: 'Early top-up', FuelPriceMissing: 'Price missing',
 };
+const aiOdo = (st, km) => st === 'Match' ? `<span class="chip ok">✓ ${tr('Photo matches')}</span>` : st === 'Differs' ? `<span class="chip warn">${tr('Reads')} ${n0(km)} km</span>`
+  : st === 'Suspicious' ? `<span class="chip bad">${tr('Photo of a screen or printout?')}</span>` : `<span class="chip info">${tr('Could not read the photo')}</span>`;
 const sevChip = (s) => `<span class="chip ${s === 'Critical' ? 'bad' : s === 'Warning' ? 'warn' : 'info'}">${esc(s)}</span>`;
 function statusChip(s) {
   const map = {
@@ -131,7 +135,9 @@ function fuelTiles(a) {
       <div class="gauge"><span style="width:${pctFull.toFixed(0)}%"></span></div>
       <div class="sub">≈ ${n0(a.workKmLeft)} km of work driving · full tank ${n0(a.tankLitres)} L ≈ ${n0(a.fullTankRangeKm)} km at ${n1(a.lPer100Km)} L/100 km</div></div>
     <div class="tile ${a.nonWorkAed > 50 ? 'bad' : 'ok'}"><div class="label">Non-work fuel (est.)</div><div class="value">${n1(a.nonWorkLitres)} <small>L</small></div>
-      <div class="sub">${aed(a.nonWorkAed)} AED of card fuel used outside work trips</div></div>`;
+      <div class="sub">${aed(a.nonWorkAed)} AED of card fuel used outside work trips and not paid back${a.repaidLitres ? ` · ${n1(a.repaidLitres)} L ${tr('paid back from own pocket')}` : ''}</div></div>
+    ${a.personalInCarLitres || a.personalFilledLitres ? `<div class="tile info"><div class="label">Own fuel in car (est.)</div><div class="value">${n1(a.personalInCarLitres)} <small>L</small></div>
+      <div class="sub">${n1(a.personalFilledLitres)} L ${tr('paid from own pocket')} · ${n1(a.personalUsedLitres)} L ${tr('used for personal driving')}</div></div>` : ''}`;
 }
 function toast(msg, kind = '') {
   const el = document.createElement('div');
@@ -198,6 +204,190 @@ async function download(path, filename) {
     const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   } catch (e) { fail(e); }
+}
+
+// =====================================================================
+// v0.13.27: every report and document opens in a popup on the same page, with PDF and Excel downloads
+// =====================================================================
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = String(name).replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+async function fetchBlob(path, opts = {}) { const r = await api(path, { raw: true, ...opts }); return r.blob(); }
+/** A document model (title, tiles, sections of tables) → the Tarahum page, PDF or Excel, made by the server. */
+async function exportModel(model, format) { return fetchBlob('/api/export?format=' + format, { method: 'POST', body: model }); }
+const modelPdf = (m) => pdfOr(() => exportModel(m, 'pdf'), () => exportModel(m, 'html'));
+/**
+ * v0.13.27: when the server cannot print (no working Edge / Chrome there, e.g. when it runs as a Windows service),
+ * the PDF is made here in the browser from the same report page, so the download always works.
+ */
+const PDF_LIB_URL = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+async function clientPdf(html) {
+  // the page is drawn inside its own hidden frame, with the PDF maker loaded in that frame (so nothing of the portal mixes in)
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0';
+  document.body.appendChild(frame);
+  try {
+    const doc = frame.contentDocument;
+    doc.open();
+    doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', '<style>@media screen{html{background:#fff!important}body{max-width:none!important;margin:0!important;padding:0 4px!important;box-shadow:none!important;border-radius:0!important}}.wm{display:none!important}tr,.tile,h2{page-break-inside:avoid}</style></head>'));
+    doc.close();
+    const w = frame.contentWindow;
+    // Arabic: each word gets its own box, so the PDF maker keeps the spaces the browser laid out between words
+    if (doc.documentElement.dir === 'rtl' || /[\u0600-\u06FF]/.test(doc.body.textContent)) {
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+      const nodes = [], latin = [];
+      while (walker.nextNode()) {
+        const v = walker.currentNode.nodeValue;
+        if (!/\s/.test(v.trim())) continue;
+        if (/[\u0600-\u06FF]/.test(v)) nodes.push(walker.currentNode); else if (doc.documentElement.dir === 'rtl') latin.push(walker.currentNode);
+      }
+      // numbers and English inside Arabic pages keep their own left-to-right order (e.g. "3 / 4")
+      latin.forEach((n) => { const sp = doc.createElement('span'); sp.style.cssText = 'display:inline-block;direction:ltr;unicode-bidi:isolate'; sp.textContent = n.nodeValue.trim(); n.parentNode.replaceChild(sp, n); });
+      nodes.forEach((n) => {
+        const f = doc.createDocumentFragment();
+        n.nodeValue.split(/(\s+)/).forEach((part) => {
+          if (!part) return;
+          if (/^\s+$/.test(part)) f.appendChild(doc.createTextNode(' '));
+          else { const sp = doc.createElement('span'); sp.style.display = 'inline-block'; sp.textContent = part; f.appendChild(sp); }
+        });
+        n.parentNode.replaceChild(f, n);
+      });
+    }
+    await new Promise((ok, no) => { const sc = doc.createElement('script'); sc.src = PDF_LIB_URL; sc.onload = ok; sc.onerror = () => no(new Error('The PDF maker could not be loaded. Check the internet connection.')); doc.head.appendChild(sc); });
+    await Promise.all([...doc.images].map((im) => (im.complete ? 0 : new Promise((r) => { im.onload = im.onerror = r; }))));
+    if (doc.fonts?.ready) await doc.fonts.ready;
+    // the settings are made inside the frame (its own arrays and objects), as the PDF maker checks them there
+    const opts = w.JSON.parse(JSON.stringify({ margin: [10, 9, 12, 9], image: { type: 'jpeg', quality: 0.9 }, html2canvas: { scale: 2, backgroundColor: '#ffffff', windowWidth: 794 },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.tile', 'h2'] } }));
+    const pdf = await w.html2pdf().set(opts).from(doc.body).toPdf().get('pdf');
+    // the Tarahum watermark in the middle of every page
+    const wm = doc.querySelector('img.wm');
+    if (wm?.src && wm.naturalWidth) {
+      const ww = 120, wh = ww * wm.naturalHeight / wm.naturalWidth;
+      for (let i = 1; i <= pdf.getNumberOfPages(); i++) {
+        pdf.setPage(i);
+        try { pdf.setGState(new pdf.GState({ opacity: 0.07 })); } catch { /* old viewer: no transparency */ }
+        pdf.addImage(wm.src, 'PNG', (210 - ww) / 2, (297 - wh) / 2, ww, wh, 'wm', 'FAST');
+        try { pdf.setGState(new pdf.GState({ opacity: 1 })); } catch { /* ignore */ }
+      }
+    }
+    const out = pdf.output('blob');
+    return new Blob([await out.arrayBuffer()], { type: 'application/pdf' });
+  } finally { frame.remove(); }
+}
+/** The server's PDF, or - when the server cannot print - the same page turned into a PDF here. */
+async function pdfOr(serverPdf, pageHtml) {
+  try { return await serverPdf(); }
+  catch (e) {
+    if (e.status !== 503) throw e;
+    const src = await pageHtml();
+    return clientPdf(typeof src === 'string' ? src : await src.text());
+  }
+}
+
+async function runBusy(btn, fn) {
+  const label = btn?.innerHTML;
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
+  try { await fn(); } catch (e) { fail(e); }
+  if (btn) { btn.disabled = false; btn.innerHTML = label; }
+}
+const DL_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>';
+
+/**
+ * The popup: view(lang) → { url } (a page from the server), { html }, or { blob } (PDF or picture);
+ * pdf(lang) / xlsx(lang) → { blob, name } (leave out to hide the button); langs: show the English / عربي switch.
+ */
+function docView({ title, view, pdf, xlsx, langs = false, lang, pdfLabel = 'PDF' }) {
+  let cur = lang || (LANG === 'ar' ? 'ar' : 'en');
+  const back = document.createElement('div');
+  back.className = 'modal-back fx-rep-back';
+  back.innerHTML = `<div class="fx-rep" role="dialog" aria-label="${esc(title)}"><header>
+      ${langs ? `<div class="fx-seg"><button data-l="en">English</button><button data-l="ar">عربي</button></div>` : `<b class="fx-rep-t">${esc(title)}</b>`}
+      <span class="fx-grow"></span>
+      ${pdf ? `<button class="fx-b pri" data-dl="pdf">${DL_ICON} ${esc(pdfLabel)}</button>` : ''}${xlsx ? `<button class="fx-b xl" data-dl="xlsx">${DL_ICON} Excel</button>` : ''}
+      <button class="fx-x" data-x aria-label="${esc(tr('Close'))}">✕</button></header>
+    <div class="fx-rep-body"><div class="fx-loading"><span class="spin"></span></div></div></div>`;
+  document.body.appendChild(back);
+  const urls = [];
+  const close = () => { back.remove(); document.removeEventListener('keydown', key); urls.forEach((u) => URL.revokeObjectURL(u)); };
+  const key = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', key);
+  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  $('[data-x]', back).onclick = close;
+  const show = async () => {
+    $$('[data-l]', back).forEach((b) => b.classList.toggle('on', b.dataset.l === cur));
+    const body = $('.fx-rep-body', back);
+    body.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+    try {
+      const v = await view(cur);
+      let blob = v.blob;
+      if (v.url) blob = await fetchBlob(v.url);
+      if (v.html != null) blob = new Blob([v.html], { type: 'text/html' });
+      if (blob.type.startsWith('text/html')) blob = new Blob([await blob.text()], { type: 'text/html' });
+      const url = URL.createObjectURL(blob); urls.push(url);
+      body.innerHTML = blob.type.startsWith('image/') ? `<div class="fx-rep-img"><img src="${url}" alt=""></div>` : `<iframe title="${esc(title)}" src="${url}"></iframe>`;
+    } catch (e) { body.innerHTML = `<div class="empty">${esc(e.message || tr('The report could not be opened.'))}</div>`; }
+  };
+  $$('[data-l]', back).forEach((b) => b.onclick = () => { cur = b.dataset.l; show(); });
+  $$('[data-dl]', back).forEach((b) => b.onclick = () => runBusy(b, async () => {
+    const r = await (b.dataset.dl === 'pdf' ? pdf : xlsx)(cur);
+    saveBlob(r.blob, r.name);
+  }));
+  show();
+  return { close };
+}
+
+/** v0.13.27: a stored document (PDF or photo) opens in the popup, with a download of the original file. */
+function openDocument(path, title) {
+  let kept = null;
+  return docView({ title, view: async () => { kept = await fetchBlob(path); return { blob: kept }; },
+    pdfLabel: tr('Download'), pdf: async () => { const b = kept || await fetchBlob(path); return { blob: b, name: `${title}.${b.type.includes('pdf') ? 'pdf' : b.type.includes('png') ? 'png' : 'jpg'}` }; } });
+}
+/** Replaces an old "Download CSV" button with View · PDF · Excel for a table the page builds as a document model. */
+function exportButtons(btn, getModel) {
+  if (!btn) return;
+  const box = document.createElement('span');
+  box.className = 'fx-btns exp-btns';
+  box.innerHTML = `<button class="fx-b" data-e="view">${tr('View')}</button><button class="fx-b pri" data-e="pdf">${DL_ICON} PDF</button><button class="fx-b xl" data-e="xlsx">${DL_ICON} Excel</button>`;
+  btn.replaceWith(box);
+  const name = (m) => (m.fileName || m.title);
+  let cache = null;
+  const model = async () => (cache ||= await getModel());
+  $('[data-e="view"]', box).onclick = (e) => runBusy(e.currentTarget, async () => { const m0 = await model(); docView({ title: m0.title,
+    view: async () => ({ blob: await exportModel(await model(), 'html') }),
+    pdf: async () => { const m = await model(); return { blob: await modelPdf(m), name: name(m) + '.pdf' }; },
+    xlsx: async () => { const m = await model(); return { blob: await exportModel(m, 'xlsx'), name: name(m) + '.xlsx' }; } }); });
+  $('[data-e="pdf"]', box).onclick = (e) => runBusy(e.currentTarget, async () => { const m = await model(); saveBlob(await modelPdf(m), name(m) + '.pdf'); });
+  $('[data-e="xlsx"]', box).onclick = (e) => runBusy(e.currentTarget, async () => { const m = await model(); saveBlob(await exportModel(m, 'xlsx'), name(m) + '.xlsx'); });
+}
+
+/** A CSV file from the server → document model (numbers detected per column). */
+function csvModel(text, title, subtitle) {
+  const rows = []; let row = [], cell = '', q = false;
+  text = text.replace(/^\ufeff/, '');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; }
+    else if (ch === '"') q = true; else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  const [head = [], ...body] = rows.filter((r) => r.some((c) => c !== ''));
+  const isNum = (x) => x !== '' && !isNaN(Number(x));
+  const fmts = head.map((_, i) => (body.some((r) => r[i] !== '' && r[i] != null) && body.every((r) => r[i] == null || r[i] === '' || isNum(r[i])) ? (body.some((r) => String(r[i]).includes('.')) ? 'aed' : 'int') : 'text'));
+  return tableModel(title, subtitle, head.map((h, i) => [h, fmts[i]]), body.map((r) => head.map((_, i) => (fmts[i] !== 'text' && isNum(r[i]) ? Number(r[i]) : r[i] ?? ''))));
+}
+
+/** A simple table → document model. cols: [header, format] with format text | int | dec1 | aed. */
+function tableModel(title, subtitle, cols, rows, extra = {}) {
+  const ok = (v) => (v === undefined || v === '' ? null : v);
+  return { title, subtitle, lang: LANG === 'ar' ? 'ar' : 'en', tiles: extra.tiles || null, fileName: extra.fileName || `${title} ${subtitle || ''}`.trim(),
+    sections: [{ heading: extra.heading || '', columns: cols.map(([h, f]) => ({ h: tr(h), fmt: f || 'text' })),
+      rows: rows.map((r) => ({ cells: r.cells ? r.cells.map(ok) : r.map(ok), style: r.style || null })) }, ...(extra.more || [])] };
 }
 
 const isRole = (...roles) => S.me && roles.includes(S.me.role);
@@ -276,7 +466,7 @@ const NAV = [
 // =====================================================================
 const ROUTES = {
   me: pageMe, overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
-  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
+  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
 };
 
 function parseHash() {
@@ -302,7 +492,7 @@ async function route() {
   const fn = ROUTES[page];
   const allowed = NAV.find((n) => n.id === page);
   if (!fn || (allowed && allowed.show && !allowed.show()) || (allowed && allowed.roles && !isRole(...allowed.roles) && !isDev())) { location.hash = '#/' + home; return; }
-  renderShell(page === 'driver' ? 'overview' : page === 'trip' ? 'trips' : page === 'fleetday' ? 'fleet' : page);
+  renderShell(page === 'driver' ? 'overview' : page === 'trip' ? 'trips' : page === 'fleetday' || page === 'fleetvehicle' ? 'fleet' : page);
   const content = $('#content');
   content.innerHTML = '<div class="loading"><span class="spin"></span> Loading…</div>';
   try { await fn(content, id, q); } catch (e) { content.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
@@ -320,7 +510,7 @@ function brandLogo(cls = 'org-logo', dark = false) {
 }
 async function loadBranding() {
   try { const b = await (await fetch('/api/branding')).json(); S.brand = { ...S.brand, ...b, v: Date.now() }; } catch { /* keep defaults */ }
-  document.title = 'FuelTrack · ' + S.brand.organizationName;
+  document.title = 'Tarahum Logistics · ' + S.brand.organizationName;
 }
 
 function renderLogin() {
@@ -329,7 +519,7 @@ function renderLogin() {
       <img class="hero-logo" src="img/logo-white.png" alt="${esc(S.brand.organizationName)}">
       <div class="hero-text">
         <div class="eyebrow">${esc(S.brand.organizationName)}</div>
-        <h1>FuelTrack</h1>
+        <h1>Tarahum Logistics</h1>
         <p class="hero-sub">Fleet &amp; Fuel Management Portal</p>
       </div>
       <div class="hero-foot">${esc(S.brand.copyright)}</div>
@@ -391,7 +581,7 @@ function renderShell(active) {
   const initials = (S.me.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
   app.innerHTML = `<div class="shell">
     <aside class="side">
-      <div class="side-org"><img class="side-logo" src="img/logo-white.png" alt="${esc(S.brand.organizationName)}"><div class="app-name"><span>FuelTrack</span>Fuel &amp; trip control</div></div>
+      <div class="side-org"><img class="side-logo" src="img/logo-white.png" alt="${esc(S.brand.organizationName)}"><div class="app-name"><span>Tarahum Logistics</span>${tr('Fleet, fuel & collections')}</div></div>
       <nav class="nav">${nav}</nav>
       <div class="side-phone">
         <div class="side-me"><div class="avatar">${esc(initials)}</div><div><b>${esc(S.me.fullName)}</b><div class="small">${esc(S.me.employeeNo)}</div></div></div>
@@ -402,7 +592,7 @@ function renderShell(active) {
     <div class="main">
       <div class="topbar">
         <button class="ghost menu-btn" id="menuBtn" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-        <div class="tb-title"><div class="tb-page">${esc((NAV.find((n) => n.id === active) || {}).label || 'FuelTrack')}</div>
+        <div class="tb-title"><div class="tb-page">${esc((NAV.find((n) => n.id === active) || {}).label || 'Tarahum Logistics')}</div>
           <div class="tb-date">${new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
         <div class="spacer"></div>
         ${langSwitch()}
@@ -413,9 +603,9 @@ function renderShell(active) {
         <img class="tb-logo" src="img/logo.png" alt="${esc(S.brand.organizationName)}">
       </div>
       <div class="side-shade" id="shade"></div>
-      <div class="print-only print-head"><div class="ph-text"><b>${esc(S.brand.organizationName)}</b> · FuelTrack report</div>${brandLogo('print-logo')}</div><img class="print-only print-wm" src="img/emblem.png" alt="">
+      <div class="print-only print-head"><div class="ph-text"><b>${esc(S.brand.organizationName)}</b> · Tarahum Logistics report</div>${brandLogo('print-logo')}</div><img class="print-only print-wm" src="img/emblem.png" alt="">
       <div class="content" id="content"></div>
-      <footer class="app-foot">${esc(S.brand.copyright)} · FuelTrack, developed by ${DEVELOPER}</footer>
+      <footer class="app-foot">${esc(S.brand.copyright)} · Tarahum Logistics, developed by ${DEVELOPER}</footer>
     </div></div>`;
   wireLangSwitch(app);
   // Phone: the menu slides in from the side
@@ -622,8 +812,12 @@ async function usageBlock(month, employeeId) {
       <div class="tiles">
         <div class="tile"><div class="label">${tr('Tarahum work')}</div><div class="value">${n1(x.officialKm)} km</div><div class="sub">${n1(x.officialLitres)} L · ${aed(x.officialAed)} AED</div></div>
         <div class="tile warn"><div class="label">${tr('Personal')}</div><div class="value">${n1(x.personalKm)} km</div><div class="sub">${n1(x.personalLitres)} L · ${aed(x.personalAed)} AED${x.unloggedKm > 0 ? ` · ${tr('incl.')} ${n1(x.unloggedKm)} km ${tr('without a trip')}` : ''}</div></div>
-        <div class="tile"><div class="label">${tr('Fuel bills')}</div><div class="value">${n1(x.billsLitres)} L</div><div class="sub">${aed(x.billsAed)} AED · ${x.bills} ${tr('bills')}</div></div>
+        <div class="tile"><div class="label">${tr('Fuel bills')}</div><div class="value">${n1(x.billsLitres)} L</div><div class="sub">${aed(x.billsAed)} AED · ${x.bills} ${tr('bills')}${x.personalBillsLitres ? ` · ${n1(x.personalBillsLitres)} L ${tr('paid from own pocket')}` : ''}</div></div>
         <div class="tile"><div class="label">${tr('Car consumption')}</div><div class="value">${n1(x.lPer100Km)}</div><div class="sub">L/100 km ${src(x)}</div></div>
+        ${x.ownFuel ? (() => { const o = x.ownFuel; const ok = o.balanceAed >= 0; return `<div class="tile ${ok ? 'ok' : 'warn'}"><div class="label">${tr('Your own fuel')}</div>
+          <div class="value">${ok ? '✓ ' + tr('Covered') : aed(-o.balanceAed) + ' <small>AED</small>'}</div>
+          <div class="sub">${tr('Paid')} ${aed(o.paidAed)} · ${tr('personal use')} ${aed(o.usedAed)}${o.carriedAed ? ` · ${o.carriedAed > 0 ? tr('credit from earlier') : tr('not covered earlier')} ${aed(Math.abs(o.carriedAed))}` : ''} AED</div>
+          <div class="sub">${ok ? `${tr('Fuel credit')}: ${n1(o.balanceLitres)} L · ${aed(o.balanceAed)} AED` : tr('Still to cover')}</div></div>`; })() : ''}
       </div></div>`;
   }
   return `<div class="card" style="margin-top:16px"><h2>${tr('Tarahum work vs personal')} · ${monthLabel(month)}</h2>
@@ -633,7 +827,7 @@ async function usageBlock(month, employeeId) {
     ${rows.map((x) => `<tr><td>${esc(x.employee)}<div class="small muted">${esc(x.plate || '')}</div></td><td class="num">${x.trips}</td>
       <td class="num">${n1(x.officialKm)}</td><td class="num">${aed(x.officialAed)}</td>
       <td class="num">${n1(x.personalKm)}</td><td class="num">${aed(x.personalAed)}</td><td class="num">${n1(x.unloggedKm)}</td>
-      <td class="num">${n1(x.billsLitres)}</td><td class="num">${aed(x.billsAed)}</td><td class="nowrap">${n1(x.lPer100Km)} ${src(x)}</td></tr>`).join('')}
+      <td class="num">${n1(x.billsLitres)}${x.personalBillsLitres ? `<div class="small muted">+${n1(x.personalBillsLitres)} ${tr('own')}</div>` : ''}</td><td class="num">${aed(x.billsAed)}</td><td class="nowrap">${n1(x.lPer100Km)} ${src(x)}</td></tr>`).join('')}
     </tbody></table></div>
     <div class="small muted" style="margin-top:8px">${tr('Personal = trips marked personal, the extra part of drives to/from home, and km driven without a trip (gaps between odometer readings).')}</div></div>`;
 }
@@ -659,7 +853,7 @@ async function pageTrips(el, _id, q) {
   usageBlock(month, emp || (isOffice() || isRole('Manager') ? '' : S.me.id)).then((h) => { const u = $('#usage', el); if (u) u.innerHTML = h; });
   const go = () => (location.hash = `#/trips?month=${$('#m').value}&emp=${$('#emp')?.value || ''}&review=${$('#rev').value}`);
   $('#m').onchange = go; $('#rev').onchange = go; if ($('#emp')) $('#emp').onchange = go;
-  $('#exp').onclick = () => download(`/api/reports/export/trips?from=${from}&to=${to}`, `trips-${month}.csv`);
+  exportButtons($('#exp'), async () => csvModel(await (await api(`/api/reports/export/trips?from=${from}&to=${to}`, { raw: true })).text(), tr('Trips'), monthLabel(month)));
   wireTrips(el);
 }
 
@@ -720,6 +914,7 @@ async function pageTrip(el, id) {
       <dl class="kv small" style="margin:8px 0 0">
         <dt>Read by OCR</dt><dd>${n0(r.ocrValueKm)} km <span class="chip ${r.ocrConfidence === 'High' ? 'ok' : r.ocrConfidence === 'Medium' ? 'warn' : 'bad'}">${esc(r.ocrConfidence)}</span></dd>
         <dt>Confirmed</dt><dd>${n0(r.confirmedValueKm)} km ${r.wasEdited ? '<span class="chip warn">corrected by hand</span>' : ''}</dd>
+        ${r.aiStatus ? `<dt><span class="ai-chip">✦ Tarahum AI</span></dt><dd>${aiOdo(r.aiStatus, r.aiValueKm)}${r.aiNote ? `<div class="small muted">${esc(r.aiNote)}</div>` : ''}</dd>` : ''}
         ${r.expectedValueKm ? `<dt>Expected</dt><dd>≈ ${n0(r.expectedValueKm)} km</dd>` : ''}
       </dl></div>`).join('')}</div>` : '<div class="muted">No odometer photos for this trip.</div>'}</div>`;
   loadPhotos(el);
@@ -740,7 +935,7 @@ function drawMap(track, t) {
   const box = $('#map');
   if (typeof L === 'undefined') { box.innerHTML = '<div class="empty">Map unavailable (no internet connection for map tiles).</div>'; return; }
   const map = L.map(box, { scrollWheelZoom: false });
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+  addBaseMap(map);
   const pts = track.map((p) => [p.lat, p.lng]);
   const dot = (color) => ({ radius: 8, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 });
   if (pts.length > 1) {
@@ -766,7 +961,7 @@ function billsTable(items, showDriver = true) {
       <td>${r.photo ? `<img class="thumb" data-src="${esc(r.photo)}" alt="">` : '<div class="thumb"></div>'}</td>
       <td class="nowrap">${fmtDT(r.receiptUtc)}</td>${showDriver ? `<td>${esc(r.employee)}</td>` : ''}
       <td>${esc(r.stationName || '—')}<div class="small muted">No. ${esc(r.receiptNumber || '—')}</div></td>
-      <td class="nowrap">${esc(GRADES[r.fuelGrade] || r.fuelGrade || '—')}${r.isFullTank ? ' <span class="small muted">(full)</span>' : ''}</td>
+      <td class="nowrap">${esc(GRADES[r.fuelGrade] || r.fuelGrade || '—')}${r.isFullTank ? ' <span class="small muted">(full)</span>' : ''}${r.isPersonal ? ' <span class="chip info" title="Paid by the staff member. Repays Tarahum fuel used for personal driving first, the rest is their own fuel.">Own pocket</span>' : ''}</td>
       <td class="num">${n1(r.litres)}</td><td class="num">${Number(r.pricePerLitre).toFixed(2)}</td><td class="num"><b>${aed(r.totalAed)}</b></td>
       <td>${r.flags.length ? r.flags.map((f) => `<span class="chip ${f.severity === 'Critical' ? 'bad' : f.severity === 'Warning' ? 'warn' : 'info'}" title="${esc(f.message)}">${esc(FLAG_NAMES[f.code] || f.code)}</span>`).join(' ') : '—'}</td>
       <td>${statusChip(r.status)}</td></tr>`).join('')}
@@ -792,8 +987,11 @@ async function openBill(id, reload, items) {
         <dt>Date</dt><dd>${fmtDT(r.receiptUtc)}</dd><dt>Station</dt><dd>${esc(r.stationName || '—')}</dd>
         <dt>Receipt no.</dt><dd>${esc(r.receiptNumber || '—')}</dd><dt>Fuel</dt><dd>${esc(GRADES[r.fuelGrade] || '—')}</dd>
         <dt>Litres</dt><dd>${n1(r.litres)} L ${r.isFullTank ? '(full tank)' : ''}</dd><dt>Price</dt><dd>${Number(r.pricePerLitre).toFixed(2)} AED/L</dd>
-        <dt>Total</dt><dd>${aed(r.totalAed)} AED</dd><dt>Odometer</dt><dd>${n0(r.odometerKm)} km</dd>
-        <dt>Status</dt><dd>${statusChip(r.status)} ${r.wasEdited ? '<span class="chip warn">edited by hand</span>' : ''}</dd></dl>
+        <dt>Total</dt><dd>${aed(r.totalAed)} AED${r.isPersonal ? ' <span class="chip info">Paid from own pocket</span>' : ''}</dd><dt>Odometer</dt><dd>${n0(r.odometerKm)} km</dd>
+        <dt>Status</dt><dd>${statusChip(r.status)} ${r.wasEdited ? '<span class="chip warn">edited by hand</span>' : ''}</dd>
+        ${r.aiStatus ? `<dt><span class="ai-chip">✦ Tarahum AI</span></dt><dd>${r.aiStatus === 'Match' ? `<span class="chip ok">${tr('Bill photo matches')}</span>`
+          : r.aiStatus === 'Differs' ? `<span class="chip warn">${tr('Bill photo shows')}: ${n1(r.ai?.litres ?? r.ai?.Litres)} L · ${aed(r.ai?.totalAed ?? r.ai?.TotalAed)} AED</span>`
+          : r.aiStatus === 'NotFuelReceipt' ? `<span class="chip bad">${tr('Not a fuel receipt')}</span>` : `<span class="chip info">${tr('Could not read the photo')}</span>`}</dd>` : ''}</dl>
         ${r.usage ? `<h3 style="margin-top:16px">Usage since the previous bill</h3><dl class="kv small">
           <dt>Km driven</dt><dd>${n0(r.usage.kmDriven)} km (${n0(r.usage.previousOdometerKm)} → ${n0(r.usage.odometerKm)}) in ${r.usage.days} days</dd>
           <dt>Work trips logged</dt><dd>${n0(r.usage.workKm)} km${r.usage.otherKm > 0 ? ` · <span class="chip ${r.usage.otherKm > r.usage.kmDriven * 0.3 ? 'warn' : 'info'}">${n0(r.usage.otherKm)} km not logged as work</span>` : ''}</dd>
@@ -835,7 +1033,7 @@ async function pageBills(el, _id, q) {
     <div class="card">${billsTable(items)}</div>`;
   const go = () => (location.hash = `#/bills?month=${$('#m').value}&emp=${$('#emp')?.value || ''}&status=${$('#st').value}`);
   $('#m').onchange = go; $('#st').onchange = go; if ($('#emp')) $('#emp').onchange = go;
-  $('#exp').onclick = () => download(`/api/reports/export/receipts?from=${from}&to=${to}`, `fuel-bills-${month}.csv`);
+  exportButtons($('#exp'), async () => csvModel(await (await api(`/api/reports/export/receipts?from=${from}&to=${to}`, { raw: true })).text(), tr('Fuel bills'), monthLabel(month)));
   wireBills(el, () => route(), items);
   if (q.get('open')) openBill(q.get('open'), () => route(), items);
 }
@@ -1011,17 +1209,14 @@ function wireTopUpCards(el, all) {
     try {
       const r = await api(`/api/topups/${img.dataset.docimg}/documents/${encodeURIComponent(img.dataset.name)}`, { raw: true });
       img.src = URL.createObjectURL(await r.blob());
-      img.onclick = () => window.open(img.src, '_blank');
+      img.onclick = () => openDocument(`/api/topups/${img.dataset.docimg}/documents/${encodeURIComponent(img.dataset.name)}`, img.dataset.name || tr('Document'));
     } catch { /* ignore */ }
   });
   $$('[data-justify]', el).forEach((b) => b.onclick = () => justifyTopUp(byId[b.dataset.justify]));
   $$('[data-upload]', el).forEach((b) => b.onclick = () => justifyTopUp(byId[b.dataset.upload], true));
   $$('[data-doc]', el).forEach((a) => a.onclick = async (e) => {
     e.preventDefault();
-    try {
-      const r = await api(`/api/topups/${a.dataset.doc}/documents/${encodeURIComponent(a.dataset.name)}`, { raw: true });
-      window.open(URL.createObjectURL(await r.blob()), '_blank');
-    } catch (err) { fail(err); }
+    openDocument(`/api/topups/${a.dataset.doc}/documents/${encodeURIComponent(a.dataset.name)}`, a.dataset.name || tr('Document'));
   });
 }
 
@@ -1198,9 +1393,25 @@ async function pageEmployees(el, _id, q) {
   const filter = q.get('f') || '';
   const shown = list.filter((e) => !filter || (filter === 'drivers' ? e.isDriver : filter === 'fleet' ? (e.fleetRole && e.fleetRole !== 'None') : filter === 'inactive' ? !e.isActive : true));
   const byId = Object.fromEntries(list.map((e) => [e.id, e]));
+  // v0.13.2: staff still on the old guessable first password (Tarahum@ + first name)
+  if (isAdmin()) api('/api/admin/employees/old-first-passwords').then((o) => {
+    if (!o.count || !$('#oldPw')) return;
+    $('#oldPw').innerHTML = `<div class="card notice warn" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${o.count} ${tr('staff have not changed the old first password (Tarahum@ + first name), which anyone could guess.')}</b>
+      <button class="primary" id="oldPwFix">${tr('Give them new random first passwords')}</button></div>`;
+    $('#oldPwFix').onclick = async () => {
+      if (!confirm(tr('Their old first passwords will stop working. You will get the list of new ones once - download it and give each person theirs. Continue?'))) return;
+      try {
+        const r = await api('/api/admin/employees/old-first-passwords/replace', { method: 'POST' });
+        saveBlob(await exportModel(tableModel(tr('New first passwords'), fmtDate(new Date().toISOString()), [['Employee ID'], ['Name'], ['First password']],
+          r.newPasswords.map((p) => [p.no, p.name, p.firstPassword])), 'xlsx'), 'New first passwords.xlsx');
+        toast(`${r.count} ${tr('new first passwords made - the list was downloaded')}`, 'ok'); $('#oldPw').innerHTML = '';
+      } catch (e) { fail(e); }
+    };
+  }).catch(() => {});
   el.innerHTML = `
     <div class="page-head"><div><h1>Employees</h1><div class="muted">${list.length} people · ${list.filter((e) => e.isDriver && e.isActive).length} drivers using the app</div></div>
       <div class="spacer"></div>${isAdmin() ? '<button id="imp">Import from Excel</button><button class="primary" id="add">+ Add employee</button>' : ''}</div>
+    <div id="oldPw"></div>
     <div class="filters"><div class="tabs">${[['', 'All'], ['drivers', 'Drivers'], ['fleet', 'Fleet'], ['inactive', 'Inactive']].map(([k, l]) => `<button data-f="${k}" class="${k === filter ? 'active' : ''}">${l}</button>`).join('')}</div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Employee no.</th><th>Department / position</th><th>Role</th><th>Manager</th><th>Driver</th><th class="num">Cars</th><th>Last phone sync</th><th>Status</th></tr></thead>
     <tbody>${shown.length ? shown.map((e) => `<tr class="click" data-id="${e.id}"><td><b>${esc(e.fullName)}</b><div class="small muted">${esc(e.email || '')}</div></td>
@@ -1308,13 +1519,13 @@ function importEmployees(current) {
       const hasNo = (no) => rows.some((r) => r.employeeNo.toUpperCase() === no);
       const demo = await api('/api/admin/demo-data').catch(() => ({ exists: false }));
       modal('Import employees', `
-        <p><b>${rows.length}</b> employees found in <b>${esc(file.name)}</b>: <b>${newCount}</b> new, <b>${rows.length - newCount}</b> already in FuelTrack (their details will be updated).</p>
+        <p><b>${rows.length}</b> employees found in <b>${esc(file.name)}</b>: <b>${newCount}</b> new, <b>${rows.length - newCount}</b> already in Tarahum Logistics (their details will be updated).</p>
         <div class="form">
           ${field('Procurement manager (2nd approval)', `<select name="procurementManagerNo"><option value="">— none —</option>${opts}</select>`)}
           ${field('Procurement (loads the card)', `<select name="procurementNo"><option value="">— none —</option>${opts}</select>`)}
         </div>
         <div class="notice" style="margin-top:14px">Each person is linked to the manager named in the file, so their top-up requests go to that manager first.
-          New staff sign in with their employee ID and the first password <b>Tarahum@</b> + their first name (e.g. <b>Tarahum@Faraz</b>), and must choose their own password at first sign-in.</div>
+          Each new person gets a random first password (shown after the import, download the list), and must choose their own password at first sign-in.</div>
         ${demo.exists ? '<label class="check" style="margin-top:12px"><input type="checkbox" name="removeDemo" data-type="bool" checked> Also remove the sample (demo) data</label>' : ''}`,
         [{ label: 'Cancel' }, { label: `Import ${rows.length} employees`, cls: 'primary', onClick: async (m, close) => {
           const f = readForm(m);
@@ -1328,8 +1539,8 @@ function importEmployees(current) {
             ${r.notFound.length ? `<div class="notice warn">Manager not found for:<br>${r.notFound.map(esc).join('<br>')}</div>` : '<div class="ok-box">Every employee is linked to their direct manager.</div>'}
             ${r.newPasswords.length ? '<p class="muted" style="margin-top:12px">Download the list of first passwords to give to new staff.</p>' : ''}`,
             [...(r.newPasswords.length ? [{ label: 'Download first passwords', onClick: async () => {
-              const a = document.createElement('a');
-              a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = 'fueltrack-first-passwords.csv'; a.click();
+              saveBlob(await exportModel(tableModel(tr('First passwords'), fmtDate(new Date().toISOString()), [['Employee ID'], ['Name'], ['First password']],
+                r.newPasswords.map((p) => [p.no, p.name, p.firstPassword])), 'xlsx'), 'First passwords.xlsx');
               return false;
             } }] : []), { label: 'Done', cls: 'primary', onClick: async (mm, c) => { c(); route(); } }]);
         } }]);
@@ -1350,14 +1561,15 @@ async function pageCars(el) {
     <div class="page-head"><div><h1>Cars</h1><div class="muted">${cars.length} cars · staff can also add their own car from the app</div></div>
       <div class="spacer"></div><button class="primary" id="add">+ Add car</button></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Plate</th><th>Car</th><th>Owner / driver</th><th>Fuel</th><th class="num">Tank (L)</th>
-      <th class="num">Rated L/100</th><th class="num">Real L/100</th><th class="num">Last odometer</th><th>Odometer camera</th><th>Status</th></tr></thead>
+      <th class="num">Maker's L/100</th><th class="num">Figure used</th><th class="num">Measured (check)</th><th class="num">Last odometer</th><th>Odometer camera</th><th>Status</th></tr></thead>
     <tbody>${cars.length ? cars.map((c) => `<tr class="click" data-id="${c.id}"><td><b>${esc(c.plateNumber)}</b></td><td>${esc(c.make)} ${esc(c.model)} ${c.year || ''}</td>
       <td>${esc(c.owner)}</td><td>${esc(GRADES[c.fuelGrade])}</td><td class="num">${n0(c.tankCapacityLitres)}</td><td class="num">${n1(c.ratedLPer100Km)}</td>
-      <td class="num">${c.learnedLPer100Km ? n1(c.learnedLPer100Km) : '<span class="muted">learning…</span>'}</td><td class="num">${n0(c.lastOdometerKm)}</td>
+      <td class="num"><b>${n1(c.figureLPer100Km)}</b><div class="small muted">${esc(FIG_SRC[c.startingFigureSource] || c.startingFigureSource || '—')}</div></td>
+      <td class="num">${c.measuredLPer100Km ? `${n1(c.measuredLPer100Km)}<div class="small muted">${n0(c.measuredKm)} km</div>` : '<span class="muted">not enough bills yet</span>'}</td><td class="num">${n0(c.lastOdometerKm)}</td>
       <td>${c.hasOdometerProfile ? '<span class="chip ok">Set up</span>' : '<span class="chip info">Not yet</span>'}</td>
       <td>${c.isActive ? '<span class="chip ok">Active</span>' : '<span class="chip info">Inactive</span>'}</td></tr>`).join('')
-      : '<tr><td colspan="10" class="empty">No cars yet.</td></tr>'}</tbody></table></div></div>
-    <div class="notice" style="margin-top:16px">💡 <b>Rated L/100 km</b> is the manufacturer’s figure; the system adds 15% for city driving until it learns the car’s <b>real</b> consumption from full-tank fills.</div>`;
+      : '<tr><td colspan="11" class="empty">No cars yet.</td></tr>'}</tbody></table></div></div>
+    <div class="notice" style="margin-top:16px">💡 Every trip is costed at the <b>maker’s official figure × ${n1(1.2)}</b> for UAE driving (heat, air conditioning and traffic). The figure from the bills is shown only as a check and never changes the cost. Changing a car’s figure needs a source, is logged, and recalculates its trips from the date you choose.</div>`;
   const edit = (c) => {
     setTimeout(wireCarPickers, 0);
     const isNew = !c;
@@ -1371,21 +1583,27 @@ async function pageCars(el) {
       ${field('Model year', `<select name="year" data-type="number"><option value="">— choose —</option>${carYears().map((y) => opt(y, y, c.year)).join('')}</select>`)}
       ${field('Tank size (litres)', `<input name="tankCapacityLitres" data-type="number" type="number" value="${c.tankCapacityLitres}">`)}
       ${field('Rated consumption (L/100 km)', `<input name="ratedLPer100Km" data-type="number" type="number" step="0.1" value="${c.ratedLPer100Km}">`)}
-      ${field('City driving factor', `<input name="cityFactor" data-type="number" type="number" step="0.05" value="${c.cityFactor}">`)}
+      ${field('Where the maker’s figure comes from (needed when you change it)', `<input name="figureSource" data-type="nullable" placeholder="e.g. Toyota UAE brochure 2024, page 12" value="">`, 'full')}
+      ${field('Recalculate trips from (when the figure changes)', `<input name="figureFrom" data-type="nullable" type="date" value="${new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 8)}01">`)}
+      ${c.figureSourceNote ? `<div class="full small muted">${esc(c.figureSourceNote)}</div>` : ''}
       ${field('Odometer digits', `<input name="odometerDigitCount" data-type="number" type="number" min="4" max="7" value="${c.odometerDigitCount}">`)}
       <label class="check"><input type="checkbox" name="isActive" ${c.isActive ? 'checked' : ''}> Active</label></div>`,
     [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
       if (!f.employeeId) throw new Error('Choose the owner / driver.');
       if (!f.make || !f.model) throw new Error('Choose the make and model.');
-      if (isNew) await api('/api/admin/vehicles', { method: 'POST', body: f });
-      else await api('/api/admin/vehicles/' + c.id, { method: 'PUT', body: f });
-      close(); toast('Saved', 'ok'); route();
+      if (!isNew && f.make === c.make && f.model === c.model && Math.abs(f.ratedLPer100Km - c.ratedLPer100Km) > 0.05 && !f.figureSource) throw new Error(tr('Say where the new maker’s figure comes from.'));
+      let r;
+      if (isNew) r = await api('/api/admin/vehicles', { method: 'POST', body: f });
+      else r = await api('/api/admin/vehicles/' + c.id, { method: 'PUT', body: f });
+      close(); toast(r && r.recalculatedTrips ? `${tr('Saved')} · ${r.recalculatedTrips} ${tr('trips recalculated')}` : 'Saved', 'ok'); route();
     } }]);
   };
   $('#add').onclick = () => edit(null);
   $$('tr[data-id]', el).forEach((tr) => tr.onclick = () => edit(byId[tr.dataset.id]));
 }
+
+const FIG_SRC = { catalog: 'Maker’s figure (car list)', 'engine size': 'Estimate from engine size', manual: 'Set by the office' };
 
 // Built-in list of makes/models common in the UAE (typical L/100 km and tank size to pre-fill).
 let CAR_CATALOG = null;
@@ -1477,7 +1695,7 @@ async function pagePrices(el) {
   el.innerHTML = `
     <div class="page-head"><div><h1>Fuel prices</h1><div class="muted">Official UAE prices in AED per litre · checked automatically each month</div></div>
       <div class="spacer"></div><button id="check">Check online now</button></div>
-    <div class="notice" style="margin-bottom:16px">🔄 <b>Automatic:</b> the UAE announces next month’s prices on the last day of each month. FuelTrack searches trusted UAE news outlets every hour around the change of month and saves the prices only when <b>two independent sources agree</b>. Otherwise it asks you to confirm below. Trips and bills are re-calculated automatically when a price is saved.</div>
+    <div class="notice" style="margin-bottom:16px">🔄 <b>Automatic:</b> the UAE announces next month’s prices on the last day of each month. Tarahum Logistics searches trusted UAE news outlets every hour around the change of month and saves the prices only when <b>two independent sources agree</b>. Otherwise it asks you to confirm below. Trips and bills are re-calculated automatically when a price is saved.</div>
     ${sugg.map((g) => `<div class="card sugg"><h2>Please confirm prices for ${monthLabel(g.month)}</h2>
       <p class="muted">Found online but not confirmed by two sources:</p><ul>${g.sources.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
       <div class="form" data-sugg="${g.month}">${Object.entries(GRADES).map(([k, v]) => field(v, `<input name="${k}" data-type="number" type="number" step="0.01" value="${g.prices[k] ?? ''}">`)).join('')}</div>
@@ -1562,6 +1780,24 @@ async function pageSettings(el) {
             ${field('Copy folder (optional)', `<input id="bkFolder" placeholder="e.g. D:\\Backups\\FuelTrack or \\\\server\\share\\FuelTrack" value="${esc(bk.copyFolder || '')}">`, 'full')}
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button id="bkSave">Save folder</button><button class="primary" id="bkRun">Back up now</button></div></div>
           ${bk.files.length ? `<details style="margin-top:10px"><summary class="small">Backup files (${bk.files.length})</summary><ul class="small">${bk.files.map((f) => `<li>${esc(f.name)} · ${f.sizeMb} MB</li>`).join('')}</ul></details>` : ''}</div>` : ''}
+        ${isAdmin() ? `<div class="card"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
+          <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
+          <div class="form" id="aif">
+            ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK4">', 'full')}
+            ${field('Gemini model (auto = newest and best)', '<input name="geminiModel" id="aiGM" placeholder="auto">')}
+            ${field('Value of donated items (% of the estimate)', '<input name="valuePercent" id="aiVP" type="number" min="10" max="200" step="5">')}
+            ${field('Tarahum AI quality', `<select name="quality" id="aiQ"><option value="smart">${tr('Smart mix – quick live camera, strongest model for kept photos and prices (recommended)')}</option><option value="economy">${tr('Economy – lowest cost')}</option><option value="balanced">${tr('Balanced')}</option><option value="best">${tr('Best accuracy – highest cost')}</option></select>`)}
+            ${field('Live prices on the camera', `<select name="livePrices" id="aiLP"><option value="auto">${tr('Auto – while Gemini allows (recommended)')}</option><option value="on">${tr('Always')}</option><option value="off">${tr('Off – names on the iPhone, details when captured')}</option></select>`)}
+            <div class="full small muted">${tr('Optional paid services (used instead of Gemini when set):')}</div>
+            ${field('Anthropic (Claude) API key', '<input name="anthropicApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK1">', 'full')}
+            ${field('Claude model', '<input name="model" id="aiM">')}
+            ${field('Speech-to-text model', '<input name="transcribeModel" id="aiT">')}
+            ${field('OpenAI API key (voice notes to text)', '<input name="openAiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK2">', 'full')}
+            ${field('Google Maps key (optional, road distances)', '<input name="googleMapsApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK3">', 'full')}
+            <div class="full small muted" id="aiState">…</div>
+            <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="aiSave">Save AI settings</button><button id="aiTest">Test Tarahum AI</button></div>
+            <div class="full small" id="aiTestOut"></div>
+            <div class="full small" id="voiceState"></div></div></div>` : ''}
         ${isDev() && demo.exists ? `<div class="card"><h2>Sample data</h2>
           <p class="muted">Sample staff, cars, trips and bills from testing are still in the system. Remove them before real use. Your real staff and data are not touched.</p>
           <button class="danger" id="demoDel">Remove sample data</button></div>` : ''}
@@ -1583,6 +1819,41 @@ async function pageSettings(el) {
       serverAddresses: $('#addr').value.split('\n').map((x) => x.trim()).filter(Boolean) };
     try { await api('/api/admin/settings', { method: 'PUT', body }); toast('Settings saved', 'ok'); } catch (e) { fail(e); }
   };
+  if ($('#aif')) {
+    api('/api/fleet/ai-settings').then((a) => {
+      $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || ''; $('#aiVP').value = a.valuePercent ?? 100; $('#aiLP').value = a.livePrices || 'auto'; $('#aiQ').value = a.quality || 'smart';
+      $('#aiK4').placeholder = a.geminiKey || 'not set';
+      $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set';
+      $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
+    }).catch(() => ($('#aiState').textContent = ''));
+    const voiceState = async () => {
+      try {
+        const v = await api('/api/fleet/voice/waiting');
+        $('#voiceState').innerHTML = v.waiting ? `${tr('Voice notes waiting for text')}: <b>${v.waiting}</b> <button id="vRetry">${tr('Turn them into text now')}</button> <span id="vOut"></span>` : `${tr('Voice notes: all turned into text.')}`;
+        if ($('#vRetry')) $('#vRetry').onclick = async () => {
+          const b = $('#vRetry'); b.disabled = true; b.innerHTML = '<span class="spin"></span>';
+          try { const r = await api('/api/fleet/voice/retry', { method: 'POST' }); toast(r.message, r.left ? 'bad' : 'ok'); $('#vOut').textContent = r.message; if (!r.left) voiceState(); } catch (e) { fail(e); }
+          b.disabled = false; b.textContent = tr('Turn them into text now');
+        };
+      } catch { $('#voiceState').textContent = ''; }
+    };
+    voiceState();
+    $('#aiTest').onclick = async () => {
+      const b = $('#aiTest'); b.disabled = true; b.innerHTML = '<span class="spin"></span>';
+      try { const r = await api('/api/fleet/ai-settings/test', { method: 'POST' }); $('#aiTestOut').innerHTML = `<span class="chip ${r.ok ? 'ok' : 'bad'}">${esc(tr(r.ok ? 'Working' : 'Not working'))}</span> ${esc(r.message)}`; }
+      catch (e) { fail(e); }
+      b.disabled = false; b.textContent = tr('Test Tarahum AI');
+    };
+    // keys are sent only when typed or pasted by the person (never a value the browser filled in by itself)
+    ['#aiK1', '#aiK2', '#aiK3', '#aiK4'].forEach((k) => { const i = $(k); i.value = ''; i.dataset.typed = ''; i.addEventListener('input', () => (i.dataset.typed = '1')); });
+    $('#aiSave').onclick = async () => {
+      const body = readForm($('#aif'));
+      body.valuePercent = body.valuePercent ? Number(body.valuePercent) : undefined;
+      for (const [k, n] of [['#aiK1', 'anthropicApiKey'], ['#aiK2', 'openAiApiKey'], ['#aiK3', 'googleMapsApiKey'], ['#aiK4', 'geminiApiKey']]) if (!$(k).dataset.typed) delete body[n];
+      if (body.geminiApiKey && (body.geminiApiKey.trim().length < 30 || /\s/.test(body.geminiApiKey.trim()))) { toast(tr('That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com.'), 'bad'); return; }
+      try { await api('/api/fleet/ai-settings', { method: 'PUT', body }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
+    };
+  }
   if ($('#bkSave')) $('#bkSave').onclick = async () => {
     try { await api('/api/admin/backup', { method: 'PUT', body: { copyFolder: $('#bkFolder').value } }); toast('Backup folder saved', 'ok'); } catch (e) { fail(e); }
   };
@@ -1743,7 +2014,7 @@ async function pageReports(el, _id, q) {
   el.innerHTML = `
     <div class="page-head"><div><h1>Reports</h1><div class="muted">${esc(typeLabel)} · ${type === 'cards' ? 'current balances' : esc(label)}</div></div>
       <div class="spacer"></div>
-      <button id="csv">Export to Excel (CSV)</button><button id="prt" class="${type === 'driving' ? 'primary' : ''}">${type === 'driving' ? 'Download PDF statement' : 'Print / Save as PDF'}</button>
+      <button id="csv">Export</button>
       ${type === 'bills' ? '<button class="primary" id="pack">Download bills pack (photos + audit)</button>' : ''}</div>
     <div class="card no-print">
       <div class="rpt-types">${REPORT_TYPES.map(([k, l]) => `<button data-type="${k}" class="${k === type ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -1766,11 +2037,10 @@ async function pageReports(el, _id, q) {
   if ($('#t')) $('#t').onchange = (e) => go({ t: e.target.value });
   if ($('#emp')) $('#emp').onchange = (e) => go({ emp: e.target.value });
   if ($('#st')) $('#st').onchange = (e) => go({ st: e.target.value });
-  $('#prt').onclick = () => window.print();
   const qs = new URLSearchParams({ type, from, to, ...(emp ? { employeeId: emp } : {}), ...(st ? { status: st } : {}), ...(dep ? { department: dep } : {}) });
   if ($('#pack')) $('#pack').onclick = async () => {
     const b = $('#pack'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Preparing…';
-    await download('/api/reports/bills-pack?' + new URLSearchParams({ from, to, ...(emp ? { employeeId: emp } : {}) }), `FuelTrack bills ${label}.zip`);
+    await download('/api/reports/bills-pack?' + new URLSearchParams({ from, to, ...(emp ? { employeeId: emp } : {}) }), `Tarahum Logistics bills ${label}.zip`);
     b.disabled = false; b.textContent = tr('Download bills pack (photos + audit)');
   };
   if (type === 'driving') return usageReport($('#rpt'), from, to, emp, label, people);
@@ -1785,15 +2055,16 @@ async function pageReports(el, _id, q) {
       ${sums.some((x) => x != null) ? `<tfoot><tr>${shown.map((c, i) => `<td class="${c[2]}">${i === 0 ? `<b>Total · ${rows.length}</b>` : sums[i] != null ? `<b>${fmtSum(c, sums[i])}</b>` : ''}</td>`).join('')}</tr></tfoot>` : ''}
       </table></div>`
     : '<div class="empty">Nothing in this period.</div>';
-  $('#csv').onclick = () => {
+  // v0.13.27: View · PDF · Excel (the same table, Tarahum page, logo top right)
+  exportButtons($('#csv'), () => {
     const csvCols = cols.filter((c) => c[3]);
-    const cell = (v) => { const x = v == null ? '' : String(v); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
-    const lines = [csvCols.map((c) => cell(tr(c[0]))).join(','), ...rows.map((r) => csvCols.map((c) => cell(tr(String(c[3](r) ?? '')))).join(','))];
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-    a.download = `FuelTrack ${typeLabel} ${type === 'cards' ? fmtDate(new Date().toISOString()) : label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
-    a.click();
-  };
+    const fmtOf = (c) => (!c[2].includes('num') && !c[4] ? 'text' : /AED|Difference|balance|used|since|Requested|Loaded/i.test(c[0]) ? 'aed' : /Km|Litres|\(L\)/.test(c[0]) ? 'dec1' : 'int');
+    const body = rows.map((r) => csvCols.map((c) => { const v = c[3](r); return fmtOf(c) === 'text' ? tr(String(v ?? '')) : v; }));
+    const totals = csvCols.map((c, i) => (i === 0 ? `${tr('Total')} · ${rows.length}` : c[4] === 'sum' ? rows.reduce((t, r) => t + (Number(c[3](r)) || 0), 0) : null));
+    return tableModel(typeLabel, type === 'cards' ? fmtDate(new Date().toISOString()) : label + (emp ? ' · ' + ((people.find((p) => p.id === emp) || {}).name || '') : ''),
+      csvCols.map((c) => [c[0], fmtOf(c)]), [...body, ...(csvCols.some((c) => c[4] === 'sum') ? [{ cells: totals, style: 'total' }] : [])],
+      { fileName: `Tarahum Logistics ${typeLabel} ${type === 'cards' ? '' : label}` });
+  });
 }
 
 
@@ -1856,21 +2127,20 @@ async function usageReport(box, from, to, emp, label, people) {
     ${r.places.length ? `<div class="card"><h2>Most visited places</h2><div class="table-wrap"><table><thead><tr><th>Place</th><th class="num">Visits</th><th class="num">Average time there</th></tr></thead>
       <tbody>${r.places.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${p.visits}</td><td class="num">${p.avgMinutes ? hm(p.avgMinutes) : '—'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
   $$('tr[data-emp]', box).forEach((t) => (t.onclick = () => { const h = new URLSearchParams(location.hash.split('?')[1] || ''); h.set('emp', t.dataset.emp); location.hash = '#/reports?' + h.toString(); }));
-  $('#csv').onclick = () => {
-    const cell = (v) => { const x = v == null ? '' : String(v); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
-    const head = ['Day', 'Trips', 'Km', 'Tarahum km', 'Personal km', 'Litres', 'Tarahum litres', 'Personal litres', 'AED', 'Tarahum AED', 'Personal AED',
-      'Avg km/h', 'Top km/h', 'Driving min', 'Idle min', 'Over 120 (times)', 'Harsh braking', 'Harsh acceleration', 'Long idling', 'Night min', 'Driving score', 'Places'];
-    const row = (d, x) => [d, x.trips, x.km, x.tarahumKm, x.personalKm, x.litres, x.tarahumLitres, x.personalLitres, x.costAed, x.tarahumAed, x.personalAed,
-      x.avgSpeedKmh, x.topSpeedKmh, x.drivingMinutes, x.idleMinutes, x.over120Count, x.harshBrakes, x.harshAccels, x.longIdles, x.nightMinutes, x.score];
-    const lines = [[`${who} · ${label}`].map(cell).join(','), head.map((h) => cell(tr(h))).join(','),
-      ...r.byDay.map((d) => [...row(d.day, d.summary), d.places.map((p) => `${p.name} (${p.minutes} min)`).join('; ')].map(cell).join(',')),
-      [...row(tr('Total'), u), ''].map(cell).join(',')];
-    if (r.byStaff) { lines.push(''); lines.push(['Staff', ...head.slice(1, 21)].map((h) => cell(tr(h))).join(',')); r.byStaff.forEach((x) => lines.push(row(x.name, x.summary).map(cell).join(','))); }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-    a.download = `FuelTrack usage ${who} ${label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
-    a.click();
-  };
+  exportButtons($('#csv'), () => {
+    const head = [['Day'], ['Trips', 'int'], ['Km', 'dec1'], ['Tarahum km', 'dec1'], ['Personal km', 'dec1'], ['Litres', 'dec1'], ['AED', 'aed'], ['Tarahum AED', 'aed'], ['Personal AED', 'aed'],
+      ['Avg km/h', 'int'], ['Top km/h', 'int'], ['Driving min', 'int'], ['Idle min', 'int'], ['Over 120 (times)', 'int'], ['Harsh braking', 'int'], ['Harsh acceleration', 'int'], ['Night min', 'int'], ['Driving score', 'int'], ['Places']];
+    const row = (d, x) => [d, x.trips, x.km, x.tarahumKm, x.personalKm, x.litres, x.costAed, x.tarahumAed, x.personalAed, x.avgSpeedKmh, x.topSpeedKmh, x.drivingMinutes, x.idleMinutes,
+      x.over120Count, x.harshBrakes, x.harshAccels, x.nightMinutes, x.score];
+    const m = tableModel(tr('Usage and driving'), `${who} · ${label}`, head,
+      [...r.byDay.map((d) => [...row(fmtDate(d.day + 'T08:00:00Z'), d.summary), d.places.map((p) => `${p.name} (${p.minutes} min)`).join('; ')]), { cells: [...row(tr('Total'), u), ''], style: 'total' }],
+      { heading: tr('Day by day'), tiles: [{ label: tr('Tarahum use'), value: `${n0(u.tarahumKm)} km`, sub: `AED ${aed(u.tarahumAed)}` }, { label: tr('Personal use'), value: `${n0(u.personalKm)} km`, sub: `AED ${aed(u.personalAed)}` },
+        { label: tr('Petrol used'), value: `${n1(u.litres)} L`, sub: `AED ${aed(u.costAed)}` }, { label: tr('Driving time'), value: hm(u.drivingMinutes), sub: `${n0(u.trips)} ${tr('trips')}` },
+        { label: tr('Driving behaviour'), value: u.rating ? tr(u.rating) : '—', sub: u.score != null ? String(u.score) : null, hi: true }],
+        fileName: `Tarahum Logistics usage ${who} ${label}` });
+    if (r.byStaff) m.sections.push({ heading: tr('By staff'), columns: [['Staff'], ...head.slice(1, 18)].map(([h, f]) => ({ h: tr(h), fmt: f || 'text' })), rows: r.byStaff.map((x) => ({ cells: row(x.name, x.summary) })) });
+    return m;
+  });
 }
 
 
