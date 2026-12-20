@@ -158,6 +158,9 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (day.Status == FleetDayStatus.Active)
             foreach (var p in points.Where(p => p.AccuracyM is null or <= 80).TakeLast(20)) await fleet.CheckNearbyAsync(day, p.Lat, p.Lng, ct);
         await db.SaveChangesAsync(ct);
+        // v0.12.1: km, stops and stopped time update while the day runs (not only when it ends)
+        await SummariseAsync(day, ct);
+        await db.SaveChangesAsync(ct);
         return NoContent();
     }
 
@@ -208,10 +211,12 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         {
             var leave = i == pts.Count || GeoMath.HaversineKm(pts[start].Lat, pts[start].Lng, pts[i].Lat, pts[i].Lng) * 1000 > StopRadiusM;
             if (!leave) continue;
-            var mins = (pts[i - 1].Utc - pts[start].Utc).TotalMinutes;
+            // a day still running: the van is still standing at its last place until a new point says it moved
+            var lastUtc = day.Status == FleetDayStatus.Active && DateTime.UtcNow > pts[i - 1].Utc ? DateTime.UtcNow : pts[i - 1].Utc;
+            var mins = (lastUtc - pts[start].Utc).TotalMinutes;
             if (i < pts.Count) mins = (pts[i].Utc - pts[start].Utc).TotalMinutes;   // stood there until it moved again
             if (mins >= StopMinutes)
-                stops.Add(new FleetStop { DayId = day.Id, FromUtc = pts[start].Utc, ToUtc = i < pts.Count ? pts[i].Utc : pts[i - 1].Utc,
+                stops.Add(new FleetStop { DayId = day.Id, FromUtc = pts[start].Utc, ToUtc = i < pts.Count ? pts[i].Utc : lastUtc,
                     Lat = pts[start].Lat, Lng = pts[start].Lng, Minutes = Math.Round(mins, 1) });
             start = i;
         }
@@ -390,8 +395,9 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     public async Task<IActionResult> Day(Guid id, CancellationToken ct)
     {
         var me = await MeAsync(ct);
-        var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        var d = await db.FleetDays.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
+        if (d.Status == FleetDayStatus.Active) { await SummariseAsync(d, ct); await db.SaveChangesAsync(ct); }   // live figures
         return Ok(await DayDtoAsync(d, true, ct));
     }
 
