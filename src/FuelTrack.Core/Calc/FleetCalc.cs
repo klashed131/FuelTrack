@@ -13,6 +13,25 @@ public record StopTimes(double? DriveMinutes, double? WaitingMinutes, double? Lo
 
 public static class FleetCalc
 {
+    /// <summary>
+    /// v0.13.6: km actually driven on a working day. Only that day's own readings count (out and in), never an earlier reading.
+    /// The odometer is used when the two readings make sense together (not more than the van could drive in the hours it was out,
+    /// and close to the GPS track); otherwise Tarahum AI's reading of the two photos when that makes sense; otherwise the GPS km.
+    /// Source: "odometer", "ai" or "gps".
+    /// </summary>
+    public static (double Km, string Source, bool OdometerOk) DayKm(double startKm, double? endKm, double? aiStartKm, double? aiEndKm,
+        double gpsKm, DateTime startUtc, DateTime? endUtc)
+    {
+        var hours = Math.Max(0, ((endUtc ?? DateTime.UtcNow) - startUtc).TotalHours);
+        bool Fits(double km) => km >= 0 && km <= hours * 110 + 15 && (gpsKm < 1 || (km <= gpsKm * 1.6 + 20 && km >= gpsKm * 0.6 - 5));
+        if (endKm is not double end) return (Math.Round(gpsKm, 1), "gps", true);
+        var odo = end - startKm;
+        if (Fits(odo)) return (Math.Round(odo, 1), "odometer", true);
+        var a = aiStartKm ?? startKm; var b = aiEndKm ?? end;
+        if ((aiStartKm is not null || aiEndKm is not null) && Fits(b - a)) return (Math.Round(b - a, 1), "ai", false);
+        return (Math.Round(gpsKm, 1), "gps", false);
+    }
+
     /// <summary>Within this distance of the donor's pin the stop shows "Nearby" (pins are often a little off).</summary>
     public const double NearbyMeters = 500;
     /// <summary>Tarahum rule: items below this condition score are not collected.</summary>

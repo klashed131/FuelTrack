@@ -34,6 +34,7 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
         var ai = sp.GetRequiredService<AiService>();
         var files = sp.GetRequiredService<FileStorage>();
         await RevalueOnceAsync(sp, db, ct);
+        await RecalcFleetKmOnceAsync(sp, db, ct);
         if (!await ai.VisionReadyAsync(ct)) return;
         var since = DateTime.UtcNow.AddDays(-14);
 
@@ -171,6 +172,24 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
         var reports = sp.GetRequiredService<FleetReportService>();
         foreach (var d in items.Where(i => i.DayId != null).Select(i => i.DayId!.Value).Distinct().Take(40))
             await reports.RefreshAsync(d, ct);
+    }
+
+    /// <summary>Once after upgrading to 0.13.6: km and fuel of every finished working day worked out again from that day's own
+    /// readings only (impossible odometer readings fall back to Tarahum AI's photo reading or the GPS km); reports refreshed.</summary>
+    private static async Task RecalcFleetKmOnceAsync(IServiceProvider sp, AppDbContext db, CancellationToken ct)
+    {
+        const string key = "Maint.FleetKm.v0.13.6";
+        if (await db.AppSettings.AnyAsync(x => x.Key == key, ct)) return;
+        var fleet = sp.GetRequiredService<FleetCollectionService>();
+        var days = await db.FleetDays.Where(d => d.Status == FleetDayStatus.Completed).ToListAsync(ct);
+        foreach (var d in days) await fleet.RecalcDayFuelAsync(d, ct);
+        db.AppSettings.Add(new AppSetting { Key = key, Value = DateTime.UtcNow.ToString("o") });
+        await db.SaveChangesAsync(ct);
+        var vs = sp.GetRequiredService<FleetVehicleService>();
+        foreach (var v in await db.FleetVehicles.ToListAsync(ct)) await vs.RemeasureAsync(v, ct);
+        await db.SaveChangesAsync(ct);
+        var reports = sp.GetRequiredService<FleetReportService>();
+        foreach (var d in days.OrderByDescending(d => d.StartUtc).Take(60)) await reports.RefreshAsync(d.Id, ct);
     }
 
     private static byte[]? Read(FileStorage files, string? path)

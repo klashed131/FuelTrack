@@ -47,8 +47,9 @@ async function fleetLive(box) {
   const map = typeof L === 'undefined' ? null : L.map($('#lmMap'), { zoomControl: false, attributionControl: true }).setView([25.2321, 55.5612], 11);
   if (map) {
     L.control.zoom({ position: 'bottomleft' }).addTo(map);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 20, subdomains: 'abcd',
-      attribution: '© OpenStreetMap contributors © CARTO' }).addTo(map);
+    // v0.13.6: CARTO's dark map now needs a paid key; free OpenStreetMap tiles shown dark instead
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'dark-tiles',
+      attribution: '© OpenStreetMap contributors' }).addTo(map);
   }
   const marks = {}; let fitted = false;
   const icon = (d) => {
@@ -184,8 +185,56 @@ async function fleetSchedule(box, q, office) {
     } catch (err) { fail(err); }
   };
   const byId = Object.fromEntries(res.jobs.map((j) => [j.id, j]));
-  $$('tr[data-job]', box).forEach((r) => r.onclick = () => edit(byId[r.dataset.job]));
+  $$('tr[data-job]', box).forEach((r) => r.onclick = () => { const j = byId[r.dataset.job]; FINISHED.includes(j.status) ? jobRecord(j) : edit(j); });
 }
+
+/** v0.13.6: a donor with an outcome is a finished record: shown read-only with its collection report, never the edit form. */
+const FINISHED = ['Collected', 'Rejected', 'NotAvailable', 'Rescheduled', 'Cancelled'];
+async function jobRecord(j) {
+  let d = null;
+  try { if (j.dayId) d = await api('/api/fleet/days/' + j.dayId); } catch { /* the stop still shows */ }
+  const items = (d?.items || []).filter((i) => i.jobId === j.id);
+  const job = (d?.jobs || []).find((x) => x.id === j.id) || j;
+  const row = (k, v) => v ? `<tr><th style="width:34%">${tr(k)}</th><td>${v}</td></tr>` : '';
+  const itemRows = items.map((i) => {
+    const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
+    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}" class="thumb" data-big="${i.id}">` : ''}</td>
+      <td><b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? '<span class="ai-chip">✦ Tarahum AI</span>' : ''}<div class="small muted">${esc(i.description || '')}</div></td>
+      <td>${i.condition === 'Rejected' ? `<span class="chip bad">${tr('Rejected')}</span><div class="small">${esc(REJECT[i.rejectReason] || '')}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}</td>
+      <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}</td></tr>`;
+  }).join('');
+  const back = modal(`${j.donorName} · ${tr('collection record')}`, `
+    <div style="margin-bottom:10px">${jobChip(j.status)} <span class="chip info">${tr('Finished – read only')}</span></div>
+    <table class="kv"><tbody>
+      ${row('Date', esc(j.date))}${row('Driver', esc(j.driverName || ''))}
+      ${row('Donor', `${esc(j.donorName)} · <bdi dir="ltr">${esc(j.donorPhone || '')}</bdi>${j.address ? ' · ' + esc(j.address) : ''}`)}
+      ${row('Arrived', j.arrivedUtc ? fmtTime(j.arrivedUtc) + (j.arrivedDistanceM != null ? ` · ${n0(j.arrivedDistanceM)} m ${tr('from donor')}` : '') : '')}
+      ${row('Finished', j.doneUtc ? fmtTime(j.doneUtc) : '')}
+      ${row('Time there', j.minutesThere != null ? mins(j.minutesThere) : '')}
+      ${row('Waiting / loading', job.waitingMinutes != null ? `${mins(job.waitingMinutes)} / ${mins(job.loadingMinutes)}` : '')}
+      ${row('Reason', j.rejectReason ? esc(REJECT[j.rejectReason] || j.rejectReason) : '')}
+      ${row('Moved to', j.rescheduleDate ? esc(j.rescheduleDate) : '')}
+      ${row('Driver note', (noteOf(j) ? `${j.voiceId ? '<span class="ai-chip">✦ Tarahum AI</span> ' : ''}${esc(noteOf(j))}` : '') + (j.hasPhoto ? ` <a href="#" data-ph="${j.id}">${tr('Photo')}</a>` : ''))}
+      ${row('Items planned', esc(j.items || ''))}
+      ${row('Collected', j.itemsCollected != null ? `${n0(j.itemsCollected)} ${tr('items')} · ${aed(j.valueLowAed)} AED (est.)${j.itemsRejected ? ` · ${n0(j.itemsRejected)} ${tr('rejected')}` : ''}` : '')}
+    </tbody></table>
+    ${items.length ? `<h3 style="margin-top:14px">${tr('Items')}</h3><div class="table-wrap"><table><thead><tr><th></th><th>${tr('Items')}</th><th>${tr('Condition')}</th><th class="num">${tr('Value AED (est.)')}</th></tr></thead><tbody>${itemRows}</tbody></table></div>` : ''}`,
+    [...(j.dayId ? [{ label: tr('Open the working day'), onClick: async (m, close) => { close(); location.hash = '#/fleetday/' + j.dayId; } },
+      ...(d && d.status !== 'Active' ? [{ label: tr('View report'), cls: 'primary', onClick: async () => openBlob(`/api/fleet/days/${j.dayId}/report`) }] : [])] : []),
+      { label: tr('Close') }], { wide: true });
+  loadPhotos(back);
+  $$('[data-big]', back).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
+  $$('[data-ph]', back).forEach((a) => a.onclick = (e) => { e.preventDefault(); fleetPhoto('job', a.dataset.ph); });
+}
+
+/** v0.13.6: where the day's km came from, and a warning when its odometer readings don't make sense together. */
+function kmNote(d, long = false) {
+  if (d.endOdometerKm == null || d.odometerOk !== false) return '';
+  const src = d.kmSource === 'ai' ? tr('Tarahum AI reading of the photos') : tr('GPS');
+  return long ? `<div class="sub bad">${tr('Odometer readings do not make sense for this day; km from')} ${src}.</div>`
+    : `<div class="small bad" title="${esc(tr('Odometer readings do not make sense for this day; km from') + ' ' + src)}">${src}</div>`;
+}
+
 
 /** The stop's note in the language the portal is shown in (spoken notes are saved in English and Arabic). */
 const noteOf = (j) => (LANG === 'ar' && j.outcomeNoteAr ? j.outcomeNoteAr : j.outcomeNote);
@@ -214,15 +263,15 @@ async function fleetDays(box, q, office) {
   const sum = (k) => days.reduce((a, d) => a + (d[k] || 0), 0);
   box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">From <input type="date" id="f1" value="${from}"> to <input type="date" id="f2" value="${to}"></div></div>
     <div class="tiles"><div class="tile"><div class="label">Working days</div><div class="value">${days.length}</div></div>
-      <div class="tile"><div class="label">Km (odometer)</div><div class="value">${n0(sum('odometerKm'))}</div></div>
+      <div class="tile"><div class="label">${tr('Km driven')}</div><div class="value">${n0(sum('kmUsed'))}</div>${days.some((d) => d.odometerOk === false) ? `<div class="sub bad">${days.filter((d) => d.odometerOk === false).length} ${tr('day(s) with odometer readings to check')}</div>` : ''}</div>
       <div class="tile"><div class="label">Driving time</div><div class="value">${mins(sum('drivingMinutes'))}</div></div>
       <div class="tile"><div class="label">Donors collected</div><div class="value">${sum('collected')}</div></div>
       <div class="tile"><div class="label">Fuel (est.)</div><div class="value">${aed(sum('fuelCostAed'))}</div><div class="sub">AED · ${n1(sum('litres'))} L</div></div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Day</th><th>Driver / helpers</th><th>Vehicle</th><th>Time out → in</th><th>Km out → in</th><th class="num">Km</th><th>Driving / stopped</th><th>Donors</th><th class="num">Fuel AED</th></tr></thead>
     <tbody>${days.length ? days.map((d) => `<tr class="click" data-day="${d.id}"><td>${fmtDate(d.startUtc)}${d.status === 'Active' ? ' <span class="chip ok">Out now</span>' : ''}</td>
       <td><b>${esc(d.driverName)}</b><div class="small muted">${d.helpers.map((h) => esc(h.name)).join(', ')}</div></td><td>${esc(d.vehicle?.plateNo || '')}</td>
-      <td>${fmtTime(d.startUtc)} → ${d.endUtc ? fmtTime(d.endUtc) : '…'}</td><td>${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</td>
-      <td class="num">${d.odometerKm != null ? n1(d.odometerKm) : n1(d.gpsKm)}</td><td>${mins(d.drivingMinutes)} / ${mins(d.stoppedMinutes)}</td>
+      <td>${fmtTime(d.startUtc)} → ${d.endUtc ? fmtTime(d.endUtc) : '…'}</td><td class="${d.odometerOk === false ? 'bad' : ''}">${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</td>
+      <td class="num">${n1(d.kmUsed)}${kmNote(d)}</td><td>${mins(d.drivingMinutes)} / ${mins(d.stoppedMinutes)}</td>
       <td>${d.collected} collected / ${d.jobsTotal}</td><td class="num">${aed(d.fuelCostAed)}</td></tr>`).join('')
       : '<tr><td colspan="9" class="empty">No working days in this period.</td></tr>'}</tbody></table></div></div>`;
   const go = () => (location.hash = `#/fleet?t=days&from=${$('#f1').value}&to=${$('#f2').value}`);
@@ -255,7 +304,7 @@ async function pageFleetDay(el, id) {
       ${d.status === 'Active' ? '' : `<button id="viewRep">View report</button><button class="primary" id="dlRep">Download report (PDF)</button>`}</div>
     <div class="tiles fd-tiles">
       <div class="tile"><div class="label">${tr('Time out – in')}</div><div class="value">${fmtTime(d.startUtc)} – ${d.endUtc ? fmtTime(d.endUtc) : '…'}</div><div class="sub">${mins(d.totalMinutes)} ${tr('in total')}</div></div>
-      <div class="tile"><div class="label">${tr('Distance')}</div><div class="value">${n1(d.odometerKm ?? d.gpsKm)} km</div><div class="sub">${tr('Odometer')} ${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</div>${d.aiStartStatus || d.aiEndStatus ? `<div class="sub" style="margin-top:4px"><span class="ai-chip">✦ Tarahum AI</span> ${tr('out')}: ${d.aiStartStatus ? aiOdo(d.aiStartStatus, d.aiStartKm) : '…'} ${d.endOdometerKm != null ? `· ${tr('in')}: ${d.aiEndStatus ? aiOdo(d.aiEndStatus, d.aiEndKm) : '…'}` : ''}</div>` : ''}</div>
+      <div class="tile${d.odometerOk === false ? ' warn' : ''}"><div class="label">${tr('Distance')}</div><div class="value">${n1(d.kmUsed)} km</div>${kmNote(d, true)}<div class="sub">${tr('Odometer')} ${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</div>${d.aiStartStatus || d.aiEndStatus ? `<div class="sub" style="margin-top:4px"><span class="ai-chip">✦ Tarahum AI</span> ${tr('out')}: ${d.aiStartStatus ? aiOdo(d.aiStartStatus, d.aiStartKm) : '…'} ${d.endOdometerKm != null ? `· ${tr('in')}: ${d.aiEndStatus ? aiOdo(d.aiEndStatus, d.aiEndKm) : '…'}` : ''}</div>` : ''}</div>
       <div class="tile"><div class="label">${tr('Donors')}</div><div class="value">${d.collected ?? 0} / ${d.jobsTotal ?? 0}</div><div class="sub">${tr('collected')}</div></div>
       <div class="tile ok"><div class="label">${tr('Items collected')}</div><div class="value">${n0(d.itemsCollected)}</div><div class="sub">${n0(d.itemsRejected)} ${tr('rejected')}</div></div>
       <div class="tile"><div class="label">${tr('Estimated value')}</div><div class="value">${aed(d.valueLowAed)} <small>AED</small></div><div class="sub">${tr('low end of UAE second-hand prices')}</div></div>

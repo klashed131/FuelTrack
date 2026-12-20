@@ -12,6 +12,17 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'day(s) with odometer readings to check': 'يوم/أيام بقراءات عداد تحتاج مراجعة',
+  'collection record': 'سجل الاستلام',
+  'Finished – read only': 'منتهٍ – للعرض فقط',
+  'Waiting / loading': 'الانتظار / التحميل',
+  'Moved to': 'نُقل إلى',
+  'Driver note': 'ملاحظة السائق',
+  'Items planned': 'المواد المخطط لها',
+  'Open the working day': 'فتح يوم العمل',
+  'from donor': 'من المتبرع',
+  'Tarahum AI reading of the photos': 'قراءة ذكاء تراحم الاصطناعي للصور',
+  'Odometer readings do not make sense for this day; km from': 'قراءات العداد لهذا اليوم غير منطقية؛ الكيلومترات مأخوذة من',
   'Live fleet': 'الأسطول المباشر',
   'Green: on time. Yellow: 20+ min behind plan or stopped 20+ min away from a donor. Red: 45+ min, or no signal for 10+ min.': 'أخضر: في الموعد. أصفر: تأخر 20 دقيقة أو أكثر أو توقف 20 دقيقة بعيداً عن متبرع. أحمر: 45 دقيقة أو أكثر، أو لا إشارة لمدة 10 دقائق.',
   'out now': 'في الخارج الآن',

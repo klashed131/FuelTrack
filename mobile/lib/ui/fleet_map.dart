@@ -12,6 +12,7 @@ const _html = r'''<!DOCTYPE html><html><head><meta name="viewport" content="widt
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>html,body,#m{margin:0;height:100%;background:#0b1220}
+.dk{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.92) saturate(.55)}
 .pin{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 12px -apple-system,sans-serif;color:#fff;border:2px solid #fff;transform:translate(-50%,-50%);box-shadow:0 0 10px rgba(0,0,0,.5)}
 .van{position:relative;transform:translate(-50%,-50%)}.van .p{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:#3b82f6;opacity:.35;animation:p 2s infinite}
 .van .c{position:relative;width:26px;height:26px;border-radius:50%;background:#0f172a;border:2px solid #60a5fa;display:grid;place-items:center;box-shadow:0 0 14px #3b82f6}
@@ -19,7 +20,7 @@ const _html = r'''<!DOCTYPE html><html><head><meta name="viewport" content="widt
 .leaflet-control-attribution{background:rgba(15,23,42,.6)!important;color:#64748b!important;font-size:9px}.leaflet-control-attribution a{color:#94a3b8!important}</style></head>
 <body><div id="m"></div><script>
 var map=L.map('m',{zoomControl:false,attributionControl:true}).setView([25.2321,55.5612],11);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:20,subdomains:'abcd',attribution:'© OpenStreetMap © CARTO'}).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,className:'dk',attribution:'© OpenStreetMap'}).addTo(map);
 var layer=L.layerGroup().addTo(map),fitted=false;
 function setData(d){layer.clearLayers();var pts=[];
  if(d.route&&d.route.length>1){var ll=d.route.map(function(p){return[p.lat,p.lng]});L.polyline(ll,{color:'#22d3ee',weight:4,opacity:.85}).addTo(layer);L.polyline(ll,{color:'#22d3ee',weight:12,opacity:.15}).addTo(layer);pts=pts.concat(ll);}

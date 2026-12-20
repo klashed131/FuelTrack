@@ -749,3 +749,8 @@ button.mini { padding: 3px 8px; font-size: 11.5px; border-radius: 8px; }
 .lm-wrap .leaflet-control-attribution { background: rgba(15,23,42,.6) !important; color: #64748b !important; }
 .lm-wrap .leaflet-control-attribution a { color: #94a3b8 !important; }
 @media (max-width: 860px) { .lm-side { position: static; width: auto; max-height: none; border-radius: 0; } #lmMap { height: 420px; } }
+
+/* v0.13.6: free OpenStreetMap tiles shown dark on the live map */
+.dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.92) saturate(.55)}
+table.kv{width:100%}
+table.kv th{text-align:start;color:var(--muted,#64748b);font-weight:600;vertical-align:top}

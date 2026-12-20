@@ -120,7 +120,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         var sb = new StringBuilder();
         string a1, a2;
         var helpers = string.Join(", ", new[] { d.Helper1Id, d.Helper2Id }.Where(h => h is not null).Select(h => names.GetValueOrDefault(h!.Value)));
-        var km = d.EndOdometerKm is double e ? e - d.StartOdometerKm : d.GpsKm;
+        var km = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km;
         var collected = items.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count);
         var rejected = items.Where(i => i.Condition == ItemCondition.Rejected).Sum(i => i.Count);
         var value = items.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed));
@@ -194,7 +194,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
             var facts = System.Text.Json.JsonSerializer.Serialize(new
             {
                 hours = Math.Round(((d.EndUtc ?? DateTime.UtcNow) - d.StartUtc).TotalHours, 1),
-                km = d.EndOdometerKm is double e ? e - d.StartOdometerKm : d.GpsKm,
+                km = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km,
                 stops = jobs.Select(j => new { donor = j.DonorName, outcome = j.Status.ToString(), note = j.OutcomeNote,
                     waitingMin = FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc).WaitingMinutes }),
                 items = items.GroupBy(i => new { i.Category, rejected = i.Condition == ItemCondition.Rejected })

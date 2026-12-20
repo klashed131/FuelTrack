@@ -189,7 +189,7 @@ class _FleetStartPageState extends State<FleetStartPage> {
     if (perm != null) { if (mounted) snack(context, perm, error: true); return; }
     final posF = TripService.currentPosition();
     if (!mounted) return;
-    final cap = await captureOdometer(context, title: 'Start of day: odometer', vehicle: v, lastKm: (v['lastOdometerKm'] as num?)?.toDouble());
+    final cap = await captureOdometer(context, title: 'Start of day: odometer', vehicle: v);   // v0.13.6: no earlier reading used
     if (cap == null || !mounted) return;
     setState(() => _busy = true);
     try {

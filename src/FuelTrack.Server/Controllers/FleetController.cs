@@ -486,6 +486,9 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
         var d = ParseDate(r.Date);
         if (job is null) return NotFound();
+        // v0.13.6: a stop with an outcome is a finished record; changing it would make its report misleading
+        if (job.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading))
+            return BadRequest(new { message = "This collection is finished and can't be edited. Its record and report stay as they were." });
         if (d is null || string.IsNullOrWhiteSpace(r.DonorName)) return BadRequest(new { message = "Date and donor name are needed." });
         if (job.DriverId != r.DriverId && job.Status == FleetJobStatus.Pending) job.DayId = null;
         var oldDriver = job.DriverId; var oldDate = job.Date; var oldAddr = job.Address;
@@ -679,6 +682,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var live = running ? await LiveStatusAsync(d, current, ct) : null;
         var attention = detail || running ? Attention(d, jobs, items, current) : null;
         var times = jobs.Select(j => FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc)).ToList();
+        var dk = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc);
         return new
         {
             d.Id, status = d.Status.ToString(), d.DriverId, driverName = names.GetValueOrDefault(d.DriverId),
@@ -687,6 +691,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             vehicle = v is null ? null : new { v.Id, v.PlateNo, v.Name, v.Type, fuel = v.Fuel.ToString(), odometerDigitCount = v.OdometerDigitCount, odometerDisplayType = v.OdometerDisplayType, v.LastOdometerKm },
             d.StartUtc, d.EndUtc, d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiStartStatus, d.AiEndKm, d.AiEndStatus, d.AiSummaryEn, d.AiSummaryAr,
             odometerKm = d.EndOdometerKm is double e ? Math.Round(e - d.StartOdometerKm, 1) : (double?)null,
+            kmUsed = dk.Km, kmSource = dk.Source, odometerOk = dk.OdometerOk,
             d.GpsKm, d.DrivingMinutes, d.StoppedMinutes, d.StopCount, totalMinutes = Math.Round(minutes), d.Litres, d.FuelCostAed,
             hasStartPhoto = d.StartPhotoPath != null, hasEndPhoto = d.EndPhotoPath != null,
             last = d.LastSeenUtc is null ? null : new { lat = d.LastLat, lng = d.LastLng, speedKmh = d.LastSpeedKmh, utc = d.LastSeenUtc,
