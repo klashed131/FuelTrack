@@ -94,7 +94,7 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       vc.baseUrl = args["baseUrl"] as? String ?? ""
       vc.token = args["token"] as? String ?? ""
       vc.arabic = (args["lang"] as? String) == "ar"
-      vc.onShot = { info in FtVisionPlugin.channel?.invokeMethod("itemShot", info) }
+      vc.onShot = { info in FtVisionPlugin.channel?.invokeMethod("itemShot", arguments: info) }
       vc.completion = { n in result(n) }
       vc.modalPresentationStyle = .fullScreen
       AVCaptureDevice.requestAccess(for: .video) { granted in

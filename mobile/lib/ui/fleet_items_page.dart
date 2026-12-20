@@ -6,7 +6,6 @@ import 'package:ft_vision/ft_vision.dart';
 // (c) 2026 Faraz Moula. All rights reserved.
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart' hide Text;
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
