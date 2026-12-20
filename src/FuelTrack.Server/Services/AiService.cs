@@ -165,6 +165,11 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     // ================================================================== v0.13.13: live item camera
     private bool liteFirst;
     private bool quick;
+    private bool camera;   // v0.13.21: a live camera reading - spread over every free model that can see photos
+    private static int cameraTurn;
+    private static List<string>? cameraModels;
+    /// <summary>v0.13.21: while someone uses the live camera, background AI checks wait (they share the free limits).</summary>
+    public static DateTime CameraActiveUntil { get; private set; }
     public record LiveItem(int[] Box, string Type, string? Brand, int? Score, decimal? ValueLowAed, decimal? ValueHighAed, bool Branded, bool Electrical, int Count = 1);
 
     private static readonly Dictionary<string, JsonElement> LiveSchema = Schema("""
@@ -286,14 +291,16 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             {FakeGoodsRule}
             Return only the JSON.
             """;
-        liteFirst = false;   // Flash for every live reading (names and counts must be right)
+        liteFirst = false;
         quick = true;
+        camera = !single;
+        CameraActiveUntil = DateTime.UtcNow.AddSeconds(90);
         try
         {
             var json = await AskAsync(prompt, LiveSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true);
             return json is JsonElement j ? ParseLive(j) : null;
         }
-        finally { liteFirst = false; quick = false; }
+        finally { liteFirst = false; quick = false; camera = false; }
     }
 
     // ================================================================== v0.13.10: item prices checked online
@@ -670,6 +677,17 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         if (fast) ranked = ranked.Where(m => !m.Contains("pro")).Concat(ranked.Where(m => m.Contains("pro"))).ToList();   // short jobs: Flash first
         if (liteFirst) ranked = ranked.Where(m => m.Contains("lite")).Concat(ranked.Where(m => !m.Contains("lite") && !m.Contains("pro"))).ToList();   // live camera: quickest
         var list = auto ? ranked : new[] { chosen }.Concat(ranked.Where(m => m != chosen)).ToList();
+        if (camera && cameraModels is { Count: > 0 } pool)
+        {
+            // v0.13.21: each free model has its own per-minute allowance; the camera takes turns over all of them, Google's
+            // camera model (Robotics ER 2) first, so a few seconds of camera use no longer blocks one model after another
+            var turn = Interlocked.Increment(ref cameraTurn);
+            var robo = pool.Where(m => m.Contains("robotics")).ToList();
+            var rest = pool.Where(m => !m.Contains("robotics")).ToList();
+            var rotated = rest.Count == 0 ? rest : rest.Skip(turn % rest.Count).Concat(rest.Take(turn % rest.Count)).ToList();
+            // receipts, odometer and pricing keep the strongest models: the camera uses them only as a last resort
+            list = robo.Concat(rotated).Concat(list.Where(m => !pool.Contains(m))).Distinct().ToList();
+        }
         if (webSearch)   // v0.13.10: Google Search with a free key works on Gemini 2.5 Flash / Flash-Lite
             list = list.Where(m => m.Contains("2.5-flash") && !m.Contains("lite")).Concat(list.Where(m => m.Contains("2.5-flash-lite")))
                 .Concat(new[] { "gemini-2.5-flash" }).Concat(list).Distinct().ToList();
@@ -678,15 +696,20 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         foreach (var model in list)
         {
             if (resting.TryGetValue(model, out var until) && until > DateTime.UtcNow) continue;
-            if (++tries > 5) break;
+            if (++tries > (camera ? 4 : 5)) break;
             var r = await GeminiCallAsync(key, model, prompt, webSearch, ct, files);
+            if (!r.Ok && quick && r.Status == 400 && !KeyProblem(r.Error))
+            {   // this model does not take the "no thinking" setting: ask it again without
+                quick = false;
+                try { r = await GeminiCallAsync(key, model, prompt, webSearch, ct, files); } finally { quick = true; }
+            }
             var searched = webSearch;
             if (!r.Ok && webSearch && r.Status is 400 or 403 or 429 && !KeyProblem(r.Error))
             { r = await GeminiCallAsync(key, model, prompt, false, ct, files); searched = false; }   // without web search
             if (r.Ok) { workingModel = model; LastGeminiError = null; searchUsed = searched; return r.Text; }
             (status, err) = (r.Status, r.Error);
             if (KeyProblem(err) || !Busy(status, err)) break;
-            resting[model] = DateTime.UtcNow.AddMinutes(status == 429 ? 30 : status is 403 or 404 or 400 ? 360 : 3);
+            resting[model] = RestUntil(status, err);
             log.LogInformation("Gemini {Model} not available now ({Status}), trying the next model", model, status);
         }
         LastGeminiError = status switch
@@ -698,6 +721,22 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         };
         LastTranscribeError = LastGeminiError;
         return null;
+    }
+
+    /// <summary>v0.13.21: how long a model is skipped. A per-minute limit only for a minute (it was 30 minutes, which wasted the
+    /// free allowance); a used-up daily limit until Google resets it (midnight Pacific time = 12:00 noon in Dubai).</summary>
+    private static DateTime RestUntil(int status, string err)
+    {
+        var now = DateTime.UtcNow;
+        if (status == 429)
+        {
+            var daily = err.Contains("per day", StringComparison.OrdinalIgnoreCase) || err.Contains("PerDay", StringComparison.OrdinalIgnoreCase)
+                || err.Contains("daily", StringComparison.OrdinalIgnoreCase);
+            if (!daily) return now.AddSeconds(65);
+            var reset = now.Date.AddHours(8);
+            return reset > now ? reset : reset.AddDays(1);
+        }
+        return status is 403 or 404 or 400 ? now.AddHours(6) : now.AddMinutes(3);
     }
 
     /// <summary>Worth trying another model: busy, free limit used up, or this model not allowed for the key (the key itself is fine).</summary>
@@ -714,6 +753,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     {
         if (rankedModels is { Count: > 0 } && DateTime.UtcNow - rankedAt < TimeSpan.FromHours(6)) return rankedModels;
         var names = new List<string>();
+        var cam = new List<string>();
         try
         {
             var http = httpFactory.CreateClient("ai");
@@ -727,6 +767,11 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 {
                     var name = m.GetProperty("name").GetString()?.Replace("models/", "") ?? "";
                     var gen = m.TryGetProperty("supportedGenerationMethods", out var g) && g.EnumerateArray().Any(x => x.GetString() == "generateContent");
+                    // v0.13.21: models the live camera may take turns on (they can see photos; Pro is kept for harder work)
+                    if (gen && !name.Contains("pro") && !name.Contains("streaming")
+                        && new[] { "image", "tts", "live", "audio", "embedding", "computer", "native", "transcribe", "customtools", "lyria", "veo", "imagen", "nano" }.All(x => !name.Contains(x))
+                        && (name.StartsWith("gemini-robotics-er-2") || name.StartsWith("gemma-4") || (name.StartsWith("gemini-") && !name.Contains("robotics"))))
+                        cam.Add(name);
                     if (!gen || !name.StartsWith("gemini") || !(name.Contains("pro") || name.Contains("flash"))) continue;
                     if (new[] { "image", "tts", "live", "audio", "embedding", "thinking", "computer", "robotics", "exp", "customtools", "native" }.Any(name.Contains)) continue;
                     names.Add(name);
@@ -741,6 +786,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             .ToList();
         foreach (var k in new[] { "gemini-pro-latest", "gemini-flash-latest", "gemini-flash-lite-latest" }) if (!ranked.Contains(k)) ranked.Add(k);
         rankedModels = ranked; rankedAt = DateTime.UtcNow;
+        // newest first; never more than 12 so a failing camera reading stops trying quickly
+        cameraModels = cam.Distinct().OrderByDescending(n => n.Contains("robotics")).ThenBy(n => n.Contains("lite") ? 1 : 0).ThenByDescending(Ver).Take(12).ToList();
         return ranked;
     }
 
@@ -773,10 +820,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 ["generationConfig"] = new { temperature = 0.2 },
             };
             // v0.13.18: live camera readings skip the model's long "thinking" step (answers in about 1-2 s instead of 4-8 s)
-            if (quick && !model.Contains("pro"))
-                body["generationConfig"] = model.Contains("gemini-3")
-                    ? new { temperature = 0.2, thinkingConfig = new { thinkingLevel = "low" } }
-                    : (object)new { temperature = 0.2, thinkingConfig = new { thinkingBudget = 0 } };
+            if (quick && !model.Contains("pro") && !model.StartsWith("gemma"))
+                body["generationConfig"] = model.StartsWith("gemini-2") || model.Contains("robotics")
+                    ? new { temperature = 0.2, thinkingConfig = new { thinkingBudget = 0 } }
+                    : (object)new { temperature = 0.2, thinkingConfig = new { thinkingLevel = "low" } };
             if (webSearch) body["tools"] = new[] { new { google_search = new { } } };
             var http = httpFactory.CreateClient("ai");
             using var req = new HttpRequestMessage(HttpMethod.Post, $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent")

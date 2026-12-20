@@ -46,6 +46,8 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             await db.SaveChangesAsync(ct);
         }
         if (!await ai.VisionReadyAsync(ct)) return;
+        // v0.13.21: someone is using the live camera - these checks wait so the camera keeps the free Gemini limits
+        if (DateTime.UtcNow < AiService.CameraActiveUntil) return;
         var since = DateTime.UtcNow.AddDays(-14);
 
         // 1. staff odometer photos
@@ -158,6 +160,7 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             await db.SaveChangesAsync(ct);
         }
 
+        if (DateTime.UtcNow < AiService.CameraActiveUntil) return;
         // 5. v0.13.10: item prices checked online (today's UAE new and used prices), a few at a time; reports refreshed
         await ai.GetSettingsAsync(ct);   // loads the valuation %
         var itemSince = DateTime.UtcNow.AddDays(-120);

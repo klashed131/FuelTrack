@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>FuelTrack.Server</RootNamespace>
-    <Version>0.13.20</Version>
+    <Version>0.13.21</Version>
   </PropertyGroup>
 
   <ItemGroup>
