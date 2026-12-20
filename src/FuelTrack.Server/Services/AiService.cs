@@ -95,6 +95,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         - category: a short English name (Sofa, Cupboard, TV, Bed, Mattress, Fridge, Washing machine, Toys, Plates, Boxes...)
         - categoryAr: the same in Arabic
         - description: short details, e.g. "5-seater sofa set", "cupboard, 6 doors", "TV, 55 inch"; descriptionAr in Arabic
+        - branded fashion and luxury goods (handbags, wallets, watches, sunglasses, perfumes, shoes, jewellery) are often copies
+          ("first copy"): never assume they are genuine. Unless the photo clearly proves it, price them like a good unbranded item
+          of the same kind and add "(authenticity not checked)" to brand
         - model: if a model number or product name is readable on the item or a sticker, add it to description
         - brand: look closely for a logo or name (TV bezel and stand, appliance door and control panel, furniture labels).
           When none is visible but the design clearly belongs to one maker, give it and add "(likely)"; otherwise "Unknown"
@@ -152,6 +155,53 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         return list;
     }
 
+    // ================================================================== v0.13.13: live item camera
+    private bool liteFirst;
+    public record LiveItem(int[] Box, string Type, string? Brand, int? Score, decimal? ValueLowAed, decimal? ValueHighAed, bool Branded, bool Electrical);
+
+    private static readonly Dictionary<string, JsonElement> LiveSchema = Schema("""
+        {"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object",
+          "required":["box","type","brand","score","valueLowAed","valueHighAed","branded","electrical"],
+          "properties":{"box":{"type":"array","items":{"type":"integer"}},"type":{"type":"string"},"brand":{"type":["string","null"]},
+            "score":{"type":["integer","null"]},"valueLowAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},
+            "branded":{"type":"boolean"},"electrical":{"type":"boolean"}}}}}}
+        """);
+
+    public const string FakeGoodsRule = """
+        Branded fashion and luxury goods (handbags, wallets, watches, sunglasses, perfumes, shoes, jewellery, phones) are often
+        copies ("first copy"). Never assume they are genuine: unless the photo clearly proves it (box, papers, serial, unmistakable
+        quality), value them like a good unbranded item of the same kind, set branded true and add "(authenticity not checked)" to brand.
+        """;
+
+    /// <summary>Quick look at one camera frame: the items in view with a box, type, brand, condition and value. Uses the fastest model.</summary>
+    public async Task<List<LiveItem>?> LiveScanAsync(byte[] jpeg, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            Live camera of a charity's collection team in the UAE. List the donated items in view (at most 6, largest first; ignore walls,
+            floor, people). For each: box = [ymin, xmin, ymax, xmax] on a 0-1000 scale; type = short English name ("55-inch TV", "3-seater sofa");
+            brand if a logo is visible, else null; score = condition 0-100; valueLowAed / valueHighAed = fair UAE value of this used item in
+            this condition (not a quick-sale price); electrical = needs power.
+            {FakeGoodsRule}
+            Return only the JSON.
+            """;
+        liteFirst = true;
+        try
+        {
+            var json = await AskAsync(prompt, LiveSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true);
+            if (json is not JsonElement j || !j.TryGetProperty("items", out var arr)) return null;
+            var list = new List<LiveItem>();
+            foreach (var x in arr.EnumerateArray())
+            {
+                var box = x.TryGetProperty("box", out var b) && b.ValueKind == JsonValueKind.Array ? b.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Number).Select(v => Math.Clamp((int)v.GetDouble(), 0, 1000)).ToArray() : [];
+                if (box.Length != 4) continue;
+                list.Add(new LiveItem(box, Str(x, "type") ?? "Item", Str(x, "brand"), Int(x, "score"), Dec(x, "valueLowAed"), Dec(x, "valueHighAed"),
+                    x.TryGetProperty("branded", out var br) && br.ValueKind == JsonValueKind.True, x.TryGetProperty("electrical", out var el) && el.ValueKind == JsonValueKind.True));
+            }
+            return list;
+        }
+        finally { liteFirst = false; }
+    }
+
     // ================================================================== v0.13.10: item prices checked online
     private static readonly Dictionary<string, JsonElement> PriceSchema = Schema("""
         {"type":"object","additionalProperties":false,"required":["brand","productName","exact","model","newPriceAed","usedLowAed","usedHighAed","valueAed","valueHighAed","note"],
@@ -177,6 +227,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                (Dubizzle, Amazon.ae Renewed, used-goods shops) - real listing prices, typical range.
             3. valueAed / valueHighAed: the fair value of THIS item in the recorded condition: within the used range,
                towards its top for New / Excellent, the middle for Good. Never a quick-sale price and never above the new price.
+            {FakeGoodsRule}
             First identify the item as exactly as you can (search the web with what you see: brand, design, size, labels):
             brand: the maker (null if unknown). productName: the product's real name and specification, e.g.
             "Samsung 55\" Crystal UHD 4K Smart TV (CU7000)" or "IKEA HEMNES 3-drawer chest, white". exact: true only when you are
@@ -523,6 +574,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var auto = chosen.Length == 0 || chosen is "auto" or "gemini-flash-latest" or "gemini-flash-lite-latest";
         var ranked = await RankedModelsAsync(key, ct);
         if (fast) ranked = ranked.Where(m => !m.Contains("pro")).Concat(ranked.Where(m => m.Contains("pro"))).ToList();   // short jobs: Flash first
+        if (liteFirst) ranked = ranked.Where(m => m.Contains("lite")).Concat(ranked.Where(m => !m.Contains("lite") && !m.Contains("pro"))).ToList();   // live camera: quickest
         var list = auto ? ranked : new[] { chosen }.Concat(ranked.Where(m => m != chosen)).ToList();
         if (webSearch)   // v0.13.10: Google Search with a free key works on Gemini 2.5 Flash / Flash-Lite
             list = list.Where(m => m.Contains("2.5-flash") && !m.Contains("lite")).Concat(list.Where(m => m.Contains("2.5-flash-lite")))

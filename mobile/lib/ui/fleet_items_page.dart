@@ -14,6 +14,7 @@ import '../i18n.dart';
 import 'hold_to_talk.dart';
 import 't.dart';
 import 'theme.dart';
+import 'live_item_camera.dart';
 
 const _conditions = [('New', Brand.ok), ('Excellent', Brand.primary), ('Good', Brand.gold)];
 /// Why an item was rejected (agreed 20 Dec 2026).
@@ -58,6 +59,15 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
 
   /// The camera opens again right after each photo, so the driver takes all photos quickly; close the camera when done.
   Future<void> _photo() async {
+    // v0.13.13: live camera with Tarahum AI (stays open; tap an item to capture just that item)
+    try {
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => LiveItemCamera(onShot: (path) {
+        if (!mounted) return;
+        setState(() => _pending.add(_Pending(path, const Uuid().v4())));
+        _pump();
+      })));
+      return;
+    } catch (_) {/* no camera: the system camera below */}
     while (mounted) {
       final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 72);
       if (x == null) break;

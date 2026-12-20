@@ -727,4 +727,9 @@ const arDict = <String, String>{
   "Description (what it is, brand, size)": "الوصف (ما هي، العلامة التجارية، الحجم)",
   "Estimated value of one (AED)": "القيمة التقديرية للقطعة الواحدة (درهم)",
   "Put 0 if you don't know the price": "ضع 0 إذا كنت لا تعرف السعر",
+  "Whole view": "المشهد كامل",
+  "Captured": "تم الالتقاط",
+  "Live": "مباشر",
+  "Tap an item to capture just that item, or the round button for the whole view.": "اضغط على المادة لالتقاطها وحدها، أو الزر الدائري لالتقاط المشهد كاملاً.",
+  "Take photos one after another, then tap Done.": "التقط الصور واحدة تلو الأخرى، ثم اضغط تم.",
 };
