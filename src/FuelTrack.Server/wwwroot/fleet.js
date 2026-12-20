@@ -244,8 +244,10 @@ function workCell(i, finished) {
     : i.workingStatus === 'NotWorking' ? `<div class="small"><span class="chip bad">${tr('Not working')}</span>${i.notWorkingFoundLater ? ` <span class="small muted">${tr('found after collection')}</span>` : ''}</div>`
     : `<div class="small"><span class="chip warn">${tr('Not tested · value 0 until tested')}</span></div>`;
   const btns = [];
-  if (i.isElectrical && i.workingStatus !== 'Works') btns.push(`<button class="mini" data-work="${i.id}|Works">${tr('Tested: works')}</button>`);
-  if (i.isElectrical && i.workingStatus !== 'NotWorking') btns.push(`<button class="mini danger" data-work="${i.id}|NotWorking">${tr('Not working')}</button>`);
+  // v0.13.6: the test buttons show only until the item is tested; once marked "works" or "not working" the result stands
+  const untested = i.isElectrical && i.workingStatus !== 'Works' && i.workingStatus !== 'NotWorking';
+  if (untested) btns.push(`<button class="mini" data-work="${i.id}|Works">${tr('Tested: works')}</button>`);
+  if (untested) btns.push(`<button class="mini danger" data-work="${i.id}|NotWorking">${tr('Not working')}</button>`);
   return chip + (finished && btns.length ? `<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">${btns.join('')}</div>` : '');
 }
 const REJECT = { Damaged: 'Damaged', TooOld: 'Too old', NotFitToDistribute: 'Not suitable', NotWorking: 'Not working', Other: 'Other' };
