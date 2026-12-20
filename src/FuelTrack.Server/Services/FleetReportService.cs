@@ -51,6 +51,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
 .item { width: 31%; border: 1px solid #e1e6ef; border-radius: 6px; padding: 4px; font-size: 8.5pt; page-break-inside: avoid; }
 .item img { width: 100%; height: 110px; object-fit: cover; border-radius: 4px; }
 .rej { color: #b42318; }
+.ar { font-family: "Noto Naskh Arabic", "Segoe UI", Arial, sans-serif; color: #44506a; unicode-bidi: isolate; }
 .tiles { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .tile { flex: 1; min-width: 120px; border: 1px solid #c9d2e3; border-radius: 6px; padding: 6px 8px; }
 .tile b { display: block; font-size: 13pt; color: #0b3a78; }
@@ -61,10 +62,10 @@ td.n, th.n { text-align: end; white-space: nowrap; }
 </style></head>
 <body>
 {{(emblem.Length > 0 ? $"<img class=\"wm\" src=\"{emblem}\" alt=\"\">" : "")}}
-<button class="print" onclick="window.print()">{{(ar ? "طباعة / حفظ PDF" : "Print / Save as PDF")}}</button>
+<button class="print" onclick="window.print()">{{(ar ? "طباعة / حفظ PDF" : "Print / Save as PDF · طباعة / حفظ PDF")}}</button>
 <div class="head">{{(logo.Length > 0 ? $"<img src=\"{logo}\" alt=\"Tarahum\">" : "<b>Tarahum Charity Foundation</b>")}}<div class="t" dir="{{(ar ? "rtl" : "ltr")}}"><h1>{{E(title)}}</h1><div class="sub">{{E(subtitle)}}</div></div></div>
 {{body}}
-<div class="foot">{{(ar ? "تراحم الخيرية · نظام تراحم للخدمات اللوجستية · © فراز مولا، جميع الحقوق محفوظة" : "Tarahum Charity Foundation · Tarahum Logistics · © Faraz Moula, all rights reserved")}}</div>
+<div class="foot">{{(ar ? "تراحم الخيرية · نظام تراحم للخدمات اللوجستية · © فراز مولا، جميع الحقوق محفوظة" : "Tarahum Charity Foundation · Tarahum Logistics · © Faraz Moula, all rights reserved · <span dir=\"rtl\">مؤسسة تراحم الخيرية · © فراز مولا، جميع الحقوق محفوظة</span>")}}</div>
 </body></html>
 """;
     }
@@ -88,9 +89,22 @@ td.n, th.n { text-align: end; white-space: nowrap; }
     };
 
     // ------------------------------------------------------------------ the day's collection report (points 18, 19, 21)
-    public async Task<string> DayHtmlAsync(Guid dayId, bool ar, CancellationToken ct = default)
+    private static readonly Dictionary<string, string> EnName = new()
     {
-        string L(string en) => ar && Ar.TryGetValue(en, out var a) ? a : en;
+        ["NotAvailable"] = "Not available", ["TooOld"] = "Too old", ["NotFitToDistribute"] = "Not fit to distribute",
+    };
+
+    /// <summary>One report in English and Arabic together (agreed 20 Dec 2026): every label and every note in both languages.</summary>
+    public async Task<string> DayHtmlAsync(Guid dayId, CancellationToken ct = default)
+    {
+        const bool ar = false;
+        static string L(string en)
+        {
+            var e = EnName.GetValueOrDefault(en, en);
+            return Ar.TryGetValue(en, out var a) ? $"{e} <span class=\"ar\" dir=\"rtl\" lang=\"ar\">/ {a}</span>" : e;
+        }
+        static string Both(string? en, string? arT) =>
+            string.IsNullOrWhiteSpace(arT) || arT == en ? E(en) : $"{E(en)} <span class=\"ar\" dir=\"rtl\" lang=\"ar\">/ {E(arT)}</span>";
         var d = await db.FleetDays.AsNoTracking().FirstAsync(x => x.Id == dayId, ct);
         var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == d.VehicleId, ct);
         var ids = new[] { d.DriverId, d.Helper1Id ?? Guid.Empty, d.Helper2Id ?? Guid.Empty };
@@ -122,23 +136,23 @@ td.n, th.n { text-align: end; white-space: nowrap; }
             n++;
             var t = FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc);
             var mine = items.Where(i => i.JobId == j.Id).ToList();
-            var note = ar ? j.OutcomeNoteAr ?? j.OutcomeNote : j.OutcomeNote;
+            var noteHtml = string.IsNullOrWhiteSpace(j.OutcomeNote) ? "" : Both(j.OutcomeNote, j.OutcomeNoteAr);
             sb.Append($"<div class=\"stop\"><div class=\"h\"><span>{n}. {E(j.DonorName)}</span><span>{L(j.Status.ToString())}{(j.RejectReason != RejectReason.None ? " · " + L(j.RejectReason.ToString()) : "")}</span></div>");
             sb.Append($"<div>{L("Contact")}: <bdi dir=\"ltr\">{E(j.DonorPhone)}</bdi> · {L("Location")}: {E(j.Address)} {(j.ArrivedLat is double la ? $"({la:0.00000}, {j.ArrivedLng:0.00000})" : j.Lat is double pl ? $"({pl:0.00000}, {j.Lng:0.00000})" : "")}</div>");
             sb.Append($"<div>{L("Arrived")} {Local(j.ArrivedUtc)} · {L("Drive")} {Min(t.DriveMinutes)} · {L("Waiting")} {Min(t.WaitingMinutes)} · {L("Loading")} {Min(t.LoadingMinutes)} · {L("Calls")} {j.CallCount}</div>");
-            if (!string.IsNullOrWhiteSpace(note)) sb.Append($"<div class=\"note\">{E(note)}</div>");
+            if (noteHtml.Length > 0) sb.Append($"<div class=\"note\">{noteHtml}</div>");
             if (mine.Count > 0)
             {
                 sb.Append("<div class=\"items\">");
                 foreach (var i in mine)
                 {
                     var img = i.PhotoPath is string pp && File.Exists(files.FullPath(pp)) ? $"<img src=\"data:image/jpeg;base64,{Convert.ToBase64String(await File.ReadAllBytesAsync(files.FullPath(pp), ct))}\">" : "";
-                    var cat = ar ? i.CategoryAr ?? i.Category : i.Category;
-                    var desc = ar ? i.DescriptionAr ?? i.Description : i.Description;
+                    var catHtml = Both(i.Category, i.CategoryAr);
+                    var descHtml = Both(i.Description, i.DescriptionAr);
                     var cls = i.Condition == ItemCondition.Rejected ? " rej" : "";
-                    var val = i.Condition == ItemCondition.Rejected ? $"{L("Reason")}: {L(i.RejectReason.ToString())}{(string.IsNullOrWhiteSpace(ar ? i.RejectNoteAr : i.RejectNote) ? "" : " – " + E(ar ? i.RejectNoteAr : i.RejectNote))}"
+                    var val = i.Condition == ItemCondition.Rejected ? $"{L("Reason")}: {L(i.RejectReason.ToString())}{(string.IsNullOrWhiteSpace(i.RejectNote) ? "" : " – " + Both(i.RejectNote, i.RejectNoteAr))}"
                         : $"{L("Value (estimate)")}: {Aed(FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed))} AED";
-                    sb.Append($"<div class=\"item{cls}\">{img}<b>{i.Count} × {E(cat)}</b><br>{E(desc)}{(i.Brand is "Unknown" or null ? "" : " · " + E(i.Brand))}<br>{L(i.Condition.ToString())}{(i.AiScore is int sc ? $" ({sc}/100)" : "")}<br>{val}</div>");
+                    sb.Append($"<div class=\"item{cls}\">{img}<b>{i.Count} × {catHtml}</b><br>{descHtml}{(i.Size is null ? "" : " · " + E(i.Size))}{(i.Brand is "Unknown" or null ? "" : " · " + E(i.Brand))}<br>{L(i.Condition.ToString())}{(i.AiScore is int sc ? $" ({sc}/100)" : "")}<br>{val}</div>");
                 }
                 sb.Append("</div>");
             }
@@ -147,27 +161,44 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         if (stops.Count > 0)
             sb.Append($"<h2>{L("Unplanned stops")}</h2><table>{string.Join("", stops.OrderBy(s => s.FromUtc).Select(s => $"<tr><td>{Local(s.FromUtc)}–{Local(s.ToUtc)}</td><td class=\"n\">{Min(s.Minutes)}</td><td>{s.Lat:0.00000}, {s.Lng:0.00000}</td></tr>"))}</table>");
 
-        var title = L("Collection report");
+        var title = "Collection report / تقرير جمع التبرعات";
         var sub = $"{d.StartUtc.AddHours(4):dd MMM yyyy} · {v?.PlateNo} · {names.GetValueOrDefault(d.DriverId)}";
         return Shell(WebRoot, ar, title, sub, sb.ToString());
     }
 
+    /// <summary>The day's one report, made (or made again after a change) automatically. Earlier copies are replaced,
+    /// so there is always exactly one current report per working day.</summary>
+    public async Task<FleetReport?> RefreshAsync(Guid dayId, CancellationToken ct = default)
+    {
+        try
+        {
+            var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == dayId, ct);
+            if (d is null || d.Status != FleetDayStatus.Completed) return null;
+            var old = await db.FleetReports.Where(r => r.DayId == dayId).ToListAsync(ct);
+            foreach (var r in old) { try { if (File.Exists(r.Path)) File.Delete(r.Path); } catch { } }
+            db.FleetReports.RemoveRange(old);
+            await db.SaveChangesAsync(ct);
+            return await SaveDayReportAsync(dayId, d.DriverId, ct);
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Making the day report failed"); return null; }
+    }
+
     /// <summary>Generates the day's report and saves it under date / vehicle / driver (point 19).</summary>
-    public async Task<FleetReport> SaveDayReportAsync(Guid dayId, bool ar, Guid byId, CancellationToken ct = default)
+    public async Task<FleetReport> SaveDayReportAsync(Guid dayId, Guid byId, CancellationToken ct = default)
     {
         var d = await db.FleetDays.AsNoTracking().FirstAsync(x => x.Id == dayId, ct);
         var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == d.VehicleId, ct);
         var driver = await db.Employees.AsNoTracking().Where(e => e.Id == d.DriverId).Select(e => e.FullName).FirstOrDefaultAsync(ct) ?? "driver";
-        var html = await DayHtmlAsync(dayId, ar, ct);
+        var html = await DayHtmlAsync(dayId, ct);
         var local = d.StartUtc.AddHours(4);
-        var safe = string.Concat($"{local:yyyy-MM-dd} {v?.PlateNo} {driver} {(ar ? "AR" : "EN")}".Select(c => char.IsLetterOrDigit(c) || c is '-' or ' ' ? c : '_')).Trim();
+        var safe = string.Concat($"{local:yyyy-MM-dd} {v?.PlateNo} {driver} Collection report".Select(c => char.IsLetterOrDigit(c) || c is '-' or ' ' ? c : '_')).Trim();
         var dir = files.Under("reports", "collections", local.ToString("yyyy"), local.ToString("MM"));
         Directory.CreateDirectory(dir);
         var htmlPath = Path.Combine(dir, safe + ".html");
         await File.WriteAllTextAsync(htmlPath, html, Encoding.UTF8, ct);
         var pdfPath = Path.Combine(dir, safe + ".pdf");
         var isPdf = await PrintPdfAsync(htmlPath, pdfPath, ct);
-        var rep = new FleetReport { DayId = dayId, Language = ar ? "ar" : "en", Path = isPdf ? pdfPath : htmlPath, IsPdf = isPdf, ByEmployeeId = byId };
+        var rep = new FleetReport { DayId = dayId, Language = "both", Path = isPdf ? pdfPath : htmlPath, IsPdf = isPdf, ByEmployeeId = byId };
         db.FleetReports.Add(rep);
         await db.SaveChangesAsync(ct);
         return rep;

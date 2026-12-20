@@ -688,3 +688,17 @@ table.kv td { padding: 8px 0; border-bottom: 1px solid #eef1f7; font-size: 13px;
 @media print { .split .s-off, .split .s-per { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
 table.kv td + td { padding-left: 16px; white-space: nowrap; text-align: end; }
 .warnrow td { background: #fffbeb; }
+
+/* v0.12.3 fleet day page: calmer, readable tiles (values never wrap) */
+.fleetday .page-head h1 { font-size: 22px; letter-spacing: -.01em; }
+.fd-tiles { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-top: 14px; }
+.fd-tiles .tile { padding: 14px 16px; }
+.fd-tiles .tile:hover { transform: none; }
+.fd-tiles .tile .label { font-size: 12.5px; text-transform: none; }
+.fd-tiles .tile .value { font-size: 21px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 6px; }
+.fd-tiles .tile .value small { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.fd-tiles .tile .sub { font-size: 12px; line-height: 1.4; margin-top: 4px; }
+.fleetday .card h2 { font-size: 16px; }
+.fleetday table td, .fleetday table th { font-size: 13.5px; }
+.fleetday .card.notice { border-color: #f5c46b; background: #fffbeb; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.fleetday .grid.two img { max-height: 240px; width: 100% !important; object-fit: contain; background: #f3f5fa; }

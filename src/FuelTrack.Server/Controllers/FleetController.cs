@@ -19,7 +19,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/fleet")]
-public class FleetController(AppDbContext db, FileStorage files, AuditService audit, FleetCollectionService fleet) : ControllerBase
+public class FleetController(AppDbContext db, FileStorage files, AuditService audit, FleetCollectionService fleet, FleetReportService reports) : ControllerBase
 {
     private const double StopRadiusM = 150, StopMinutes = 4, ArrivedNearM = 300;
 
@@ -187,6 +187,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (v is not null && r.OdometerKm > (v.LastOdometerKm ?? 0)) v.LastOdometerKm = r.OdometerKm;
         audit.Log(day.DriverId, "FleetDayEnded", nameof(FleetDay), day.Id, $"{r.OdometerKm:0} km");
         await db.SaveChangesAsync(ct);
+        await reports.RefreshAsync(day.Id, ct);   // the day's one bilingual report, made automatically
         return Ok(await DayDtoAsync(day, true, ct));
     }
 
@@ -329,6 +330,9 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var me = await MeAsync(ct);
         var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
         if (job is null || (job.DriverId != me.Id && !IsOffice(me))) return NotFound();
+        if (!IsOffice(me) && job.DayId is Guid jd && await db.FleetDays.AsNoTracking().AnyAsync(x => x.Id == jd && x.Status == FleetDayStatus.Completed
+                && x.StartUtc.AddHours(4).Date != DateTime.UtcNow.AddHours(4).Date, ct))
+            return BadRequest(new { message = "A finished day can be corrected only on the same day. Ask the supervisor." });
         var r = System.Text.Json.JsonSerializer.Deserialize<OutcomeRequest>(data, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         if (!Enum.TryParse<FleetJobStatus>(r.Status, true, out var st) || st is FleetJobStatus.Pending or FleetJobStatus.Arrived)
             return BadRequest(new { message = "Choose what happened." });
@@ -369,6 +373,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             await fleet.StartNextLegAsync(day, job.ArrivedLat ?? day.LastLat, job.ArrivedLng ?? day.LastLng, ct);
             await db.SaveChangesAsync(ct);
         }
+        if (job.DayId is Guid cd && await db.FleetDays.AsNoTracking().AnyAsync(x => x.Id == cd && x.Status == FleetDayStatus.Completed, ct))
+            await reports.RefreshAsync(cd, ct);   // same-day correction: the report is made again
         return Ok(JobDto(job, new()));
     }
 

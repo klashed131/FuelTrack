@@ -219,6 +219,42 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         return items;
     }
 
+    /// <summary>Reads again every photo of the day whose items were not recognised and not changed by hand.</summary>
+    public async Task<(int Done, int Failed)> RecogniseAgainAsync(Guid dayId, CancellationToken ct = default)
+    {
+        var all = await db.FleetItems.Where(i => i.DayId == dayId).ToListAsync(ct);
+        int done = 0, failed = 0;
+        foreach (var photo in all.GroupBy(i => i.PhotoId))
+        {
+            var list = photo.ToList();
+            if (list.Any(i => i.AiJson != null) || list.Any(i => i.Category != "Item" || i.Count != 1 || i.ValueEditedByUser)) continue;
+            var path = list[0].PhotoPath;
+            var full = path is null ? null : files.FullPath(path);
+            if (full is null || !File.Exists(full)) { failed++; continue; }
+            var groups = await ai.IdentifyItemsAsync(await File.ReadAllBytesAsync(full, ct), ct);
+            if (groups is null || groups.Count == 0) { failed++; continue; }
+            var first = list[0];
+            db.FleetItems.RemoveRange(list);
+            foreach (var g in groups)
+            {
+                var cond = FleetCalc.SuggestCondition(g.Score);
+                var item = new FleetItem
+                {
+                    Id = Guid.NewGuid(), JobId = first.JobId, DayId = first.DayId, PhotoId = first.PhotoId, PhotoPath = first.PhotoPath,
+                    Category = Trim(g.Category, 100), CategoryAr = Trim(g.CategoryAr, 100), Description = Trim(g.Description, 300),
+                    DescriptionAr = Trim(g.DescriptionAr, 300), Brand = Trim(g.Brand, 100), Size = Trim(g.Size, 100),
+                    Count = g.Count, AiCount = g.Count, AiScore = g.Score, Condition = cond, ByEmployeeId = first.ByEmployeeId,
+                    AiJson = System.Text.Json.JsonSerializer.Serialize(g), Confirmed = first.Confirmed,
+                };
+                if (cond == ItemCondition.Rejected) item.RejectReason = FleetCalc.MatchReason(g.ConditionNote) is var r && r != RejectReason.Other ? r : RejectReason.NotFitToDistribute;
+                SetValue(item, g.TypicalLowAed, g.TypicalHighAed);
+                db.FleetItems.Add(item);
+            }
+            done++;
+        }
+        return (done, failed);
+    }
+
     /// <summary>Value of one item for its condition, from the typical second-hand range the AI found (kept in AiJson).</summary>
     public static void SetValue(FleetItem item, decimal? typicalLow, decimal? typicalHigh)
     {

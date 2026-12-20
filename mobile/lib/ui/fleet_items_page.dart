@@ -15,7 +15,14 @@ const _conditions = [
   ('New', Brand.ok), ('Excellent', Brand.primary), ('Good', Brand.gold), ('Rejected', Brand.bad),
 ];
 const _reasons = [('Damaged', 'Damaged'), ('TooOld', 'Too old'), ('NotFitToDistribute', 'Not fit to distribute'), ('Other', 'Other reason')];
-const _kinds = ['Clothes', 'Shoes', 'Bags', 'Furniture', 'Electronics', 'Kitchen items', 'Toys', 'Books', 'Bedding', 'Other items'];
+/// The kinds of item the driver taps (same list as the server, which adds the Arabic name).
+const _kinds = <(String, String)>[
+  ('Sofa', 'كنبة'), ('Chair', 'كرسي'), ('Table', 'طاولة'), ('Bed', 'سرير'), ('Mattress', 'مرتبة'), ('Cupboard', 'خزانة'),
+  ('Wardrobe', 'دولاب'), ('TV', 'تلفزيون'), ('Fridge', 'ثلاجة'), ('Washing machine', 'غسالة'), ('Cooker', 'طباخ'),
+  ('Microwave', 'ميكروويف'), ('Air conditioner', 'مكيف'), ('Fan', 'مروحة'), ('Carpet', 'سجادة'), ('Curtains', 'ستائر'),
+  ('Clothes', 'ملابس'), ('Shoes', 'أحذية'), ('Bags', 'حقائب'), ('Toys', 'ألعاب'), ('Books', 'كتب'), ('Kitchen items', 'أدوات مطبخ'),
+  ('Plates', 'صحون'), ('Cups', 'أكواب'), ('Electronics', 'أجهزة إلكترونية'), ('Bicycle', 'دراجة'), ('Boxes', 'صناديق'), ('Other', 'أخرى'),
+];
 
 class FleetItemsPage extends StatefulWidget {
   final Map<String, dynamic> job;
@@ -49,7 +56,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     setState(() => _busy = true);
     final photoId = const Uuid().v4();
     try {
-      (bool, List<Map<String, dynamic>>) r;
+      (bool, List<Map<String, dynamic>>, String?) r;
       try {
         r = await FleetService.I.itemPhoto(_jobId, x.path, photoId);
       } catch (_) {
@@ -59,7 +66,9 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
       _aiReady = r.$1;
       final ids = _items.map((e) => e['id']).toSet();
       _items.addAll(r.$2.where((e) => !ids.contains(e['id'])));
-      if (!_aiReady && mounted) snack(context, 'Photo saved. Tap the kind of item and set the count.');
+      if (mounted && (!_aiReady || r.$3 != null)) {
+        snack(context, r.$3 ?? tr('Photo saved. Tap the kind of item and set the count.'), error: r.$3 != null);
+      }
     } catch (e) {
       if (mounted) snack(context, e.toString(), error: true);
     } finally {
@@ -101,13 +110,17 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     }
   }
 
+  Future<String?> _chooseKind() => showModalBottomSheet<String>(context: context, useSafeArea: true, isScrollControlled: true,
+      builder: (c) => SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('What kind of item?', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final k in _kinds) ActionChip(label: Text(AppLang.isAr ? k.$2 : k.$1), onPressed: () => Navigator.pop(c, k.$1)),
+        ]),
+      ])));
+
   Future<void> _pickKind() async {
-    final k = await showModalBottomSheet<String>(context: context, useSafeArea: true, builder: (c) => Padding(
-      padding: const EdgeInsets.all(16),
-      child: Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final k in _kinds) ActionChip(label: Text(k), onPressed: () => Navigator.pop(c, k)),
-      ]),
-    ));
+    final k = await _chooseKind();
     if (k != null) await _add(k);
   }
 
@@ -166,7 +179,15 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Expanded(child: Text('${title ?? ''}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+            Expanded(child: InkWell(
+              onTap: () async { final k = await _chooseKind(); if (k != null) await _change(i, {'category': k}); },
+              child: Row(children: [
+                Flexible(child: Text(i['category'] == 'Item' ? tr('Tap to choose the kind of item') : '${title ?? ''}',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: i['category'] == 'Item' ? Brand.primary : Brand.ink))),
+                const SizedBox(width: 4),
+                const Icon(Icons.edit_outlined, size: 16, color: Brand.ink2),
+              ]),
+            )),
             if (i['confirmed'] == true) const Icon(Icons.check_circle, color: Brand.ok, size: 20),
             IconButton(onPressed: () => _delete(i), icon: const Icon(Icons.delete_outline, color: Brand.ink2)),
           ]),

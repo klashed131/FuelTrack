@@ -1583,7 +1583,8 @@ async function pageSettings(el) {
             ${field('OpenAI API key (voice notes to text)', '<input name="openAiApiKey" type="password" autocomplete="off" id="aiK2">', 'full')}
             ${field('Google Maps key (optional, road distances)', '<input name="googleMapsApiKey" type="password" autocomplete="off" id="aiK3">', 'full')}
             <div class="full small muted" id="aiState">…</div>
-            <div class="full"><button class="primary" id="aiSave">Save AI settings</button></div></div></div>` : ''}
+            <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="aiSave">Save AI settings</button><button id="aiTest">Test the AI key</button></div>
+            <div class="full small" id="aiTestOut"></div></div></div>` : ''}
         ${isDev() && demo.exists ? `<div class="card"><h2>Sample data</h2>
           <p class="muted">Sample staff, cars, trips and bills from testing are still in the system. Remove them before real use. Your real staff and data are not touched.</p>
           <button class="danger" id="demoDel">Remove sample data</button></div>` : ''}
@@ -1612,6 +1613,12 @@ async function pageSettings(el) {
       $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set';
       $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
     }).catch(() => ($('#aiState').textContent = ''));
+    $('#aiTest').onclick = async () => {
+      const b = $('#aiTest'); b.disabled = true; b.innerHTML = '<span class="spin"></span>';
+      try { const r = await api('/api/fleet/ai-settings/test', { method: 'POST' }); $('#aiTestOut').innerHTML = `<span class="chip ${r.ok ? 'ok' : 'bad'}">${esc(tr(r.ok ? 'Working' : 'Not working'))}</span> ${esc(r.message)}`; }
+      catch (e) { fail(e); }
+      b.disabled = false; b.textContent = tr('Test the AI key');
+    };
     $('#aiSave').onclick = async () => {
       try { await api('/api/fleet/ai-settings', { method: 'PUT', body: readForm($('#aif')) }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
     };

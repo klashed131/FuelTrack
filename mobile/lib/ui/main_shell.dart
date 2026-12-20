@@ -6,6 +6,7 @@ import '../fleet_service.dart';
 import '../i18n.dart';
 import 'allowance_page.dart';
 import 'approvals_page.dart';
+import 'fleet_pages.dart';
 import 'home_page.dart';
 import 'missed_trip_page.dart';
 import 'my_trips_page.dart';
@@ -29,8 +30,16 @@ class _MainShellState extends State<MainShell> {
   int _tab = 0;
   int _visit = 0;   // other tabs reload each time they are opened
 
+  /// Fleet drivers and helpers (not office staff) get only the fleet screens (agreed 20 Dec 2026).
+  static bool fleetOnly() {
+    final me = AppState.I.me;
+    final fr = me?['fleetRole'] as String? ?? FleetService.I.role;
+    return (fr == 'Driver' || fr == 'Helper') && !isOfficeRole(me?['role'] as String?);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (fleetOnly()) return const FleetShell();
     Widget other() => switch (_tab) {
           1 => MyTripsPage(key: ValueKey('trips$_visit')),
           2 => AllowancePage(key: ValueKey('allow$_visit')),
@@ -97,6 +106,72 @@ class MorePage extends StatelessWidget {
           item(Icons.local_shipping_outlined, 'Fleet', 'Live vehicles, donors and daily logs', const PortalPage(route: 'fleet', title: 'Fleet')),
         item(Icons.settings_outlined, 'Settings', 'Language, home location, password, app version', const SettingsPage()),
       ]),
+    );
+  }
+}
+
+
+/// The app for fleet drivers and helpers: today, schedule, my days (reports and same-day corrections), more.
+class FleetShell extends StatefulWidget {
+  const FleetShell({super.key});
+  @override
+  State<FleetShell> createState() => _FleetShellState();
+}
+
+class _FleetShellState extends State<FleetShell> {
+  int _tab = 0;
+  int _visit = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final page = switch (_tab) {
+      0 => Scaffold(
+          appBar: AppBar(title: const BrandTitle('Today')),
+          body: RefreshIndicator(
+            onRefresh: FleetService.I.refresh,
+            child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: const [FleetHomeCard()]),
+          ),
+        ),
+      1 => FleetSchedulePage(key: ValueKey('sched$_visit')),
+      2 => FleetMyDaysPage(key: ValueKey('days$_visit')),
+      _ => Scaffold(
+          appBar: AppBar(title: const BrandTitle('More')),
+          body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+            for (final (icon, title, sub, Widget p) in <(IconData, String, String, Widget)>[
+              (Icons.notifications_outlined, 'Notifications', 'Updates and alerts', const NotificationsPage()),
+              (Icons.settings_outlined, 'Settings', 'Language, password, app version', const SettingsPage()),
+            ])
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Panel(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => p)),
+                  child: Row(children: [
+                    Icon(icon, color: Brand.primary), const SizedBox(width: 12),
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                      Text(sub, style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+                    ])),
+                    const Icon(Icons.chevron_right),
+                  ]),
+                ),
+              ),
+          ]),
+        ),
+    };
+    return Scaffold(
+      body: page,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        height: 68,
+        onDestinationSelected: (i) => setState(() { _tab = i; _visit++; }),
+        destinations: [
+          NavigationDestination(icon: const Icon(Icons.local_shipping_outlined), selectedIcon: const Icon(Icons.local_shipping), label: tr('Today')),
+          NavigationDestination(icon: const Icon(Icons.calendar_month_outlined), selectedIcon: const Icon(Icons.calendar_month), label: tr('Schedule')),
+          NavigationDestination(icon: const Icon(Icons.description_outlined), selectedIcon: const Icon(Icons.description), label: tr('My days')),
+          NavigationDestination(icon: const Icon(Icons.more_horiz), label: tr('More')),
+        ],
+      ),
     );
   }
 }

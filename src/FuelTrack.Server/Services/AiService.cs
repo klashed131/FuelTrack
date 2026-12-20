@@ -291,8 +291,45 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     /// <summary>Why the last Gemini request failed (for messages), or null.</summary>
     public static string? LastGeminiError { get; private set; }
 
-    /// <summary>One request to Google Gemini (free tier works). Returns the answer text, or null when it fails.</summary>
+    /// <summary>The Gemini model that worked last (found automatically when the saved name is not known).</summary>
+    private static string? workingModel;
+
+    /// <summary>One request to Google Gemini (free tier works). Returns the answer text, or null when it fails.
+    /// If the model name is not known, the newest Flash model on the account is found and used; if web search is not
+    /// allowed (free limits), the request is sent again without it.</summary>
     private async Task<string?> GeminiAsync(AiSettings s, string prompt, bool webSearch, CancellationToken ct, (byte[] Data, string Mime)[] files)
+    {
+        var key = s.GeminiApiKey!.Trim();
+        var model = workingModel ?? (string.IsNullOrWhiteSpace(s.GeminiModel) ? "gemini-flash-latest" : s.GeminiModel.Trim());
+        var (ok, text, status, err) = await GeminiCallAsync(key, model, prompt, webSearch, ct, files);
+        if (!ok && (status == 404 || (status == 400 && err.Contains("model", StringComparison.OrdinalIgnoreCase))))
+        {
+            var found = await NewestFlashAsync(key, ct);
+            if (found is not null && found != model)
+            {
+                log.LogInformation("Gemini model {Old} not available, using {New}", model, found);
+                model = found;
+                (ok, text, status, err) = await GeminiCallAsync(key, model, prompt, webSearch, ct, files);
+            }
+        }
+        if (!ok && webSearch && status is 400 or 403 or 429)
+            (ok, text, status, err) = await GeminiCallAsync(key, model, prompt, false, ct, files);   // without web search
+        if (ok) { workingModel = model; LastGeminiError = null; return text; }
+        LastGeminiError = status switch
+        {
+            0 => "the server could not reach Google (internet)",
+            400 when err.Contains("API key", StringComparison.OrdinalIgnoreCase) || err.Contains("API_KEY", StringComparison.Ordinal) =>
+                "the Gemini key was refused (check it in Settings → AI services)",
+            401 or 403 => "the Gemini key was refused (check it in Settings → AI services)",
+            429 => "the free Gemini limit for now is used up (try again in a minute)",
+            _ => $"Gemini said: {(err.Length > 160 ? err[..160] : err)}",
+        };
+        LastTranscribeError = LastGeminiError;
+        return null;
+    }
+
+    private async Task<(bool Ok, string Text, int Status, string Error)> GeminiCallAsync(string key, string model, string prompt, bool webSearch,
+        CancellationToken ct, (byte[] Data, string Mime)[] files)
     {
         try
         {
@@ -306,41 +343,79 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             };
             if (webSearch) body["tools"] = new[] { new { google_search = new { } } };
             var http = httpFactory.CreateClient("ai");
-            var model = string.IsNullOrWhiteSpace(s.GeminiModel) ? "gemini-flash-latest" : s.GeminiModel.Trim();
             using var req = new HttpRequestMessage(HttpMethod.Post, $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent")
             { Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json") };
-            req.Headers.Add("x-goog-api-key", s.GeminiApiKey!.Trim());
+            req.Headers.Add("x-goog-api-key", key);
             using var res = await http.SendAsync(req, ct);
             var raw = await res.Content.ReadAsStringAsync(ct);
             if (!res.IsSuccessStatusCode)
             {
-                log.LogWarning("Gemini failed: {Status} {Body}", (int)res.StatusCode, raw.Length > 300 ? raw[..300] : raw);
-                LastGeminiError = (int)res.StatusCode switch
-                {
-                    400 when raw.Contains("API_KEY", StringComparison.OrdinalIgnoreCase) => "the Gemini key was refused (check it in Settings → AI services)",
-                    401 or 403 => "the Gemini key was refused (check it in Settings → AI services)",
-                    404 => "the Gemini model name is not known (check it in Settings → AI services)",
-                    429 => "the free Gemini limit for now is used up",
-                    _ => $"Gemini answered {(int)res.StatusCode}",
-                };
-                LastTranscribeError = LastGeminiError;
-                return null;
+                log.LogWarning("Gemini {Model} failed: {Status} {Body}", model, (int)res.StatusCode, raw.Length > 400 ? raw[..400] : raw);
+                var msg = raw;
+                try { using var e = JsonDocument.Parse(raw); msg = e.RootElement.GetProperty("error").GetProperty("message").GetString() ?? raw; } catch { }
+                return (false, "", (int)res.StatusCode, msg);
             }
             using var doc = JsonDocument.Parse(raw);
             var sb = new System.Text.StringBuilder();
             if (doc.RootElement.TryGetProperty("candidates", out var cands) && cands.GetArrayLength() > 0
                 && cands[0].TryGetProperty("content", out var content) && content.TryGetProperty("parts", out var ps))
                 foreach (var p in ps.EnumerateArray())
-                    if (p.TryGetProperty("text", out var t)) sb.Append(t.GetString());
-            LastGeminiError = null;
-            return sb.ToString();
+                    if (p.TryGetProperty("text", out var t) && !(p.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True))
+                        sb.Append(t.GetString());
+            if (sb.Length == 0)
+            {
+                var why = doc.RootElement.TryGetProperty("promptFeedback", out var pf) ? pf.ToString() : "empty answer";
+                return (false, "", 500, why);
+            }
+            return (true, sb.ToString(), 200, "");
         }
         catch (Exception ex)
         {
             log.LogWarning(ex, "Gemini request failed");
-            LastGeminiError = LastTranscribeError = "the server could not reach Google (internet)";
-            return null;
+            return (false, "", 0, ex.Message);
         }
+    }
+
+    /// <summary>The newest Flash model this key may use (from Google's model list), e.g. gemini-3.8-flash.</summary>
+    private async Task<string?> NewestFlashAsync(string key, CancellationToken ct)
+    {
+        try
+        {
+            var http = httpFactory.CreateClient("ai");
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200");
+            req.Headers.Add("x-goog-api-key", key);
+            using var res = await http.SendAsync(req, ct);
+            if (!res.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            var names = new List<string>();
+            foreach (var m in doc.RootElement.GetProperty("models").EnumerateArray())
+            {
+                var name = m.GetProperty("name").GetString()?.Replace("models/", "") ?? "";
+                var gen = m.TryGetProperty("supportedGenerationMethods", out var g) && g.EnumerateArray().Any(x => x.GetString() == "generateContent");
+                if (!gen || !name.Contains("flash") || name.Contains("lite") || name.Contains("image") || name.Contains("tts")
+                    || name.Contains("live") || name.Contains("audio") || name.Contains("exp") || name.Contains("thinking")) continue;
+                names.Add(name);
+            }
+            // stable before preview, then the highest version number
+            static double Ver(string n) { var m = System.Text.RegularExpressions.Regex.Match(n, @"(\d+(\.\d+)?)"); return m.Success ? double.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture) : 0; }
+            return names.OrderBy(n => n.Contains("preview") ? 1 : 0).ThenByDescending(Ver).ThenBy(n => n.Length).FirstOrDefault();
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Gemini model list failed"); return null; }
+    }
+
+    /// <summary>A quick check from Settings → AI services: does the key work, and which model answers.</summary>
+    public async Task<(bool Ok, string Message)> TestAsync(CancellationToken ct = default)
+    {
+        var s = await GetSettingsAsync(ct);
+        if (string.IsNullOrWhiteSpace(s.GeminiApiKey) && string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+            return (false, "No AI key is saved yet.");
+        if (!string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+        {
+            var j = await AskAsync("Reply with {\"ok\":true}.", Schema("""{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}"""), false, ct, []);
+            return j is null ? (false, "Claude did not answer (check the Claude key).") : (true, "Claude works.");
+        }
+        var t = await GeminiAsync(s, "Reply with the single word OK.", false, ct, []);
+        return t is null ? (false, $"Gemini did not work: {LastGeminiError}") : (true, $"Gemini works (model {workingModel}).");
     }
 
     private static BetaContentBlockParam Image(byte[] bytes, string mime) => new BetaImageBlockParam

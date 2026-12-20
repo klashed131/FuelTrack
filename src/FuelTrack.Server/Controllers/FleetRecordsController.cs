@@ -266,14 +266,17 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     }
 
     // ---- collection reports (points 18-21)
-    /// <summary>Generate report: saves the day's branded report as PDF on the server (driver of that day or the office).</summary>
+    /// <summary>The day's report. It is made automatically when the day ends and again after any change, so this only
+    /// returns the current one (it is made here only if it is missing, e.g. a day that ended before version 0.12.3).</summary>
     [HttpPost("days/{id:guid}/report")]
-    public async Task<IActionResult> GenerateDayReport(Guid id, [FromQuery] string? lang, CancellationToken ct)
+    public async Task<IActionResult> GenerateDayReport(Guid id, CancellationToken ct)
     {
         var me = await MeAsync(ct);
         var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
-        if (d is null || (!IsOffice(me) && d.DriverId != me.Id)) return NotFound();
-        var rep = await reports.SaveDayReportAsync(id, lang == "ar", me.Id, ct);
+        if (d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
+        var rep = await db.FleetReports.AsNoTracking().Where(r => r.DayId == id).OrderByDescending(r => r.CreatedUtc).FirstOrDefaultAsync(ct);
+        if (rep is null || !System.IO.File.Exists(rep.Path)) rep = await reports.RefreshAsync(id, ct);
+        if (rep is null) return BadRequest(new { message = "The report is made when the working day ends." });
         return Ok(new { rep.Id, rep.IsPdf, rep.Language, rep.CreatedUtc });
     }
 
@@ -285,17 +288,17 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         var d = rep is null ? null : await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == rep.DayId, ct);
         if (rep is null || d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
         if (!System.IO.File.Exists(rep.Path)) return NotFound();
-        return PhysicalFile(rep.Path, rep.IsPdf ? "application/pdf" : "text/html; charset=utf-8", Path.GetFileName(rep.Path));
+        return PhysicalFile(rep.Path, rep.IsPdf ? "application/pdf" : "text/html; charset=utf-8", Path.GetFileName(rep.Path), enableRangeProcessing: false);
     }
 
     /// <summary>The day's report as a page (to view or print without saving).</summary>
     [HttpGet("days/{id:guid}/report")]
-    public async Task<IActionResult> ViewDayReport(Guid id, [FromQuery] string? lang, CancellationToken ct)
+    public async Task<IActionResult> ViewDayReport(Guid id, CancellationToken ct)
     {
         var me = await MeAsync(ct);
         var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
-        return Content(await reports.DayHtmlAsync(id, lang == "ar", ct), "text/html; charset=utf-8");
+        return Content(await reports.DayHtmlAsync(id, ct), "text/html; charset=utf-8");
     }
 
     [HttpGet("reports/summary")]
@@ -324,6 +327,15 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         var s = await ai.GetSettingsAsync(ct);
         static string? Mask(string? k) => string.IsNullOrWhiteSpace(k) ? null : "••••" + k[^Math.Min(4, k.Length)..];
         return Ok(new { anthropicKey = Mask(s.AnthropicApiKey), s.Model, openAiKey = Mask(s.OpenAiApiKey), s.TranscribeModel, googleMapsKey = Mask(s.GoogleMapsApiKey), geminiKey = Mask(s.GeminiApiKey), s.GeminiModel });
+    }
+
+    /// <summary>Settings → AI services → Test: does the saved key work?</summary>
+    [HttpPost("ai-settings/test")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> TestAi(CancellationToken ct)
+    {
+        var (ok, message) = await ai.TestAsync(ct);
+        return Ok(new { ok, message });
     }
 
     public record AiUpdate(string? AnthropicApiKey, string? Model, string? OpenAiApiKey, string? TranscribeModel, string? GoogleMapsApiKey, bool? ClearAnthropic, bool? ClearOpenAi, bool? ClearGoogle,

@@ -16,15 +16,43 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/fleet")]
-public class FleetItemsController(AppDbContext db, FileStorage files, FleetCollectionService fleet, AiService ai, AuditService audit) : ControllerBase
+public class FleetItemsController(AppDbContext db, FileStorage files, FleetCollectionService fleet, AiService ai, AuditService audit, FleetReportService reports) : ControllerBase
 {
     private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
     private bool IsOffice(Employee me) => me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
 
     /// <summary>Driver, a helper of that day, or the office.</summary>
-    private async Task<bool> MayWorkOnAsync(Employee me, FleetJob job, CancellationToken ct) =>
-        IsOffice(me) || job.DriverId == me.Id ||
-        (job.DayId is Guid d && await db.FleetDays.AsNoTracking().AnyAsync(x => x.Id == d && (x.Helper1Id == me.Id || x.Helper2Id == me.Id), ct));
+    /// <summary>The office always; the driver and helpers of that day while it runs and, after it ends, until midnight
+    /// of the same day (same-day corrections, agreed 20 Dec 2026).</summary>
+    private async Task<bool> MayWorkOnAsync(Employee me, FleetJob job, CancellationToken ct)
+    {
+        if (IsOffice(me)) return true;
+        var day = job.DayId is Guid d ? await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == d, ct) : null;
+        var crew = job.DriverId == me.Id || (day is not null && (day.DriverId == me.Id || day.Helper1Id == me.Id || day.Helper2Id == me.Id));
+        if (!crew) return false;
+        return day is null || day.Status == FleetDayStatus.Active || day.StartUtc.AddHours(4).Date == DateTime.UtcNow.AddHours(4).Date;
+    }
+
+    /// <summary>After a same-day correction the day's one report is made again.</summary>
+    private async Task AfterChangeAsync(Guid? dayId, CancellationToken ct)
+    {
+        if (dayId is Guid d && await db.FleetDays.AsNoTracking().AnyAsync(x => x.Id == d && x.Status == FleetDayStatus.Completed, ct))
+            await reports.RefreshAsync(d, ct);
+    }
+
+    /// <summary>Categories the driver picks from (no typing), with Arabic.</summary>
+    public static readonly (string En, string Ar)[] Categories =
+    {
+        ("Sofa", "كنبة"), ("Chair", "كرسي"), ("Table", "طاولة"), ("Bed", "سرير"), ("Mattress", "مرتبة"), ("Cupboard", "خزانة"),
+        ("Wardrobe", "دولاب"), ("TV", "تلفزيون"), ("Fridge", "ثلاجة"), ("Washing machine", "غسالة"), ("Cooker", "طباخ"),
+        ("Microwave", "ميكروويف"), ("Air conditioner", "مكيف"), ("Fan", "مروحة"), ("Carpet", "سجادة"), ("Curtains", "ستائر"),
+        ("Clothes", "ملابس"), ("Shoes", "أحذية"), ("Bags", "حقائب"), ("Toys", "ألعاب"), ("Books", "كتب"), ("Kitchen items", "أدوات مطبخ"),
+        ("Plates", "صحون"), ("Cups", "أكواب"), ("Electronics", "أجهزة إلكترونية"), ("Bicycle", "دراجة"), ("Boxes", "صناديق"), ("Other", "أخرى"),
+    };
+    public static string? CategoryAr(string en) => Categories.FirstOrDefault(c => string.Equals(c.En, en, StringComparison.OrdinalIgnoreCase)).Ar;
+
+    [HttpGet("items/categories")]
+    public IActionResult ListCategories() => Ok(Categories.Select(c => new { en = c.En, ar = c.Ar }));
 
     public static object ItemDto(FleetItem i) => new
     {
@@ -53,7 +81,26 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         { job.ArrivedUtc ??= DateTime.UtcNow; job.LoadingUtc ??= DateTime.UtcNow; job.Status = FleetJobStatus.Loading; }   // photos mean loading has started
         var items = await fleet.AnalysePhotoAsync(job, photoId == Guid.Empty ? Guid.NewGuid() : photoId, ms.ToArray(), me.Id, ct);
         await db.SaveChangesAsync(ct);
-        return Ok(new { aiReady = await ai.VisionReadyAsync(ct), items = items.Select(ItemDto) });
+        await AfterChangeAsync(job.DayId, ct);
+        var recognised = items.Any(i => i.AiJson != null);
+        return Ok(new { aiReady = await ai.VisionReadyAsync(ct), recognised,
+            aiMessage = recognised ? null : AiService.LastGeminiError is string e ? $"The items could not be recognised: {e}. Choose them from the list." : null,
+            items = items.Select(ItemDto) });
+    }
+
+    /// <summary>Reads again the photos whose items were not recognised (e.g. taken before the AI key was added).
+    /// Items the team already changed by hand are kept.</summary>
+    [HttpPost("days/{dayId:guid}/items/recognise")]
+    public async Task<IActionResult> Recognise(Guid dayId, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == dayId, ct);
+        if (day is null || (!IsOffice(me) && day.DriverId != me.Id)) return NotFound();
+        if (!await ai.VisionReadyAsync(ct)) return BadRequest(new { message = "Add the free Gemini key in Settings → AI services first." });
+        var (done, failed) = await fleet.RecogniseAgainAsync(dayId, ct);
+        await db.SaveChangesAsync(ct);
+        if (done > 0) await reports.RefreshAsync(dayId, ct);
+        return Ok(new { done, failed, message = failed > 0 && done == 0 ? $"Not recognised: {AiService.LastGeminiError}" : $"{done} photo(s) recognised." });
     }
 
     [HttpGet("jobs/{id:guid}/items")]
@@ -85,7 +132,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
             else if (item.RejectReason == RejectReason.None) item.RejectReason = RejectReason.Other;
         }
         else { item.RejectReason = RejectReason.None; }
-        if (!string.IsNullOrWhiteSpace(r.Category)) { item.Category = r.Category.Trim(); item.CategoryAr = null; }
+        if (!string.IsNullOrWhiteSpace(r.Category)) { item.Category = r.Category.Trim(); item.CategoryAr = CategoryAr(item.Category); }
         if (r.Description is not null) { item.Description = r.Description.Trim(); item.DescriptionAr = null; }
         if (r.UnitValueLowAed is decimal lo)
         {
@@ -105,6 +152,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         if (r.Confirmed is bool ok) item.Confirmed = ok;
         item.UpdatedUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+        await AfterChangeAsync(job.DayId, ct);
         return Ok(ItemDto(item));
     }
 
@@ -120,11 +168,13 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         var item = new FleetItem
         {
             Id = Guid.NewGuid(), JobId = job.Id, DayId = job.DayId, PhotoId = Guid.Empty, Category = string.IsNullOrWhiteSpace(r.Category) ? "Item" : r.Category.Trim(),
+            CategoryAr = string.IsNullOrWhiteSpace(r.Category) ? null : CategoryAr(r.Category.Trim()),
             Count = Math.Max(1, r.Count), Condition = Enum.TryParse<ItemCondition>(r.Condition, true, out var c) ? c : ItemCondition.Good, Confirmed = true, ByEmployeeId = me.Id,
         };
         if (item.Condition == ItemCondition.Rejected) item.RejectReason = RejectReason.Other;
         db.FleetItems.Add(item);
         await db.SaveChangesAsync(ct);
+        await AfterChangeAsync(job.DayId, ct);
         return Ok(ItemDto(item));
     }
 
@@ -138,6 +188,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         db.FleetItems.Remove(item);
         audit.Log(me.Id, "FleetItemRemoved", nameof(FleetItem), item.Id, $"{item.Count} × {item.Category}");
         await db.SaveChangesAsync(ct);
+        await AfterChangeAsync(job.DayId, ct);
         return NoContent();
     }
 

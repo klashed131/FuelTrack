@@ -191,24 +191,26 @@ async function pageFleetDay(el, id) {
   const itemRows = items.map((i) => {
     const job = d.jobs.find((j) => j.id === i.jobId);
     const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
-    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}" class="thumb" data-big="${i.id}">` : ''}</td><td><b>${n0(i.count)} × ${esc(cat)}</b>${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
+    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}" class="thumb" data-big="${i.id}">` : ''}</td><td>${i.category === 'Item' && i.aiScore == null ? `<b>${n0(i.count)} ×</b> <span class="chip warn">${tr('Not recognised')}</span>` : `<b>${n0(i.count)} × ${esc(cat)}</b>`}${i.size ? `<div class="small muted">${esc(i.size)}</div>` : ''}${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
       <td>${esc(job?.donorName || '')}</td>
       <td>${i.condition === 'Rejected' ? `<span class="chip bad">Rejected</span><div class="small">${esc(REJECT[i.rejectReason] || '')}${i.rejectNote ? ' – ' + esc(LANG === 'ar' && i.rejectNoteAr ? i.rejectNoteAr : i.rejectNote) : ''}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}${i.aiScore != null ? `<div class="small muted">score ${i.aiScore}/100</div>` : ''}</td>
       <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}<div class="small muted">${i.unitValueLowAed != null && i.condition !== 'Rejected' ? `${aed(i.unitValueLowAed)}–${aed(i.unitValueHighAed)} each` : ''}</div></td></tr>`;
   }).join('');
+  el.classList.add('fleetday');
   el.innerHTML = `<div class="page-head"><div><a href="#/fleet?t=days" class="small">‹ Working days</a><h1>${esc(d.driverName)} · ${fmtDate(d.startUtc)}</h1>
       <div class="muted">${esc(d.vehicle?.plateNo || '')} ${esc(d.vehicle?.name || '')} · helpers: ${d.helpers.map((h) => esc(h.name)).join(', ') || 'none'}</div></div>
       <div class="spacer"></div>${d.status === 'Active' ? '<span class="chip ok">Out now</span>' : '<span class="chip info">Finished</span>'}
-      <button id="viewRep">View report</button><button class="primary" id="genEn">Generate report</button><button id="genAr">تقرير بالعربية</button></div>
-    <div class="tiles">
-      <div class="tile"><div class="label">Time out → in</div><div class="value">${fmtTime(d.startUtc)} → ${d.endUtc ? fmtTime(d.endUtc) : '…'}</div><div class="sub">${mins(d.totalMinutes)} in total</div></div>
-      <div class="tile"><div class="label">Km out → in</div><div class="value">${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</div><div class="sub">${d.odometerKm != null ? n1(d.odometerKm) + ' km' : ''} · GPS ${n1(d.gpsKm)} km · planned ${n1(d.plannedKm)} km</div></div>
-      <div class="tile"><div class="label">Drive / waiting / loading</div><div class="value">${mins(d.driveMinutesAtStops)}</div><div class="sub">waiting ${mins(d.waitingMinutes)} · loading ${mins(d.loadingMinutes)} · ${d.calls} calls</div></div>
-      <div class="tile"><div class="label">Other stops</div><div class="value">${d.unplannedStops ?? 0}</div><div class="sub">${mins(d.unplannedMinutes)} not at a donor (fuel, prayer, lunch…)</div></div>
-      <div class="tile"><div class="label">Items</div><div class="value">${n0(d.itemsCollected)}</div><div class="sub">${n0(d.itemsRejected)} rejected</div></div>
-      <div class="tile"><div class="label">Estimated value of in-kind donations collected</div><div class="value">${aed(d.valueLowAed)}</div><div class="sub">AED · low end of UAE second-hand prices</div></div>
-      <div class="tile"><div class="label">Fuel (est.)</div><div class="value">${aed(d.fuelCostAed)}</div><div class="sub">AED · ${n1(d.litres)} L ${esc(d.vehicle?.fuel || '')}</div></div></div>
-    ${(d.reports || []).length ? `<div class="card"><h2>Saved reports</h2>${d.reports.map((r) => `<a href="#" data-rep="${r.id}">${fmtDT(r.createdUtc)} · ${r.language === 'ar' ? 'العربية' : 'English'} · ${r.isPdf ? 'PDF' : 'page'}</a>`).join(' &nbsp;·&nbsp; ')}</div>` : ''}
+      ${d.status === 'Active' ? '' : `<button id="viewRep">View report</button><button class="primary" id="dlRep">Download report (PDF)</button>`}</div>
+    <div class="tiles fd-tiles">
+      <div class="tile"><div class="label">${tr('Time out – in')}</div><div class="value">${fmtTime(d.startUtc)} – ${d.endUtc ? fmtTime(d.endUtc) : '…'}</div><div class="sub">${mins(d.totalMinutes)} ${tr('in total')}</div></div>
+      <div class="tile"><div class="label">${tr('Distance')}</div><div class="value">${n1(d.odometerKm ?? d.gpsKm)} km</div><div class="sub">${tr('Odometer')} ${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</div></div>
+      <div class="tile"><div class="label">${tr('Donors')}</div><div class="value">${d.collected ?? 0} / ${d.jobsTotal ?? 0}</div><div class="sub">${tr('collected')}</div></div>
+      <div class="tile ok"><div class="label">${tr('Items collected')}</div><div class="value">${n0(d.itemsCollected)}</div><div class="sub">${n0(d.itemsRejected)} ${tr('rejected')}</div></div>
+      <div class="tile"><div class="label">${tr('Estimated value')}</div><div class="value">${aed(d.valueLowAed)} <small>AED</small></div><div class="sub">${tr('low end of UAE second-hand prices')}</div></div>
+      <div class="tile"><div class="label">${tr('At donors')}</div><div class="value">${mins((d.waitingMinutes || 0) + (d.loadingMinutes || 0))}</div><div class="sub">${tr('waiting')} ${mins(d.waitingMinutes)} · ${tr('loading')} ${mins(d.loadingMinutes)} · ${d.calls} ${tr('calls')}</div></div>
+      <div class="tile${(d.unplannedStops ?? 0) > 0 ? ' warn' : ''}"><div class="label">${tr('Other stops')}</div><div class="value">${d.unplannedStops ?? 0}</div><div class="sub">${mins(d.unplannedMinutes)} ${tr('not at a donor')}</div></div>
+      <div class="tile"><div class="label">${tr('Fuel (est.)')}</div><div class="value">${aed(d.fuelCostAed)} <small>AED</small></div><div class="sub">${n1(d.litres)} L ${esc(d.vehicle?.fuel || '')}</div></div></div>
+    ${(d.items || []).some((i) => i.category === 'Item' && i.aiScore == null) ? `<div class="card notice"><b>${tr('Some item photos were not recognised')}</b> <span class="muted small">${tr('(taken before the AI key was added, or the AI did not answer).')}</span> <button id="recog">${tr('Recognise the items now')}</button></div>` : ''}
     <div class="grid two" style="margin-top:16px">
       ${d.hasStartPhoto ? `<div class="card"><h2>Odometer out</h2><img data-src="/api/fleet/photo/start/${d.id}" style="width:100%;border-radius:10px"></div>` : ''}
       ${d.hasEndPhoto ? `<div class="card"><h2>Odometer in</h2><img data-src="/api/fleet/photo/end/${d.id}" style="width:100%;border-radius:10px"></div>` : ''}</div>
@@ -227,14 +229,26 @@ async function pageFleetDay(el, id) {
   $$('[data-big]', el).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
   $$('[data-voice]', el).forEach((a) => a.onclick = async (e) => { e.preventDefault(); try { const r = await api(`/api/fleet/voice/${a.dataset.voice}/audio`, { raw: true }); new Audio(URL.createObjectURL(await r.blob())).play(); } catch (err) { fail(err); } });
   $$('[data-rep]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); openBlob(`/api/fleet/reports/${a.dataset.rep}/file`); });
-  $('#viewRep').onclick = () => openBlob(`/api/fleet/days/${id}/report?lang=${LANG}`);
-  const gen = (lang, btn) => async () => {
-    btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
-    try { const r = await api(`/api/fleet/days/${id}/report?lang=${lang}`, { method: 'POST' }); toast(r.isPdf ? 'Report saved as PDF' : 'Report saved (no PDF printer on the server: saved as a page)', 'ok'); route(); }
-    catch (e) { fail(e); btn.disabled = false; }
+  if ($('#viewRep')) $('#viewRep').onclick = () => openBlob(`/api/fleet/days/${id}/report`);
+  if ($('#dlRep')) $('#dlRep').onclick = async () => {
+    const b = $('#dlRep'); b.disabled = true; b.innerHTML = '<span class="spin"></span>';
+    try {
+      const r = await api(`/api/fleet/days/${id}/report`, { method: 'POST' });   // the current report (made automatically)
+      const res = await api(`/api/fleet/reports/${r.id}/file`, { raw: true });
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `Collection report ${fmtDate(d.startUtc)} ${d.vehicle?.plateNo || ''} ${d.driverName || ''}.${r.isPdf ? 'pdf' : 'html'}`.replace(/[^\p{L}\p{N} ._-]/gu, '');
+      document.body.appendChild(a); a.click(); a.remove();
+      if (!r.isPdf) toast(tr('No PDF printer on the server: the report was downloaded as a page. Open it and choose Print → Save as PDF.'), 'info');
+    } catch (e) { fail(e); }
+    b.disabled = false; b.textContent = tr('Download report (PDF)');
   };
-  $('#genEn').onclick = gen('en', $('#genEn'));
-  $('#genAr').onclick = gen('ar', $('#genAr'));
+  if ($('#recog')) $('#recog').onclick = async () => {
+    const b = $('#recog'); b.disabled = true; b.innerHTML = '<span class="spin"></span> ' + tr('Reading the photos…');
+    try { const r = await api(`/api/fleet/days/${id}/items/recognise`, { method: 'POST' }); toast(r.message, r.done ? 'ok' : 'bad'); route(); }
+    catch (e) { fail(e); b.disabled = false; b.textContent = tr('Recognise the items now'); }
+  };
   if (typeof L === 'undefined') return;
   const map = L.map($('#map'), { scrollWheelZoom: false });
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);

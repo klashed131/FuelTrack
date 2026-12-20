@@ -12,6 +12,28 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'Time out – in': 'الخروج – العودة',
+  'Distance': 'المسافة',
+  'collected': 'تم جمعها',
+  'rejected': 'مرفوض',
+  'Estimated value': 'القيمة التقديرية',
+  'low end of UAE second-hand prices': 'الحد الأدنى لأسعار المستعمل في الإمارات',
+  'At donors': 'عند المتبرعين',
+  'waiting': 'انتظار',
+  'loading': 'تحميل',
+  'calls': 'مكالمات',
+  'not at a donor': 'ليست عند متبرع',
+  'Not recognised': 'لم يتم التعرف عليه',
+  'Download report (PDF)': 'تنزيل التقرير (PDF)',
+  'Some item photos were not recognised': 'بعض صور الأغراض لم يتم التعرف عليها',
+  '(taken before the AI key was added, or the AI did not answer).': '(التُقطت قبل إضافة مفتاح الذكاء الاصطناعي، أو لم يجب).',
+  'Recognise the items now': 'تعرّف على الأغراض الآن',
+  'Reading the photos…': 'جارٍ قراءة الصور…',
+  'No PDF printer on the server: the report was downloaded as a page. Open it and choose Print → Save as PDF.': 'لا توجد طابعة PDF على الخادم: تم تنزيل التقرير كصفحة. افتحها واختر طباعة ← حفظ PDF.',
+  'Test the AI key': 'اختبار مفتاح الذكاء الاصطناعي',
+  'Working': 'يعمل',
+  'Not working': 'لا يعمل',
+
   'Google Gemini API key (free — photos, voice notes, documents, translation)': 'مفتاح Google Gemini (مجاني — الصور، الملاحظات الصوتية، المستندات، الترجمة)',
   'Gemini model': 'نموذج Gemini',
   'Optional paid services (used instead of Gemini when set):': 'خدمات مدفوعة اختيارية (تُستخدم بدل Gemini عند إضافتها):',

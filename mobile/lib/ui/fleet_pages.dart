@@ -4,11 +4,13 @@
 // Helpers: see the day and schedule. Everyone in the fleet: schedule for any day, past or future.
 // (c) 2026 Faraz Moula. All rights reserved.
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart' hide Text;
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import '../api.dart';
 import '../fleet_service.dart';
 import '../i18n.dart';
@@ -700,21 +702,6 @@ class FleetDaySummaryPage extends StatefulWidget {
 }
 
 class _FleetDaySummaryPageState extends State<FleetDaySummaryPage> {
-  bool _busy = false;
-  final Set<String> _made = {};
-
-  Future<void> _report(bool arabic) async {
-    setState(() => _busy = true);
-    try {
-      await FleetService.I.generateReport(widget.day['id'], arabic: arabic);
-      _made.add(arabic ? 'ar' : 'en');
-      if (mounted) snack(context, 'Report saved. The office can open it in the portal.');
-    } catch (e) {
-      if (mounted) snack(context, e.toString(), error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -739,15 +726,17 @@ class _FleetDaySummaryPageState extends State<FleetDaySummaryPage> {
           row(tr('Items collected'), '${day['itemsCollected'] ?? 0}${(day['itemsRejected'] ?? 0) > 0 ? ' · ${day['itemsRejected']} ${tr('rejected')}' : ''}'),
         ])),
         const SizedBox(height: 16),
-        const Text('Day report', style: TextStyle(fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        Row(children: [
-          Expanded(child: FilledButton.tonalIcon(onPressed: _busy ? null : () => _report(false),
-              icon: Icon(_made.contains('en') ? Icons.check : Icons.picture_as_pdf_outlined), label: const Text('Generate report'))),
-          const SizedBox(width: 8),
-          Expanded(child: FilledButton.tonalIcon(onPressed: _busy ? null : () => _report(true),
-              icon: Icon(_made.contains('ar') ? Icons.check : Icons.picture_as_pdf_outlined), label: const Text('التقرير بالعربية'))),
-        ]),
+        Panel(child: Row(children: [
+          const Icon(Icons.picture_as_pdf_outlined, color: Brand.primary), const SizedBox(width: 10),
+          const Expanded(child: Text('The day report (English and Arabic) was made automatically. Corrections today update it by themselves.',
+              style: TextStyle(color: Brand.ink2))),
+        ])),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FleetReportViewPage(dayId: day['id'] as String))),
+          icon: const Icon(Icons.description_outlined), label: const Text('View the report'),
+        ),
         const SizedBox(height: 20),
         FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
       ]),
@@ -866,6 +855,209 @@ class _FleetSchedulePageState extends State<FleetSchedulePage> {
             }),
         ]),
       ),
+    );
+  }
+}
+
+
+// =====================================================================================================
+// v0.12.3: the day report inside the app (one report, English and Arabic together)
+// =====================================================================================================
+class FleetReportViewPage extends StatefulWidget {
+  final String dayId;
+  const FleetReportViewPage({super.key, required this.dayId});
+  @override
+  State<FleetReportViewPage> createState() => _FleetReportViewPageState();
+}
+
+class _FleetReportViewPageState extends State<FleetReportViewPage> {
+  final _c = WebViewController();
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _c.setJavaScriptMode(JavaScriptMode.unrestricted);
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final html = utf8.decode(await Api.bytes('/api/fleet/days/${widget.dayId}/report'));
+      await _c.loadHtmlString(html);
+    } catch (e) {
+      _error = e.toString();
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Day report')),
+        body: _error != null
+            ? Padding(padding: const EdgeInsets.all(20), child: Text(_error!, style: const TextStyle(color: Brand.bad)))
+            : Stack(children: [WebViewWidget(controller: _c), if (_loading) const Center(child: CircularProgressIndicator())]),
+      );
+}
+
+// =====================================================================================================
+// v0.12.3: my working days, with same-day corrections (outcomes and items) that update the report
+// =====================================================================================================
+class FleetMyDaysPage extends StatefulWidget {
+  const FleetMyDaysPage({super.key});
+  @override
+  State<FleetMyDaysPage> createState() => _FleetMyDaysPageState();
+}
+
+class _FleetMyDaysPageState extends State<FleetMyDaysPage> {
+  List<Map<String, dynamic>>? _days;
+  String? _error;
+
+  @override
+  void initState() { super.initState(); _load(); }
+
+  Future<void> _load() async {
+    try {
+      final from = _ymd(DateTime.now().subtract(const Duration(days: 45)));
+      final r = await Api.get('/api/fleet/days?from=$from&to=${_ymd(DateTime.now())}');
+      if (mounted) setState(() => _days = (r as List).map((e) => Map<String, dynamic>.from(e)).toList());
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const BrandTitle('My days')),
+        body: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+            if (_error != null) Text(_error!, style: const TextStyle(color: Brand.bad)),
+            if (_days == null && _error == null) const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator())),
+            if (_days != null && _days!.isEmpty) const Panel(child: Text('No working days yet.', style: TextStyle(color: Brand.ink2))),
+            ...?_days?.map((d) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Panel(
+                    padding: const EdgeInsets.all(14),
+                    onTap: d['status'] == 'Active'
+                        ? null
+                        : () async { await Navigator.push(context, MaterialPageRoute(builder: (_) => FleetDayReviewPage(dayId: d['id'] as String))); _load(); },
+                    child: Row(children: [
+                      const Icon(Icons.local_shipping_outlined, color: Brand.primary), const SizedBox(width: 12),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${_dayLabel(d['startUtc'])} · ${d['vehicle']?['plateNo'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+                        Text('${_hm(d['startUtc'])} → ${d['endUtc'] == null ? '…' : _hm(d['endUtc'])} · ${d['collected']} / ${d['jobsTotal']} ${tr('collected')} · ${d['itemsCollected'] ?? 0} ${tr('items')}',
+                            style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+                      ])),
+                      if (d['status'] == 'Active') const Text('Out now', style: TextStyle(color: Brand.ok, fontWeight: FontWeight.w700))
+                      else const Icon(Icons.chevron_right),
+                    ]),
+                  ),
+                )),
+          ]),
+        ),
+      );
+}
+
+String _dayLabel(dynamic utc) {
+  var t = '${utc ?? ''}';
+  if (t.isNotEmpty && !RegExp(r'(Z|[+-]\d\d:?\d\d)$').hasMatch(t)) t = '${t}Z';
+  final d = DateTime.tryParse(t)?.toLocal();
+  return d == null ? '—' : DateFormat('EEE d MMM').format(d);
+}
+
+bool _sameDay(dynamic utc) {
+  var t = '${utc ?? ''}';
+  if (t.isNotEmpty && !RegExp(r'(Z|[+-]\d\d:?\d\d)$').hasMatch(t)) t = '${t}Z';
+  final d = DateTime.tryParse(t)?.toLocal();
+  return d != null && _ymd(d) == _ymd(DateTime.now());
+}
+
+class FleetDayReviewPage extends StatefulWidget {
+  final String dayId;
+  const FleetDayReviewPage({super.key, required this.dayId});
+  @override
+  State<FleetDayReviewPage> createState() => _FleetDayReviewPageState();
+}
+
+class _FleetDayReviewPageState extends State<FleetDayReviewPage> {
+  Map<String, dynamic>? _d;
+  String? _error;
+
+  @override
+  void initState() { super.initState(); _load(); }
+
+  Future<void> _load() async {
+    try {
+      final r = Map<String, dynamic>.from(await Api.get('/api/fleet/days/${widget.dayId}') as Map);
+      if (mounted) setState(() => _d = r);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = _d;
+    final canFix = d != null && _sameDay(d['startUtc']) && FleetService.I.role != 'Helper';
+    final jobs = d == null ? const <Map<String, dynamic>>[] : (d['jobs'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+    return Scaffold(
+      appBar: AppBar(title: Text(d == null ? tr('Working day') : '${_dayLabel(d['startUtc'])} · ${d['vehicle']?['plateNo'] ?? ''}')),
+      body: d == null
+          ? Center(child: _error != null ? Text(_error!, style: const TextStyle(color: Brand.bad)) : const CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FleetReportViewPage(dayId: widget.dayId))),
+                  icon: const Icon(Icons.description_outlined), label: const Text('View the report'),
+                ),
+                const SizedBox(height: 10),
+                Panel(child: Text(canFix
+                    ? tr('You can still correct today\'s donors and items. The report updates by itself.')
+                    : tr('This day is closed. Ask the supervisor for any correction.'), style: const TextStyle(color: Brand.ink2))),
+                const SizedBox(height: 10),
+                ...jobs.asMap().entries.map((e) {
+                  final j = e.value;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Panel(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Row(children: [
+                          Expanded(child: Text('${e.key + 1}. ${j['donorName']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5))),
+                          _chip(j['status']),
+                        ]),
+                        Text('${tr('Items')}: ${j['itemsCollected'] ?? 0} · ${tr('rejected')}: ${j['itemsRejected'] ?? 0}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+                        if (canFix) ...[
+                          const SizedBox(height: 8),
+                          Row(children: [
+                            Expanded(child: OutlinedButton.icon(
+                              onPressed: () async {
+                                await Navigator.push(context, MaterialPageRoute(builder: (_) => FleetItemsPage(job: j)));
+                                _load();
+                              },
+                              icon: const Icon(Icons.inventory_2_outlined, size: 18), label: const Text('Items'))),
+                            const SizedBox(width: 8),
+                            Expanded(child: OutlinedButton.icon(
+                              onPressed: () async {
+                                await showModalBottomSheet<bool>(context: context, isScrollControlled: true, useSafeArea: true,
+                                    builder: (_) => _OutcomeSheet(job: j, onItems: () async {
+                                      await Navigator.push(context, MaterialPageRoute(builder: (_) => FleetItemsPage(job: j)));
+                                    }));
+                                _load();
+                              },
+                              icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('Outcome'))),
+                          ]),
+                        ],
+                      ]),
+                    ),
+                  );
+                }),
+              ]),
+            ),
     );
   }
 }
