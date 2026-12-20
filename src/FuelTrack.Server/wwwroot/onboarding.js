@@ -218,7 +218,7 @@ async function renderCarSetup() {
 function tourSteps() {
   const office = isOffice();
   const steps = [
-    { text: `Welcome to FuelTrack, ${(S.me.fullName || '').split(' ')[0]}. This short tour shows where everything is.` },
+    { text: `Welcome to Tarahum Logistics, ${(S.me.fullName || '').split(' ')[0]}. This short tour shows where everything is.` },
     { sel: '.nav a[href="#/me"]', text: 'My dashboard: your trips, the Tarahum fuel in your car, your allowance and your requests at a glance.' },
   ];
   if (office) steps.push({ sel: '.nav a[href="#/overview"]', text: 'Overview: every driver you are responsible for, with anything that needs attention first.' });
@@ -237,7 +237,7 @@ function tourSteps() {
   steps.push(
     { sel: '#bell', text: 'Notifications: approvals, top-ups and messages appear here.' },
     { sel: '.topbar .lang-switch', text: 'Switch between English and Arabic at any time.' },
-    { sel: '#tourBtn', text: 'You are ready. Record trips and fuel bills with the FuelTrack app on your phone. Press ? to see this tour again.' },
+    { sel: '#tourBtn', text: 'You are ready. Record trips and fuel bills with the Tarahum Logistics app on your phone. Press ? to see this tour again.' },
   );
   return steps;
 }

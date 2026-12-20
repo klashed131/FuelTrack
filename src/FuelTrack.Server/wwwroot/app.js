@@ -326,7 +326,7 @@ function brandLogo(cls = 'org-logo', dark = false) {
 }
 async function loadBranding() {
   try { const b = await (await fetch('/api/branding')).json(); S.brand = { ...S.brand, ...b, v: Date.now() }; } catch { /* keep defaults */ }
-  document.title = 'FuelTrack · ' + S.brand.organizationName;
+  document.title = 'Tarahum Logistics · ' + S.brand.organizationName;
 }
 
 function renderLogin() {
@@ -335,7 +335,7 @@ function renderLogin() {
       <img class="hero-logo" src="img/logo-white.png" alt="${esc(S.brand.organizationName)}">
       <div class="hero-text">
         <div class="eyebrow">${esc(S.brand.organizationName)}</div>
-        <h1>FuelTrack</h1>
+        <h1>Tarahum Logistics</h1>
         <p class="hero-sub">Fleet &amp; Fuel Management Portal</p>
       </div>
       <div class="hero-foot">${esc(S.brand.copyright)}</div>
@@ -397,7 +397,7 @@ function renderShell(active) {
   const initials = (S.me.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
   app.innerHTML = `<div class="shell">
     <aside class="side">
-      <div class="side-org"><img class="side-logo" src="img/logo-white.png" alt="${esc(S.brand.organizationName)}"><div class="app-name"><span>FuelTrack</span>Fuel &amp; trip control</div></div>
+      <div class="side-org"><img class="side-logo" src="img/logo-white.png" alt="${esc(S.brand.organizationName)}"><div class="app-name"><span>Tarahum Logistics</span>${tr('Fleet, fuel & collections')}</div></div>
       <nav class="nav">${nav}</nav>
       <div class="side-phone">
         <div class="side-me"><div class="avatar">${esc(initials)}</div><div><b>${esc(S.me.fullName)}</b><div class="small">${esc(S.me.employeeNo)}</div></div></div>
@@ -408,7 +408,7 @@ function renderShell(active) {
     <div class="main">
       <div class="topbar">
         <button class="ghost menu-btn" id="menuBtn" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-        <div class="tb-title"><div class="tb-page">${esc((NAV.find((n) => n.id === active) || {}).label || 'FuelTrack')}</div>
+        <div class="tb-title"><div class="tb-page">${esc((NAV.find((n) => n.id === active) || {}).label || 'Tarahum Logistics')}</div>
           <div class="tb-date">${new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
         <div class="spacer"></div>
         ${langSwitch()}
@@ -419,9 +419,9 @@ function renderShell(active) {
         <img class="tb-logo" src="img/logo.png" alt="${esc(S.brand.organizationName)}">
       </div>
       <div class="side-shade" id="shade"></div>
-      <div class="print-only print-head"><div class="ph-text"><b>${esc(S.brand.organizationName)}</b> · FuelTrack report</div>${brandLogo('print-logo')}</div><img class="print-only print-wm" src="img/emblem.png" alt="">
+      <div class="print-only print-head"><div class="ph-text"><b>${esc(S.brand.organizationName)}</b> · Tarahum Logistics report</div>${brandLogo('print-logo')}</div><img class="print-only print-wm" src="img/emblem.png" alt="">
       <div class="content" id="content"></div>
-      <footer class="app-foot">${esc(S.brand.copyright)} · FuelTrack, developed by ${DEVELOPER}</footer>
+      <footer class="app-foot">${esc(S.brand.copyright)} · Tarahum Logistics, developed by ${DEVELOPER}</footer>
     </div></div>`;
   wireLangSwitch(app);
   // Phone: the menu slides in from the side
@@ -1339,7 +1339,7 @@ function importEmployees(current) {
       const hasNo = (no) => rows.some((r) => r.employeeNo.toUpperCase() === no);
       const demo = await api('/api/admin/demo-data').catch(() => ({ exists: false }));
       modal('Import employees', `
-        <p><b>${rows.length}</b> employees found in <b>${esc(file.name)}</b>: <b>${newCount}</b> new, <b>${rows.length - newCount}</b> already in FuelTrack (their details will be updated).</p>
+        <p><b>${rows.length}</b> employees found in <b>${esc(file.name)}</b>: <b>${newCount}</b> new, <b>${rows.length - newCount}</b> already in Tarahum Logistics (their details will be updated).</p>
         <div class="form">
           ${field('Procurement manager (2nd approval)', `<select name="procurementManagerNo"><option value="">— none —</option>${opts}</select>`)}
           ${field('Procurement (loads the card)', `<select name="procurementNo"><option value="">— none —</option>${opts}</select>`)}
@@ -1515,7 +1515,7 @@ async function pagePrices(el) {
   el.innerHTML = `
     <div class="page-head"><div><h1>Fuel prices</h1><div class="muted">Official UAE prices in AED per litre · checked automatically each month</div></div>
       <div class="spacer"></div><button id="check">Check online now</button></div>
-    <div class="notice" style="margin-bottom:16px">🔄 <b>Automatic:</b> the UAE announces next month’s prices on the last day of each month. FuelTrack searches trusted UAE news outlets every hour around the change of month and saves the prices only when <b>two independent sources agree</b>. Otherwise it asks you to confirm below. Trips and bills are re-calculated automatically when a price is saved.</div>
+    <div class="notice" style="margin-bottom:16px">🔄 <b>Automatic:</b> the UAE announces next month’s prices on the last day of each month. Tarahum Logistics searches trusted UAE news outlets every hour around the change of month and saves the prices only when <b>two independent sources agree</b>. Otherwise it asks you to confirm below. Trips and bills are re-calculated automatically when a price is saved.</div>
     ${sugg.map((g) => `<div class="card sugg"><h2>Please confirm prices for ${monthLabel(g.month)}</h2>
       <p class="muted">Found online but not confirmed by two sources:</p><ul>${g.sources.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
       <div class="form" data-sugg="${g.month}">${Object.entries(GRADES).map(([k, v]) => field(v, `<input name="${k}" data-type="number" type="number" step="0.01" value="${g.prices[k] ?? ''}">`)).join('')}</div>
@@ -1606,6 +1606,7 @@ async function pageSettings(el) {
             ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK4">', 'full')}
             ${field('Gemini model (auto = newest and best)', '<input name="geminiModel" id="aiGM" placeholder="auto">')}
             ${field('Value of donated items (% of the estimate)', '<input name="valuePercent" id="aiVP" type="number" min="10" max="200" step="5">')}
+            ${field('Tarahum AI quality', `<select name="quality" id="aiQ"><option value="smart">${tr('Smart mix – quick live camera, strongest model for kept photos and prices (recommended)')}</option><option value="economy">${tr('Economy – lowest cost')}</option><option value="balanced">${tr('Balanced')}</option><option value="best">${tr('Best accuracy – highest cost')}</option></select>`)}
             ${field('Live prices on the camera', `<select name="livePrices" id="aiLP"><option value="auto">${tr('Auto – while Gemini allows (recommended)')}</option><option value="on">${tr('Always')}</option><option value="off">${tr('Off – names on the iPhone, details when captured')}</option></select>`)}
             <div class="full small muted">${tr('Optional paid services (used instead of Gemini when set):')}</div>
             ${field('Anthropic (Claude) API key', '<input name="anthropicApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK1">', 'full')}
@@ -1640,7 +1641,7 @@ async function pageSettings(el) {
   };
   if ($('#aif')) {
     api('/api/fleet/ai-settings').then((a) => {
-      $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || ''; $('#aiVP').value = a.valuePercent ?? 100; $('#aiLP').value = a.livePrices || 'auto';
+      $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || ''; $('#aiVP').value = a.valuePercent ?? 100; $('#aiLP').value = a.livePrices || 'auto'; $('#aiQ').value = a.quality || 'smart';
       $('#aiK4').placeholder = a.geminiKey || 'not set';
       $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set';
       $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
@@ -1860,7 +1861,7 @@ async function pageReports(el, _id, q) {
   const qs = new URLSearchParams({ type, from, to, ...(emp ? { employeeId: emp } : {}), ...(st ? { status: st } : {}), ...(dep ? { department: dep } : {}) });
   if ($('#pack')) $('#pack').onclick = async () => {
     const b = $('#pack'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Preparing…';
-    await download('/api/reports/bills-pack?' + new URLSearchParams({ from, to, ...(emp ? { employeeId: emp } : {}) }), `FuelTrack bills ${label}.zip`);
+    await download('/api/reports/bills-pack?' + new URLSearchParams({ from, to, ...(emp ? { employeeId: emp } : {}) }), `Tarahum Logistics bills ${label}.zip`);
     b.disabled = false; b.textContent = tr('Download bills pack (photos + audit)');
   };
   if (type === 'driving') return usageReport($('#rpt'), from, to, emp, label, people);
@@ -1881,7 +1882,7 @@ async function pageReports(el, _id, q) {
     const lines = [csvCols.map((c) => cell(tr(c[0]))).join(','), ...rows.map((r) => csvCols.map((c) => cell(tr(String(c[3](r) ?? '')))).join(','))];
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-    a.download = `FuelTrack ${typeLabel} ${type === 'cards' ? fmtDate(new Date().toISOString()) : label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
+    a.download = `Tarahum Logistics ${typeLabel} ${type === 'cards' ? fmtDate(new Date().toISOString()) : label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
     a.click();
   };
 }
@@ -1958,7 +1959,7 @@ async function usageReport(box, from, to, emp, label, people) {
     if (r.byStaff) { lines.push(''); lines.push(['Staff', ...head.slice(1, 21)].map((h) => cell(tr(h))).join(',')); r.byStaff.forEach((x) => lines.push(row(x.name, x.summary).map(cell).join(','))); }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-    a.download = `FuelTrack usage ${who} ${label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
+    a.download = `Tarahum Logistics usage ${who} ${label}.csv`.replace(/[\\/:*?"<>|]/g, '-');
     a.click();
   };
 }

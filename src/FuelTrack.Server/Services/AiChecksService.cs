@@ -45,6 +45,18 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             db.AppSettings.Add(new AppSetting { Key = "Maint.OdoAi.v0.13.7", Value = DateTime.UtcNow.ToString("o") });
             await db.SaveChangesAsync(ct);
         }
+        // v0.13.25: odometer photos flagged while only weaker free models answered are checked once more by the stronger model
+        if (!await db.AppSettings.AnyAsync(x => x.Key == "Maint.OdoAi.v0.13.25", ct))
+        {
+            var recent = DateTime.UtcNow.AddDays(-14);
+            foreach (var d in await db.FleetDays.Where(d => d.CreatedUtc > recent && (d.AiStartStatus == "Suspicious" || d.AiEndStatus == "Suspicious")).ToListAsync(ct))
+            {
+                if (d.AiStartStatus == "Suspicious") d.AiStartStatus = null;
+                if (d.AiEndStatus == "Suspicious") d.AiEndStatus = null;
+            }
+            db.AppSettings.Add(new AppSetting { Key = "Maint.OdoAi.v0.13.25", Value = DateTime.UtcNow.ToString("o") });
+            await db.SaveChangesAsync(ct);
+        }
         if (!await ai.VisionReadyAsync(ct)) return;
         // v0.13.21: someone is using the live camera - these checks wait so the camera keeps the free Gemini limits
         if (DateTime.UtcNow < AiService.CameraActiveUntil) return;

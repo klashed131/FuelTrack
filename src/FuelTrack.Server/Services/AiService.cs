@@ -34,6 +34,9 @@ public record AiSettings
     public int ValuePercent { get; init; } = 100;
     /// <summary>v0.13.24: live prices on the camera - "auto" (while Gemini has allowance or credit), "on" (always), "off".</summary>
     public string LivePrices { get; init; } = "auto";
+    /// <summary>v0.13.25 (agreed: smart mix): which Gemini models are used - "smart" (quick, low-cost model for the live
+    /// camera; the strongest Flash for kept photos, bills, odometers and prices), "economy", "balanced", "best".</summary>
+    public string Quality { get; init; } = "smart";
 }
 
 public record ItemGroup(string Category, string? CategoryAr, string? Description, string? DescriptionAr, string? Brand, string? Size,
@@ -686,7 +689,21 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         if (fast) ranked = ranked.Where(m => !m.Contains("pro")).Concat(ranked.Where(m => m.Contains("pro"))).ToList();   // short jobs: Flash first
         if (liteFirst) ranked = ranked.Where(m => m.Contains("lite")).Concat(ranked.Where(m => !m.Contains("lite") && !m.Contains("pro"))).ToList();   // live camera: quickest
         var list = auto ? ranked : new[] { chosen }.Concat(ranked.Where(m => m != chosen)).ToList();
-        if (camera && cameraModels is { Count: > 0 } pool)
+        if (webSearch)   // v0.13.10: Google Search with a free key works on Gemini 2.5 Flash / Flash-Lite
+            list = list.Where(m => m.Contains("2.5-flash") && !m.Contains("lite")).Concat(list.Where(m => m.Contains("2.5-flash-lite")))
+                .Concat(new[] { "gemini-2.5-flash" }).Concat(list).Distinct().ToList();
+        if (auto)
+        {
+            // v0.13.25: the quality setting decides which model is tried first (the others stay as fallbacks)
+            var want = Preferred(s.Quality, camera);
+            var first = want.Select(p => ranked.FirstOrDefault(m => Matches(m, p)) ?? (cameraModels ?? []).FirstOrDefault(m => Matches(m, p)))
+                .Where(m => m is not null).Select(m => m!).Distinct().ToList();
+            if (first.Count > 0)
+            {
+                list = first.Concat(list.Where(m => !first.Contains(m))).ToList();   // with web search too (paid keys search on every model)
+            }
+        }
+        if (camera && cameraModels is { Count: > 0 } pool && s.Quality == "free")
         {
             // v0.13.21: each free model has its own per-minute allowance; the camera takes turns over all of them, Google's
             // camera model (Robotics ER 2) first, so a few seconds of camera use no longer blocks one model after another
@@ -697,9 +714,6 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             // receipts, odometer and pricing keep the strongest models: the camera uses them only as a last resort
             list = robo.Concat(rotated).Concat(list.Where(m => !pool.Contains(m))).Distinct().ToList();
         }
-        if (webSearch)   // v0.13.10: Google Search with a free key works on Gemini 2.5 Flash / Flash-Lite
-            list = list.Where(m => m.Contains("2.5-flash") && !m.Contains("lite")).Concat(list.Where(m => m.Contains("2.5-flash-lite")))
-                .Concat(new[] { "gemini-2.5-flash" }).Concat(list).Distinct().ToList();
         int status = 0; string err = "no Gemini model answered";
         var tries = 0;
         foreach (var model in list)
@@ -734,6 +748,24 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         };
         LastTranscribeError = LastGeminiError;
         return null;
+    }
+
+    /// <summary>Model families in the order they are tried, by quality setting and job.</summary>
+    private static string[] Preferred(string? quality, bool camera) => (quality ?? "smart") switch
+    {
+        "economy" => ["2.5-flash-lite", "3.1-flash-lite"],
+        "balanced" => camera ? ["3.1-flash-lite", "2.5-flash-lite"] : ["3-flash", "3.1-flash-lite"],
+        "best" => camera ? ["3-flash", "3.1-flash-lite"] : ["3.5-flash", "3-flash"],
+        _ => camera ? ["3.1-flash-lite", "2.5-flash-lite"] : ["3.5-flash", "3-flash"],
+    };
+
+    /// <summary>"3-flash" matches gemini-3-flash(-preview) but not gemini-3.5-flash; "-flash" never matches a flash-lite model.</summary>
+    private static bool Matches(string model, string family)
+    {
+        var i = model.IndexOf("gemini-" + family, StringComparison.Ordinal);
+        if (i < 0) return false;
+        var rest = model[(i + 7 + family.Length)..];
+        return family.EndsWith("lite") || !rest.StartsWith("-lite");
     }
 
     /// <summary>v0.13.21: how long a model is skipped. A per-minute limit only for a minute (it was 30 minutes, which wasted the

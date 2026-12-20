@@ -230,8 +230,10 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         foreach (var photo in items.GroupBy(i => i.PhotoId))
         {
             var list = photo.ToList();
-            var handTouched = list.Any(i => i.ValueEditedByUser || (i.Confirmed && i.AiJson != null) || (i.AiJson == null && (i.Category != "Item" || i.Count != 1)));
             var unrecognised = list.All(i => i.AiJson == null);
+            // v0.13.25: a photo Tarahum AI never read is always read when asked (a count the team typed is kept); before, such a
+            // photo was skipped as "checked by hand" while the page still said "not recognised"
+            var handTouched = !unrecognised && list.Any(i => i.ValueEditedByUser || (i.Confirmed && i.AiJson != null));
             if (handTouched || (!all && !unrecognised)) continue;
             var full = files.FullPath(list[0].PhotoPath!);
             if (!File.Exists(full)) { failed++; continue; }
@@ -252,6 +254,8 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
             var list = photos[n].Items;
             if (groups is null || groups.Count == 0) { failed++; continue; }
             var first = list[0];
+            // the team typed how many there are on an unread photo: that count is kept when Tarahum AI sees one group
+            var teamCount = list.All(i => i.AiJson == null) && list.Count == 1 && list[0].Count != 1 ? list[0].Count : (int?)null;
             db.FleetItems.RemoveRange(list);
             foreach (var g in groups)
             {
@@ -261,7 +265,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
                     Id = Guid.NewGuid(), JobId = first.JobId, DayId = first.DayId, PhotoId = first.PhotoId, PhotoPath = first.PhotoPath,
                     Category = Trim(g.Category, 100), CategoryAr = Trim(g.CategoryAr, 100), Description = Trim(g.Description, 300),
                     DescriptionAr = Trim(g.DescriptionAr, 300), Brand = Trim(g.Brand, 100), Size = Trim(g.Size, 100),
-                    Count = g.Count, AiCount = g.Count, AiScore = g.Score, Condition = cond, ByEmployeeId = first.ByEmployeeId,
+                    Count = teamCount is int tc && groups.Count == 1 ? tc : g.Count, AiCount = g.Count, AiScore = g.Score, Condition = cond, ByEmployeeId = first.ByEmployeeId,
                     AiJson = System.Text.Json.JsonSerializer.Serialize(g),
                 };
                 if (cond == ItemCondition.Rejected) item.RejectReason = FleetCalc.MatchReason(g.ConditionNote) is var r && r != RejectReason.Other ? r : RejectReason.NotFitToDistribute;
