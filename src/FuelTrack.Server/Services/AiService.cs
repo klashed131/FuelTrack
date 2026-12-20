@@ -333,9 +333,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         LastGeminiError = status switch
         {
             0 => "the server could not reach Google (internet)",
-            400 when err.Contains("API key", StringComparison.OrdinalIgnoreCase) || err.Contains("API_KEY", StringComparison.Ordinal) =>
-                "the Gemini key was refused (check it in Settings → AI services)",
-            401 or 403 => "the Gemini key was refused (check it in Settings → AI services)",
+            _ when KeyProblem(err) => "the Gemini key was refused (check it in Settings → AI services)",
             429 => "the free Gemini limit for now is used up (try again in a minute)",
             _ => $"Gemini said: {(err.Length > 160 ? err[..160] : err)}",
         };
@@ -391,8 +389,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         }
     }
 
+    /// <summary>Worth trying another model: busy, free limit used up, or this model not allowed for the key (the key itself is fine).</summary>
     private static bool Busy(int status, string err) => status is 429 or 500 or 503 or 504
-        || err.Contains("high demand", StringComparison.OrdinalIgnoreCase) || err.Contains("overloaded", StringComparison.OrdinalIgnoreCase);
+        || err.Contains("high demand", StringComparison.OrdinalIgnoreCase) || err.Contains("overloaded", StringComparison.OrdinalIgnoreCase)
+        || (status is 400 or 403 or 404 && !KeyProblem(err));
+    private static bool KeyProblem(string err) =>
+        err.Contains("API key not valid", StringComparison.OrdinalIgnoreCase) || err.Contains("API_KEY_INVALID", StringComparison.Ordinal)
+        || err.Contains("API key expired", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Other Flash / Flash-Lite models to try when one is busy (newest first), from Google's list, with known names as backup.</summary>
     private async Task<List<string>> FreeModelsAsync(string key, CancellationToken ct)
