@@ -1606,6 +1606,7 @@ async function pageSettings(el) {
             ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK4">', 'full')}
             ${field('Gemini model (auto = newest and best)', '<input name="geminiModel" id="aiGM" placeholder="auto">')}
             ${field('Value of donated items (% of the estimate)', '<input name="valuePercent" id="aiVP" type="number" min="10" max="200" step="5">')}
+            ${field('Live prices on the camera', `<select name="livePrices" id="aiLP"><option value="auto">${tr('Auto – while Gemini allows (recommended)')}</option><option value="on">${tr('Always')}</option><option value="off">${tr('Off – names on the iPhone, details when captured')}</option></select>`)}
             <div class="full small muted">${tr('Optional paid services (used instead of Gemini when set):')}</div>
             ${field('Anthropic (Claude) API key', '<input name="anthropicApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK1">', 'full')}
             ${field('Claude model', '<input name="model" id="aiM">')}
@@ -1639,7 +1640,7 @@ async function pageSettings(el) {
   };
   if ($('#aif')) {
     api('/api/fleet/ai-settings').then((a) => {
-      $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || ''; $('#aiVP').value = a.valuePercent ?? 100;
+      $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || ''; $('#aiVP').value = a.valuePercent ?? 100; $('#aiLP').value = a.livePrices || 'auto';
       $('#aiK4').placeholder = a.geminiKey || 'not set';
       $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set';
       $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;

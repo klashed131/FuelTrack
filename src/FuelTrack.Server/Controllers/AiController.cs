@@ -17,6 +17,9 @@ public class AiController(AiService ai) : ControllerBase
     /// <summary>v0.13.13: live item camera. A small frame (about 640 px) every few seconds: items in view with a box, type,
     /// brand, condition and value. Limited per person (one frame every 2.5 s, 800 a day) so the free Gemini limit stays
     /// available for the real readings of the photos.</summary>
+    private static DateTime pausedUntil = DateTime.MinValue;
+    private static string? pausedWhy;
+
     [HttpPost("live-scan")]
     [RequestSizeLimit(3_000_000)]
     public async Task<IActionResult> LiveScan(IFormFile frame, [FromQuery] bool single, CancellationToken ct)
@@ -26,13 +29,31 @@ public class AiController(AiService ai) : ControllerBase
         var u = liveUse.GetValueOrDefault(me);
         if (u.Day != today) u = (DateTime.MinValue, today, 0);
         if (DateTime.UtcNow - u.Last < TimeSpan.FromSeconds(single ? 0.5 : 0.9)) return Ok(new { ok = false, wait = true });
+        // v0.13.24: live prices switch by themselves - while Gemini's allowance or credit is used up the camera shows the
+        // iPhone's own names and the details come when an item is captured; live prices come back when Google allows again
+        var mode = (await ai.GetSettingsAsync(ct)).LivePrices;
+        if (mode == "off") return Ok(new { ok = false, paused = true, retryIn = 300, message = "Live prices are off (Settings → AI services)." });
+        if (mode != "on" && DateTime.UtcNow < pausedUntil)
+            return Ok(new { ok = false, paused = true, retryIn = (int)Math.Max(15, (pausedUntil - DateTime.UtcNow).TotalSeconds), message = pausedWhy });
         if (u.Count >= 1000) return Ok(new { ok = false, message = "Live reading is paused for today. Photos are still read by Tarahum AI." });
         liveUse[me] = (DateTime.UtcNow, today, u.Count + 1);
         if (!await ai.VisionReadyAsync(ct)) return Ok(new { ok = false, message = "Tarahum AI is not set up." });
         await using var ms = new MemoryStream();
         await frame.CopyToAsync(ms, ct);
         var items = await ai.LiveScanAsync(ms.ToArray(), ct, single, me);
-        if (items is null) return Ok(new { ok = false, message = AiService.LastGeminiError });
+        if (items is null)
+        {
+            if (mode != "on" && AiService.LastGeminiStatus is 429 or 402)
+            {
+                var now = DateTime.UtcNow;
+                var noon = now.Date.AddHours(8);   // Google resets daily limits at midnight Pacific = 12:00 noon in Dubai
+                pausedUntil = AiService.LastGeminiStatus == 402 ? now.AddMinutes(10)
+                    : AiService.LastGeminiDaily ? (noon > now ? noon : noon.AddDays(1)) : now.AddSeconds(60);
+                pausedWhy = AiService.LastGeminiError;
+                return Ok(new { ok = false, paused = true, retryIn = (int)(pausedUntil - now).TotalSeconds, message = pausedWhy });
+            }
+            return Ok(new { ok = false, message = AiService.LastGeminiError });
+        }
         return Ok(new { ok = true, engine = AiService.LastLiveEngine, took = AiService.LastLiveMs, items = items.Select(i => new { box = i.Box, i.Type, i.Brand, i.Score, i.ValueLowAed, i.ValueHighAed, i.Branded, i.Electrical, i.Count }) });
     }
 

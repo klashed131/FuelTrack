@@ -85,6 +85,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private var known: [Known] = []
   private var centrePrint: VNFeaturePrintObservation?
   private var centreHit: Known?
+  // v0.13.24: live prices paused by the server (Gemini allowance or credit used up, or switched off) – iPhone names only
+  private var pausedUntil = Date.distantPast
 
   // main thread
   private var layers: [Int: (frame: CAShapeLayer, card: UIVisualEffectView, stack: UIStackView, title: UILabel, line: UILabel)] = [:]
@@ -459,7 +461,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
       if let was = centreAtScan { newCentre = iou(was, c.box) < 0.5 || turned > 0.15 } else { newCentre = true }
     }
     let retry: Bool = lastFailed && sinceScan > 2.5 && centre != nil && centreKnown == nil
-    let ready: Bool = still && !scanning && sinceScan > 0.6 && !baseUrl.isEmpty
+    let paused = now < pausedUntil
+    let ready: Bool = still && !scanning && sinceScan > 0.6 && !baseUrl.isEmpty && !paused
     if (newCentre || retry) && ready, let c = centre {
       let crop = c.box.insetBy(dx: -c.box.width * 0.06, dy: -c.box.height * 0.06).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
       if let jpeg = cropJpeg(pb, box: crop, maxSide: 512) {
@@ -498,9 +501,14 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         snapshot = [Shown(id: -1, box: c.box, title: k.title, line: k.line, focus: true, hint: k.title)]
       } else {
         let nm = centreName.flatMap { iou($0.box, c.box) > 0.4 ? $0.name : nil }
-        let reading = scanning || newCentre
+        if paused {
+          // live prices paused: the iPhone's own name; brand, condition and price come when the item is captured
+          snapshot = [Shown(id: -1, box: c.box, title: nm ?? L("Tap to capture this item", "اضغط لتصوير هذه المادة"),
+                            line: L("✦ details from Tarahum AI when you tap", "✦ التفاصيل من ذكاء تراحم عند الضغط"), focus: true, hint: nm ?? "")]
+        }
+        let reading = !paused && (scanning || newCentre)
         let err = lastFailed ? failText : nil
-        if nm != nil || reading || err != nil {
+        if !paused && (nm != nil || reading || err != nil) {
           snapshot = [Shown(id: -1, box: c.box, title: nm ?? L("✦ Tarahum AI is reading…", "✦ ذكاء تراحم يقرأ…"),
                             line: err.map { "⚠︎ " + $0 } ?? (nm != nil && reading ? L("✦ checking brand, condition and price…", "✦ جارٍ فحص العلامة والحالة والسعر…") : ""),
                             focus: true, hint: nm ?? "")]
@@ -698,7 +706,13 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         DispatchQueue.main.async { self.setBadge(t) }
       }
       if json["ok"] as? Bool != true {
-        if json["wait"] as? Bool == true { done(nil); return }   // too soon after the last reading: simply tried again
+        if json["wait"] as? Bool == true { done(nil); return }
+        if json["paused"] as? Bool == true {
+          let secs = (json["retryIn"] as? NSNumber)?.doubleValue ?? 60
+          self.queue.async { self.pausedUntil = Date().addingTimeInterval(max(15, secs)); self.failText = nil }
+          DispatchQueue.main.async { self.setBadge(self.L("on-phone names", "أسماء من الهاتف")) }
+          done([]); return
+        }   // too soon after the last reading: simply tried again
         fail((json["message"] as? String) ?? (json["error"] as? String) ?? self.L("Tarahum AI did not answer", "لم يُجب ذكاء تراحم"))
         return
       }

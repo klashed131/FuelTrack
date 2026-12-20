@@ -32,6 +32,8 @@ public record AiSettings
     public string GeminiModel { get; init; } = "auto";
     /// <summary>Charity valuation: % of the computed value counted for donated items (100 = as computed).</summary>
     public int ValuePercent { get; init; } = 100;
+    /// <summary>v0.13.24: live prices on the camera - "auto" (while Gemini has allowance or credit), "on" (always), "off".</summary>
+    public string LivePrices { get; init; } = "auto";
 }
 
 public record ItemGroup(string Category, string? CategoryAr, string? Description, string? DescriptionAr, string? Brand, string? Size,
@@ -659,6 +661,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
 
     /// <summary>Why the last Gemini request failed (for messages), or null.</summary>
     public static string? LastGeminiError { get; private set; }
+    public static int LastGeminiStatus { get; private set; }
+    public static bool LastGeminiDaily { get; private set; }
 
     /// <summary>The Gemini model that answered last (shown in Settings and on what the AI filled in).</summary>
     private static string? workingModel;
@@ -717,11 +721,15 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             resting[model] = RestUntil(status, err);
             log.LogInformation("Gemini {Model} not available now ({Status}), trying the next model", model, status);
         }
+        LastGeminiStatus = status;
+        LastGeminiDaily = err.Contains("PerDay", StringComparison.OrdinalIgnoreCase) || err.Contains("per day", StringComparison.OrdinalIgnoreCase);
         LastGeminiError = status switch
         {
             0 => "the server could not reach Google (internet)",
             _ when KeyProblem(err) => "the Gemini key was refused (check it in Settings → AI services)",
-            429 => "the free Gemini limit for now is used up (try again in a minute)",
+            402 => "the Gemini credit is used up (top it up on the Billing page in AI Studio)",
+            429 when LastGeminiDaily => "today's Gemini limit is used up (it resets at 12:00 noon)",
+            429 => "the Gemini limit for now is used up (try again in a minute)",
             _ => $"Gemini said: {(err.Length > 160 ? err[..160] : err)}",
         };
         LastTranscribeError = LastGeminiError;
