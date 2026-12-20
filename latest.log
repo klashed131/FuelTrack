@@ -114,14 +114,14 @@ warning • Unused import: 'home_page.dart' • lib/ui/login_page.dart:7:8 • u
 warning • Unused import: 'package:ft_vision/ft_vision.dart' • lib/ui/receipt_page.dart:7:8 • unused_import
 warning • Unused import: 'camera_page.dart' • lib/ui/receipt_page.dart:13:8 • unused_import
 
-7 issues found. (ran in 17.1s)
+7 issues found. (ran in 15.8s)
 == Build
 Warning: Building for device with codesigning disabled. You will have to manually codesign before deploying to device.
 Building ae.tarahum.fueltrack for device (ios-release)...
-Running pod install...                                              8.5s
+Running pod install...                                             10.1s
 Running Xcode build...                                          
-Xcode build done.                                           173.0s
+Xcode build done.                                           206.3s
 ✓ Built build/ios/iphoneos/Runner.app (37.0MB)
 == Package .ipa
--rw-r--r--  1 runner  staff  13932796 Dec 20 17:32 build/FuelTrack.ipa
+-rw-r--r--  1 runner  staff  13934755 Dec 20 17:39 build/FuelTrack.ipa
 == BUILD OK
