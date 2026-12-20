@@ -200,7 +200,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             {FakeGoodsRule}
             Return only the JSON.
             """;
-        liteFirst = true;
+        liteFirst = !single;   // v0.13.16: the single middle item is read with Flash (more accurate); it is asked once per item
         try
         {
             var json = await AskAsync(prompt, LiveSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true);

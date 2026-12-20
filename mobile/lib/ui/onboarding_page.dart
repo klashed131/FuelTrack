@@ -583,7 +583,7 @@ class AppTour {
   static bool skipNext = false;
 
   static const steps = <(String, String, String)>[
-    ('', 'Welcome to FuelTrack', 'This short tour shows where everything is. Tap Next, or Skip at any time.'),
+    ('', 'Welcome to Tarahum Logistics', 'This short tour shows where everything is. Tap Next, or Skip at any time.'),
     ('start', 'Start a trip', 'Before you drive for work, tap Start trip and scan the odometer. Tap Stop when you arrive. Only work trips, never personal driving.'),
     ('fuel', 'Tarahum fuel in your car', 'An estimate of the Tarahum fuel left in your car and how many work kilometres it covers, based on your car model and your trips.'),
     ('card', 'Card and top-ups', 'Your fuel card balance. Request a top-up here before it runs low. It is your responsibility to request on time.'),

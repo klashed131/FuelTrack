@@ -203,7 +203,7 @@ class _CarSetupPageState extends State<CarSetupPage> {
           Expanded(child: PickerField(label: 'Cylinders', hint: 'Choose', value: _cyl, onTap: _pickCylinders)),
         ]),
         const SizedBox(height: 4),
-        const Text('Not sure? Choose the closest. It only gives a starting figure — FuelTrack then measures your car\'s real fuel use from your fuel bills.',
+        const Text('Not sure? Choose the closest. It only gives a starting figure — Tarahum Logistics then measures your car\'s real fuel use from your fuel bills.',
             style: TextStyle(color: Brand.ink2, fontSize: 12)),
         const SizedBox(height: 10),
         TextField(controller: _tank, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: tr('Tank size (L)'))),

@@ -120,7 +120,7 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: const Text('Renewed automatically by AltStore on the office Wi-Fi, or tap to open AltStore'),
               onTap: AppUpdate.openAltStore),
         const SizedBox(height: 30),
-        Text('FuelTrack ${AppUpdate.I.label} · ${s.organization}\n$copyright\nDeveloped by $developer',
+        Text('Tarahum Logistics ${AppUpdate.I.label} · ${s.organization}\n$copyright\nDeveloped by $developer',
             textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontSize: 12, height: 1.5)),
       ]),
     );

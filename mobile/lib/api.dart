@@ -14,7 +14,7 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
-/// Talks to the FuelTrack server. Tries each saved address (office Wi-Fi first, then internet)
+/// Talks to the Tarahum Logistics server. Tries each saved address (office Wi-Fi first, then internet)
 /// and remembers the one that answers. Tokens are kept in the iPhone Keychain.
 class Api {
   static const _store = FlutterSecureStorage();
@@ -25,7 +25,7 @@ class Api {
   /// One shared connection (kept alive between requests) with a short connect timeout,
   /// so an address that can't be reached (e.g. office Wi-Fi when you're outside) fails in seconds, not 45.
   static final http.Client _http = IOClient(HttpClient()
-    ..userAgent = Platform.isAndroid ? 'Mozilla/5.0 (Linux; Android) FuelTrack/0.7' : 'Mozilla/5.0 (iPhone; CPU iPhone OS like Mac OS X) FuelTrack/0.7'
+    ..userAgent = Platform.isAndroid ? 'Mozilla/5.0 (Linux; Android) Tarahum Logistics/0.7' : 'Mozilla/5.0 (iPhone; CPU iPhone OS like Mac OS X) Tarahum Logistics/0.7'
     ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 30));
 
@@ -118,7 +118,7 @@ class Api {
           .timeout(const Duration(seconds: 15));
     } on TimeoutException {
       throw ApiException('No answer from $url. Check that the server is running, the PC firewall allows port 5080, '
-          'your phone is on the office Wi-Fi, and Settings → FuelTrack → Local Network is on.');
+          'your phone is on the office Wi-Fi, and Settings → Tarahum Logistics → Local Network is on.');
     } on Exception catch (e) {
       if (e is SocketException || e is http.ClientException) {
         throw ApiException('Could not connect to $url. Check the address, that the server is running, and that your phone is on the office Wi-Fi.');

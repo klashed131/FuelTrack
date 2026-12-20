@@ -6,7 +6,8 @@ from pathlib import Path
 from ultralytics import YOLOWorld
 
 vocab = [l.strip() for l in Path(__file__).with_name("vocab.txt").read_text().splitlines() if l.strip()]
-model = YOLOWorld("yolov8s-worldv2.pt")
+model = YOLOWorld("yolov8m-worldv2.pt")   # medium: noticeably more accurate, still real-time on the Neural Engine
 model.set_classes(vocab)
-out = model.export(format="coreml", nms=True, imgsz=640, half=True)
+# portrait 3:4 like the iPhone camera frame (height 640, width 480): items are not squashed
+out = model.export(format="coreml", nms=True, imgsz=[640, 480], half=True)
 print("exported", out)

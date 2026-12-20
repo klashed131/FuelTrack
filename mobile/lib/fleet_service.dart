@@ -181,7 +181,7 @@ class FleetService extends ChangeNotifier {
             distanceFilter: 20,
             intervalDuration: const Duration(seconds: 10),
             foregroundNotificationConfig: ForegroundNotificationConfig(
-              notificationTitle: tr('FuelTrack is recording your working day'),
+              notificationTitle: tr('Tarahum Logistics is recording your working day'),
               notificationText: tr('Your route is recorded until you end the day at Tarahum.'),
               notificationIcon: const AndroidResource(name: 'ic_stat_fueltrack', defType: 'drawable'),
               enableWakeLock: true,

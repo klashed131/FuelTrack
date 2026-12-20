@@ -74,3 +74,11 @@ picture frame
 sewing machine
 treadmill
 exercise bike
+door
+window
+wall socket
+light switch
+ceiling light
+person
+hand
+clothes hanger

@@ -1,4 +1,4 @@
-// v0.13.14 (20 Dec 2026): live item camera, native for speed.
+// v0.13.14–16 (20 Dec 2026): live item camera, native for speed.
 // • On the iPhone itself (Apple Vision, no internet): the items in view are found and named many times a second, and their
 //   frames follow the camera. An item that leaves the view disappears at once, so names never stay behind.
 // • Tarahum AI: when an item is held in view for a moment, only that item (cropped) is sent; its brand, condition and value
@@ -21,7 +21,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   var completion: ((Int) -> Void)?
 
   private struct Detail { let title: String; let line: String }
-  private struct Found { let box: CGRect; let label: String; let count: Int }
+  private struct Found { let box: CGRect; let label: String; let count: Int; let conf: Float }
+  private struct Shown { let id: Int; let box: CGRect; let title: String; let line: String; let focus: Bool; let hint: String }
   private final class Track {
     let id: Int
     var box: CGRect            // 0..1 of the upright frame, origin top-left
@@ -31,6 +32,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     var detail: Detail?
     var asked = false
     var count = 1
+    var hits = 1
     init(id: Int, box: CGRect, label: String) { self.id = id; self.box = box; self.label = label; firstSeen = Date(); lastSeen = Date() }
     var name: String { count > 1 ? "\(label) ×\(count)" : label }
   }
@@ -51,6 +53,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private var asking = false
   private var lastAsk = Date.distantPast
   private var latestBuffer: CVPixelBuffer?
+  private var viewSize: CGSize = .zero
+  private var focusId: Int?
   /// v0.13.15: on-device item detector (YOLO-World with Tarahum's item list); nil = Apple's general detection
   private lazy var detector: VNCoreMLModel? = {
     let bundles = [Bundle(for: ItemScannerController.self), Bundle.main]
@@ -112,6 +116,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     preview?.frame = view.bounds
+    let size = view.bounds.size
+    queue.async { self.viewSize = size }
     scanLine.frame = CGRect(x: 0, y: view.bounds.height * 0.15, width: view.bounds.width, height: 2)
   }
 
@@ -141,7 +147,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     if d.isLowLightBoostSupported { d.automaticallyEnablesLowLightBoostWhenAvailable = true }
     // dual-wide camera: factor 1 is the 0.5× lens, the main lens starts at the first switch-over
     wideFactor = (d.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue).map { CGFloat($0) } ?? 1
-    d.videoZoomFactor = wideFactor
+    d.videoZoomFactor = wideFactor   // always opens at 1×
     d.unlockForConfiguration()
     let pv = AVCaptureVideoPreviewLayer(session: session)
     pv.videoGravity = .resizeAspectFill
@@ -314,65 +320,87 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   }
 
   // MARK: live detection (on the iPhone)
+  // v0.13.16: only what is visible on the screen, only steady and confident items, one full card (the item in the middle,
+  // like Google Lens), small name dots for the rest, groups only for items close together, Tarahum AI only for the middle item.
 
   private static let ignore: Set<String> = ["indoor", "structure", "room", "interior_room", "wall", "floor", "wood_processed", "furniture",
-    "material", "textile", "machine", "consumer_electronics", "container", "people", "adult", "ceiling", "office_supplies", "housewares", "tableware"]
+    "material", "textile", "machine", "consumer_electronics", "container", "people", "adult", "ceiling", "office_supplies", "housewares", "tableware",
+    // background words in the detector's list: they absorb false guesses and are never shown
+    "door", "window", "wall socket", "light switch", "ceiling light", "person", "hand", "clothes hanger"]
 
   private static func pretty(_ id: String) -> String {
     let s = id.replacingOccurrences(of: "_", with: " ")
     return s.prefix(1).uppercased() + s.dropFirst()
   }
 
+  /// Part of the camera frame (0..1) that is actually on the screen (the preview fills the screen and cuts the sides).
+  private func visibleArea(_ frame: CGSize) -> CGRect {
+    let W = viewSize.width, H = viewSize.height
+    guard W > 0, H > 0, frame.width > 0, frame.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+    let s = max(W / frame.width, H / frame.height)
+    let vw = W / (frame.width * s), vh = H / (frame.height * s)
+    return CGRect(x: (1 - vw) / 2, y: (1 - vh) / 2, width: vw, height: vh)
+  }
+
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
     guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
     latestBuffer = pb
-    if busy || Date().timeIntervalSince(lastRun) < 0.15 { return }
+    if busy || Date().timeIntervalSince(lastRun) < 0.1 { return }
     busy = true
     lastRun = Date()
     frameSize = CGSize(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb))
     defer { busy = false }
+    let visible = visibleArea(frameSize)
 
     let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
-    var found: [Found] = []
+    var raw: [(box: CGRect, label: String, conf: Float)] = []
     if let model = detector {
-      // Tarahum item detector: exact boxes and names many times a second, on the iPhone
       let req = VNCoreMLRequest(model: model)
-      req.imageCropAndScaleOption = .scaleFill
+      req.imageCropAndScaleOption = .scaleFill    // the model takes the same 3:4 shape as the frame: nothing is squashed
       try? handler.perform([req])
-      var single: [Found] = []
-      var grouped: [String: [CGRect]] = [:]
       for o in (req.results as? [VNRecognizedObjectObservation] ?? []) {
-        guard let top = o.labels.first, top.confidence > 0.25 else { continue }
+        guard let top = o.labels.first, top.confidence >= 0.45, !ItemScannerController.ignore.contains(top.identifier) else { continue }
         let b = o.boundingBox
-        let tl = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
-        if let g = ItemScannerController.groups[top.identifier] { grouped[g, default: []].append(tl) }
-        else { single.append(Found(box: tl, label: ItemScannerController.pretty(top.identifier), count: 1)) }
+        raw.append((CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), top.identifier, top.confidence))
       }
-      for (g, boxes) in grouped {
-        if boxes.count == 1 { single.append(Found(box: boxes[0], label: g, count: 1)); continue }
-        let u = boxes.dropFirst().reduce(boxes[0]) { $0.union($1) }
-        found.append(Found(box: u, label: g, count: boxes.count))
-      }
-      // a big item containing a group (wardrobe with clothes) keeps both: the group is counted, the item named
-      found.append(contentsOf: single.sorted { $0.box.width * $0.box.height > $1.box.width * $1.box.height }.prefix(6))
     } else {
-      // fallback: Apple's general object detection and naming
       let sal = VNGenerateObjectnessBasedSaliencyImageRequest()
       try? handler.perform([sal])
       if let r = sal.results?.first as? VNSaliencyImageObservation, let objs = r.salientObjects {
-        for o in objs.prefix(3) {
+        for o in objs.prefix(2) {
           let b = o.boundingBox
-          let tl = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
-          guard tl.width * tl.height > 0.015 else { continue }
-          let req = VNClassifyImageRequest()
-          req.regionOfInterest = b
-          try? handler.perform([req])
-          let best = (req.results ?? []).first { !ItemScannerController.ignore.contains($0.identifier) && $0.confidence > 0.12 }
-          found.append(Found(box: tl, label: best.map { ItemScannerController.pretty($0.identifier) } ?? L("Item", "مادة"), count: 1))
+          raw.append((CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), "item", 0.5))
         }
       }
     }
-    update(found, buffer: pb)
+
+    // only what is on the screen: mostly inside the visible part, clipped to it
+    var onScreen: [(box: CGRect, label: String, conf: Float)] = []
+    for r in raw {
+      let inside = r.box.intersection(visible)
+      guard !inside.isNull, inside.width * inside.height >= r.box.width * r.box.height * 0.6, visible.contains(CGPoint(x: r.box.midX, y: r.box.midY)) else { continue }
+      onScreen.append((inside, r.label, r.conf))
+    }
+
+    // groups (clothes, plates, toys …): only items close to each other are joined and counted
+    var found: [Found] = []
+    var groups: [String: [CGRect]] = [:]
+    for r in onScreen {
+      if let g = ItemScannerController.groups[r.label] { groups[g, default: []].append(r.box) }
+      else { found.append(Found(box: r.box, label: ItemScannerController.pretty(r.label), count: 1, conf: r.conf)) }
+    }
+    for (g, boxes) in groups {
+      var clusters: [[CGRect]] = []
+      for b in boxes {
+        let near = b.insetBy(dx: -max(0.04, b.width * 0.5), dy: -max(0.04, b.height * 0.3))
+        if let i = clusters.firstIndex(where: { $0.contains { $0.intersects(near) } }) { clusters[i].append(b) } else { clusters.append([b]) }
+      }
+      for c in clusters {
+        let u = c.dropFirst().reduce(c[0]) { $0.union($1) }
+        found.append(Found(box: u, label: g, count: c.count, conf: 0.6))
+      }
+    }
+    update(found, buffer: pb, visible: visible)
   }
 
   private func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
@@ -382,48 +410,55 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     return inter / (a.width * a.height + b.width * b.height - inter)
   }
 
-  /// Matches the new boxes with the items already on screen, so cards follow the item; items not seen for a moment go.
-  private func update(_ found: [Found], buffer: CVPixelBuffer) {
+  /// Each found item continues the track of the same item (same name, overlapping). Tracks are shown only once steady.
+  private func update(_ found: [Found], buffer: CVPixelBuffer, visible: CGRect) {
     let now = Date()
     var used = Set<Int>()
     for f in found {
-      let box = f.box, label = f.label
-      let same = tracks.filter { !used.contains($0.id) && ($0.label == label || $0.detail != nil) }
-      if let t = same.max(by: { iou($0.box, box) < iou($1.box, box) }), iou(t.box, box) > 0.2 {
+      let candidates = tracks.filter { !used.contains($0.id) && ($0.label == f.label || ($0.detail != nil && iou($0.box, f.box) > 0.55)) }
+      if let t = candidates.max(by: { iou($0.box, f.box) < iou($1.box, f.box) }), iou(t.box, f.box) > 0.3 {
+        t.box = CGRect(x: t.box.minX * 0.5 + f.box.minX * 0.5, y: t.box.minY * 0.5 + f.box.minY * 0.5,
+                       width: t.box.width * 0.5 + f.box.width * 0.5, height: t.box.height * 0.5 + f.box.height * 0.5)
         t.count = f.count
-        t.box = CGRect(x: t.box.minX * 0.4 + box.minX * 0.6, y: t.box.minY * 0.4 + box.minY * 0.6,
-                       width: t.box.width * 0.4 + box.width * 0.6, height: t.box.height * 0.4 + box.height * 0.6)
-        if t.detail == nil { t.label = label }
         t.lastSeen = now
+        t.hits += 1
         used.insert(t.id)
       } else {
-        let t = Track(id: nextId, box: box, label: label)
+        let t = Track(id: nextId, box: f.box, label: f.label)
         t.count = f.count
         nextId += 1
         tracks.append(t)
         used.insert(t.id)
       }
     }
-    tracks.removeAll { now.timeIntervalSince($0.lastSeen) > 0.45 }
-    askDetails(buffer)
-    let snapshot = tracks.map { t -> (Int, CGRect, String, String) in
-      let title = t.detail.map { t.count > 1 ? "\($0.title) ×\(t.count)" : $0.title } ?? t.name
-      return (t.id, t.box, title, t.detail?.line ?? (t.asked ? L("✦ Reading…", "✦ جارٍ القراءة…") : ""))
+    tracks.removeAll { now.timeIntervalSince($0.lastSeen) > 0.5 }
+    let steady = tracks.filter { $0.hits >= 3 && now.timeIntervalSince($0.firstSeen) > 0.35 }
+
+    // the item in the middle of the screen gets the full card (kept unless another one is clearly more central)
+    let centre = CGPoint(x: visible.midX, y: visible.midY)
+    func dist(_ t: Track) -> CGFloat { hypot(t.box.midX - centre.x, t.box.midY - centre.y) }
+    var focus = steady.first { $0.id == focusId }
+    if let best = steady.min(by: { dist($0) < dist($1) }), focus == nil || dist(best) < dist(focus!) - 0.08 { focus = best }
+    focusId = focus?.id
+
+    if let f = focus { askDetails(f, buffer) }
+    let snapshot: [Shown] = steady.prefix(8).map { t in
+      let isFocus = t.id == focus?.id
+      let title = t.detail.map { t.count > 1 ? "\($0.title) ×\(t.count)" : $0.title } ?? (isFocus ? L("✦ Scanning…", "✦ جارٍ الفحص…") : t.name)
+      return Shown(id: t.id, box: t.box, title: title, line: isFocus ? (t.detail?.line ?? "") : "", focus: isFocus,
+                   hint: t.detail.map { t.count > 1 ? "\($0.title) ×\(t.count)" : $0.title } ?? t.name)
     }
     let fs = frameSize
     DispatchQueue.main.async { self.draw(snapshot, frame: fs) }
   }
 
-  // MARK: Tarahum AI for the item held in view
+  // MARK: Tarahum AI for the item in the middle
 
-  private func askDetails(_ buffer: CVPixelBuffer) {
-    guard !asking, Date().timeIntervalSince(lastAsk) > 1.3, !baseUrl.isEmpty else { return }
-    let now = Date()
-    let candidates = tracks.filter { $0.detail == nil && !$0.asked && now.timeIntervalSince($0.firstSeen) > 0.5 }
-    guard let t = candidates.min(by: { hypot($0.box.midX - 0.5, $0.box.midY - 0.5) < hypot($1.box.midX - 0.5, $1.box.midY - 0.5) }),
-          let jpeg = cropJpeg(buffer, box: t.box, maxSide: 640) else { return }
+  private func askDetails(_ t: Track, _ buffer: CVPixelBuffer) {
+    guard t.detail == nil, !t.asked, !asking, Date().timeIntervalSince(lastAsk) > 1.1, !baseUrl.isEmpty,
+          let jpeg = cropJpeg(buffer, box: t.box, maxSide: 768) else { return }
     asking = true
-    lastAsk = now
+    lastAsk = Date()
     t.asked = true
     let id = t.id
     send(jpeg) { [weak self] detail in
@@ -447,7 +482,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     let s = min(1, maxSide / max(r.width, r.height))
     let part = img.cropped(to: r).transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY)).transformed(by: CGAffineTransform(scaleX: s, y: s))
     guard let cg = ci.createCGImage(part, from: part.extent) else { return nil }
-    return UIImage(cgImage: cg).jpegData(compressionQuality: 0.7)
+    return UIImage(cgImage: cg).jpegData(compressionQuality: 0.75)
   }
 
   private func send(_ jpeg: Data, done: @escaping (Detail?) -> Void) {
@@ -499,49 +534,64 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     return p
   }
 
-  private func draw(_ items: [(Int, CGRect, String, String)], frame: CGSize) {
+  private func draw(_ items: [Shown], frame: CGSize) {
     CATransaction.begin()
     CATransaction.setAnimationDuration(0.12)
-    let ids = Set(items.map { $0.0 })
+    let ids = Set(items.map { $0.id })
     for (id, l) in layers where !ids.contains(id) { l.frame.removeFromSuperlayer(); l.card.removeFromSuperview(); layers[id] = nil }
-    shown = items.map { (id: $0.0, box: $0.1, title: $0.2) }
+    shown = items.map { (id: $0.id, box: $0.box, title: $0.hint) }
     shownFrame = frame
-    for (id, box, title, line) in items {
-      let r = viewRect(box, frame: frame)
-      var l = layers[id]
+    // the area between the top bar and the zoom buttons: nothing is drawn outside it
+    let area = CGRect(x: 0, y: view.safeAreaInsets.top + 60, width: view.bounds.width,
+                      height: view.bounds.height - view.safeAreaInsets.top - 60 - view.safeAreaInsets.bottom - 250)
+    var taken: [CGRect] = []
+    // the full card first, then the small names
+    for it in items.sorted(by: { $0.focus && !$1.focus }) {
+      let r = viewRect(it.box, frame: frame).intersection(area)
+      var l = layers[it.id]
       if l == nil {
         let f = CAShapeLayer()
-        f.strokeColor = cyan.cgColor; f.fillColor = cyan.withAlphaComponent(0.06).cgColor; f.lineWidth = 3; f.lineCap = .round
-        f.shadowColor = cyan.cgColor; f.shadowRadius = 6; f.shadowOpacity = 0.9; f.shadowOffset = .zero
+        f.fillColor = UIColor.clear.cgColor; f.lineCap = .round
+        f.shadowColor = cyan.cgColor; f.shadowOffset = .zero
         view.layer.insertSublayer(f, above: preview)
         let card = glass()
-        let t = UILabel(); t.font = .systemFont(ofSize: 14, weight: .heavy); t.textColor = .white
+        let t = UILabel(); t.textColor = .white
         let s = UILabel(); s.font = .systemFont(ofSize: 12, weight: .bold); s.textColor = cyan
         let stack = UIStackView(arrangedSubviews: [t, s]); stack.axis = .vertical; stack.spacing = 1
-        stack.frame = CGRect(x: 10, y: 6, width: 10, height: 10)
         card.contentView.addSubview(stack)
         card.isUserInteractionEnabled = false
         view.insertSubview(card, belowSubview: hint)
         l = (f, card, stack, t, s)
-        layers[id] = l
+        layers[it.id] = l
       }
       guard let L1 = l else { continue }
+      if r.isNull || r.width < 8 || r.height < 8 { L1.frame.isHidden = true; L1.card.isHidden = true; continue }
+      // border: bright for the item in the middle, faint for the others
+      L1.frame.isHidden = false
       L1.frame.frame = r
       L1.frame.path = corners(r).cgPath
-      L1.title.text = "✦ " + title
-      L1.line.text = line
-      L1.line.isHidden = line.isEmpty
+      L1.frame.strokeColor = (it.focus ? cyan : cyan.withAlphaComponent(0.45)).cgColor
+      L1.frame.lineWidth = it.focus ? 3 : 1.5
+      L1.frame.shadowRadius = it.focus ? 7 : 0; L1.frame.shadowOpacity = it.focus ? 0.9 : 0
+      L1.title.font = .systemFont(ofSize: it.focus ? 15 : 12, weight: .heavy)
+      L1.title.text = it.focus ? it.title : "● " + it.title
+      L1.line.text = it.line
+      L1.line.isHidden = it.line.isEmpty
       let tw = max(L1.title.intrinsicContentSize.width, L1.line.isHidden ? 0 : L1.line.intrinsicContentSize.width) + 20
-      let th: CGFloat = L1.line.isHidden ? 30 : 46
-      let w = min(max(120, tw), view.bounds.width - 20)
-      // on the item: just above its border, or inside its top when there is no room; never over the bar or the buttons
-      let topLimit = view.safeAreaInsets.top + 60, bottomLimit = view.bounds.height - view.safeAreaInsets.bottom - 250
-      var x = r.minX, y = r.minY - th - 6
-      if y < topLimit { y = max(topLimit, r.minY + 6) }
-      y = min(y, bottomLimit - th)
-      x = min(max(10, x), view.bounds.width - w - 10)
-      L1.card.frame = CGRect(x: x, y: y, width: w, height: th)
-      L1.stack.frame = CGRect(x: 10, y: 6, width: w - 20, height: th - 12)
+      let th: CGFloat = L1.line.isHidden ? (it.focus ? 32 : 26) : 48
+      let w = min(max(it.focus ? 140 : 60, tw), view.bounds.width - 20)
+      var y = r.minY - th - 6
+      if y < area.minY { y = r.minY + 6 }
+      y = min(y, area.maxY - th)
+      let x = min(max(10, r.minX), view.bounds.width - w - 10)
+      let cardRect = CGRect(x: x, y: y, width: w, height: th)
+      // never on top of another name: a small name that would overlap is left out (its border stays)
+      if !it.focus && taken.contains(where: { $0.insetBy(dx: -4, dy: -4).intersects(cardRect) }) { L1.card.isHidden = true; continue }
+      L1.card.isHidden = false
+      L1.card.alpha = it.focus ? 1 : 0.85
+      L1.card.frame = cardRect
+      L1.stack.frame = CGRect(x: 10, y: 4, width: w - 20, height: th - 8)
+      taken.append(cardRect)
     }
     CATransaction.commit()
   }

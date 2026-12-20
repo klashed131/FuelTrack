@@ -1,4 +1,4 @@
-// FuelTrack - Arabic / English. The app is written in English; when Arabic is chosen every text on screen
+// Tarahum Logistics - Arabic / English. The app is written in English; when Arabic is chosen every text on screen
 // is shown in Arabic (and the layout switches to right-to-left). The choice is remembered on the phone.
 // (c) 2026 Faraz Moula. All rights reserved.
 import 'package:flutter/foundation.dart';
@@ -35,7 +35,7 @@ final List<String> _keys = (arDict.keys.where((k) => k.length > 1 && RegExp('[A-
   ..sort((a, b) => b.length.compareTo(a.length)));
 final Map<String, RegExp> _keyRe = {};
 
-final _keepLatin = RegExp(r'\b(FuelTrack|Tarahum|ENOC|GPS|Excel|CSV|PDF|AED|km|AltStore|TestFlight|Android|iPhone|iOS|Wi-Fi|Mulkiya|OCR|ID|L)\b');
+final _keepLatin = RegExp(r'\b(Tarahum Logistics|Tarahum|ENOC|GPS|Excel|CSV|PDF|AED|km|AltStore|TestFlight|Android|iPhone|iOS|Wi-Fi|Mulkiya|OCR|ID|L)\b');
 
 /// English text -> Arabic when Arabic is selected (exact phrase, then known phrases inside longer text).
 String tr(String s) {

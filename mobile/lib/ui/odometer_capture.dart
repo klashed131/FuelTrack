@@ -85,7 +85,7 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
       var r = OdometerReader.assess(sc.value, steady: sc.steady);
       if (sc.miles) {
         r = OdometerResult(r.value, OcrConfidence.low, r.expected,
-            'This odometer seems to show miles (mi). FuelTrack works in km. Check the display unit, or tell the office this car counts in miles.');
+            'This odometer seems to show miles (mi). Tarahum Logistics works in km. Check the display unit, or tell the office this car counts in miles.');
       }
       if (!sc.steady && texts.isNotEmpty) {
         final fromPhoto = OdometerReader.read(texts, digits: digits, style: style);
