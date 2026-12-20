@@ -12,6 +12,14 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  "Charity estimates: a share of the quick-sale second-hand price for each item's condition. Electrical items count only once tested as working.": 'تقديرات خيرية: نسبة من سعر البيع السريع للمستعمل حسب حالة كل غرض. الأجهزة الكهربائية تُحتسب فقط بعد اختبار أنها تعمل.',
+  'Works (tested)': 'يعمل (تم الاختبار)',
+  'found after collection': 'اكتُشف بعد الجمع',
+  'Not tested · value 0 until tested': 'لم يُختبر · القيمة 0 حتى الاختبار',
+  'Tested: works': 'تم الاختبار: يعمل',
+  'Mark this item as not working? Its value becomes 0 and it is counted as rejected (reason: not working).': 'تحديد هذا الغرض بأنه لا يعمل؟ تصبح قيمته 0 ويُحسب مرفوضاً (السبب: لا يعمل).',
+  'Value of donated items (% of the quick-sale estimate)': 'قيمة الأغراض المتبرع بها (% من تقدير البيع السريع)',
+  'Not suitable': 'غير مناسب',
   'Bill photo matches': 'صورة الفاتورة مطابقة',
   'Bill photo shows': 'صورة الفاتورة تُظهر',
   'Not a fuel receipt': 'ليست فاتورة وقود',

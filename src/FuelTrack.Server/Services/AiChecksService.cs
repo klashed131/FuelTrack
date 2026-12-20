@@ -33,6 +33,7 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
         var db = sp.GetRequiredService<AppDbContext>();
         var ai = sp.GetRequiredService<AiService>();
         var files = sp.GetRequiredService<FileStorage>();
+        await RevalueOnceAsync(sp, db, ct);
         if (!await ai.VisionReadyAsync(ct)) return;
         var since = DateTime.UtcNow.AddDays(-14);
 
@@ -143,6 +144,33 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             db.AppSettings.Add(new AppSetting { Key = key, Value = JsonSerializer.Serialize(res) });
             await db.SaveChangesAsync(ct);
         }
+    }
+
+    /// <summary>Once after upgrading to 0.13.1: item values recalculated with the charity-level shares and the quick-sale basis;
+    /// electrical items not yet tested count 0 until tested. Items whose value was typed by hand are kept.</summary>
+    private static async Task RevalueOnceAsync(IServiceProvider sp, AppDbContext db, CancellationToken ct)
+    {
+        const string key = "Maint.Revalue.v0.13.1";
+        if (await db.AppSettings.AnyAsync(x => x.Key == key, ct)) return;
+        await sp.GetRequiredService<AiService>().GetSettingsAsync(ct);   // loads the valuation %
+        var since = DateTime.UtcNow.AddDays(-120);
+        var items = await db.FleetItems.Where(i => i.CreatedUtc > since && !i.ValueEditedByUser).ToListAsync(ct);
+        foreach (var i in items)
+        {
+            if (i.WorkingStatus is null)
+            {
+                bool? el = null;
+                try { if (i.AiJson != null) el = JsonSerializer.Deserialize<ItemGroup>(i.AiJson)?.Electrical; } catch { }
+                FleetCollectionService.SetElectrical(i, el);
+            }
+            var (lo, hi) = FleetCollectionService.TypicalRange(i);
+            FleetCollectionService.SetValue(i, lo, hi);
+        }
+        db.AppSettings.Add(new AppSetting { Key = key, Value = DateTime.UtcNow.ToString("o") });
+        await db.SaveChangesAsync(ct);
+        var reports = sp.GetRequiredService<FleetReportService>();
+        foreach (var d in items.Where(i => i.DayId != null).Select(i => i.DayId!.Value).Distinct().Take(40))
+            await reports.RefreshAsync(d, ct);
     }
 
     private static byte[]? Read(FileStorage files, string? path)

@@ -2,19 +2,20 @@
 // the condition, and the driver confirms with taps (count + / -, New, Excellent, Good or Rejected, and a reason for a
 // rejection, spoken). Without the AI service the team picks the kind of item with one tap. No typing.
 // (c) 2026 Faraz Moula. All rights reserved.
+import 'dart:typed_data';
 import 'package:flutter/material.dart' hide Text;
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
+import '../api.dart';
 import '../fleet_service.dart';
 import '../i18n.dart';
 import 'hold_to_talk.dart';
 import 't.dart';
 import 'theme.dart';
 
-const _conditions = [
-  ('New', Brand.ok), ('Excellent', Brand.primary), ('Good', Brand.gold), ('Rejected', Brand.bad),
-];
-const _reasons = [('Damaged', 'Damaged'), ('TooOld', 'Too old'), ('NotFitToDistribute', 'Not fit to distribute'), ('Other', 'Other reason')];
+const _conditions = [('New', Brand.ok), ('Excellent', Brand.primary), ('Good', Brand.gold)];
+/// Why an item was rejected (agreed 20 Dec 2026).
+const _reasons = [('Damaged', 'Damaged'), ('NotWorking', 'Not working'), ('TooOld', 'Too old'), ('NotFitToDistribute', 'Not suitable'), ('Other', 'Other reason')];
 /// The kinds of item the driver taps (same list as the server, which adds the Arabic name).
 const _kinds = <(String, String)>[
   ('Sofa', 'كنبة'), ('Chair', 'كرسي'), ('Table', 'طاولة'), ('Bed', 'سرير'), ('Mattress', 'مرتبة'), ('Cupboard', 'خزانة'),
@@ -168,60 +169,115 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
         Text(l, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
       ]));
 
+  /// Item photos, loaded once with the sign-in (shown small in the list).
+  final Map<String, Future<List<int>>> _thumbs = {};
+  Widget _thumb(Map<String, dynamic> i) {
+    if (i['hasPhoto'] != true) {
+      return Container(width: 64, height: 64, decoration: BoxDecoration(color: Brand.line, borderRadius: BorderRadius.circular(10)),
+          child: const Icon(Icons.inventory_2_outlined, color: Brand.ink2));
+    }
+    final f = _thumbs.putIfAbsent(i['photoId'] as String? ?? i['id'] as String, () => Api.bytes('/api/fleet/photo/item/${i['id']}'));
+    return ClipRRect(borderRadius: BorderRadius.circular(10), child: SizedBox(width: 64, height: 64, child: FutureBuilder<List<int>>(
+      future: f,
+      builder: (_, snap) => snap.hasData ? Image.memory(Uint8List.fromList(snap.data!), fit: BoxFit.cover)
+          : Container(color: Brand.line),
+    )));
+  }
+
+  /// One row of the list (v0.13.1): photo, name, details, condition %, price, Accepted / Rejected, reason, and "Does it work?".
   Widget _card(Map<String, dynamic> i) {
     final cond = i['condition'] as String? ?? 'Good';
+    final rejected = cond == 'Rejected';
     final title = AppLang.isAr ? (i['categoryAr'] ?? i['category']) : i['category'];
     final desc = AppLang.isAr ? (i['descriptionAr'] ?? i['description']) : i['description'];
     final count = (i['count'] as num?)?.toInt() ?? 0;
+    final electrical = i['isElectrical'] == true;
+    final working = i['workingStatus'] as String?;
+    final value = (i['valueLowAed'] as num?)?.toDouble() ?? 0;
+    final score = i['aiScore'] as num?;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Panel(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(child: InkWell(
-              onTap: () async { final k = await _chooseKind(); if (k != null) await _change(i, {'category': k}); },
-              child: Row(children: [
-                Flexible(child: Text(i['category'] == 'Item' ? tr('Tap to choose the kind of item') : '${title ?? ''}',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: i['category'] == 'Item' ? Brand.primary : Brand.ink))),
-                const SizedBox(width: 4),
-                const Icon(Icons.edit_outlined, size: 16, color: Brand.ink2),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _thumb(i),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              InkWell(
+                onTap: () async { final k = await _chooseKind(); if (k != null) await _change(i, {'category': k}); },
+                child: Row(children: [
+                  Flexible(child: Text(i['category'] == 'Item' ? tr('Tap to choose the kind of item') : '$count × ${title ?? ''}',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: i['category'] == 'Item' ? Brand.primary : Brand.ink))),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.edit_outlined, size: 15, color: Brand.ink2),
+                ]),
+              ),
+              if ((desc ?? '') != '') Text('$desc', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+              if ((i['size'] ?? '') != '') Text('${i['size']}', style: const TextStyle(color: Brand.ink2, fontSize: 12.5)),
+              const SizedBox(height: 4),
+              Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                if (score != null) Text('${tr('Condition')} ${score.round()}%', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                Text(rejected ? tr('No value') : value > 0 ? '${value.toStringAsFixed(0)} AED' : (electrical && working != 'Works' ? tr('0 AED until tested') : '—'),
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: rejected ? Brand.bad : Brand.ok)),
+                if (i['byAi'] == true) const TarahumAiChip(),
               ]),
-            )),
-            if (i['byAi'] == true) const TarahumAiChip(),
-            if (i['confirmed'] == true) const Icon(Icons.check_circle, color: Brand.ok, size: 20),
+            ])),
             IconButton(onPressed: () => _delete(i), icon: const Icon(Icons.delete_outline, color: Brand.ink2)),
           ]),
-          if ((desc ?? '') != '') Text('$desc', style: const TextStyle(color: Brand.ink2)),
-          if (i['suggestReject'] == true && cond != 'Rejected')
+          if (i['suggestReject'] == true && !rejected)
             Padding(padding: const EdgeInsets.only(top: 6), child: Text('The photo suggests these may not be fit to collect. Check them.',
                 style: const TextStyle(color: Brand.bad, fontWeight: FontWeight.w600, fontSize: 13))),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Row(children: [
-            IconButton.filledTonal(onPressed: count > 0 ? () => _change(i, {'count': count - 1}) : null, icon: const Icon(Icons.remove)),
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: Text('$count', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
-            IconButton.filledTonal(onPressed: () => _change(i, {'count': count + 1}), icon: const Icon(Icons.add)),
-            const Spacer(),
-            if (i['aiCount'] != null && i['aiCount'] != count) Text('${tr('photo')}: ${i['aiCount']}', style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+            Expanded(child: DropdownButtonFormField<bool>(
+              value: !rejected,
+              decoration: InputDecoration(labelText: tr('Decision'), isDense: true, border: const OutlineInputBorder()),
+              items: [
+                DropdownMenuItem(value: true, child: Text(tr('Accepted'), style: const TextStyle(color: Brand.ok, fontWeight: FontWeight.w700))),
+                DropdownMenuItem(value: false, child: Text(tr('Rejected'), style: const TextStyle(color: Brand.bad, fontWeight: FontWeight.w700))),
+              ],
+              onChanged: (v) => v == null ? null : _change(i, {'accepted': v, 'confirmed': true}),
+            )),
+            const SizedBox(width: 10),
+            IconButton.filledTonal(onPressed: count > 1 ? () => _change(i, {'count': count - 1}) : null, icon: const Icon(Icons.remove, size: 18)),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text('$count', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+            IconButton.filledTonal(onPressed: () => _change(i, {'count': count + 1}), icon: const Icon(Icons.add, size: 18)),
           ]),
-          const SizedBox(height: 8),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final c in _conditions)
-              ChoiceChip(
-                label: Text(c.$1), selected: cond == c.$1,
-                selectedColor: c.$2.withOpacity(.18), labelStyle: TextStyle(color: cond == c.$1 ? c.$2 : Brand.ink, fontWeight: FontWeight.w600),
-                onSelected: (_) => _change(i, {'condition': c.$1, 'confirmed': true}),
-              ),
-          ]),
-          if (cond == 'Rejected') ...[
-            const SizedBox(height: 10),
-            const Text('Why rejected?', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
+          const SizedBox(height: 10),
+          if (rejected)
+            DropdownButtonFormField<String>(
+              value: _reasons.any((r) => r.$1 == i['rejectReason']) ? i['rejectReason'] as String : null,
+              decoration: InputDecoration(labelText: tr('Why rejected?'), isDense: true, border: const OutlineInputBorder()),
+              items: [for (final r in _reasons) DropdownMenuItem(value: r.$1, child: Text(r.$2))],
+              onChanged: (v) => v == null ? null : _change(i, {'condition': 'Rejected', 'rejectReason': v, 'confirmed': true}),
+            )
+          else ...[
             Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final r in _reasons)
-                ChoiceChip(label: Text(r.$2), selected: i['rejectReason'] == r.$1,
-                    onSelected: (_) => _change(i, {'condition': 'Rejected', 'rejectReason': r.$1, 'confirmed': true})),
+              for (final c in _conditions)
+                ChoiceChip(
+                  label: Text(c.$1), selected: cond == c.$1,
+                  selectedColor: c.$2.withOpacity(.18), labelStyle: TextStyle(color: cond == c.$1 ? c.$2 : Brand.ink, fontWeight: FontWeight.w600),
+                  onSelected: (_) => _change(i, {'condition': c.$1, 'confirmed': true}),
+                ),
             ]),
+            if (electrical) ...[
+              const SizedBox(height: 10),
+              Text(tr('Does it work?'), style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              SegmentedButton<String>(
+                segments: [
+                  ButtonSegment(value: 'Works', label: Text(tr('Works')), icon: const Icon(Icons.power, size: 16)),
+                  ButtonSegment(value: 'NotWorking', label: Text(tr('Doesn\'t work')), icon: const Icon(Icons.power_off, size: 16)),
+                  ButtonSegment(value: 'NotTested', label: Text(tr('Couldn\'t test')), icon: const Icon(Icons.help_outline, size: 16)),
+                ],
+                selected: {working ?? 'NotTested'},
+                showSelectedIcon: false,
+                onSelectionChanged: (v) => _change(i, {'workingStatus': v.first, 'confirmed': true}),
+              ),
+            ],
+          ],
+          if (rejected) ...[
             const SizedBox(height: 8),
             if ((AppLang.isAr ? (i['rejectNoteAr'] ?? i['rejectNote']) : i['rejectNote']) != null)
               Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('“${AppLang.isAr ? (i['rejectNoteAr'] ?? i['rejectNote']) : i['rejectNote']}”',
@@ -229,8 +285,8 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
             HoldToTalk(label: 'Hold to say why', jobId: _jobId, itemId: i['id'], compact: true,
                 onSaved: (v) => _change(i, {'voiceId': v.id, 'condition': 'Rejected', 'confirmed': true})),
           ],
-          if (i['confirmed'] != true && cond != 'Rejected') ...[
-            const SizedBox(height: 8),
+          if (i['confirmed'] != true && !rejected) ...[
+            const SizedBox(height: 4),
             TextButton.icon(onPressed: () => _change(i, {'confirmed': true}), icon: const Icon(Icons.check), label: const Text('Looks right')),
           ],
         ]),

@@ -75,9 +75,10 @@ public static class FleetCalc
     /// <summary>Share of the typical second-hand price for each condition (agreed table).</summary>
     public static (double Low, double High) ConditionShare(ItemCondition c) => c switch
     {
-        ItemCondition.New => (0.90, 1.00),
-        ItemCondition.Excellent => (0.70, 0.90),
-        ItemCondition.Good => (0.50, 0.70),
+        // v0.13.1 (agreed 20 Dec 2026): charity-level values, share of the QUICK-SALE price
+        ItemCondition.New => (0.80, 0.90),
+        ItemCondition.Excellent => (0.60, 0.75),
+        ItemCondition.Good => (0.40, 0.55),
         _ => (0, 0),
     };
 

@@ -88,7 +88,7 @@ public enum FleetJobStatus { Pending = 0, Arrived = 1, Collected = 2, NotAvailab
 // ---------- Fleet collections (v0.12) ----------
 /// <summary>Condition of a collected item. Only New, Excellent and Good are collected (Tarahum rule: nothing below 65%).</summary>
 public enum ItemCondition { New = 0, Excellent = 1, Good = 2, Rejected = 3 }
-public enum RejectReason { None = 0, Damaged = 1, TooOld = 2, NotFitToDistribute = 3, Other = 4 }
+public enum RejectReason { None = 0, Damaged = 1, TooOld = 2, NotFitToDistribute = 3, Other = 4, NotWorking = 5 }
 public enum FleetVehicleStatus { InUse = 0, Workshop = 1, OffRoad = 2 }
 /// <summary>A line on a vehicle's timeline.</summary>
 public enum VehicleRecordKind { Service = 0, Repair = 1, Registration = 2, Insurance = 3, Permit = 4, Purchase = 5, Fine = 6, Tyres = 7, Accident = 8, Other = 9 }

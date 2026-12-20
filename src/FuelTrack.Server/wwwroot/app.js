@@ -1584,6 +1584,7 @@ async function pageSettings(el) {
           <div class="form" id="aif">
             ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK4">', 'full')}
             ${field('Gemini model (auto = newest and best)', '<input name="geminiModel" id="aiGM" placeholder="auto">')}
+            ${field('Value of donated items (% of the quick-sale estimate)', '<input name="valuePercent" id="aiVP" type="number" min="10" max="200" step="5">')}
             <div class="full small muted">${tr('Optional paid services (used instead of Gemini when set):')}</div>
             ${field('Anthropic (Claude) API key', '<input name="anthropicApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK1">', 'full')}
             ${field('Claude model', '<input name="model" id="aiM">')}
@@ -1617,7 +1618,7 @@ async function pageSettings(el) {
   };
   if ($('#aif')) {
     api('/api/fleet/ai-settings').then((a) => {
-      $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || '';
+      $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || ''; $('#aiVP').value = a.valuePercent ?? 100;
       $('#aiK4').placeholder = a.geminiKey || 'not set';
       $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set';
       $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
@@ -1644,6 +1645,7 @@ async function pageSettings(el) {
     ['#aiK1', '#aiK2', '#aiK3', '#aiK4'].forEach((k) => { const i = $(k); i.value = ''; i.dataset.typed = ''; i.addEventListener('input', () => (i.dataset.typed = '1')); });
     $('#aiSave').onclick = async () => {
       const body = readForm($('#aif'));
+      body.valuePercent = body.valuePercent ? Number(body.valuePercent) : undefined;
       for (const [k, n] of [['#aiK1', 'anthropicApiKey'], ['#aiK2', 'openAiApiKey'], ['#aiK3', 'googleMapsApiKey'], ['#aiK4', 'geminiApiKey']]) if (!$(k).dataset.typed) delete body[n];
       if (body.geminiApiKey && (body.geminiApiKey.trim().length < 30 || /\s/.test(body.geminiApiKey.trim()))) { toast(tr('That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com.'), 'bad'); return; }
       try { await api('/api/fleet/ai-settings', { method: 'PUT', body }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }

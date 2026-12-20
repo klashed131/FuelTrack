@@ -633,6 +633,12 @@ public class FleetItem : Entity
     public string? AiJson { get; set; }
     public bool Confirmed { get; set; }
     public Guid? ByEmployeeId { get; set; }
+    /// <summary>v0.13.1: needs electricity or batteries (TV, fridge, washing machine, laptop...). Such items are asked "Does it work?".</summary>
+    public bool IsElectrical { get; set; }
+    /// <summary>Works | NotWorking | NotTested (electrical items only). Not tested = value 0 until tested (agreed 20 Dec 2026).</summary>
+    public string? WorkingStatus { get; set; }
+    /// <summary>Marked not working by the warehouse / office after collection.</summary>
+    public bool NotWorkingFoundLater { get; set; }
 }
 
 /// <summary>v0.12: a branded collection report saved on the server (PDF, or the HTML page when no PDF printer is available).</summary>

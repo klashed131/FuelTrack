@@ -60,7 +60,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         i.Count, i.AiCount, condition = i.Condition.ToString(), i.AiScore, suggestReject = i.AiScore is int s && s < FleetCalc.MinCollectScore,
         rejectReason = i.RejectReason == RejectReason.None ? null : i.RejectReason.ToString(), i.RejectNote, i.RejectNoteAr,
         i.UnitValueLowAed, i.UnitValueHighAed, valueLowAed = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed),
-        i.ValueEditedByUser, i.Confirmed, i.CreatedUtc,
+        i.ValueEditedByUser, i.Confirmed, i.CreatedUtc, i.IsElectrical, i.WorkingStatus, i.NotWorkingFoundLater,
         byAi = i.AiJson != null, aiModel = AiModelOf(i.AiJson),
     };
 
@@ -122,7 +122,8 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
     }
 
     public record ItemUpdate(int? Count, string? Condition, string? RejectReason, string? Category, string? Description,
-        decimal? UnitValueLowAed, decimal? UnitValueHighAed, Guid? VoiceId, bool? Confirmed);
+        decimal? UnitValueLowAed, decimal? UnitValueHighAed, Guid? VoiceId, bool? Confirmed,
+        string? WorkingStatus = null, bool? FoundLater = null, bool? Accepted = null);
 
     /// <summary>The driver confirms or corrects a group with taps (count ±, condition, reason). The office can also edit values.</summary>
     [HttpPut("items/{id:guid}")]
@@ -133,14 +134,31 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         var job = item is null ? null : await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(j => j.Id == item.JobId, ct);
         if (item is null || job is null || !await MayWorkOnAsync(me, job, ct)) return NotFound();
         if (r.Count is int c) item.Count = Math.Clamp(c, 0, 100000);
+        if (!string.IsNullOrWhiteSpace(r.Category)) { item.Category = r.Category.Trim(); item.CategoryAr = CategoryAr(item.Category); if (item.AiJson is null) FleetCollectionService.SetElectrical(item, null); }
         if (Enum.TryParse<ItemCondition>(r.Condition, true, out var cond)) item.Condition = cond;
+        // Accepted / Rejected dropdown (v0.13.1): accepting a rejected item brings back the condition the photo suggested
+        if (r.Accepted == true && item.Condition == ItemCondition.Rejected)
+        { item.Condition = FleetCalc.SuggestCondition(item.AiScore) is var sc && sc != ItemCondition.Rejected ? sc : ItemCondition.Good; if (item.WorkingStatus == "NotWorking") item.WorkingStatus = "NotTested"; }
+        if (r.Accepted == false) item.Condition = ItemCondition.Rejected;
+        // "Does it work?" (electrical): not working = rejected with reason Not working; works / not tested = value follows
+        if (r.WorkingStatus is "Works" or "NotWorking" or "NotTested")
+        {
+            item.IsElectrical = true;
+            item.WorkingStatus = r.WorkingStatus;
+            if (r.WorkingStatus == "NotWorking")
+            {
+                item.Condition = ItemCondition.Rejected; item.RejectReason = RejectReason.NotWorking;
+                item.NotWorkingFoundLater = r.FoundLater == true || item.NotWorkingFoundLater;
+            }
+            else if (item.Condition == ItemCondition.Rejected && item.RejectReason == RejectReason.NotWorking)
+            { item.Condition = FleetCalc.SuggestCondition(item.AiScore) is var sc2 && sc2 != ItemCondition.Rejected ? sc2 : ItemCondition.Good; item.RejectReason = RejectReason.None; item.NotWorkingFoundLater = false; }
+        }
         if (item.Condition == ItemCondition.Rejected)
         {
-            if (Enum.TryParse<RejectReason>(r.RejectReason, true, out var rr)) item.RejectReason = rr;
+            if (Enum.TryParse<RejectReason>(r.RejectReason, true, out var rr)) { item.RejectReason = rr; if (rr == RejectReason.NotWorking) { item.IsElectrical = true; item.WorkingStatus = "NotWorking"; } }
             else if (item.RejectReason == RejectReason.None) item.RejectReason = RejectReason.Other;
         }
         else { item.RejectReason = RejectReason.None; }
-        if (!string.IsNullOrWhiteSpace(r.Category)) { item.Category = r.Category.Trim(); item.CategoryAr = CategoryAr(item.Category); }
         if (r.Description is not null) { item.Description = r.Description.Trim(); item.DescriptionAr = null; }
         if (r.UnitValueLowAed is decimal lo)
         {
@@ -180,6 +198,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
             Count = Math.Max(1, r.Count), Condition = Enum.TryParse<ItemCondition>(r.Condition, true, out var c) ? c : ItemCondition.Good, Confirmed = true, ByEmployeeId = me.Id,
         };
         if (item.Condition == ItemCondition.Rejected) item.RejectReason = RejectReason.Other;
+        FleetCollectionService.SetElectrical(item, null);
         db.FleetItems.Add(item);
         await db.SaveChangesAsync(ct);
         await AfterChangeAsync(job.DayId, ct);

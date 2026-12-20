@@ -82,18 +82,19 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         ["Collection report"] = "تقرير جمع التبرعات", ["Driver"] = "السائق", ["Helpers"] = "المساعدون", ["Vehicle"] = "المركبة",
         ["Time out → in"] = "وقت الخروج ← العودة", ["Km"] = "كم", ["Stops"] = "المحطات", ["Collected"] = "تم الجمع", ["Rejected"] = "مرفوض",
         ["Items collected"] = "الأغراض المجمّعة", ["Items rejected"] = "الأغراض المرفوضة", ["Estimated value of in-kind donations collected"] = "القيمة التقديرية للتبرعات العينية المجمّعة",
-        ["Values are estimates at the low end of typical UAE second-hand prices for each item's condition."] = "القيم تقديرية، بالحد الأدنى لأسعار المستعمل المعتادة في الإمارات حسب حالة كل غرض.",
+        ["Charity estimates: a share of the quick-sale second-hand price for each item's condition. Electrical items count only once tested as working."] = "تقديرات خيرية: نسبة من سعر البيع السريع للمستعمل حسب حالة كل غرض. الأجهزة الكهربائية تُحتسب فقط بعد اختبار أنها تعمل.",
         ["Arrived"] = "الوصول", ["Waiting"] = "الانتظار", ["Loading"] = "التحميل", ["Drive"] = "القيادة", ["Calls"] = "المكالمات",
         ["Contact"] = "رقم التواصل", ["Location"] = "الموقع", ["Outcome"] = "النتيجة", ["Value (estimate)"] = "القيمة (تقديرية)", ["Reason"] = "السبب",
-        ["New"] = "جديد", ["Excellent"] = "ممتاز", ["Good"] = "جيد", ["Damaged"] = "تالف", ["TooOld"] = "قديم جداً", ["NotFitToDistribute"] = "غير صالح للتوزيع", ["Other"] = "أخرى",
-        ["NotAvailable"] = "غير متوفر", ["Rescheduled"] = "أُعيدت جدولته", ["Cancelled"] = "ملغى", ["Pending"] = "مخطط", ["Day totals"] = "إجماليات اليوم",
+        ["New"] = "جديد", ["Excellent"] = "ممتاز", ["Good"] = "جيد", ["Damaged"] = "تالف", ["TooOld"] = "قديم جداً", ["NotFitToDistribute"] = "غير مناسب", ["Other"] = "أخرى",
+        ["NotAvailable"] = "غير متوفر", ["NotWorking"] = "لا يعمل", ["Works"] = "يعمل (تم الاختبار)", ["NotTested"] = "لم يُختبر (القيمة 0 حتى الاختبار)", ["Rescheduled"] = "أُعيدت جدولته", ["Cancelled"] = "ملغى", ["Pending"] = "مخطط", ["Day totals"] = "إجماليات اليوم",
         ["Unplanned stops"] = "توقفات غير مخططة", ["Fuel (estimate)"] = "الوقود (تقديري)",
     };
 
     // ------------------------------------------------------------------ the day's collection report (points 18, 19, 21)
     private static readonly Dictionary<string, string> EnName = new()
     {
-        ["NotAvailable"] = "Not available", ["TooOld"] = "Too old", ["NotFitToDistribute"] = "Not fit to distribute",
+        ["NotAvailable"] = "Not available", ["TooOld"] = "Too old", ["NotFitToDistribute"] = "Not suitable", ["NotWorking"] = "Not working",
+        ["Works"] = "Works (tested)", ["NotTested"] = "Not tested (value 0 until tested)",
     };
 
     /// <summary>One report in English and Arabic together (agreed 20 Dec 2026): every label and every note in both languages.</summary>
@@ -138,7 +139,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         sb.Append($"<div class=\"tile\">{L("Items collected")}<b>{collected}</b></div>");
         sb.Append($"<div class=\"tile\">{L("Items rejected")}<b>{rejected}</b></div>");
         sb.Append($"<div class=\"tile\">{L("Estimated value of in-kind donations collected")}<b>{Aed(value)} AED</b></div></div>");
-        sb.Append($"<div class=\"note\">{L("Values are estimates at the low end of typical UAE second-hand prices for each item's condition.")}</div>");
+        sb.Append($"<div class=\"note\">{L("Charity estimates: a share of the quick-sale second-hand price for each item's condition. Electrical items count only once tested as working.")}</div>");
         if (items.Any(i => i.AiJson != null) || jobs.Any(j => j.OutcomeVoiceId != null))
             sb.Append("<div class=\"ainote\"><span class=\"aichip\">✦ Tarahum AI</span> Item types, counts, condition and values were read from the photos by Tarahum AI, and spoken notes were turned into text and translated by Tarahum AI. " +
                       "<span class=\"ar\" dir=\"rtl\" lang=\"ar\">/ قرأ ذكاء تراحم الاصطناعي أنواع الأغراض وأعدادها وحالتها وقيمها من الصور، وحوّل الملاحظات الصوتية إلى نص وترجمها.</span></div>");
@@ -165,7 +166,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
                     var cls = i.Condition == ItemCondition.Rejected ? " rej" : "";
                     var val = i.Condition == ItemCondition.Rejected ? $"{L("Reason")}: {L(i.RejectReason.ToString())}{(string.IsNullOrWhiteSpace(i.RejectNote) ? "" : " – " + Both(i.RejectNote, i.RejectNoteAr))}"
                         : $"{L("Value (estimate)")}: {Aed(FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed))} AED";
-                    sb.Append($"<div class=\"item{cls}\">{img}<b>{i.Count} × {catHtml}</b>{(i.AiJson != null ? " <span class=\"aichip\">✦ Tarahum AI</span>" : "")}<br>{descHtml}{(i.Size is null ? "" : " · " + E(i.Size))}{(i.Brand is "Unknown" or null ? "" : " · " + E(i.Brand))}<br>{L(i.Condition.ToString())}{(i.AiScore is int sc ? $" ({sc}/100)" : "")}<br>{val}</div>");
+                    sb.Append($"<div class=\"item{cls}\">{img}<b>{i.Count} × {catHtml}</b>{(i.AiJson != null ? " <span class=\"aichip\">✦ Tarahum AI</span>" : "")}<br>{descHtml}{(i.Size is null ? "" : " · " + E(i.Size))}{(i.Brand is "Unknown" or null ? "" : " · " + E(i.Brand))}<br>{L(i.Condition.ToString())}{(i.AiScore is int sc ? $" ({sc}/100)" : "")}{(i.IsElectrical && i.WorkingStatus is string ws && i.Condition != ItemCondition.Rejected ? " · " + L(ws) : "")}{(i.NotWorkingFoundLater ? " · found not working after collection" : "")}<br>{val}</div>");
                 }
                 sb.Append("</div>");
             }

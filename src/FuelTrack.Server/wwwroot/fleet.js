@@ -147,7 +147,17 @@ async function fleetSchedule(box, q, office) {
 
 /** The stop's note in the language the portal is shown in (spoken notes are saved in English and Arabic). */
 const noteOf = (j) => (LANG === 'ar' && j.outcomeNoteAr ? j.outcomeNoteAr : j.outcomeNote);
-const REJECT = { Damaged: 'Damaged', TooOld: 'Too old', NotFitToDistribute: 'Not fit to distribute', Other: 'Other' };
+/** "Does it work?" for electrical items, with buttons for the warehouse / office to record the test (v0.13.1). */
+function workCell(i, finished) {
+  const chip = !i.isElectrical ? '' : i.workingStatus === 'Works' ? `<div class="small"><span class="chip ok">${tr('Works (tested)')}</span></div>`
+    : i.workingStatus === 'NotWorking' ? `<div class="small"><span class="chip bad">${tr('Not working')}</span>${i.notWorkingFoundLater ? ` <span class="small muted">${tr('found after collection')}</span>` : ''}</div>`
+    : `<div class="small"><span class="chip warn">${tr('Not tested · value 0 until tested')}</span></div>`;
+  const btns = [];
+  if (i.isElectrical && i.workingStatus !== 'Works') btns.push(`<button class="mini" data-work="${i.id}|Works">${tr('Tested: works')}</button>`);
+  if (i.isElectrical && i.workingStatus !== 'NotWorking') btns.push(`<button class="mini danger" data-work="${i.id}|NotWorking">${tr('Not working')}</button>`);
+  return chip + (finished && btns.length ? `<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">${btns.join('')}</div>` : '');
+}
+const REJECT = { Damaged: 'Damaged', TooOld: 'Too old', NotFitToDistribute: 'Not suitable', NotWorking: 'Not working', Other: 'Other' };
 
 async function fleetPhoto(kind, id) {
   const m = modal('Photo', '<img data-src="/api/fleet/photo/' + kind + '/' + id + '" style="width:100%;border-radius:10px">', [{ label: 'Close' }]);
@@ -193,7 +203,7 @@ async function pageFleetDay(el, id) {
     const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
     return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}" class="thumb" data-big="${i.id}">` : ''}</td><td>${i.category === 'Item' && i.aiScore == null ? `<b>${n0(i.count)} ×</b> <span class="chip warn">${tr('Not recognised')}</span>` : `<b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? `<span class="ai-chip" title="${esc(tr('Recognised by Tarahum AI'))}${i.aiModel ? ' · ' + esc(i.aiModel) : ''}">✦ Tarahum AI</span>` : ''}`}${i.size ? `<div class="small muted">${esc(i.size)}</div>` : ''}${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
       <td>${esc(job?.donorName || '')}</td>
-      <td>${i.condition === 'Rejected' ? `<span class="chip bad">Rejected</span><div class="small">${esc(REJECT[i.rejectReason] || '')}${i.rejectNote ? ' – ' + esc(LANG === 'ar' && i.rejectNoteAr ? i.rejectNoteAr : i.rejectNote) : ''}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}${i.aiScore != null ? `<div class="small muted">score ${i.aiScore}/100</div>` : ''}</td>
+      <td>${i.condition === 'Rejected' ? `<span class="chip bad">Rejected</span><div class="small">${esc(REJECT[i.rejectReason] || '')}${i.rejectNote ? ' – ' + esc(LANG === 'ar' && i.rejectNoteAr ? i.rejectNoteAr : i.rejectNote) : ''}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}${i.aiScore != null ? `<div class="small muted">score ${i.aiScore}/100</div>` : ''}${workCell(i, d.status !== 'Active')}</td>
       <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}<div class="small muted">${i.unitValueLowAed != null && i.condition !== 'Rejected' ? `${aed(i.unitValueLowAed)}–${aed(i.unitValueHighAed)} each` : ''}</div></td></tr>`;
   }).join('');
   el.classList.add('fleetday');
@@ -221,7 +231,7 @@ async function pageFleetDay(el, id) {
       <tbody>${stopRows || '<tr><td colspan="11" class="empty">No donors on this day.</td></tr>'}</tbody></table></div></div>
     <div class="card"><h2>Items ${items.some((i) => i.byAi) ? `<span class="ai-chip big">✦ ${tr('Recognised by Tarahum AI')}</span>` : ''}</h2><div class="table-wrap"><table><thead><tr><th></th><th>Items</th><th>Donor</th><th>Condition</th><th class="num">Value AED (est.)</th></tr></thead>
       <tbody>${itemRows || '<tr><td colspan="5" class="empty">No item photos on this day.</td></tr>'}</tbody></table></div>
-      <div class="small muted">Values are estimates at the low end of typical UAE second-hand prices for each item's condition.</div></div>
+      <div class="small muted">Charity estimates: a share of the quick-sale second-hand price for each item's condition. Electrical items count only once tested as working.</div></div>
     <div class="card"><h2>All stops on the route</h2><div class="table-wrap"><table><thead><tr><th>From</th><th>To</th><th>Stopped</th><th>Where</th></tr></thead>
       <tbody>${(d.stops || []).length ? d.stops.map((s) => `<tr><td>${fmtTime(s.fromUtc)}</td><td>${fmtTime(s.toUtc)}</td><td>${mins(s.minutes)}</td>
         <td>${s.donor ? `<b>${esc(s.donor)}</b>` : '<span class="chip info">Not at a donor</span>'} <a class="small" href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">map</a></td></tr>`).join('')
@@ -246,6 +256,11 @@ async function pageFleetDay(el, id) {
     } catch (e) { fail(e); }
     b.disabled = false; b.textContent = tr('Download report (PDF)');
   };
+  $$('[data-work]', el).forEach((b) => b.onclick = async () => {
+    const [itemId, st] = b.dataset.work.split('|');
+    if (st === 'NotWorking' && !confirm(tr('Mark this item as not working? Its value becomes 0 and it is counted as rejected (reason: not working).'))) return;
+    try { await api(`/api/fleet/items/${itemId}`, { method: 'PUT', body: { workingStatus: st, foundLater: st === 'NotWorking' } }); toast(tr('Saved'), 'ok'); route(); } catch (e) { fail(e); }
+  });
   if ($('#recogAll')) $('#recogAll').onclick = async () => {
     const b = $('#recogAll'); b.disabled = true; b.innerHTML = '<span class="spin"></span> ' + tr('Reading the photos…');
     try { const r = await api(`/api/fleet/days/${id}/items/recognise?all=true`, { method: 'POST' }); toast(r.message, r.done ? 'ok' : 'info'); route(); }

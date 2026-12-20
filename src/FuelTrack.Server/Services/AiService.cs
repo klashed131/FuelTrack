@@ -30,10 +30,13 @@ public record AiSettings
     /// Used when no Claude / OpenAI key is set.</summary>
     public string? GeminiApiKey { get; init; }
     public string GeminiModel { get; init; } = "auto";
+    /// <summary>Charity valuation: % of the computed value counted for donated items (100 = as computed).</summary>
+    public int ValuePercent { get; init; } = 100;
 }
 
 public record ItemGroup(string Category, string? CategoryAr, string? Description, string? DescriptionAr, string? Brand, string? Size,
-    int Count, int? Score, string? ConditionNote, decimal? TypicalLowAed, decimal? TypicalHighAed, string? PriceNote, string? Model = null);
+    int Count, int? Score, string? ConditionNote, decimal? TypicalLowAed, decimal? TypicalHighAed, string? PriceNote, string? Model = null,
+    bool? Electrical = null);
 
 public record DocReading(string? Kind, string? Title, string? Date, string? ExpiryDate, string? ReferenceNo, decimal? CostAed,
     double? OdometerKm, string? Workshop, string? PlateNo, string? Details);
@@ -51,12 +54,15 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     {
         if (cachedSettings is not null) return cachedSettings;
         var row = await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == SettingsKey, ct);
-        return cachedSettings = row is null ? new AiSettings() : JsonSerializer.Deserialize<AiSettings>(row.Value, Json) ?? new AiSettings();
+        cachedSettings = row is null ? new AiSettings() : JsonSerializer.Deserialize<AiSettings>(row.Value, Json) ?? new AiSettings();
+        FleetCollectionService.ValueShare = Math.Clamp(cachedSettings.ValuePercent, 10, 200) / 100m;
+        return cachedSettings;
     }
 
     public async Task SaveSettingsAsync(AiSettings s, CancellationToken ct = default)
     {
         cachedSettings = s;
+        FleetCollectionService.ValueShare = Math.Clamp(s.ValuePercent, 10, 200) / 100m;
         var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == SettingsKey, ct);
         var json = JsonSerializer.Serialize(s, Json);
         if (row is null) db.AppSettings.Add(new AppSetting { Key = SettingsKey, Value = json }); else row.Value = json;
@@ -89,8 +95,11 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         - count: how many
         - score: condition 0-100 (100 = new, 65 = the lowest condition fit to give to a family; below 65 = damaged, too old or unfit)
         - conditionNote: one short English line on what you see (stains, scratches, tears, missing parts)
-        - typicalLowAed / typicalHighAed: the typical price range in AED that ONE such item sells for SECOND-HAND in the UAE
-          in good used condition, from what you know of UAE second-hand listings (e.g. Dubizzle); null if you cannot tell
+        - typicalLowAed / typicalHighAed: the realistic QUICK-SALE price range in AED for ONE such item in good used condition:
+          what a buyer actually pays within a few days on UAE second-hand sites (e.g. Dubizzle) - NOT asking prices, NOT new prices.
+          Be conservative (this is a charity's estimate); null if you cannot tell
+        - electrical: true if the item needs electricity or batteries to work (TV, fridge, washing machine, AC, microwave, laptop, fan, lamp...)
+        - you can only judge how it LOOKS; never assume an electrical item works
         - priceNote: where the price range comes from, in a few words
         Return only the JSON.
         """;
@@ -98,11 +107,11 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     private static readonly Dictionary<string, JsonElement> ItemSchema = Schema("""
         {"type":"object","additionalProperties":false,"required":["groups"],"properties":{"groups":{"type":"array","items":{
           "type":"object","additionalProperties":false,
-          "required":["category","categoryAr","description","descriptionAr","brand","size","count","score","conditionNote","typicalLowAed","typicalHighAed","priceNote"],
+          "required":["category","categoryAr","description","descriptionAr","brand","size","count","score","conditionNote","typicalLowAed","typicalHighAed","priceNote","electrical"],
           "properties":{"category":{"type":"string"},"categoryAr":{"type":"string"},"description":{"type":"string"},"descriptionAr":{"type":"string"},
             "brand":{"type":"string"},"size":{"type":["string","null"]},"count":{"type":"integer"},"score":{"type":"integer"},
             "conditionNote":{"type":"string"},"typicalLowAed":{"type":["number","null"]},"typicalHighAed":{"type":["number","null"]},
-            "priceNote":{"type":["string","null"]}}}}}}
+            "priceNote":{"type":["string","null"]},"electrical":{"type":"boolean"}}}}}}
         """);
 
     /// <summary>What is in the photo, counted per category, with condition and a typical price. Null when the AI is not set up or fails.</summary>
@@ -120,7 +129,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             if (count < 1) continue;
             list.Add(new ItemGroup(Str(g, "category") ?? "Item", Str(g, "categoryAr"), Str(g, "description"), Str(g, "descriptionAr"),
                 Str(g, "brand") ?? "Unknown", Str(g, "size"), count, Int(g, "score") is int sc ? Math.Clamp(sc, 0, 100) : null,
-                Str(g, "conditionNote"), Dec(g, "typicalLowAed"), Dec(g, "typicalHighAed"), Str(g, "priceNote"), model));
+                Str(g, "conditionNote"), Dec(g, "typicalLowAed"), Dec(g, "typicalHighAed"), Str(g, "priceNote"), model,
+                g.TryGetProperty("electrical", out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False ? el.GetBoolean() : null));
         }
         return list;
     }

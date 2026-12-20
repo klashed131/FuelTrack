@@ -211,6 +211,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
                     AiJson = System.Text.Json.JsonSerializer.Serialize(g),
                 };
                 if (cond == ItemCondition.Rejected) item.RejectReason = FleetCalc.MatchReason(g.ConditionNote) is var r && r != RejectReason.Other ? r : RejectReason.NotFitToDistribute;
+                SetElectrical(item, g.Electrical);
                 SetValue(item, g.TypicalLowAed, g.TypicalHighAed);
                 items.Add(item);
             }
@@ -264,6 +265,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
                     AiJson = System.Text.Json.JsonSerializer.Serialize(g),
                 };
                 if (cond == ItemCondition.Rejected) item.RejectReason = FleetCalc.MatchReason(g.ConditionNote) is var r && r != RejectReason.Other ? r : RejectReason.NotFitToDistribute;
+                SetElectrical(item, g.Electrical);
                 SetValue(item, g.TypicalLowAed, g.TypicalHighAed);
                 db.FleetItems.Add(item);
             }
@@ -273,14 +275,33 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
     }
 
     /// <summary>Value of one item for its condition, from the typical second-hand range the AI found (kept in AiJson).</summary>
+    /// <summary>Charity valuation share set by the admin (Settings → Tarahum AI), 1 = 100 %.</summary>
+    public static decimal ValueShare { get; set; } = 1m;
+
+    /// <summary>Kinds of item that need electricity (asked "Does it work?").</summary>
+    private static readonly string[] ElectricalWords = { "tv", "television", "fridge", "refrigerator", "freezer", "washing", "dryer", "dishwasher",
+        "cooker", "oven", "microwave", "air condition", "ac unit", "fan", "heater", "laptop", "computer", "monitor", "printer", "electronic",
+        "vacuum", "iron", "kettle", "blender", "mixer", "water dispenser", "cooler", "speaker", "lamp", "phone", "tablet", "console", "radio" };
+    public static bool LooksElectrical(string? category) =>
+        category is not null && ElectricalWords.Any(w => category.Contains(w, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Sets the "Does it work?" state for a new item: electrical items start as "not tested" (value 0 until tested).</summary>
+    public static void SetElectrical(FleetItem item, bool? fromAi)
+    {
+        item.IsElectrical = fromAi ?? LooksElectrical(item.Category);
+        item.WorkingStatus = item.IsElectrical ? "NotTested" : null;
+    }
+
     public static void SetValue(FleetItem item, decimal? typicalLow, decimal? typicalHigh)
     {
         if (item.ValueEditedByUser) return;
-        if (item.Condition == ItemCondition.Rejected) { item.UnitValueLowAed = 0; item.UnitValueHighAed = 0; return; }
+        // rejected, or electrical and not tested yet / not working: no value (agreed 20 Dec 2026)
+        if (item.Condition == ItemCondition.Rejected || (item.IsElectrical && item.WorkingStatus != "Works"))
+        { item.UnitValueLowAed = 0; item.UnitValueHighAed = 0; return; }
         if (typicalLow is decimal lo && typicalHigh is decimal hi)
         {
             var (l, h) = FleetCalc.UnitValue(lo, hi, item.Condition);
-            item.UnitValueLowAed = l; item.UnitValueHighAed = h;
+            item.UnitValueLowAed = Math.Round(l * ValueShare, 0); item.UnitValueHighAed = Math.Round(h * ValueShare, 0);
         }
     }
 
