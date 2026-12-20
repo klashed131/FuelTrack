@@ -314,6 +314,21 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         }
         if (!ok && webSearch && status is 400 or 403 or 429)
             (ok, text, status, err) = await GeminiCallAsync(key, model, prompt, false, ct, files);   // without web search
+        // busy ("high demand", 503/500) or this model's free limit used up: wait a moment, then try the other free models
+        if (!ok && Busy(status, err))
+        {
+            await Task.Delay(2000, ct);
+            (ok, text, status, err) = await GeminiCallAsync(key, model, prompt, webSearch && status != 429, ct, files);
+            if (!ok && Busy(status, err))
+                foreach (var other in await FreeModelsAsync(key, ct))
+                {
+                    if (other == model) continue;
+                    var r = await GeminiCallAsync(key, other, prompt, false, ct, files);
+                    if (r.Ok) { log.LogInformation("Gemini {Model} busy, used {Other}", model, other); model = other; (ok, text, status, err) = r; break; }
+                    (status, err) = (r.Status, r.Error);
+                    if (!Busy(r.Status, r.Error) && r.Status != 404) break;
+                }
+        }
         if (ok) { workingModel = model; LastGeminiError = null; return text; }
         LastGeminiError = status switch
         {
@@ -374,6 +389,38 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             log.LogWarning(ex, "Gemini request failed");
             return (false, "", 0, ex.Message);
         }
+    }
+
+    private static bool Busy(int status, string err) => status is 429 or 500 or 503 or 504
+        || err.Contains("high demand", StringComparison.OrdinalIgnoreCase) || err.Contains("overloaded", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Other Flash / Flash-Lite models to try when one is busy (newest first), from Google's list, with known names as backup.</summary>
+    private async Task<List<string>> FreeModelsAsync(string key, CancellationToken ct)
+    {
+        var list = new List<string>();
+        try
+        {
+            var http = httpFactory.CreateClient("ai");
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200");
+            req.Headers.Add("x-goog-api-key", key);
+            using var res = await http.SendAsync(req, ct);
+            if (res.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+                foreach (var m in doc.RootElement.GetProperty("models").EnumerateArray())
+                {
+                    var name = m.GetProperty("name").GetString()?.Replace("models/", "") ?? "";
+                    var gen = m.TryGetProperty("supportedGenerationMethods", out var g) && g.EnumerateArray().Any(x => x.GetString() == "generateContent");
+                    if (gen && name.Contains("flash") && !name.Contains("image") && !name.Contains("tts") && !name.Contains("live")
+                        && !name.Contains("audio") && !name.Contains("thinking")) list.Add(name);
+                }
+            }
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Gemini model list failed"); }
+        static double Ver(string n) { var m = System.Text.RegularExpressions.Regex.Match(n, @"(\d+(\.\d+)?)"); return m.Success ? double.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture) : 0; }
+        list = list.OrderBy(n => n.Contains("preview") || n.Contains("exp") ? 1 : 0).ThenByDescending(Ver).ThenBy(n => n.Contains("lite") ? 1 : 0).Take(6).ToList();
+        foreach (var k in new[] { "gemini-flash-latest", "gemini-flash-lite-latest" }) if (!list.Contains(k)) list.Add(k);
+        return list;
     }
 
     /// <summary>The newest Flash model this key may use (from Google's model list), e.g. gemini-3.8-flash.</summary>
