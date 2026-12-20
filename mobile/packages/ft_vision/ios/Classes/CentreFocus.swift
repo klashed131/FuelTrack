@@ -67,7 +67,7 @@ final class CentreFocus {
     if let base = CVPixelBufferGetBaseAddress(m) {
       let w = CVPixelBufferGetWidth(m), hh = CVPixelBufferGetHeight(m), row = CVPixelBufferGetBytesPerRow(m)
       // the point itself, or the nearest object a little around it
-      search: for r in stride(from: 0, through: min(w, hh) / 10, by: max(1, min(w, hh) / 60)) {
+      search: for r in stride(from: 0, through: min(w, hh) / 4, by: max(1, min(w, hh) / 60)) {   // v0.13.22: the nearest item around the circle too
         for (dx, dy) in [(0, 0), (r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, -r), (r, -r), (-r, r)] {
           let x = min(w - 1, max(0, Int(p.x * CGFloat(w)) + dx)), y = min(hh - 1, max(0, Int(p.y * CGFloat(hh)) + dy))
           let v = Int(base.load(fromByteOffset: y * row + x, as: UInt8.self))

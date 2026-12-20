@@ -266,10 +266,12 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     {
         var prompt = single ? $"""
             This photo is cropped to ONE item (or one group of the same items, e.g. clothes on a rail, plates, toys) that a charity's
-            collection team in the UAE is looking at. Return exactly one entry; for a group, start type with the count you can see
-            ("17 shirts and dresses"):
+            collection team in the UAE is looking at. The item is the one in the MIDDLE that fills most of the photo; ignore
+            anything cut off at the edges and anything behind it. Return exactly one entry; for a group, count = how many you can
+            see and start type with that count ("17 shirts and dresses"); count = 1 for a single item:
             box = [0, 0, 1000, 1000]; type = a short specific English name with size or kind ("55-inch LED TV", "canister vacuum cleaner",
-            "3-seater fabric sofa"); brand if a logo or a clearly recognisable design is visible, else null; score = condition 0-100;
+            "3-seater fabric sofa"); brand if a logo or a clearly recognisable design is visible, else null; score = condition 0-100
+            (clean, undamaged and modern-looking = 85-95; light signs of use = 75-84; clear wear = 65-74; damaged or very old = below 65);
             valueLowAed / valueHighAed = fair UAE value of this used item in this condition (not a quick-sale price); electrical = needs power.
             {FakeGoodsRule}
             Return only the JSON.
@@ -293,7 +295,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             """;
         liteFirst = false;
         quick = true;
-        camera = !single;
+        camera = true;
         CameraActiveUntil = DateTime.UtcNow.AddSeconds(90);
         try
         {
@@ -838,6 +840,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 log.LogWarning("Gemini {Model} failed: {Status} {Body}", model, (int)res.StatusCode, raw.Length > 400 ? raw[..400] : raw);
                 var msg = raw;
                 try { using var e = JsonDocument.Parse(raw); msg = e.RootElement.GetProperty("error").GetProperty("message").GetString() ?? raw; } catch { }
+                if (raw.Contains("PerDay", StringComparison.OrdinalIgnoreCase)) msg += " (PerDay)";
                 return (false, "", (int)res.StatusCode, msg);
             }
             using var doc = JsonDocument.Parse(raw);

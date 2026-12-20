@@ -79,6 +79,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private var lastFailed = false
   private var speed: Double = 0
   private var lastTook = ""
+  private var failText: String?
 
   // main thread
   private var layers: [Int: (frame: CAShapeLayer, card: UIVisualEffectView, stack: UIStackView, title: UILabel, line: UILabel)] = [:]
@@ -443,41 +444,37 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     if middleTagged { untaggedSince = nil } else if untaggedSince == nil { untaggedSince = now }
     if centre != nil && centreTrack == nil { if centreUnknownSince == nil { centreUnknownSince = now } } else { centreUnknownSince = nil }
 
-    // a new reading as soon as a new, untagged item is in the middle; never twice for the same view
+    // v0.13.22 – like Google Lens: only the item under the circle is read. Its own cut-out (not the whole view) goes to
+    // Tarahum AI, so the answer is short, quick and can only be about that item. Each item read keeps its tag while in view.
     let sinceScan: Double = now.timeIntervalSince(lastScan)
-    let middleEmpty: Double = untaggedSince.map { now.timeIntervalSince($0) } ?? 0
     let unknownFor: Double = centreUnknownSince.map { now.timeIntervalSince($0) } ?? 0
-    let firstTime = lastScan == .distantPast
     var newCentre = false
-    if let c = centre, unknownFor > 0.35 {
-      if let was = centreAtScan { newCentre = (turned > 0.12 && iou(was, c.box) < 0.4) || turned > 0.35 } else { newCentre = true }
+    if let c = centre, centreTrack == nil, unknownFor > 0.3 {
+      if let was = centreAtScan { newCentre = iou(was, c.box) < 0.5 || turned > 0.15 } else { newCentre = true }
     }
-    let due: Bool = firstTime || newCentre || (lastFailed && sinceScan > 3)
-      || (tracks.isEmpty && turned > 0.2) || (turned > 0.5 && middleEmpty > 1.0) || (turned > 0.12 && sinceScan > 8)
-    let ready: Bool = still && !scanning && sinceScan > 1.0 && !baseUrl.isEmpty
-    if due && ready,
-       let jpeg = cropJpeg(pb, box: visible, maxSide: 768) {
-      scanning = true
-      lastScan = now
-      scanAttitude = motion.deviceMotion?.attitude.copy() as? CMAttitude
-      turned = 0
-      centreAtScan = centre?.box
-      let area = visible
-      // the exact frame that was read: new tags start on it, so they sit on the right items even if the phone moved since
-      let sentFrame = smallFrame(pb)
-      let sentAttitude = scanAttitude
-      send(jpeg) { [weak self] items in
-        guard let self = self else { return }
-        self.queue.async {
-          self.scanning = false
-          guard let items = items else { self.lastFailed = true; return }
-          self.lastFailed = false
-          // the phone turned a lot while Tarahum AI was reading: the answer no longer fits the screen, read again
-          if let a = self.motion.deviceMotion?.attitude.copy() as? CMAttitude, let b = sentAttitude {
-            a.multiply(byInverseOf: b)
-            if 2 * acos(min(1, abs(a.quaternion.w))) > 0.3 { self.lastScan = .distantPast; self.centreAtScan = nil; return }
+    let retry: Bool = lastFailed && sinceScan > 2.5 && centre != nil && centreTrack == nil
+    let ready: Bool = still && !scanning && sinceScan > 0.6 && !baseUrl.isEmpty
+    if (newCentre || retry) && ready, let c = centre {
+      let crop = c.box.insetBy(dx: -c.box.width * 0.06, dy: -c.box.height * 0.06).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+      if let jpeg = cropJpeg(pb, box: crop, maxSide: 512) {
+        scanning = true
+        lastScan = now
+        scanAttitude = motion.deviceMotion?.attitude.copy() as? CMAttitude
+        turned = 0
+        centreAtScan = c.box
+        // the tag starts on the exact frame that was read, so it sits on the right item even if the phone moved since
+        let sentFrame = smallFrame(pb)
+        let box = c.box
+        send(jpeg, single: true) { [weak self] items in
+          guard let self = self else { return }
+          self.queue.async {
+            self.scanning = false
+            guard let items = items else { self.lastFailed = true; return }
+            self.lastFailed = false
+            self.failText = nil
+            guard let first = items.first else { return }
+            self.adoptOne(first, box: box, frame: sentFrame)
           }
-          self.adopt(items, area: area, frame: sentFrame)
         }
       }
     }
@@ -498,15 +495,16 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     // the untagged item in the middle: its instant name (iOS 27) while Tarahum AI reads it
     if let c = centre, centreTrack == nil {
       let nm = centreName.flatMap { iou($0.box, c.box) > 0.4 ? $0.name : nil }
-      let reading = scanning || (due && !lastFailed)
-      if nm != nil || reading {
+      let reading = scanning || newCentre
+      let err = lastFailed ? failText : nil
+      if nm != nil || reading || err != nil {
         snapshot.insert(Shown(id: -1, box: c.box, title: nm ?? L("✦ Tarahum AI is reading…", "✦ ذكاء تراحم يقرأ…"),
-                              line: nm != nil && reading ? L("✦ checking brand, condition and price…", "✦ جارٍ فحص العلامة والحالة والسعر…") : "",
+                              line: err.map { "⚠︎ " + $0 } ?? (nm != nil && reading ? L("✦ checking brand, condition and price…", "✦ جارٍ فحص العلامة والحالة والسعر…") : ""),
                               focus: true, hint: nm ?? ""), at: 0)
       }
     }
     let status: String? = tracks.isEmpty && centre == nil
-      ? (scanning ? L("✦ Tarahum AI is looking…", "✦ ذكاء تراحم يبحث…") : L("Point the circle at an item", "وجّه الدائرة إلى مادة")) : nil
+      ? (scanning ? L("✦ Tarahum AI is reading…", "✦ ذكاء تراحم يقرأ…") : lastFailed && failText != nil ? "⚠︎ " + failText! : L("Point the circle at an item", "وجّه الدائرة إلى مادة")) : nil
     let fs = frameSize
     let moving = speed > 0.8
     DispatchQueue.main.async { self.draw(snapshot, frame: fs); self.showStatus(status); self.glowLayer.opacity = moving ? 0 : 1 }
@@ -603,6 +601,31 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     }
   }
 
+  /// v0.13.22: the item in the middle was read – it gets its tag (replacing any old tag on the same place).
+  private func adoptOne(_ it: AiItem, box b: CGRect, frame: CGImage?) {
+    tracks.removeAll { t in
+      let drop = iou(t.box, b) > 0.3
+      if drop { t.tracker?.isLastFrame = true }
+      return drop
+    }
+    let t = Track(id: nextId, box: b, label: it.title)
+    nextId += 1
+    t.title = it.title; t.line = it.line
+    let obs = VNDetectedObjectObservation(boundingBox: CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height))
+    let req = VNTrackObjectRequest(detectedObjectObservation: obs)
+    req.trackingLevel = .accurate
+    if let f = frame {
+      try? starter.perform([req], on: f, orientation: .up)
+      if let o = req.results?.first as? VNDetectedObjectObservation { req.inputObservation = o }
+    }
+    t.tracker = req
+    tracks.append(t)
+    if tracks.count > 10 {
+      for x in tracks.prefix(tracks.count - 10) { x.tracker?.isLastFrame = true }
+      tracks.removeFirst(tracks.count - 10)
+    }
+  }
+
   private func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
     let i = a.intersection(b)
     if i.isNull { return 0 }
@@ -623,8 +646,8 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
 
   private struct AiItem { let box: CGRect; let title: String; let line: String }
 
-  private func send(_ jpeg: Data, done: @escaping ([AiItem]?) -> Void) {
-    guard let url = URL(string: baseUrl + "/api/ai/live-scan") else { done(nil); return }
+  private func send(_ jpeg: Data, single: Bool = false, done: @escaping ([AiItem]?) -> Void) {
+    guard let url = URL(string: baseUrl + "/api/ai/live-scan" + (single ? "?single=true" : "")) else { done(nil); return }
     var req = URLRequest(url: url, timeoutInterval: 20)
     req.httpMethod = "POST"
     let boundary = "ft\(Int(Date().timeIntervalSince1970 * 1000))"
@@ -635,16 +658,24 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     body.append(jpeg)
     body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
     req.httpBody = body
-    URLSession.shared.dataTask(with: req) { data, _, _ in
-      guard let data = data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { done(nil); return }
+    URLSession.shared.dataTask(with: req) { data, resp, error in
+      // v0.13.22: why a reading failed is shown on the screen (it was hidden before)
+      func fail(_ m: String) { self.queue.async { self.failText = m }; done(nil) }
+      if error != nil { fail(self.L("No connection to the server", "لا يوجد اتصال بالخادم")); return }
+      guard let data = data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        fail(code == 429 ? self.L("Too many readings – wait a moment", "قراءات كثيرة – انتظر قليلاً") : self.L("Server error", "خطأ في الخادم") + " \(code)")
+        return
+      }
       if let took = (json["took"] as? NSNumber)?.doubleValue, took > 0 {
         let eng = json["engine"] as? String == "stream" ? " ⚡" : ""
         let t = String(format: "%.1f s", took / 1000) + eng
         DispatchQueue.main.async { self.setBadge(t) }
       }
       if json["ok"] as? Bool != true {
-        if let m = json["message"] as? String { DispatchQueue.main.async { self.showStatus(m) } }
-        done(nil); return
+        if json["wait"] as? Bool == true { done(nil); return }   // too soon after the last reading: simply tried again
+        fail((json["message"] as? String) ?? (json["error"] as? String) ?? self.L("Tarahum AI did not answer", "لم يُجب ذكاء تراحم"))
+        return
       }
       var out: [AiItem] = []
       for it in json["items"] as? [[String: Any]] ?? [] {
