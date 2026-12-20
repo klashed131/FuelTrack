@@ -2,6 +2,8 @@
 // the condition, and the driver confirms with taps (count + / -, New, Excellent, Good or Rejected, and a reason for a
 // rejection, spoken). Without the AI service the team picks the kind of item with one tap. No typing.
 // (c) 2026 Faraz Moula. All rights reserved.
+import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart' hide Text;
 import 'package:image_picker/image_picker.dart';
@@ -35,7 +37,6 @@ class FleetItemsPage extends StatefulWidget {
 class _FleetItemsPageState extends State<FleetItemsPage> {
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
-  bool _busy = false;
   bool _aiReady = true;
 
   String get _jobId => widget.job['id'] as String;
@@ -51,31 +52,84 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     if (mounted) setState(() => _loading = false);
   }
 
+  /// Photos waiting to be read by Tarahum AI (taken quickly one after another; read in the background, 3 at a time).
+  final List<_Pending> _pending = [];
+  int _running = 0;
+
+  /// The camera opens again right after each photo, so the driver takes all photos quickly; close the camera when done.
   Future<void> _photo() async {
-    final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 72);
-    if (x == null) return;
-    setState(() => _busy = true);
-    final photoId = const Uuid().v4();
+    while (mounted) {
+      final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 72);
+      if (x == null) break;
+      setState(() => _pending.add(_Pending(x.path, const Uuid().v4())));
+      _pump();
+    }
+  }
+
+  void _pump() {
+    while (_running < 3) {
+      _Pending? next;
+      for (final p in _pending) { if (p.state == 'waiting') { next = p; break; } }
+      if (next == null) { if (mounted) setState(() {}); return; }
+      next.state = 'reading';
+      _running++;
+      unawaited(_read(next).whenComplete(() { _running--; if (mounted) setState(() {}); _pump(); }));
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _read(_Pending p) async {
     try {
       (bool, List<Map<String, dynamic>>, String?) r;
       try {
-        r = await FleetService.I.itemPhoto(_jobId, x.path, photoId);
+        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId);
       } catch (_) {
         await Future.delayed(const Duration(seconds: 2));
-        r = await FleetService.I.itemPhoto(_jobId, x.path, photoId);   // same photo id: stored once
+        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId);   // same photo id: stored once
       }
       _aiReady = r.$1;
-      final ids = _items.map((e) => e['id']).toSet();
-      _items.addAll(r.$2.where((e) => !ids.contains(e['id'])));
-      if (mounted && (!_aiReady || r.$3 != null)) {
-        snack(context, r.$3 ?? tr('Photo saved. Tap the kind of item and set the count.'), error: r.$3 != null);
-      }
+      if (!mounted) return;
+      setState(() {
+        final ids = _items.map((e) => e['id']).toSet();
+        _items.addAll(r.$2.where((e) => !ids.contains(e['id'])));
+        _pending.remove(p);
+      });
+      if (r.$3 != null) snack(context, r.$3!, error: true);
     } catch (e) {
-      if (mounted) snack(context, e.toString(), error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() { p.state = 'failed'; p.error = e.toString(); });
     }
   }
+
+  /// Everything not rejected and not yet checked: marked as checked in one tap (after the driver has looked at the list).
+  Future<void> _confirmAll() async {
+    for (final i in _items.where((i) => i['confirmed'] != true).toList()) {
+      await _change(i, {'confirmed': true});
+    }
+    if (mounted) snack(context, tr('All items confirmed.'));
+  }
+
+  Widget _pendingRow() => SizedBox(
+        height: 96,
+        child: ListView(scrollDirection: Axis.horizontal, children: [
+          for (final p in _pending)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 8),
+              child: Stack(children: [
+                ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.file(File(p.path), width: 86, height: 86, fit: BoxFit.cover)),
+                Positioned.fill(child: Container(
+                  decoration: BoxDecoration(color: Colors.black.withOpacity(.45), borderRadius: BorderRadius.circular(12)),
+                  child: Center(child: p.state == 'failed'
+                      ? IconButton(onPressed: () { setState(() => p.state = 'waiting'); _pump(); }, icon: const Icon(Icons.refresh, color: Colors.white))
+                      : Column(mainAxisSize: MainAxisSize.min, children: [
+                          const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+                          const SizedBox(height: 4),
+                          Text(p.state == 'waiting' ? tr('Waiting') : '✦ ${tr('Reading')}', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                        ])),
+                )),
+              ]),
+            ),
+        ]),
+      );
 
   Future<void> _change(Map<String, dynamic> item, Map<String, dynamic> change) async {
     final i = _items.indexOf(item);
@@ -141,8 +195,24 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
                 _num('$toConfirm', 'to check', Brand.warn),
               ])),
               const SizedBox(height: 12),
-              if (_items.isEmpty)
-                const Panel(child: Text('Take a photo of each group of items before loading. The app counts them and suggests the condition. You only check and tap.',
+              if (_pending.isNotEmpty) ...[
+                Row(children: [
+                  const TarahumAiChip(),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('${tr('Reading photos')}: ${_pending.length}. ${tr('You can keep taking photos.')}',
+                      style: const TextStyle(color: Brand.ink2, fontSize: 13))),
+                ]),
+                const SizedBox(height: 8),
+                _pendingRow(),
+                const SizedBox(height: 12),
+              ],
+              if (_items.isNotEmpty && toConfirm > 0 && _pending.isEmpty) ...[
+                FilledButton.tonalIcon(onPressed: _confirmAll, icon: const Icon(Icons.done_all),
+                    label: Text('${tr('Checked the list - confirm all')} ($toConfirm)')),
+                const SizedBox(height: 12),
+              ],
+              if (_items.isEmpty && _pending.isEmpty)
+                const Panel(child: Text('Take photos of all the items, one after another: the camera opens again after each photo. Tarahum AI reads them in the background. Then check the list and confirm.',
                     style: TextStyle(color: Brand.ink2))),
               ..._items.map(_card),
               const SizedBox(height: 8),
@@ -153,9 +223,9 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
         child: Row(children: [
           Expanded(child: FilledButton.icon(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
-            onPressed: _busy ? null : _photo,
-            icon: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.photo_camera),
-            label: Text(_busy ? 'Reading the photo…' : 'Photo of items'),
+            onPressed: _photo,
+            icon: const Icon(Icons.photo_camera),
+            label: Text(_items.isEmpty && _pending.isEmpty ? 'Take photos of the items' : 'More photos'),
           )),
           const SizedBox(width: 10),
           OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size(96, 56)), onPressed: () => Navigator.pop(context, true), child: const Text('Done')),
@@ -293,4 +363,12 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
       ),
     );
   }
+}
+
+class _Pending {
+  final String path;
+  final String photoId;
+  String state = 'waiting';   // waiting | reading | failed
+  String? error;
+  _Pending(this.path, this.photoId);
 }

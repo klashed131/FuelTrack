@@ -231,7 +231,7 @@ async function pageFleetDay(el, id) {
       <tbody>${stopRows || '<tr><td colspan="11" class="empty">No donors on this day.</td></tr>'}</tbody></table></div></div>
     <div class="card"><h2>Items ${items.some((i) => i.byAi) ? `<span class="ai-chip big">✦ ${tr('Recognised by Tarahum AI')}</span>` : ''}</h2><div class="table-wrap"><table><thead><tr><th></th><th>Items</th><th>Donor</th><th>Condition</th><th class="num">Value AED (est.)</th></tr></thead>
       <tbody>${itemRows || '<tr><td colspan="5" class="empty">No item photos on this day.</td></tr>'}</tbody></table></div>
-      <div class="small muted">Charity estimates: a share of the quick-sale second-hand price for each item's condition. Electrical items count only once tested as working.</div></div>
+      <div class="small muted">Estimates: a share of the fair second-hand market price for each item's condition. Electrical items count only once tested as working.</div></div>
     <div class="card"><h2>All stops on the route</h2><div class="table-wrap"><table><thead><tr><th>From</th><th>To</th><th>Stopped</th><th>Where</th></tr></thead>
       <tbody>${(d.stops || []).length ? d.stops.map((s) => `<tr><td>${fmtTime(s.fromUtc)}</td><td>${fmtTime(s.toUtc)}</td><td>${mins(s.minutes)}</td>
         <td>${s.donor ? `<b>${esc(s.donor)}</b>` : '<span class="chip info">Not at a donor</span>'} <a class="small" href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">map</a></td></tr>`).join('')

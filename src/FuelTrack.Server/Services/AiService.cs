@@ -95,9 +95,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         - count: how many
         - score: condition 0-100 (100 = new, 65 = the lowest condition fit to give to a family; below 65 = damaged, too old or unfit)
         - conditionNote: one short English line on what you see (stains, scratches, tears, missing parts)
-        - typicalLowAed / typicalHighAed: the realistic QUICK-SALE price range in AED for ONE such item in good used condition:
-          what a buyer actually pays within a few days on UAE second-hand sites (e.g. Dubizzle) - NOT asking prices, NOT new prices.
-          Be conservative (this is a charity's estimate); null if you cannot tell
+        - typicalLowAed / typicalHighAed: the fair second-hand market price range in AED for ONE such item in good used condition:
+          what similar items actually sell for on UAE second-hand sites (e.g. Dubizzle) - realistic selling prices, not new prices
+          and not inflated asking prices; null if you cannot tell
         - electrical: true if the item needs electricity or batteries to work (TV, fridge, washing machine, AC, microwave, laptop, fan, lamp...)
         - you can only judge how it LOOKS; never assume an electrical item works
         - priceNote: where the price range comes from, in a few words
@@ -118,7 +118,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     public async Task<List<ItemGroup>?> IdentifyItemsAsync(byte[] jpeg, CancellationToken ct = default)
     {
         // no web search here: it made each photo take a minute; prices come from the model's own knowledge of UAE listings
-        var json = await AskAsync(ItemPrompt, ItemSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], Image(jpeg, "image/jpeg"));
+        var json = await AskAsync(ItemPrompt, ItemSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true, Image(jpeg, "image/jpeg"));
         var s = await GetSettingsAsync(ct);
         var model = !string.IsNullOrWhiteSpace(s.AnthropicApiKey) ? s.Model : WorkingModel;
         if (json is not JsonElement j || !j.TryGetProperty("groups", out var groups)) return null;

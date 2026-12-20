@@ -684,4 +684,11 @@ const arDict = <String, String>{
   "0 AED until tested": "0 درهم حتى الاختبار",
   "Not working": "لا يعمل",
   "Not suitable": "غير مناسب",
+  "All items confirmed.": "تم تأكيد كل الأغراض.",
+  "Reading photos": "قراءة الصور",
+  "You can keep taking photos.": "يمكنك متابعة التصوير.",
+  "Checked the list - confirm all": "راجعت القائمة - تأكيد الكل",
+  "Take photos of the items": "صوّر الأغراض",
+  "More photos": "صور إضافية",
+  "Take photos of all the items, one after another: the camera opens again after each photo. Tarahum AI reads them in the background. Then check the list and confirm.": "صوّر كل الأغراض واحداً تلو الآخر: تفتح الكاميرا من جديد بعد كل صورة. يقرأها ذكاء تراحم الاصطناعي في الخلفية. ثم راجع القائمة وأكّد.",
 };

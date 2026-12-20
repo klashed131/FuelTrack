@@ -1601,7 +1601,7 @@ async function pageSettings(el) {
           <div class="form" id="aif">
             ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK4">', 'full')}
             ${field('Gemini model (auto = newest and best)', '<input name="geminiModel" id="aiGM" placeholder="auto">')}
-            ${field('Value of donated items (% of the quick-sale estimate)', '<input name="valuePercent" id="aiVP" type="number" min="10" max="200" step="5">')}
+            ${field('Value of donated items (% of the estimate)', '<input name="valuePercent" id="aiVP" type="number" min="10" max="200" step="5">')}
             <div class="full small muted">${tr('Optional paid services (used instead of Gemini when set):')}</div>
             ${field('Anthropic (Claude) API key', '<input name="anthropicApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK1">', 'full')}
             ${field('Claude model', '<input name="model" id="aiM">')}

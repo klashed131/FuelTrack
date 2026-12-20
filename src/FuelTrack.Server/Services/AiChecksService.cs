@@ -146,11 +146,11 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
         }
     }
 
-    /// <summary>Once after upgrading to 0.13.1: item values recalculated with the charity-level shares and the quick-sale basis;
+    /// <summary>Once after upgrading to 0.13.3: item values recalculated with the fair-market shares (New 90%, Excellent 75%, Good 60%);
     /// electrical items not yet tested count 0 until tested. Items whose value was typed by hand are kept.</summary>
     private static async Task RevalueOnceAsync(IServiceProvider sp, AppDbContext db, CancellationToken ct)
     {
-        const string key = "Maint.Revalue.v0.13.1";
+        const string key = "Maint.Revalue.v0.13.3";
         if (await db.AppSettings.AnyAsync(x => x.Key == key, ct)) return;
         await sp.GetRequiredService<AiService>().GetSettingsAsync(ct);   // loads the valuation %
         var since = DateTime.UtcNow.AddDays(-120);
