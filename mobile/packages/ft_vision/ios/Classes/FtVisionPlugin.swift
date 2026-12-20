@@ -574,6 +574,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   private var latest: CIImage?
   /// A copy of the exact camera frame the current reading came from (camera buffers are reused, so it is copied at once)
   private var readFrame: CGImage?
+  private var manual = false
   private var readValue: Int?
   /// Set when capture was pressed with no matching reading: the next camera frame is copied and used
   private var pending: (value: Int?, steady: Bool, readPhoto: Bool)?
@@ -1038,7 +1039,8 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   @objc private func onUse() { if let v = current { finish(value: v, steady: false) } }
   /// Shutter: the number on screen if there is one, otherwise one quick read of the current picture.
   @objc private func onShutter() { finish(value: current, steady: false) }
-  @objc private func onManual() { finish(value: nil, steady: false, readPhoto: false) }
+  // v0.13.27: "Type it" keeps a photo of what the camera sees now (as proof) and opens the number to type, keyboard ready
+  @objc private func onManual() { manual = true; finish(value: nil, steady: false, readPhoto: false) }
   @objc private func onCancel() {
     queue.async { self.finished = true }
     motion.stopGyroUpdates()
@@ -1068,7 +1070,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     statusLabel.text = L("Got it", "تم")
     useButton.isEnabled = false
     shutter.isEnabled = false
-    let needFrame = value == nil && readPhoto
+    let needFrame = value == nil && (readPhoto || manual)
     queue.async {
       if needFrame { self.pending = (value, steady, readPhoto) }          // shutter with no number: read the next frame
       else { self.complete(full: nil, photo: self.readFrame, value: value, steady: steady, readPhoto: false) }
@@ -1121,7 +1123,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
       }
     }
     if let cg = cg { path = FtVisionPlugin.savePhoto(UIImage(cgImage: OdoParse.enhance(cg)), prefix: "odometer") }
-    var res: [String: Any] = ["texts": seenTexts + photoTexts, "steady": steady, "miles": milesSeen]
+    var res: [String: Any] = ["texts": seenTexts + photoTexts, "steady": steady, "miles": milesSeen, "manual": manual]
     if let p = path { res["path"] = p }
     if let v = finalValue { res["value"] = String(v) }
     session.stopRunning()

@@ -393,9 +393,12 @@ async function pageAllowance(el, _id, q) {
 /** v0.13.27: the signed agreement opens in the popup; it downloads as a PDF only (no Excel for agreements). */
 function openForm(id) {
   docView({ title: tr('Signed agreement'), view: () => ({ url: `/api/onboarding/signatures/${id}/form?format=html` }),
-    pdf: async () => { const r = await api(`/api/onboarding/signatures/${id}/pdf`, { raw: true });
-      const name = (r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'Signed agreement.pdf';
-      return { blob: await r.blob(), name: decodeURIComponent(name) }; } });
+    pdf: async () => {
+      let name = 'Signed agreement.pdf';
+      const blob = await pdfOr(async () => { const r = await api(`/api/onboarding/signatures/${id}/pdf`, { raw: true });
+        name = decodeURIComponent((r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/)?.[1] || name); return r.blob(); },
+      () => fetchBlob(`/api/onboarding/signatures/${id}/form?format=html`));
+      return { blob, name }; } });
 }
 
 async function pageAgreements(el) {

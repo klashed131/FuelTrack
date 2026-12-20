@@ -218,6 +218,76 @@ function saveBlob(blob, name) {
 async function fetchBlob(path, opts = {}) { const r = await api(path, { raw: true, ...opts }); return r.blob(); }
 /** A document model (title, tiles, sections of tables) → the Tarahum page, PDF or Excel, made by the server. */
 async function exportModel(model, format) { return fetchBlob('/api/export?format=' + format, { method: 'POST', body: model }); }
+const modelPdf = (m) => pdfOr(() => exportModel(m, 'pdf'), () => exportModel(m, 'html'));
+/**
+ * v0.13.27: when the server cannot print (no working Edge / Chrome there, e.g. when it runs as a Windows service),
+ * the PDF is made here in the browser from the same report page, so the download always works.
+ */
+const PDF_LIB_URL = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+async function clientPdf(html) {
+  // the page is drawn inside its own hidden frame, with the PDF maker loaded in that frame (so nothing of the portal mixes in)
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0';
+  document.body.appendChild(frame);
+  try {
+    const doc = frame.contentDocument;
+    doc.open();
+    doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', '<style>@media screen{html{background:#fff!important}body{max-width:none!important;margin:0!important;padding:0 4px!important;box-shadow:none!important;border-radius:0!important}}.wm{display:none!important}tr,.tile,h2{page-break-inside:avoid}</style></head>'));
+    doc.close();
+    const w = frame.contentWindow;
+    // Arabic: each word gets its own box, so the PDF maker keeps the spaces the browser laid out between words
+    if (doc.documentElement.dir === 'rtl' || /[\u0600-\u06FF]/.test(doc.body.textContent)) {
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+      const nodes = [], latin = [];
+      while (walker.nextNode()) {
+        const v = walker.currentNode.nodeValue;
+        if (!/\s/.test(v.trim())) continue;
+        if (/[\u0600-\u06FF]/.test(v)) nodes.push(walker.currentNode); else if (doc.documentElement.dir === 'rtl') latin.push(walker.currentNode);
+      }
+      // numbers and English inside Arabic pages keep their own left-to-right order (e.g. "3 / 4")
+      latin.forEach((n) => { const sp = doc.createElement('span'); sp.style.cssText = 'display:inline-block;direction:ltr;unicode-bidi:isolate'; sp.textContent = n.nodeValue.trim(); n.parentNode.replaceChild(sp, n); });
+      nodes.forEach((n) => {
+        const f = doc.createDocumentFragment();
+        n.nodeValue.split(/(\s+)/).forEach((part) => {
+          if (!part) return;
+          if (/^\s+$/.test(part)) f.appendChild(doc.createTextNode(' '));
+          else { const sp = doc.createElement('span'); sp.style.display = 'inline-block'; sp.textContent = part; f.appendChild(sp); }
+        });
+        n.parentNode.replaceChild(f, n);
+      });
+    }
+    await new Promise((ok, no) => { const sc = doc.createElement('script'); sc.src = PDF_LIB_URL; sc.onload = ok; sc.onerror = () => no(new Error('The PDF maker could not be loaded. Check the internet connection.')); doc.head.appendChild(sc); });
+    await Promise.all([...doc.images].map((im) => (im.complete ? 0 : new Promise((r) => { im.onload = im.onerror = r; }))));
+    if (doc.fonts?.ready) await doc.fonts.ready;
+    // the settings are made inside the frame (its own arrays and objects), as the PDF maker checks them there
+    const opts = w.JSON.parse(JSON.stringify({ margin: [10, 9, 12, 9], image: { type: 'jpeg', quality: 0.9 }, html2canvas: { scale: 2, backgroundColor: '#ffffff', windowWidth: 794 },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.tile', 'h2'] } }));
+    const pdf = await w.html2pdf().set(opts).from(doc.body).toPdf().get('pdf');
+    // the Tarahum watermark in the middle of every page
+    const wm = doc.querySelector('img.wm');
+    if (wm?.src && wm.naturalWidth) {
+      const ww = 120, wh = ww * wm.naturalHeight / wm.naturalWidth;
+      for (let i = 1; i <= pdf.getNumberOfPages(); i++) {
+        pdf.setPage(i);
+        try { pdf.setGState(new pdf.GState({ opacity: 0.07 })); } catch { /* old viewer: no transparency */ }
+        pdf.addImage(wm.src, 'PNG', (210 - ww) / 2, (297 - wh) / 2, ww, wh, 'wm', 'FAST');
+        try { pdf.setGState(new pdf.GState({ opacity: 1 })); } catch { /* ignore */ }
+      }
+    }
+    const out = pdf.output('blob');
+    return new Blob([await out.arrayBuffer()], { type: 'application/pdf' });
+  } finally { frame.remove(); }
+}
+/** The server's PDF, or - when the server cannot print - the same page turned into a PDF here. */
+async function pdfOr(serverPdf, pageHtml) {
+  try { return await serverPdf(); }
+  catch (e) {
+    if (e.status !== 503) throw e;
+    const src = await pageHtml();
+    return clientPdf(typeof src === 'string' ? src : await src.text());
+  }
+}
+
 async function runBusy(btn, fn) {
   const label = btn?.innerHTML;
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
@@ -288,9 +358,9 @@ function exportButtons(btn, getModel) {
   const model = async () => (cache ||= await getModel());
   $('[data-e="view"]', box).onclick = (e) => runBusy(e.currentTarget, async () => { const m0 = await model(); docView({ title: m0.title,
     view: async () => ({ blob: await exportModel(await model(), 'html') }),
-    pdf: async () => { const m = await model(); return { blob: await exportModel(m, 'pdf'), name: name(m) + '.pdf' }; },
+    pdf: async () => { const m = await model(); return { blob: await modelPdf(m), name: name(m) + '.pdf' }; },
     xlsx: async () => { const m = await model(); return { blob: await exportModel(m, 'xlsx'), name: name(m) + '.xlsx' }; } }); });
-  $('[data-e="pdf"]', box).onclick = (e) => runBusy(e.currentTarget, async () => { const m = await model(); saveBlob(await exportModel(m, 'pdf'), name(m) + '.pdf'); });
+  $('[data-e="pdf"]', box).onclick = (e) => runBusy(e.currentTarget, async () => { const m = await model(); saveBlob(await modelPdf(m), name(m) + '.pdf'); });
   $('[data-e="xlsx"]', box).onclick = (e) => runBusy(e.currentTarget, async () => { const m = await model(); saveBlob(await exportModel(m, 'xlsx'), name(m) + '.xlsx'); });
 }
 

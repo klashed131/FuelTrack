@@ -208,8 +208,8 @@ function openReport(dayId, lang, name = '') {
 async function reportFile(dayId, lang, name, fmt) {
   const file = `Collection report ${name || ''} ${lang === 'ar' ? 'AR' : 'EN'}.${fmt}`;
   if (fmt === 'xlsx') return { blob: await fetchBlob(`/api/fleet/days/${dayId}/report/xlsx?lang=${lang}`), name: file };
-  const r = await api(`/api/fleet/days/${dayId}/report?lang=${lang}`, { method: 'POST' });
-  return { blob: await fetchBlob(`/api/fleet/reports/${r.id}/file`), name: file };
+  return { blob: await pdfOr(async () => { const r = await api(`/api/fleet/days/${dayId}/report?lang=${lang}`, { method: 'POST' }); return fetchBlob(`/api/fleet/reports/${r.id}/file`); },
+    () => fetchBlob(`/api/fleet/days/${dayId}/report?lang=${lang}`)), name: file };
 }
 async function downloadReport(dayId, lang, name, btn, fmt = 'pdf') {
   await runBusy(btn, async () => { const f = await reportFile(dayId, lang, name, fmt); saveBlob(f.blob, f.name); });
@@ -629,8 +629,8 @@ async function fleetReports(box, q) {
   const pname = (l, ext) => `Collections report ${f} to ${t} ${[drv && crew.find((c) => c.id === drv)?.fullName, veh && vehicles.find((v) => v.id === veh)?.plateNo, area].filter(Boolean).join(' ')} ${l.toUpperCase()}.${ext}`;
   const need = () => { if (!secs().length) { toast(tr('Tick at least one part of the report.'), 'bad'); return false; } return true; };
   $('#pView', box).onclick = () => need() && docView({ title: tr('Collections report'), langs: true, lang: plang, view: (l) => ({ url: purl(l) }),
-    pdf: async (l) => ({ blob: await fetchBlob(purl(l, 'pdf')), name: pname(l, 'pdf') }), xlsx: async (l) => ({ blob: await fetchBlob(purl(l, 'xlsx')), name: pname(l, 'xlsx') }) });
-  $('#pPdf', box).onclick = (e) => need() && runBusy(e.currentTarget, async () => saveBlob(await fetchBlob(purl(plang, 'pdf')), pname(plang, 'pdf')));
+    pdf: async (l) => ({ blob: await pdfOr(() => fetchBlob(purl(l, 'pdf')), () => fetchBlob(purl(l))), name: pname(l, 'pdf') }), xlsx: async (l) => ({ blob: await fetchBlob(purl(l, 'xlsx')), name: pname(l, 'xlsx') }) });
+  $('#pPdf', box).onclick = (e) => need() && runBusy(e.currentTarget, async () => saveBlob(await pdfOr(() => fetchBlob(purl(plang, 'pdf')), () => fetchBlob(purl(plang))), pname(plang, 'pdf')));
   $('#pXl', box).onclick = (e) => need() && runBusy(e.currentTarget, async () => saveBlob(await fetchBlob(purl(plang, 'xlsx')), pname(plang, 'xlsx')));
   $$('[data-q]', box).forEach((b) => b.onclick = () => { const [a, c] = b.dataset.q.split('|'); go({ from: a, to: c }); });
   $('#f1', box).onchange = (e) => go({ from: e.target.value });
@@ -788,7 +788,7 @@ async function pageFleetVehicle(el, id) {
   $('#saveReg').onclick = async () => { try { await api(`/api/fleet/vehicles/${id}/register`, { method: 'PUT', body: readForm($('#reg')) }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); } };
   const vrep = (lang) => docView({ title: tr('Vehicle report'), langs: true, lang,
     view: (l) => ({ url: `/api/fleet/vehicles/${id}/report?lang=${l}` }),
-    pdf: async (l) => ({ blob: await fetchBlob(`/api/fleet/vehicles/${id}/report?lang=${l}&format=pdf`), name: `Vehicle report ${r.vehicle?.plateNo || ''} ${l.toUpperCase()}.pdf` }),
+    pdf: async (l) => ({ blob: await pdfOr(() => fetchBlob(`/api/fleet/vehicles/${id}/report?lang=${l}&format=pdf`), () => fetchBlob(`/api/fleet/vehicles/${id}/report?lang=${l}`)), name: `Vehicle report ${r.vehicle?.plateNo || ''} ${l.toUpperCase()}.pdf` }),
     xlsx: async (l) => ({ blob: await fetchBlob(`/api/fleet/vehicles/${id}/report?lang=${l}&format=xlsx`), name: `Vehicle report ${r.vehicle?.plateNo || ''} ${l.toUpperCase()}.xlsx` }) });
   $('#rep').onclick = () => vrep('en');
   $('#repAr').onclick = () => vrep('ar');

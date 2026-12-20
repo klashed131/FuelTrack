@@ -16,7 +16,8 @@ class OdometerScan {
   final bool steady;        // captured automatically after a steady reading
   final List<String> texts; // everything the scanner saw in the box
   final bool miles;         // "mi" / "miles" was seen next to the number
-  OdometerScan(this.photoPath, this.value, this.steady, this.texts, {this.miles = false});
+  final bool manual;        // the driver pressed "Type it"
+  OdometerScan(this.photoPath, this.value, this.steady, this.texts, {this.miles = false, this.manual = false});
 }
 
 /// Apple Vision / VisionKit (on-device, works offline).
@@ -49,7 +50,7 @@ class FtVision {
     if (res == null) return null;
     final m = Map<String, dynamic>.from(res);
     return OdometerScan(m['path'] as String?, m['value'] == null ? null : double.tryParse('${m['value']}'),
-        m['steady'] == true, ((m['texts'] as List?) ?? const []).map((e) => '$e').toList(), miles: m['miles'] == true);
+        m['steady'] == true, ((m['texts'] as List?) ?? const []).map((e) => '$e').toList(), miles: m['miles'] == true, manual: m['manual'] == true);
   }
 
   /// v0.13.14: live item camera (iPhone). Each photo is given to [onShot] as soon as it is taken (path, and the item's

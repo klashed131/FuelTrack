@@ -17,6 +17,7 @@ Future<OdometerCapture?> captureOdometer(BuildContext context,
   while (true) {
     final cap = await _scanOdometer(context, title: title, vehicle: vehicle, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast);
     if (cap == null || !context.mounted) return cap;
+    if (cap.photoPath == null) return cap;   // typed without a picture: nothing for Tarahum AI to check
     final checked = await _aiCheck(context, cap, (vehicle['odometerDigitCount'] as num?)?.toInt());
     if (checked != null) return checked;
     if (!context.mounted) return null;   // null = retake
@@ -36,7 +37,7 @@ Future<OdometerCapture?> _aiCheck(BuildContext context, OdometerCapture cap, int
   ));
   Map<String, dynamic>? r;
   try {
-    r = Map<String, dynamic>.from(await Api.multipart('/api/ai/read-odometer', {'digits': digits?.toString()}, cap.photoPath, field: 'photo')
+    r = Map<String, dynamic>.from(await Api.multipart('/api/ai/read-odometer', {'digits': digits?.toString()}, cap.photoPath!, field: 'photo')
         .timeout(const Duration(seconds: 30)) as Map);
   } catch (_) {}
   if (skipped || !context.mounted) return cap;
@@ -77,6 +78,13 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
     }
     if (scan == null || !context.mounted) return null;
     final sc = scan;
+    if (sc.manual) {
+      // v0.13.27: "Type it" opens the number to type right away (with the photo the camera saw, when there is one)
+      final got = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) => ConfirmReadingPage(photo: sc.photoPath,
+          result: OdometerResult(null, OcrConfidence.none, expected, 'Type the odometer reading.'), texts: const [], box: const Rect.fromLTWH(0, 0, 1, 1), typed: true)));
+      if (got != null || !context.mounted) return got;
+      continue;   // back to the camera
+    }
     if (sc.photoPath != null) {
       final texts = sc.texts.map((t) => VisionText(t, sc.steady ? 0.95 : 0.8, 0, 0)).toList();
       // Live reading → check it; no live reading → use what was read from the photo

@@ -27,15 +27,14 @@ public static class PdfPrinter
 
     public static async Task<bool> PrintAsync(string htmlPath, string pdfPath, ILogger? log = null, CancellationToken ct = default)
     {
-        var exe = Browser();
-        if (exe is null) { LastError = "Microsoft Edge or Google Chrome is not installed on the server."; return false; }
+        var all = Browsers.Where(File.Exists).ToList();
+        if (all.Count == 0) { LastError = "Microsoft Edge or Google Chrome is not installed on the server."; return false; }
         await One.WaitAsync(ct);
         try
         {
-            foreach (var attempt in new[] { new[] { "--headless=new" }, new[] { "--headless", "--no-sandbox" }, new[] { "--headless=new", "--no-sandbox", "--disable-dev-shm-usage" } })
-            {
-                if (await TryAsync(exe, attempt, htmlPath, pdfPath, log, ct)) { LastError = null; return true; }
-            }
+            foreach (var exe in all)
+                foreach (var attempt in new[] { new[] { "--headless=new" }, new[] { "--headless=new", "--no-sandbox" }, new[] { "--headless", "--no-sandbox", "--disable-dev-shm-usage" } })
+                    if (await TryAsync(exe, attempt, htmlPath, pdfPath, log, ct)) { LastError = null; return true; }
             return false;
         }
         finally { One.Release(); }
@@ -67,7 +66,7 @@ public static class PdfPrinter
             for (var i = 0; i < 20 && !(File.Exists(pdfPath) && new FileInfo(pdfPath).Length > 1000); i++) await Task.Delay(150, ct);
             if (File.Exists(pdfPath) && new FileInfo(pdfPath).Length > 1000) return true;
             var e = await err;
-            LastError = "The browser could not print: " + (e.Length > 300 ? e[^300..] : e).Trim();
+            LastError = $"{Path.GetFileNameWithoutExtension(exe)} could not print (exit {p.ExitCode}, user {Environment.UserName}): " + (e.Length > 300 ? e[^300..] : e).Trim();
             log?.LogWarning("PDF printing ({Mode}) failed: {Err}", string.Join(' ', mode), LastError);
             return false;
         }
