@@ -157,6 +157,27 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             db.AppSettings.Add(new AppSetting { Key = key, Value = JsonSerializer.Serialize(res) });
             await db.SaveChangesAsync(ct);
         }
+
+        // 5. v0.13.10: item prices checked online (today's UAE new and used prices), a few at a time; reports refreshed
+        await ai.GetSettingsAsync(ct);   // loads the valuation %
+        var itemSince = DateTime.UtcNow.AddDays(-120);
+        var toPrice = (await db.FleetItems.Where(i => i.CreatedUtc > itemSince && !i.ValueEditedByUser && i.AiJson != null
+                && i.Condition != ItemCondition.Rejected && !i.AiJson.Contains("\"PriceChecked\":true"))
+            .OrderByDescending(i => i.CreatedUtc).Take(4).ToListAsync(ct));
+        var touchedDays = new HashSet<Guid>();
+        foreach (var i in toPrice)
+        {
+            ItemGroup? g = null;
+            try { g = JsonSerializer.Deserialize<ItemGroup>(i.AiJson!); } catch { }
+            if (g is null || g.Category is "Item") continue;
+            var p = await ai.PriceCheckAsync(g, i.Condition.ToString(), i.AiScore, ct);
+            if (p is null) { await db.SaveChangesAsync(ct); break; }
+            FleetCollectionService.ApplyPriceCheck(i, p);
+            if (i.DayId is Guid dd) touchedDays.Add(dd);
+            await db.SaveChangesAsync(ct);
+        }
+        var reports = sp.GetRequiredService<FleetReportService>();
+        foreach (var dd in touchedDays) await reports.RefreshAsync(dd, ct);
     }
 
     /// <summary>Once after upgrading to 0.13.3: item values recalculated with the fair-market shares (New 90%, Excellent 75%, Good 60%);

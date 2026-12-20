@@ -319,7 +319,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         if (g?.ValueAed is decimal v && v > 0 && item.Condition != ItemCondition.Rejected && !(item.IsElectrical && item.WorkingStatus != "Works"))
         {
             static double Mid(ItemCondition c) { var (l, h) = FleetCalc.ConditionShare(c); return (l + h) / 2; }
-            var seen = FleetCalc.SuggestCondition(g.Score);
+            var seen = Enum.TryParse<ItemCondition>(g.ValueCondition, out var vc) ? vc : FleetCalc.SuggestCondition(g.Score);
             var f = seen == ItemCondition.Rejected || Mid(seen) == 0 ? 1m : (decimal)(Mid(item.Condition) / Mid(seen));
             var hi = g.ValueHighAed is decimal h && h >= v ? h : v;
             if (g.NewPriceAed is decimal np && np > 0) { v = Math.Min(v * f, np); hi = Math.Min(hi * f, np); } else { v *= f; hi *= f; }
@@ -328,6 +328,25 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         }
         var (tl, th) = TypicalRange(item);
         SetValue(item, tl, th);
+    }
+
+    /// <summary>v0.13.10: today's UAE prices found online are added to the item's reading and its value worked out again.</summary>
+    public static void ApplyPriceCheck(FleetItem item, PriceCheck p)
+    {
+        ItemGroup? g = null;
+        try { if (!string.IsNullOrEmpty(item.AiJson)) g = System.Text.Json.JsonSerializer.Deserialize<ItemGroup>(item.AiJson); } catch { }
+        g ??= new ItemGroup(item.Category, item.CategoryAr, item.Description, item.DescriptionAr, item.Brand, item.Size, item.Count, item.AiScore, null, null, null, null);
+        // never below the real used market for its condition
+        var value = p.ValueAed ?? g.ValueAed;
+        if (value is decimal v && p.UsedLowAed is decimal ul && v < ul && item.Condition is ItemCondition.New or ItemCondition.Excellent) value = ul;
+        g = g with
+        {
+            NewPriceAed = p.NewPriceAed ?? g.NewPriceAed, ValueAed = value, ValueHighAed = p.ValueHighAed ?? p.UsedHighAed ?? g.ValueHighAed,
+            UsedLowAed = p.UsedLowAed, UsedHighAed = p.UsedHighAed, PriceNote = string.IsNullOrWhiteSpace(p.Model) ? p.Note ?? g.PriceNote : $"{p.Model}: {p.Note}", PriceChecked = true,
+            ValueCondition = item.Condition.ToString(),
+        };
+        item.AiJson = System.Text.Json.JsonSerializer.Serialize(g);
+        SetValue(item);
     }
 
     /// <summary>The original new price Tarahum AI found for the item (0.13.7 and later), for showing next to its value.</summary>

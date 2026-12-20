@@ -36,7 +36,12 @@ public record AiSettings
 
 public record ItemGroup(string Category, string? CategoryAr, string? Description, string? DescriptionAr, string? Brand, string? Size,
     int Count, int? Score, string? ConditionNote, decimal? TypicalLowAed, decimal? TypicalHighAed, string? PriceNote, string? Model = null,
-    bool? Electrical = null, decimal? NewPriceAed = null, decimal? ValueAed = null, decimal? ValueHighAed = null);
+    bool? Electrical = null, decimal? NewPriceAed = null, decimal? ValueAed = null, decimal? ValueHighAed = null,
+    bool? PriceChecked = null, string? ValueCondition = null, decimal? UsedLowAed = null, decimal? UsedHighAed = null);
+
+/// <summary>v0.13.10: today's UAE prices for one item, looked up online by Tarahum AI.</summary>
+public record PriceCheck(decimal? NewPriceAed, decimal? UsedLowAed, decimal? UsedHighAed, decimal? ValueAed, decimal? ValueHighAed,
+    string? Model, string? Note, bool Searched);
 
 public record DocReading(string? Kind, string? Title, string? Date, string? ExpiryDate, string? ReferenceNo, decimal? CostAed,
     double? OdometerKm, string? Workshop, string? PlateNo, string? Details);
@@ -90,7 +95,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         - category: a short English name (Sofa, Cupboard, TV, Bed, Mattress, Fridge, Washing machine, Toys, Plates, Boxes...)
         - categoryAr: the same in Arabic
         - description: short details, e.g. "5-seater sofa set", "cupboard, 6 doors", "TV, 55 inch"; descriptionAr in Arabic
-        - brand: only when a logo or name is visible, otherwise "Unknown"
+        - brand: look closely for a logo or name (TV bezel and stand, appliance door and control panel, furniture labels).
+          When none is visible but the design clearly belongs to one maker, give it and add "(likely)"; otherwise "Unknown"
         - size: a rough size (e.g. "about 2 m wide") or null
         - count: how many
         - score: condition 0-100 (100 = new, 65 = the lowest condition fit to give to a family; below 65 = damaged, too old or unfit)
@@ -102,8 +108,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
           quality, and say so in priceNote. Use null only when you cannot tell what the item is at all
         - valueAed: what THIS item is worth now, worked out from its newPriceAed and the condition and age you see
           (a fair price a buyer would pay for it as it is). As a guide: like new 70-85% of the new price, excellent 55-70%,
-          good 40-55%, visibly old or worn less. Not a quick-sale price and not the new price. Always give a number when
-          newPriceAed has one. valueHighAed: the top of a fair range
+          good 40-55%, visibly old or worn less. Never below what the same item in the same condition really sells for on
+          UAE second-hand sites. Not a quick-sale price and not the new price. Always give a number when newPriceAed has one.
+          valueHighAed: the top of a fair range
         - typicalLowAed / typicalHighAed: what similar used items actually sell for on UAE second-hand sites (e.g. Dubizzle),
           as a cross-check; null if you cannot tell
         - electrical: true if the item needs electricity or batteries to work (TV, fridge, washing machine, AC, microwave, laptop, fan, lamp...)
@@ -143,6 +150,41 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         }
         return list;
     }
+
+    // ================================================================== v0.13.10: item prices checked online
+    private static readonly Dictionary<string, JsonElement> PriceSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["model","newPriceAed","usedLowAed","usedHighAed","valueAed","valueHighAed","note"],
+         "properties":{"model":{"type":["string","null"]},"newPriceAed":{"type":["number","null"]},"usedLowAed":{"type":["number","null"]},
+           "usedHighAed":{"type":["number","null"]},"valueAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},"note":{"type":"string"}}}
+        """);
+
+    /// <summary>
+    /// Looks up today's UAE prices for a recognised item with Google Search (Gemini 2.5 Flash; the free key allows it):
+    /// the new price, what the same item sells for used, and its value in the condition the team recorded.
+    /// </summary>
+    public async Task<PriceCheck?> PriceCheckAsync(ItemGroup g, string condition, int? score, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            A charity in the UAE collected this donated item and needs its fair value today, in AED.
+            Item: {g.Category}. Details: {g.Description}. Brand: {g.Brand}. Size: {g.Size ?? "unknown"}.
+            Condition recorded by the team: {condition}{(score is int sc ? $" ({sc}/100)" : "")}. Notes: {g.ConditionNote}.
+            Search the web now for UAE prices:
+            1. newPriceAed: the price of this item (or, if the exact model is unknown, the most similar current models of the same
+               brand, type and size) bought NEW in the UAE (Amazon.ae, Noon, Sharaf DG, Carrefour, IKEA, Home Centre ...).
+            2. usedLowAed / usedHighAed: what the same or the most similar items sell for USED or refurbished in the UAE
+               (Dubizzle, Amazon.ae Renewed, used-goods shops) - real listing prices, typical range.
+            3. valueAed / valueHighAed: the fair value of THIS item in the recorded condition: within the used range,
+               towards its top for New / Excellent, the middle for Good. Never a quick-sale price and never above the new price.
+            model: the model you based the prices on (or "similar: ..."). note: one short English line naming where the prices
+            come from. Return only the JSON.
+            """;
+        searchUsed = false;
+        var json = await AskAsync(prompt, PriceSchema, webSearch: true, ct, []);
+        if (json is not JsonElement j) return null;
+        return new PriceCheck(Dec(j, "newPriceAed"), Dec(j, "usedLowAed"), Dec(j, "usedHighAed"), Dec(j, "valueAed"), Dec(j, "valueHighAed"),
+            Str(j, "model"), Str(j, "note"), searchUsed);
+    }
+    private bool searchUsed;
 
     // ================================================================== vehicle documents
     private const string DocPrompt = """
@@ -474,6 +516,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var ranked = await RankedModelsAsync(key, ct);
         if (fast) ranked = ranked.Where(m => !m.Contains("pro")).Concat(ranked.Where(m => m.Contains("pro"))).ToList();   // short jobs: Flash first
         var list = auto ? ranked : new[] { chosen }.Concat(ranked.Where(m => m != chosen)).ToList();
+        if (webSearch)   // v0.13.10: Google Search with a free key works on Gemini 2.5 Flash / Flash-Lite
+            list = list.Where(m => m.Contains("2.5-flash") && !m.Contains("lite")).Concat(list.Where(m => m.Contains("2.5-flash-lite")))
+                .Concat(new[] { "gemini-2.5-flash" }).Concat(list).Distinct().ToList();
         int status = 0; string err = "no Gemini model answered";
         var tries = 0;
         foreach (var model in list)
@@ -481,9 +526,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             if (resting.TryGetValue(model, out var until) && until > DateTime.UtcNow) continue;
             if (++tries > 5) break;
             var r = await GeminiCallAsync(key, model, prompt, webSearch, ct, files);
+            var searched = webSearch;
             if (!r.Ok && webSearch && r.Status is 400 or 403 or 429 && !KeyProblem(r.Error))
-                r = await GeminiCallAsync(key, model, prompt, false, ct, files);   // without web search
-            if (r.Ok) { workingModel = model; LastGeminiError = null; return r.Text; }
+            { r = await GeminiCallAsync(key, model, prompt, false, ct, files); searched = false; }   // without web search
+            if (r.Ok) { workingModel = model; LastGeminiError = null; searchUsed = searched; return r.Text; }
             (status, err) = (r.Status, r.Error);
             if (KeyProblem(err) || !Busy(status, err)) break;
             resting[model] = DateTime.UtcNow.AddMinutes(status == 429 ? 30 : status is 403 or 404 or 400 ? 360 : 3);

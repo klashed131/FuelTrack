@@ -54,6 +54,11 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
     [HttpGet("items/categories")]
     public IActionResult ListCategories() => Ok(Categories.Select(c => new { en = c.En, ar = c.Ar }));
 
+    private static string? PriceNoteOf(string? json)
+    {
+        try { return json is null ? null : System.Text.Json.JsonSerializer.Deserialize<ItemGroup>(json)?.PriceNote; } catch { return null; }
+    }
+
     public static object ItemDto(FleetItem i) => new
     {
         i.Id, i.JobId, i.PhotoId, hasPhoto = i.PhotoPath != null, i.Category, i.CategoryAr, i.Description, i.DescriptionAr, i.Brand, i.Size,
@@ -61,6 +66,8 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         rejectReason = i.RejectReason == RejectReason.None ? null : i.RejectReason.ToString(), i.RejectNote, i.RejectNoteAr,
         i.UnitValueLowAed, i.UnitValueHighAed, valueLowAed = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed),
         newPriceAed = FleetCollectionService.NewPrice(i.AiJson),
+        priceChecked = i.AiJson != null && i.AiJson.Contains("\"PriceChecked\":true"),
+        priceNote = PriceNoteOf(i.AiJson),
         i.ValueEditedByUser, i.Confirmed, i.CreatedUtc, i.IsElectrical, i.WorkingStatus, i.NotWorkingFoundLater,
         byAi = i.AiJson != null, aiModel = AiModelOf(i.AiJson),
     };

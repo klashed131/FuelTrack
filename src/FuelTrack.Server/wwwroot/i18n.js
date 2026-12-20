@@ -12,6 +12,7 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  'Price checked online': 'تم التحقق من السعر عبر الإنترنت',
   'New price': 'السعر الجديد',
   'Estimates: Tarahum AI finds each item\'s original new price in the UAE and values it for its condition. Electrical items count only once tested as working.': 'تقديرات: يجد ذكاء تراحم الاصطناعي السعر الأصلي الجديد لكل مادة في الإمارات ويقدّر قيمتها حسب حالتها. الأجهزة الكهربائية تُحتسب فقط بعد التأكد من أنها تعمل.',
   'Your own fuel': 'وقودك الخاص',
