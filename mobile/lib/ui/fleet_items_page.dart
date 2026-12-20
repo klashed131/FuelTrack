@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'package:ft_vision/ft_vision.dart';
 // Items at a stop (v0.12, points 10 to 16): the team photographs the items, the AI groups and counts them and suggests
 // the condition, and the driver confirms with taps (count + / -, New, Excellent, Good or Rejected, and a reason for a
 // rejection, spoken). Without the AI service the team picks the kind of item with one tap. No typing.
@@ -59,6 +61,19 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
 
   /// The camera opens again right after each photo, so the driver takes all photos quickly; close the camera when done.
   Future<void> _photo() async {
+    // v0.13.14: iPhone: native live camera (items named on the phone at once, Tarahum AI adds brand / condition / value)
+    if (Platform.isIOS && Api.baseUrl != null) {
+      try {
+        await FtVision.scanItems(baseUrl: Api.baseUrl!, token: Api.tokens.$1 ?? '', lang: AppLang.code.value, onShot: (path, _) {
+          if (!mounted) return;
+          setState(() => _pending.add(_Pending(path, const Uuid().v4())));
+          _pump();
+        });
+        return;
+      } catch (e) {
+        if (mounted) snack(context, e is PlatformException ? (e.message ?? '$e') : '$e', error: true);
+      }
+    }
     // v0.13.13: live camera with Tarahum AI (stays open; tap an item to capture just that item)
     try {
       await Navigator.push(context, MaterialPageRoute(builder: (_) => LiveItemCamera(onShot: (path) {

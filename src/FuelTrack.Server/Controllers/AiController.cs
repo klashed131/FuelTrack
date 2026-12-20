@@ -19,19 +19,19 @@ public class AiController(AiService ai) : ControllerBase
     /// available for the real readings of the photos.</summary>
     [HttpPost("live-scan")]
     [RequestSizeLimit(3_000_000)]
-    public async Task<IActionResult> LiveScan(IFormFile frame, CancellationToken ct)
+    public async Task<IActionResult> LiveScan(IFormFile frame, [FromQuery] bool single, CancellationToken ct)
     {
         var me = User.UserId();
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
         var u = liveUse.GetValueOrDefault(me);
         if (u.Day != today) u = (DateTime.MinValue, today, 0);
-        if (DateTime.UtcNow - u.Last < TimeSpan.FromSeconds(2.5)) return Ok(new { ok = false, wait = true });
-        if (u.Count >= 800) return Ok(new { ok = false, message = "Live reading is paused for today. Photos are still read by Tarahum AI." });
+        if (DateTime.UtcNow - u.Last < TimeSpan.FromSeconds(single ? 1.0 : 2.5)) return Ok(new { ok = false, wait = true });
+        if (u.Count >= 1000) return Ok(new { ok = false, message = "Live reading is paused for today. Photos are still read by Tarahum AI." });
         liveUse[me] = (DateTime.UtcNow, today, u.Count + 1);
         if (!await ai.VisionReadyAsync(ct)) return Ok(new { ok = false, message = "Tarahum AI is not set up." });
         await using var ms = new MemoryStream();
         await frame.CopyToAsync(ms, ct);
-        var items = await ai.LiveScanAsync(ms.ToArray(), ct);
+        var items = await ai.LiveScanAsync(ms.ToArray(), ct, single);
         if (items is null) return Ok(new { ok = false, message = AiService.LastGeminiError });
         return Ok(new { ok = true, items = items.Select(i => new { box = i.Box, i.Type, i.Brand, i.Score, i.ValueLowAed, i.ValueHighAed, i.Branded, i.Electrical }) });
     }

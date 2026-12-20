@@ -14,10 +14,12 @@ import VisionKit
 public class FtVisionPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "ft_vision", binaryMessenger: registrar.messenger())
+    FtVisionPlugin.channel = channel
     registrar.addMethodCallDelegate(FtVisionPlugin(), channel: channel)
   }
 
   private var docDelegate: DocDelegate?
+  static var channel: FlutterMethodChannel?
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
@@ -33,7 +35,7 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       }
     case "appInfo":
       result(FtVisionPlugin.appInfo())
-    case "scannerSupported", "scanOdometer", "scanDocument":
+    case "scannerSupported", "scanOdometer", "scanDocument", "scanItems":
       // VisionKit / UIKit must be used on the main thread
       Task { @MainActor in self.handleUI(call.method, args, result) }
     default:
@@ -79,6 +81,21 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       vc.arabic = (args["lang"] as? String) == "ar"
       vc.style = args["style"] as? String ?? ""
       vc.completion = { res in result(res) }
+      vc.modalPresentationStyle = .fullScreen
+      AVCaptureDevice.requestAccess(for: .video) { granted in
+        DispatchQueue.main.async {
+          if granted { FtVisionPlugin.topController()?.present(vc, animated: true) }
+          else { result(FlutterError(code: "camera", message: "Camera access is off. Open iPhone Settings → FuelTrack → Camera.", details: nil)) }
+        }
+      }
+    case "scanItems":
+      // v0.13.14: live item camera; each photo is sent to Flutter at once ("itemShot"), the count when closed
+      let vc = ItemScannerController()
+      vc.baseUrl = args["baseUrl"] as? String ?? ""
+      vc.token = args["token"] as? String ?? ""
+      vc.arabic = (args["lang"] as? String) == "ar"
+      vc.onShot = { info in FtVisionPlugin.channel?.invokeMethod("itemShot", info) }
+      vc.completion = { n in result(n) }
       vc.modalPresentationStyle = .fullScreen
       AVCaptureDevice.requestAccess(for: .video) { granted in
         DispatchQueue.main.async {

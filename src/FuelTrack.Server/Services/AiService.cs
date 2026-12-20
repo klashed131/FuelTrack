@@ -174,9 +174,16 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         """;
 
     /// <summary>Quick look at one camera frame: the items in view with a box, type, brand, condition and value. Uses the fastest model.</summary>
-    public async Task<List<LiveItem>?> LiveScanAsync(byte[] jpeg, CancellationToken ct = default)
+    public async Task<List<LiveItem>?> LiveScanAsync(byte[] jpeg, CancellationToken ct = default, bool single = false)
     {
-        var prompt = $"""
+        var prompt = single ? $"""
+            This photo is cropped to ONE item a charity's collection team in the UAE is looking at. Return exactly one item:
+            box = [0, 0, 1000, 1000]; type = a short specific English name with size or kind ("55-inch LED TV", "canister vacuum cleaner",
+            "3-seater fabric sofa"); brand if a logo or a clearly recognisable design is visible, else null; score = condition 0-100;
+            valueLowAed / valueHighAed = fair UAE value of this used item in this condition (not a quick-sale price); electrical = needs power.
+            {FakeGoodsRule}
+            Return only the JSON.
+            """ : $"""
             Live camera of a charity's collection team in the UAE. List the donated items in view (at most 6, largest first; ignore walls,
             floor, people). For each: box = [ymin, xmin, ymax, xmax] on a 0-1000 scale; type = short English name ("55-inch TV", "3-seater sofa");
             brand if a logo is visible, else null; score = condition 0-100; valueLowAed / valueHighAed = fair UAE value of this used item in
