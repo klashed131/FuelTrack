@@ -106,7 +106,29 @@ android {''', 1)
     else:
         s += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'\n}\n"
 else:
-    raise SystemExit('Kotlin build script not expected with this Flutter version')
+    # v0.13.30: newer Flutter makes a Kotlin build script (build.gradle.kts)
+    s = 'import java.util.Properties\nimport java.io.FileInputStream\n' + s
+    s = s.replace('android {', '''val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) { keystoreProperties.load(FileInputStream(keystorePropertiesFile)) }
+
+android {''', 1)
+    s = re.sub(r'applicationId\s*=\s*"[^"]*"', 'applicationId = "ae.tarahum.fueltrack"', s)
+    s = re.sub(r'compileOptions\s*\{', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', s, count=1)
+    s = s.replace('    buildTypes {', '''    signingConfigs {
+        create("release") {
+            keyAlias = keystoreProperties["keyAlias"] as String?
+            keyPassword = keystoreProperties["keyPassword"] as String?
+            storeFile = (keystoreProperties["storeFile"] as String?)?.let { file(it) }
+            storePassword = keystoreProperties["storePassword"] as String?
+        }
+    }
+    buildTypes {''', 1)
+    s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")\n            isMinifyEnabled = false\n            isShrinkResources = false')
+    if re.search(r'^dependencies\s*\{', s, re.M):
+        s = re.sub(r'^dependencies\s*\{', 'dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")', s, count=1, flags=re.M)
+    else:
+        s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
 g.write_text(s)
 print(s)
 PY
@@ -114,12 +136,13 @@ PY
 # Newer Kotlin / Android Gradle plugin needed by the camera, location and ML Kit libraries
 S=android/settings.gradle
 if [ -f "$S" ]; then
+  OLD_TEMPLATE=1
   sed -i -E 's/id "org.jetbrains.kotlin.android" version "[0-9.]+"/id "org.jetbrains.kotlin.android" version "1.9.24"/' "$S"
   sed -i -E 's/id "com.android.application" version "[0-9.]+"/id "com.android.application" version "8.3.2"/' "$S"
   cat "$S"
 fi
 W=android/gradle/wrapper/gradle-wrapper.properties
-sed -i -E 's#distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.4-all.zip#' "$W"
+[ -n "${OLD_TEMPLATE:-}" ] && sed -i -E 's#distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.4-all.zip#' "$W"
 grep -q "android.useAndroidX" android/gradle.properties || echo "android.useAndroidX=true" >> android/gradle.properties
 echo "org.gradle.jvmargs=-Xmx4G -XX:+HeapDumpOnOutOfMemoryError" >> android/gradle.properties
 echo "Android project prepared."
