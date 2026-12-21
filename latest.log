@@ -59,9 +59,6 @@ warning • The URI 'package:flutter_lints/flutter.yaml' included in '/Users/run
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/app_update.dart:4:1 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/app_update.dart:136:46 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/app_update.dart:136:137 • deprecated_member_use
-  error • Two keys in a constant map literal can't be equal. Change or remove the duplicate key • lib/i18n_ar.dart:749:3 • equal_keys_in_const_map
-  error • Two keys in a constant map literal can't be equal. Change or remove the duplicate key • lib/i18n_ar.dart:750:3 • equal_keys_in_const_map
-  error • Two keys in a constant map literal can't be equal. Change or remove the duplicate key • lib/i18n_ar.dart:754:3 • equal_keys_in_const_map
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/main.dart:4:1 • deprecated_member_use
 warning • Unused import: 'ui/home_page.dart'. Try removing the import directive • lib/main.dart:12:8 • unused_import
    info • 'GlobalMaterialLocalizations' is deprecated and shouldn't be used. Use GlobalMaterialLocalizations from package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/main.dart:45:35 • deprecated_member_use
@@ -142,65 +139,8 @@ warning • Unused import: 'camera_page.dart'. Try removing the import directive
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:128:53 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:184:28 • deprecated_member_use
 
-86 issues found. (ran in 12.4s)
-!! analyzer reported errors (see above)
+83 issues found. (ran in 9.0s)
 == Build
-               AD_HOC_CODE_SIGNING_ALLOWED = NO
-               COCOAPODS_PARALLEL_CODE_SIGN = true
-               CODE_SIGNING_ALLOWED = YES
-               CODE_SIGNING_REQUIRED = YES
-               CODE_SIGN_CONTEXT_CLASS = XCiPhoneOSCodeSignContext
-               CODE_SIGN_IDENTITY = iPhone Developer
-               CODE_SIGN_INJECT_BASE_ENTITLEMENTS = YES
-[        ] executing: [/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/] /usr/bin/arch -arm64e xcrun xcodebuild -clonedSourcePackagesDirPath /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages -configuration Release VERBOSE_SCRIPT_LOGGING=YES -workspace Runner.xcworkspace -scheme Runner BUILD_DIR=/Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios -sdk iphoneos -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY="" -resultBundlePath /var/folders/5n/5t77mfb93jd7q8v9s6f0dn0m0000gn/T/flutter_tools.hSx7Xf/flutter_ios_build_temp_diriSM6Be/temporary_xcresult_bundle -resultBundleVersion 3 FLUTTER_SUPPRESS_ANALYTICS=true COMPILER_INDEX_STORE_ENABLE=NO
-                 /Applications/Xcode_27.1.app/Contents/Developer/usr/bin/xcodebuild -clonedSourcePackagesDirPath /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages -configuration Release VERBOSE_SCRIPT_LOGGING=YES -workspace Runner.xcworkspace -scheme Runner BUILD_DIR=/Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios -sdk iphoneos -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO "CODE_SIGNING_IDENTITY=\"\"" -resultBundlePath /var/folders/5n/5t77mfb93jd7q8v9s6f0dn0m0000gn/T/flutter_tools.hSx7Xf/flutter_ios_build_temp_diriSM6Be/temporary_xcresult_bundle -resultBundleVersion 3 FLUTTER_SUPPRESS_ANALYTICS=true COMPILER_INDEX_STORE_ENABLE=NO
-                 CODE_SIGNING_ALLOWED = NO
-                 CODE_SIGNING_IDENTITY = ""
-                 CODE_SIGNING_REQUIRED = NO
-                 export AD_HOC_CODE_SIGNING_ALLOWED=NO
-                 export COCOAPODS_PARALLEL_CODE_SIGN=true
-                 export CODE_SIGNING_ALLOWED=NO
-                 export CODE_SIGNING_IDENTITY="\"\""
-                 export CODE_SIGNING_REQUIRED=NO
-                 export CODE_SIGN_CONTEXT_CLASS=XCiPhoneOSCodeSignContext
-                 export CODE_SIGN_ENTITLEMENTS=
-                 export CODE_SIGN_IDENTITY="iPhone Developer"
-                 export CODE_SIGN_INJECT_BASE_ENTITLEMENTS=YES
-                 export CODE_SIGN_KEYCHAIN=
-                 export CODE_SIGN_LOCAL_EXECUTION_IDENTITY=
-                 export CODE_SIGN_RESOURCE_RULES_IN_BUNDLE=
-                 export CODE_SIGN_STYLE=
-                 export OTHER_CODE_SIGN_FLAGS=
-                 export SWIFT_STDLIB_TOOL_CODE_SIGN_IDENTITY=
-                 export SWIFT_STDLIB_TOOL_OTHER_CODE_SIGN_FLAGS=
-                 export SigningCert=
-             note: Building targets in dependency order
-                 export AD_HOC_CODE_SIGNING_ALLOWED\=NO
-                 export COCOAPODS_PARALLEL_CODE_SIGN\=true
-                 export CODE_SIGNING_ALLOWED\=NO
-                 export CODE_SIGNING_IDENTITY\=\"\"
-                 export CODE_SIGNING_REQUIRED\=NO
-                 export CODE_SIGN_CONTEXT_CLASS\=XCiPhoneOSCodeSignContext
-                 export CODE_SIGN_IDENTITY\=iPhone\ Developer
-                 export CODE_SIGN_INJECT_BASE_ENTITLEMENTS\=YES
-             [  +29 ms] /Users/runner/hostedtoolcache/flutter/stable-3.50.3-arm64/flutter/bin/cache/dart-sdk/bin/dartaotruntime /Users/runner/hostedtoolcache/flutter/stable-3.50.3-arm64/flutter/bin/cache/dart-sdk/bin/snapshots/frontend_server_aot.dart.snapshot --sdk-root /Users/runner/hostedtoolcache/flutter/stable-3.50.3-arm64/flutter/bin/cache/artifacts/engine/common/flutter_patched_sdk_product/ --target=flutter --no-print-incremental-dependencies -DFLUTTER_BUILD_NAME=0.13.31 -DFLUTTER_BUILD_NUMBER=106 -DFLUTTER_VERSION=3.50.3 -DFLUTTER_CHANNEL=stable -DFLUTTER_GIT_URL=https://github.com/flutter/flutter.git -DFLUTTER_FRAMEWORK_REVISION=493b58a7f9 -DFLUTTER_ENGINE_REVISION=9512202666 -DFLUTTER_DART_VERSION=3.14.3 -Ddart.vm.profile=false -Ddart.vm.product=true --delete-tostring-package-uri=dart:ui --delete-tostring-package-uri=package:flutter --aot --tfa --target-os ios --packages /Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/package_config.json --output-dill /Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/flutter_build/f515bf53fcfef270a0735526356779a4/app.dill --depfile /Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/flutter_build/f515bf53fcfef270a0735526356779a4/kernel_snapshot_program.d --source file:///Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/flutter_build/dart_plugin_registrant.dart --source package:flutter/src/dart_plugin_registrant.dart -Dflutter.dart_plugin_registrant=file:///Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/flutter_build/dart_plugin_registrant.dart --verbosity=error --recorded-uses=/Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/flutter_build/f515bf53fcfef270a0735526356779a4/recorded_uses.json package:fueltrack/main.dart
-             [+5826 ms] lib/i18n_ar.dart:70:32: Error: Constant evaluation error:
-             ** BUILD FAILED **
-             3- Make sure a 'Development Team' is selected under Signing & Capabilities > Team. 
-1116:           This will become an error in a future version of Flutter. Please contact the plugin maintainers to request Swift Package Manager adoption.
-1323:[   +1 ms] Error output from CocoaPods:
-6309:             SwiftCompile normal arm64 Compiling\ resource_bundle_accessor.swift,\ AuthenticationChallengeResponse.swift,\ AuthenticationChallengeResponseProxyAPIDelegate.swift,\ ColorProxyAPIDelegate.swift,\ ErrorProxyAPIDelegate.swift,\ FlutterAssetManager.swift,\ FlutterViewFactory.swift,\ FrameInfoProxyAPIDelegate.swift,\ GetTrustResultResponse.swift,\ GetTrustResultResponseProxyAPIDelega
-6594:             ScanDependencies /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/geolocator_apple.build/Release-iphoneos/geolocator_apple-t.build/Objects-normal/arm64/ErrorCodes.o /Users/runner/.pub-cache/hosted/pub.dev/geolocator_apple-2.5.0/darwin/geolocator_apple/Sources/geolocator_apple/Constants/ErrorCodes.m normal arm64 obje
-6608:             CompileC /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/geolocator_apple.build/Release-iphoneos/geolocator_apple-t.build/Objects-normal/arm64/ErrorCodes.o /Users/runner/.pub-cache/hosted/pub.dev/geolocator_apple-2.5.0/darwin/geolocator_apple/Sources/geolocator_apple/Constants/ErrorCodes.m normal arm64 objective-c 
-7431:             SwiftDriverJobDiscovery normal arm64 Compiling resource_bundle_accessor.swift, AuthenticationChallengeResponse.swift, AuthenticationChallengeResponseProxyAPIDelegate.swift, ColorProxyAPIDelegate.swift, ErrorProxyAPIDelegate.swift, FlutterAssetManager.swift, FlutterViewFactory.swift, FrameInfoProxyAPIDelegate.swift, GetTrustResultResponse.swift, GetTrustResultResponseProxyAPIDeleg
-7692:             ScanDependencies /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/SDWebImage.build/Release-iphoneos/SDWebImage-t.build/Objects-normal/arm64/SDWebImageError.o /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages/checkouts/SDWebImage/SDWebImage/Core/SDWebImageError.m normal arm64 objective-c com.appl
-8075:             CompileC /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/SDWebImage.build/Release-iphoneos/SDWebImage-t.build/Objects-normal/arm64/SDWebImageError.o /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages/checkouts/SDWebImage/SDWebImage/Core/SDWebImageError.m normal arm64 objective-c com.apple.compil
-10538:             [  +29 ms] /Users/runner/hostedtoolcache/flutter/stable-3.50.3-arm64/flutter/bin/cache/dart-sdk/bin/dartaotruntime /Users/runner/hostedtoolcache/flutter/stable-3.50.3-arm64/flutter/bin/cache/dart-sdk/bin/snapshots/frontend_server_aot.dart.snapshot --sdk-root /Users/runner/hostedtoolcache/flutter/stable-3.50.3-arm64/flutter/bin/cache/artifacts/engine/common/flutter_patched_sdk_pr
-10633:             [+5826 ms] lib/i18n_ar.dart:70:32: Error: Constant evaluation error:
-10753:             "errorCount" : 1,
-10754:             "errors" : [
-10785:                 "message" : "Main actor-isolated static method 'cleanCrop(_:box:)' cannot be called from outside of the actor; this is an error in the Swift 6 language mode",
-10791:                 "message" : "Main actor-isolated static method 'fit(_:maxSide:)' cannot be called from outside of the actor; this is an error in the Swift 6 language mode",
-10809:                 "message" : "Sendability of function types in instance method 'setExposureTargetBias(_:completionHandler:)' does not match requirement in protocol 'CaptureDevice'; this is an error in the Swift 6 language mode",
-10973:           Provisioning Profile. Please ensure that a Development Team is selected by:
-10992:[   +1 ms] Encountered error while building for device.
+== Package .ipa
+-rw-r--r--  1 runner  staff  11302354 Dec 21 06:53 build/FuelTrack.ipa
+== BUILD OK
