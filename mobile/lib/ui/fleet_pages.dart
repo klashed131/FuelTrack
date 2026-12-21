@@ -63,7 +63,8 @@ class FleetHomeCard extends StatefulWidget {
 
 class _FleetHomeCardState extends State<FleetHomeCard> {
   static List<Map<String, dynamic>>? _kept;   // v0.13.30: shown at once when coming back, then refreshed
-  List<Map<String, dynamic>>? _today = _kept;
+  static int _keptEpoch = FleetService.epoch;   // v0.13.31: dropped after a sign-out
+  List<Map<String, dynamic>>? _today = (() { if (_keptEpoch != FleetService.epoch) { _keptEpoch = FleetService.epoch; _kept = null; } return _kept; })();
 
   @override
   void initState() {
@@ -292,7 +293,7 @@ class _FleetDayPageState extends State<FleetDayPage> {
     super.initState();
     FleetService.I.addListener(_changed);
     FleetService.I.refresh();
-    _t = Timer.periodic(const Duration(seconds: 30), (_) => FleetService.I.refresh());
+    _t = Timer.periodic(const Duration(seconds: 30), (_) { if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) FleetService.I.refresh(); });   // v0.13.31: not while the app is in the background
   }
 
   @override
@@ -382,6 +383,8 @@ class _FleetDayPageState extends State<FleetDayPage> {
           if (cur != null) _currentCard(cur, driver),
           if (cur != null && rest.isNotEmpty) const Padding(padding: EdgeInsets.fromLTRB(4, 6, 4, 8),
               child: Text('Other stops today', style: TextStyle(fontWeight: FontWeight.w800, color: Brand.ink2))),
+          if (driver && rest.any((j) => j['status'] == 'Pending')) const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 10),
+              child: Text('Follow the planned order, or tap "Go here next" on any donor who is ready now.', style: TextStyle(color: Brand.ink2, fontSize: 12.5))),
           ...rest.map((j) => _jobCard(jobs.indexOf(j) + 1, j, driver)),
           const SizedBox(height: 18),
           if (driver)
@@ -518,14 +521,53 @@ class _FleetDayPageState extends State<FleetDayPage> {
                 OutlinedButton.icon(onPressed: () => _call(j), icon: const Icon(Icons.call, size: 18), label: const Text('Call')),
               if (j['lat'] != null || (j['mapLink'] ?? '') != '' || (j['address'] ?? '') != '')
                 OutlinedButton.icon(onPressed: () => _navigate(j), icon: const Icon(Icons.navigation_outlined, size: 18), label: const Text('Navigate')),
+              if (driver && status == 'Pending')
+                FilledButton.tonalIcon(onPressed: _busy ? null : () => _goNext(j),
+                    icon: const Icon(Icons.near_me_outlined, size: 18), label: const Text('Go here next')),
               if (driver)
                 OutlinedButton.icon(onPressed: _busy ? null : () => _outcome(j),
                     icon: const Icon(Icons.task_alt, size: 18), label: const Text('Other outcome')),
             ]),
           ],
+          // v0.13.31: a closed donor can be looked at, changed or opened again during the day
+          if (!open) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              if ((j['itemsCollected'] ?? 0) > 0 || (j['itemsRejected'] ?? 0) > 0)
+                OutlinedButton.icon(onPressed: () => _items(j), icon: const Icon(Icons.inventory_2_outlined, size: 18), label: const Text('Items')),
+              if (driver)
+                OutlinedButton.icon(onPressed: _busy ? null : () => _outcome(j),
+                    icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('Change outcome')),
+              if (driver)
+                OutlinedButton.icon(onPressed: _busy ? null : () => _reopen(j),
+                    icon: const Icon(Icons.replay_rounded, size: 18), label: const Text('Reopen')),
+            ]),
+          ],
         ]),
       ),
     );
+  }
+
+  Future<void> _goNext(Map<String, dynamic> j) async {
+    final cur = FleetService.I.current;
+    if (cur != null && cur['id'] != j['id'] && cur['status'] != 'Pending') {
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: Text('${tr('Go to')} ${j['donorName']}?'),
+        content: Text('${cur['donorName']}: ${tr('this donor goes back to the list and you can come back later.')}'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Go here next'))]));
+      if (ok != true) return;
+    }
+    await _run(() => FleetService.I.chooseNext(j['id']));
+  }
+
+  Future<void> _reopen(Map<String, dynamic> j) async {
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: Text('${tr('Reopen')} ${j['donorName']}?'),
+      content: const Text('The donor goes back to your list for today. Items already photographed are kept.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Reopen'))]));
+    if (ok == true) await _run(() => FleetService.I.reopen(j['id']));
   }
 
   Future<void> _call(Map<String, dynamic> j) async {
@@ -568,7 +610,9 @@ class _OutcomeSheet extends StatefulWidget {
 }
 
 class _OutcomeSheetState extends State<_OutcomeSheet> {
-  late String _status = (widget.job['status'] == 'Loading' || (widget.job['itemsCollected'] ?? 0) > 0) ? 'Collected' : 'NotAvailable';
+  // v0.13.31: changing a closed donor starts from what was chosen before
+  late String _status = !_isOpen('${widget.job['status']}') ? '${widget.job['status']}'
+      : (widget.job['status'] == 'Loading' || (widget.job['itemsCollected'] ?? 0) > 0) ? 'Collected' : 'NotAvailable';
   bool? _full;
   DateTime? _newDate;
   String? _photo;

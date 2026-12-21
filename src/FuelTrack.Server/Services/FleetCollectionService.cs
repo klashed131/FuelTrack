@@ -183,12 +183,12 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
     /// score, suggested condition (Rejected below 65) and the value range for one item. The driver confirms or corrects.
     /// When the AI is not set up, one empty group is returned for the driver to fill in by tapping.
     /// </summary>
-    public async Task<List<FleetItem>> AnalysePhotoAsync(FleetJob job, Guid photoId, byte[] jpeg, Guid byId, CancellationToken ct = default, string? focus = null)
+    public async Task<List<FleetItem>> AnalysePhotoAsync(FleetJob job, Guid photoId, byte[] jpeg, Guid byId, CancellationToken ct = default, string? focus = null, string? live = null)
     {
         // the same photo sent twice (weak signal) returns what was made the first time
         var have = await db.FleetItems.Where(i => i.PhotoId == photoId).ToListAsync(ct);
         if (have.Count > 0) return have;
-        var groups = await ai.IdentifyItemsAsync(jpeg, ct, focus);
+        var groups = await ai.IdentifyItemsAsync(jpeg, ct, focus, live);
         // v0.13.29 (agreed 21 Dec 2026): Tarahum AI answered but could not name anything - the photo is not kept
         if (groups is { Count: 0 }) return new List<FleetItem>();
         using var ms = new MemoryStream(jpeg);

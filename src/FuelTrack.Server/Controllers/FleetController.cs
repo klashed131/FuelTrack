@@ -321,6 +321,74 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         return Ok(await DayDtoAsync(day, false, ct));
     }
 
+    public record NextRequest(Guid JobId);
+
+    /// <summary>
+    /// v0.13.31 (agreed 21 Dec 2026): the driver chooses which donor to go to next (or follows the schedule). A donor the team is
+    /// waiting at, who asked them to come back later, goes back into the list (nothing is closed); a donor with items already
+    /// photographed must be finished first.
+    /// </summary>
+    [HttpPost("day/{id:guid}/next")]
+    public async Task<IActionResult> ChooseNext(Guid id, [FromBody] NextRequest r, CancellationToken ct)
+    {
+        var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == id && d.DriverId == User.UserId() && d.Status == FleetDayStatus.Active, ct);
+        if (day is null) return NotFound();
+        var jobs = await db.FleetJobs.Where(j => j.DayId == id).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).ToListAsync(ct);
+        var pick = jobs.FirstOrDefault(j => j.Id == r.JobId);
+        if (pick is null) return NotFound();
+        if (pick.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading))
+            return BadRequest(new { message = "This donor is closed. Reopen it first." });
+        foreach (var busy in jobs.Where(j => j.Id != pick.Id && j.Status is FleetJobStatus.Arrived or FleetJobStatus.Loading))
+        {
+            if (await db.FleetItems.AnyAsync(i => i.JobId == busy.Id, ct))
+                return BadRequest(new { message = $"Items are already photographed at {busy.DonorName}. Finish that donor first (Collected or another outcome)." });
+            var at = (busy.ArrivedUtc ?? DateTime.UtcNow).AddHours(4);
+            busy.OutcomeNote = string.Join(" · ", new[] { busy.OutcomeNote, $"Visited at {at:HH:mm}, the team will come back later" }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            busy.OutcomeNoteAr = null;
+            busy.Status = FleetJobStatus.Pending; busy.ArrivedUtc = null; busy.LoadingUtc = null; busy.NearbyUtc = null; busy.UpdatedUtc = DateTime.UtcNow;
+        }
+        var seq = 1;
+        var closed = jobs.Where(j => j.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading)).OrderBy(j => j.DoneUtc ?? DateTime.MaxValue).ToList();
+        foreach (var j in closed) j.Sequence = seq++;
+        pick.Sequence = seq++;
+        foreach (var j in jobs.Where(j => j.Id != pick.Id && !closed.Contains(j))) j.Sequence = seq++;
+        foreach (var j in jobs.Where(j => j.Status == FleetJobStatus.Pending)) { j.LegStartUtc = null; j.LegPlannedKm = null; j.LegPlannedMinutes = null; j.LegFuelAed = null; }
+        await db.SaveChangesAsync(ct);
+        if (pick.Status == FleetJobStatus.Pending) { await fleet.StartNextLegAsync(day, day.LastLat, day.LastLng, ct); await db.SaveChangesAsync(ct); }
+        return Ok(await DayDtoAsync(day, false, ct));
+    }
+
+    /// <summary>v0.13.31: a closed donor is opened again (wrong outcome, or the donor called back) - on the running day it goes
+    /// back into today's list; the outcome and items stay until a new outcome is given.</summary>
+    [HttpPost("jobs/{id:guid}/reopen")]
+    public async Task<IActionResult> Reopen(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
+        if (job is null || (job.DriverId != me.Id && !IsOffice(me))) return NotFound();
+        var day = job.DayId is Guid d ? await db.FleetDays.FirstOrDefaultAsync(x => x.Id == d, ct) : null;
+        if (day is null || day.Status != FleetDayStatus.Active)
+            return BadRequest(new { message = "Only a donor of the running day can be reopened. For a finished day, change its outcome instead." });
+        if (job.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading) return Ok(JobDto(job, new()));
+        var hasItems = await db.FleetItems.AnyAsync(i => i.JobId == job.Id, ct);
+        job.Status = hasItems ? FleetJobStatus.Loading : FleetJobStatus.Pending;
+        await DropRescheduleCopyAsync(job, ct);
+        job.DoneUtc = null; job.UpdatedUtc = DateTime.UtcNow;
+        if (!hasItems) { job.ArrivedUtc = null; job.LoadingUtc = null; job.NearbyUtc = null; }
+        await db.SaveChangesAsync(ct);
+        return Ok(JobDto(job, new()));
+    }
+
+    /// <summary>The new-date copy a "Rescheduled" outcome made is removed when that outcome is undone (not yet started).</summary>
+    private async Task DropRescheduleCopyAsync(FleetJob job, CancellationToken ct)
+    {
+        if (job.Status != FleetJobStatus.Rescheduled || job.RescheduleDate is not DateOnly nd) return;
+        var copy = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id != job.Id && j.Date == nd && j.DonorName == job.DonorName && j.DayId == null
+            && j.Status == FleetJobStatus.Pending && j.Notes != null && j.Notes.StartsWith("Rescheduled from"), ct);
+        if (copy is not null) db.FleetJobs.Remove(copy);
+        job.RescheduleDate = null;
+    }
+
     public record OutcomeRequest(string Status, string? Note, string? RescheduleDate, bool? VehicleFull, string? RejectReason = null, Guid? VoiceId = null);
 
     [HttpPost("jobs/{id:guid}/outcome")]
@@ -338,6 +406,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (!Enum.TryParse<FleetJobStatus>(r.Status, true, out var st) || st is FleetJobStatus.Pending or FleetJobStatus.Arrived)
             return BadRequest(new { message = "Choose what happened." });
         var wasOpen = job.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading;
+        if (job.Status == FleetJobStatus.Rescheduled && !string.Equals(r.Status, "Rescheduled", StringComparison.OrdinalIgnoreCase)) await DropRescheduleCopyAsync(job, ct);
         job.Status = st; job.DoneUtc = DateTime.UtcNow;
         if (!string.IsNullOrWhiteSpace(r.Note)) { job.OutcomeNote = r.Note.Trim(); job.OutcomeNoteAr = null; }
         job.VehicleFull = r.VehicleFull;

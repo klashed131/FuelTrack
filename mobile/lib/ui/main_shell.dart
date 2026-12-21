@@ -129,7 +129,7 @@ class _FleetShellState extends State<FleetShell> {
   void initState() {
     super.initState();
     // new assignments from the office: phone alert while the app is active, on any tab
-    _alerts = Timer.periodic(const Duration(seconds: 60), (_) => FleetAlerts.check().catchError((_) => <Map<String, dynamic>>[]));
+    _alerts = Timer.periodic(const Duration(seconds: 90), (_) { if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) FleetAlerts.check().catchError((_) => <Map<String, dynamic>>[]); });
   }
 
   @override

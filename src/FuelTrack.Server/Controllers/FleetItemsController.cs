@@ -88,7 +88,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
     /// </summary>
     [HttpPost("jobs/{id:guid}/items/photo")]
     [RequestSizeLimit(25_000_000)]
-    public async Task<IActionResult> Photo(Guid id, [FromForm] Guid photoId, IFormFile photo, CancellationToken ct, [FromForm] string? focus = null)
+    public async Task<IActionResult> Photo(Guid id, [FromForm] Guid photoId, IFormFile photo, CancellationToken ct, [FromForm] string? focus = null, [FromForm] string? live = null)
     {
         var me = await MeAsync(ct);
         var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
@@ -97,7 +97,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         await photo.CopyToAsync(ms, ct);
         if (job.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived)
         { job.ArrivedUtc ??= DateTime.UtcNow; job.LoadingUtc ??= DateTime.UtcNow; job.Status = FleetJobStatus.Loading; }   // photos mean loading has started
-        var items = await fleet.AnalysePhotoAsync(job, photoId == Guid.Empty ? Guid.NewGuid() : photoId, ms.ToArray(), me.Id, ct, focus);
+        var items = await fleet.AnalysePhotoAsync(job, photoId == Guid.Empty ? Guid.NewGuid() : photoId, ms.ToArray(), me.Id, ct, focus, live);
         await db.SaveChangesAsync(ct);
         await AfterChangeAsync(job.DayId, ct);
         var recognised = items.Any(i => i.AiJson != null);

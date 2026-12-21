@@ -26,7 +26,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
 
   private struct Detail { let title: String; let line: String }
   private struct Found { let box: CGRect; let label: String; let count: Int; let conf: Float }
-  private struct Shown { let id: Int; let box: CGRect; let title: String; let line: String; let focus: Bool; let hint: String }
+  private struct Shown { let id: Int; let box: CGRect; let title: String; let line: String; let focus: Bool; let hint: String; var live: String = "" }
   private final class Track {
     let id: Int
     var box: CGRect            // 0..1 of the upright frame, origin top-left
@@ -81,9 +81,9 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private var lastTook = ""
   private var failText: String?
   // v0.13.23: items already read, recognised again by their look (Apple Vision feature print) – no tag-follower any more
-  private struct Known { let print: VNFeaturePrintObservation; let title: String; let line: String; var set: CGRect? = nil }
+  private struct Known { let print: VNFeaturePrintObservation; let title: String; let line: String; var set: CGRect? = nil; var live: String = "" }
   // v0.13.30: a furniture set (sectional sofa, bedroom set, dining set…) is one item: its whole area is outlined and captured
-  private var setArea: (box: CGRect, title: String, line: String, at: Date)?
+  private var setArea: (box: CGRect, title: String, line: String, at: Date, live: String)?
   private var known: [Known] = []
   private var centrePrint: VNFeaturePrintObservation?
   private var centreHit: Known?
@@ -92,10 +92,10 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
 
   // main thread
   private var layers: [Int: (frame: CAShapeLayer, card: UIVisualEffectView, stack: UIStackView, title: UILabel, line: UILabel)] = [:]
-  private var shown: [(id: Int, box: CGRect, title: String)] = []
+  private var shown: [(id: Int, box: CGRect, title: String, live: String)] = []
   private var shownFrame = CGSize(width: 1080, height: 1920)
   private var shots = 0
-  private var pendingShot: (box: CGRect?, title: String?)?
+  private var pendingShot: (box: CGRect?, title: String?, live: String)?
   private let shotLock = NSLock()
   // zoom
   private var device: AVCaptureDevice?
@@ -127,7 +127,13 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     CentreFocus.prepare()
   }
 
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    UIApplication.shared.isIdleTimerDisabled = false
+  }
+
   override func viewDidAppear(_ animated: Bool) {
+    UIApplication.shared.isIdleTimerDisabled = true   // v0.13.31: the screen stays on while the camera is open
     super.viewDidAppear(animated)
     if motion.isDeviceMotionAvailable { motion.deviceMotionUpdateInterval = 1.0 / 30; motion.startDeviceMotionUpdates() }
     queue.async { if !self.session.isRunning { self.session.startRunning() } }
@@ -497,15 +503,15 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
               let ry: CGFloat = (fb.minY - box.minY) / box.height
               rel = CGRect(x: rx, y: ry, width: fb.width / box.width, height: fb.height / box.height)
             }
-            self.setArea = isSet ? (fb.union(box), first.title, first.line, Date()) : nil
+            self.setArea = isSet ? (fb.union(box), first.title, first.line, Date(), first.live) : nil
             if let p = sentPrint {
-              self.known.append(Known(print: p, title: first.title, line: first.line, set: rel))
+              self.known.append(Known(print: p, title: first.title, line: first.line, set: rel, live: first.live))
               if self.known.count > 60 { self.known.removeFirst() }
             }
             // still the same item in the middle: show it now
             if let c = self.centre, self.iou(c.box, box) > 0.35 {
-              self.centreHit = sentPrint.map { Known(print: $0, title: first.title, line: first.line, set: rel) }
-                ?? self.centrePrint.map { Known(print: $0, title: first.title, line: first.line, set: rel) }
+              self.centreHit = sentPrint.map { Known(print: $0, title: first.title, line: first.line, set: rel, live: first.live) }
+                ?? self.centrePrint.map { Known(print: $0, title: first.title, line: first.line, set: rel, live: first.live) }
             }
           }
         }
@@ -518,15 +524,15 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     if let c = centre {
       let cpt = CGPoint(x: c.box.midX, y: c.box.midY)
       if let st = setArea, st.box.insetBy(dx: -0.02, dy: -0.02).contains(cpt) {
-        snapshot = [Shown(id: -2, box: st.box, title: st.title, line: st.line, focus: true, hint: st.title)]
+        snapshot = [Shown(id: -2, box: st.box, title: st.title, line: st.line, focus: true, hint: st.title, live: st.live)]
       } else if let k = centreKnown {
         if let r = k.set {
           let sx: CGFloat = c.box.minX + r.minX * c.box.width
           let sy: CGFloat = c.box.minY + r.minY * c.box.height
           let sb = CGRect(x: sx, y: sy, width: r.width * c.box.width, height: r.height * c.box.height).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-          snapshot = [Shown(id: -2, box: sb, title: k.title, line: k.line, focus: true, hint: k.title)]
+          snapshot = [Shown(id: -2, box: sb, title: k.title, line: k.line, focus: true, hint: k.title, live: k.live)]
         } else {
-          snapshot = [Shown(id: -1, box: c.box, title: k.title, line: k.line, focus: true, hint: k.title)]
+          snapshot = [Shown(id: -1, box: c.box, title: k.title, line: k.line, focus: true, hint: k.title, live: k.live)]
         }
       } else {
         let nm = centreName.flatMap { iou($0.box, c.box) > 0.4 ? $0.name : nil }
@@ -721,7 +727,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     return img.jpegData(compressionQuality: 0.8)
   }
 
-  private struct AiItem { let box: CGRect; let title: String; let line: String; var isSet: Bool = false }
+  private struct AiItem { let box: CGRect; let title: String; let line: String; var isSet: Bool = false; var live: String = "" }
 
   private func send(_ jpeg: Data, single: Bool = false, marked: Bool = false, done: @escaping ([AiItem]?) -> Void) {
     guard let url = URL(string: baseUrl + "/api/ai/live-scan" + (single ? "?single=true" : "") + (marked ? "&marked=true" : "")) else { done(nil); return }
@@ -787,8 +793,11 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         }
         var title = brand == nil ? type : "\(type) · \(brand!)"
         if count > 1 { title += " ×\(count)" }
+        // v0.13.31: the reading itself goes with the photo, so the saved item keeps the same name, brand, condition and value
+        var raw = it; raw.removeValue(forKey: "box")
+        let live = (try? JSONSerialization.data(withJSONObject: raw)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         out.append(AiItem(box: CGRect(x: min(x0, x1), y: min(y0, y1), width: abs(x1 - x0), height: abs(y1 - y0)), title: title,
-                          line: parts.joined(separator: "  ·  "), isSet: it["set"] as? Bool == true))
+                          line: parts.joined(separator: "  ·  "), isSet: it["set"] as? Bool == true, live: live))
       }
       done(out)
     }.resume()
@@ -842,7 +851,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     CATransaction.setAnimationDuration(0.12)
     let ids = Set(items.map { $0.id })
     for (id, l) in layers where !ids.contains(id) { l.frame.removeFromSuperlayer(); l.card.removeFromSuperview(); layers[id] = nil }
-    shown = items.map { (id: $0.id, box: $0.box, title: $0.hint) }
+    shown = items.map { (id: $0.id, box: $0.box, title: $0.hint, live: $0.live) }
     shownFrame = frame
     // the area between the top bar and the zoom buttons: nothing is drawn outside it
     let area = CGRect(x: 0, y: view.safeAreaInsets.top + 60, width: view.bounds.width,
@@ -946,11 +955,16 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     let p = g.location(in: view)
     let hit = shown.filter { viewRect($0.box, frame: shownFrame).contains(p) }
       .min { $0.box.width * $0.box.height < $1.box.width * $1.box.height }
-    guard let t = hit else { return }
-    capture(box: t.box, title: t.title)
+    if let t = hit { capture(box: t.box, title: t.title, live: t.live); return }
+    // v0.13.31: a tap while Tarahum AI is still reading captures the outlined item in the middle (it is read from the photo)
+    queue.async {
+      guard let c = self.centre else { return }
+      let b = c.box
+      DispatchQueue.main.async { self.capture(box: b, title: self.centreName?.name, live: "") }
+    }
   }
 
-  @objc private func onShutter() { capture(box: nil, title: nil) }
+  @objc private func onShutter() { capture(box: nil, title: nil, live: "") }
 
   @objc private func onDone() {
     motion.stopDeviceMotionUpdates()
@@ -958,10 +972,10 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     dismiss(animated: true) { self.completion?(self.shots) }
   }
 
-  private func capture(box: CGRect?, title: String?) {
+  private func capture(box: CGRect?, title: String?, live: String) {
     shotLock.lock()
     if pendingShot != nil { shotLock.unlock(); return }
-    pendingShot = (box, title)
+    pendingShot = (box, title, live)
     shotLock.unlock()
     let flash = UIView(frame: view.bounds)
     flash.backgroundColor = .white
@@ -990,7 +1004,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         self.thumb.image = img
         self.countLabel.text = " \(self.shots) "
         self.countLabel.isHidden = false
-        self.onShot?(["path": path, "title": shot?.title ?? ""])
+        self.onShot?(["path": path, "title": shot?.title ?? "", "live": shot?.live ?? ""])
       }
     }
   }

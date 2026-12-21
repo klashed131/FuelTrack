@@ -1,3 +1,5 @@
+import '../fleet_service.dart';
+import '../trip_service.dart';
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
 import '../i18n.dart';
@@ -34,6 +36,9 @@ class _LoginPageState extends State<LoginPage> {
       await LocalDb.put('remember', _remember);
       await AppState.I.pull();
       if (AppState.I.me?['mustChangePassword'] == true && mounted) await _changePassword();
+      // v0.13.31: a trip or fleet day still running on this phone carries on after signing in again
+      if (TripService.I.active == null) await TripService.I.restore();
+      if (FleetService.I.day == null) await FleetService.I.restore();
       if (!mounted) return;
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const MainShell()));
     } catch (e) {

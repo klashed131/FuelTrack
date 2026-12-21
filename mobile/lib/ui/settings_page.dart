@@ -1,3 +1,4 @@
+import '../fleet_service.dart';
 import 'dart:io';
 import 'package:intl/intl.dart' hide TextDirection;
 import '../i18n.dart';
@@ -102,7 +103,10 @@ class _SettingsPageState extends State<SettingsPage> {
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.logout, color: Brand.bad), title: const Text('Sign out', style: TextStyle(color: Brand.bad)),
             onTap: () async {
               if (TripService.I.running) { snack(context, 'Stop the running trip first.', error: true); return; }
-              final pending = await LocalDb.pendingCount();
+              // v0.13.31: a running fleet day is ended first (its route and stops would be lost)
+              if (FleetService.I.running) { snack(context, 'End the fleet day first.', error: true); return; }
+              final late = await LocalDb.get('fleet_late');
+              final pending = await LocalDb.pendingCount() + (late is Map && late.isNotEmpty ? 1 : 0);
               if (!context.mounted) return;
               final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
                 title: const Text('Sign out?'),
@@ -112,6 +116,7 @@ class _SettingsPageState extends State<SettingsPage> {
               if (ok != true) return;
               await Api.logout();
               await LocalDb.clearAll();
+              await FleetService.I.reset();
               if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false);
             }),
         if (Platform.isIOS && AppUpdate.I.expires != null)

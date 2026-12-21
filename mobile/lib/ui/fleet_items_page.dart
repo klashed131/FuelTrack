@@ -47,6 +47,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
   Future<void> _load() async {
     try { _items = await FleetService.I.items(_jobId); } catch (e) { if (mounted) snack(context, e.toString(), error: true); }
     if (mounted) setState(() => _loading = false);
+    _watchWaiting();
   }
 
   /// Photos waiting to be read by Tarahum AI (taken quickly one after another; read in the background, 3 at a time).
@@ -60,7 +61,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
   Future<void> _savePending() async {
     try {
       final f = await _store();
-      final keep = _pending.map((p) => {'path': p.path, 'photoId': p.photoId, 'focus': p.focus}).toList();
+      final keep = _pending.map((p) => {'path': p.path, 'photoId': p.photoId, 'focus': p.focus, 'live': p.live}).toList();
       if (keep.isEmpty) { if (await f.exists()) await f.delete(); } else { await f.writeAsString(jsonEncode(keep)); }
     } catch (_) {}
   }
@@ -71,7 +72,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
       for (final m in (jsonDecode(await f.readAsString()) as List).cast<Map>()) {
         final path = '${m['path']}';
         if (!File(path).existsSync() || _pending.any((p) => p.photoId == m['photoId'])) continue;
-        _pending.add(_Pending(path, '${m['photoId']}', focus: m['focus'] as String?));
+        _pending.add(_Pending(path, '${m['photoId']}', focus: m['focus'] as String?, live: m['live'] as String?));
       }
       if (mounted) setState(() {});
       _pump();
@@ -97,26 +98,34 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
       if (any) _pump();
     });
   }
-  Future<void> _add2(String path, String? focus) async {
+  Future<void> _add2(String path, String? focus, [String? live]) async {
     final id = const Uuid().v4();
     final kept = await _keep(path, id);
     if (!mounted) return;
-    setState(() => _pending.add(_Pending(kept, id, focus: focus)));
+    setState(() => _pending.add(_Pending(kept, id, focus: focus, live: (live ?? '').isEmpty ? null : live)));
     unawaited(_savePending());
     _pump();
   }
 
+  Timer? _waitingCheck;
+  /// v0.13.31: photos Tarahum AI reads in the background (no connection before) show their names here by themselves
+  void _watchWaiting() {
+    _waitingCheck?.cancel();
+    if (!_items.any((i) => i['waiting'] == true)) return;
+    _waitingCheck = Timer(const Duration(seconds: 30), () async { if (mounted) { await _load(); _watchWaiting(); } });
+  }
+
   @override
-  void dispose() { _retry?.cancel(); super.dispose(); }
+  void dispose() { _retry?.cancel(); _waitingCheck?.cancel(); super.dispose(); }
 
   /// The camera opens again right after each photo, so the driver takes all photos quickly; close the camera when done.
   Future<void> _photo() async {
     // v0.13.14: iPhone: native live camera (items named on the phone at once, Tarahum AI adds brand / condition / value)
     if (Platform.isIOS && Api.baseUrl != null) {
       try {
-        await FtVision.scanItems(baseUrl: Api.baseUrl!, token: Api.tokens.$1 ?? '', lang: AppLang.code.value, onShot: (path, title) {
+        await FtVision.scanItems(baseUrl: Api.baseUrl!, token: Api.tokens.$1 ?? '', lang: AppLang.code.value, onShot: (path, title, live) {
           if (!mounted) return;
-          unawaited(_add2(path, title));
+          unawaited(_add2(path, title, live));
         });
         return;
       } catch (e) {
@@ -154,10 +163,10 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     try {
       (bool, List<Map<String, dynamic>>, String?) r;
       try {
-        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId, focus: p.focus);
+        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId, focus: p.focus, live: p.live);
       } catch (_) {
         await Future.delayed(const Duration(seconds: 2));
-        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId, focus: p.focus);   // same photo id: stored once
+        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId, focus: p.focus, live: p.live);   // same photo id: stored once
       }
       _aiReady = r.$1;
       if (!mounted) return;
@@ -168,6 +177,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
       });
       unawaited(_savePending());
       unawaited(_forget(p));
+      _watchWaiting();
       if (r.$3 != null) snack(context, tr(r.$3!), error: r.$2.isEmpty);
     } catch (e) {
       // v0.13.29: no connection - the photo stays on the phone and is sent again by itself
@@ -259,7 +269,8 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
                 _pendingRow(),
                 const SizedBox(height: 12),
               ],
-              if (_items.isNotEmpty && toConfirm > 0 && _pending.isEmpty) ...[
+              // v0.13.31: shown also while more photos are being read (it was hidden then, so it was rarely seen)
+              if (_items.isNotEmpty && toConfirm > 0) ...[
                 FilledButton.tonalIcon(onPressed: _confirmAll, icon: const Icon(Icons.done_all),
                     label: Text('${tr('Checked the list - confirm all')} ($toConfirm)')),
                 const SizedBox(height: 12),
@@ -423,5 +434,6 @@ class _Pending {
   String state = 'waiting';   // waiting | reading | failed
   String? error;
   final String? focus;   // v0.13.15: the item tapped in the live camera
-  _Pending(this.path, this.photoId, {this.focus});
+  final String? live;    // v0.13.31: the live camera's reading of it (same name and value are kept)
+  _Pending(this.path, this.photoId, {this.focus, this.live});
 }

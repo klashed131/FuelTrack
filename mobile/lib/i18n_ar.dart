@@ -739,4 +739,17 @@ const arDict = <String, String>{
   'Type the odometer reading': 'اكتب قراءة العداد', 'Back to the camera': 'العودة إلى الكاميرا', 'Type the odometer reading.': 'اكتب قراءة العداد.',
   // v0.13.30
   'You can still correct this day\'s donors and items (on that day and the next day). The report updates by itself.': 'لا يزال بإمكانك تصحيح متبرعي هذا اليوم ومواده (في نفس اليوم واليوم التالي). يتحدث التقرير تلقائياً.',
+  // v0.13.31
+  'End the fleet day first.': 'أنهِ يوم العمل أولاً.',
+  'Go here next': 'اذهب إليه الآن',
+  'Change outcome': 'تغيير النتيجة',
+  'Reopen': 'إعادة فتح',
+  'Go to': 'الذهاب إلى',
+  'items confirmed': 'مواد تم تأكيدها',
+  'All items confirmed.': 'تم تأكيد جميع المواد.',
+  'Checked the list - confirm all': 'راجعت القائمة - تأكيد الكل',
+  'Follow the planned order, or tap "Go here next" on any donor who is ready now.': 'اتبع الترتيب المخطط، أو اضغط "اذهب إليه الآن" على أي متبرع جاهز الآن.',
+  'this donor goes back to the list and you can come back later.': 'يعود هذا المتبرع إلى القائمة ويمكنك الرجوع إليه لاحقاً.',
+  'The donor goes back to your list for today. Items already photographed are kept.': 'يعود المتبرع إلى قائمتك لهذا اليوم. تبقى المواد التي تم تصويرها محفوظة.',
+  'Items': 'المواد',
 };

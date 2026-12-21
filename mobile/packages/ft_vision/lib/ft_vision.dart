@@ -56,11 +56,11 @@ class FtVision {
   /// v0.13.14: live item camera (iPhone). Each photo is given to [onShot] as soon as it is taken (path, and the item's
   /// name when one was tapped). Returns how many photos were taken.
   static Future<int> scanItems({required String baseUrl, required String token, String lang = 'en',
-      required void Function(String path, String title) onShot}) async {
+      required void Function(String path, String title, String live) onShot}) async {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'itemShot') {
         final m = Map<String, dynamic>.from(call.arguments as Map);
-        onShot('${m['path']}', '${m['title'] ?? ''}');
+        onShot('${m['path']}', '${m['title'] ?? ''}', '${m['live'] ?? ''}');
       }
       return null;
     });

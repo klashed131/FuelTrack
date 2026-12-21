@@ -1,5 +1,6 @@
 // First sign-in steps: agreement and signature, the car and its registration card (Mulkiya),
 // a welcome screen and a short guided tour. Also the signature pad and paper scanner used elsewhere.
+import '../fleet_service.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -213,6 +214,7 @@ class _AgreementPageState extends State<AgreementPage> {
           const SizedBox(height: 8),
           TextButton(onPressed: () async {
             await Api.logout();
+            await FleetService.I.reset();
             if (context.mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false);
           }, child: const Text('Sign out')),
         ]),

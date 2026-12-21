@@ -136,7 +136,7 @@ class _CameraPageState extends State<CameraPage> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(widget.title),
+        backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(widget.title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
         actions: [
           if (c != null)
             IconButton(

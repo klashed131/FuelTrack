@@ -35,7 +35,36 @@ class FleetService extends ChangeNotifier {
   bool get _isDriver => day != null && day!['driverId'] == AppState.I.me?['id'];
 
   /// After sign-in / app start: what the server knows, plus anything saved on the phone.
+  /// v0.13.31: bumped on sign-out, so pages drop what they kept for the previous person
+  static int epoch = 0;
+
+  /// v0.13.31: sign-out - nothing of this person's fleet day stays in memory
+  Future<void> reset() async {
+    await _stopStream();
+    day = null; role = 'None'; kmToday = 0; last = null;
+    _outbox.clear();
+    epoch++;
+    notifyListeners();
+  }
+
+  /// v0.13.31: GPS points of a day that ended without a connection; sent when the phone is online again
+  Future<void> _sendLate() async {
+    final late = await LocalDb.get('fleet_late');
+    if (late is! Map || late.isEmpty) return;
+    final left = <String, dynamic>{};
+    for (final e in late.entries) {
+      final pts = (e.value as List).map((x) => Map<String, dynamic>.from(x as Map)).toList();
+      try {
+        for (var i = 0; i < pts.length; i += 200) {
+          await Api.post('/api/fleet/day/${e.key}/points', pts.sublist(i, i + 200 > pts.length ? pts.length : i + 200));
+        }
+      } catch (_) { left[e.key as String] = pts; }
+    }
+    await LocalDb.put('fleet_late', left);
+  }
+
   Future<void> restore() async {
+    unawaited(_sendLate());
     role = AppState.I.me?['fleetRole'] as String? ?? 'None';
     final saved = await LocalDb.get('fleet_day');
     if (saved is Map) day = Map<String, dynamic>.from(saved);
@@ -48,7 +77,9 @@ class FleetService extends ChangeNotifier {
     unawaited(refresh());
   }
 
+  DateTime _lateTried = DateTime(2000);
   Future<void> refresh() async {
+    if (DateTime.now().difference(_lateTried).inMinutes >= 5) { _lateTried = DateTime.now(); unawaited(_sendLate()); }
     try {
       final r = Map<String, dynamic>.from(await Api.get('/api/fleet/me') as Map);
       role = r['fleetRole'] as String? ?? 'None';
@@ -80,10 +111,17 @@ class FleetService extends ChangeNotifier {
 
   Future<Map<String, dynamic>> endDay({required double odometerKm, String? photoPath, Position? at}) async {
     final id = day!['id'];
-    await _send(force: true);
+    // v0.13.31: the route not sent yet no longer stops the day from ending: it is kept and sent later
+    try { await _send(force: true); } catch (_) {}
     final r = Map<String, dynamic>.from(await Api.form('/api/fleet/day/$id/end', {
       'odometerKm': odometerKm, 'lat': at?.latitude, 'lng': at?.longitude,
     }, photoPath: photoPath) as Map);
+    if (_outbox.isNotEmpty) {
+      final late = Map<String, dynamic>.from((await LocalDb.get('fleet_late') as Map?) ?? {});
+      late['$id'] = [...((late['$id'] as List?) ?? []), ..._outbox];
+      await LocalDb.put('fleet_late', late);
+      unawaited(_sendLate());
+    }
     await _stopStream();
     day = null;
     await LocalDb.put('fleet_day', null);
@@ -134,6 +172,20 @@ class FleetService extends ChangeNotifier {
   }
 
   /// Reorders the stops still to do: 'nearest' or 'farthest' first.
+  /// v0.13.31: the driver picks the donor to go to next (the planned order stays the default)
+  Future<void> chooseNext(String jobId) async {
+    final r = await Api.post('/api/fleet/day/${day!['id']}/next', {'jobId': jobId});
+    if (r is Map) day = Map<String, dynamic>.from(r);
+    await LocalDb.put('fleet_day', day);
+    notifyListeners();
+  }
+
+  /// v0.13.31: a closed donor of the running day is opened again (to go back, add items or change the outcome)
+  Future<void> reopen(String jobId) async {
+    await Api.post('/api/fleet/jobs/$jobId/reopen', {});
+    await refresh();
+  }
+
   Future<void> order(String mode) async {
     final r = await Api.post('/api/fleet/day/${day!['id']}/order', {'mode': mode});
     if (r is Map) day = Map<String, dynamic>.from(r);
@@ -143,9 +195,9 @@ class FleetService extends ChangeNotifier {
 
   /// One photo of the items: the groups found (or one empty group to fill in when the AI is not set up).
   /// (AI set up, the groups found, why they were not recognised when that happened)
-  Future<(bool, List<Map<String, dynamic>>, String?)> itemPhoto(String jobId, String photoPath, String photoId, {String? focus}) async {
+  Future<(bool, List<Map<String, dynamic>>, String?)> itemPhoto(String jobId, String photoPath, String photoId, {String? focus, String? live}) async {
     final r = Map<String, dynamic>.from(await Api.multipart('/api/fleet/jobs/$jobId/items/photo',
-        {'photoId': photoId, if (focus != null && focus.isNotEmpty) 'focus': focus}, photoPath, field: 'photo') as Map);
+        {'photoId': photoId, if (focus != null && focus.isNotEmpty) 'focus': focus, if (live != null && live.isNotEmpty) 'live': live}, photoPath, field: 'photo') as Map);
     return (r['aiReady'] == true, (r['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList(), r['aiMessage'] as String?);
   }
 

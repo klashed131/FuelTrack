@@ -140,8 +140,27 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         """);
 
     /// <summary>What is in the photo, counted per category, with condition and a typical price. Null when the AI is not set up or fails.</summary>
-    public async Task<List<ItemGroup>?> IdentifyItemsAsync(byte[] jpeg, CancellationToken ct = default, string? focus = null)
+    public async Task<List<ItemGroup>?> IdentifyItemsAsync(byte[] jpeg, CancellationToken ct = default, string? focus = null, string? live = null)
     {
+        // v0.13.31: what the live camera showed the team for this item - the saved item keeps the same name, condition and value
+        (string? type, string? brand, int? score, decimal? lo, decimal? hi, bool set)? seen = null;
+        if (!string.IsNullOrWhiteSpace(live))
+            try
+            {
+                using var lj = JsonDocument.Parse(live);
+                var x = lj.RootElement;
+                seen = (Str(x, "type"), Str(x, "brand"), Int(x, "score"), Dec(x, "valueLowAed"), Dec(x, "valueHighAed"),
+                    x.TryGetProperty("set", out var st) && st.ValueKind == JsonValueKind.True);
+            }
+            catch (JsonException) { }
+        if (seen is { } sv && !string.IsNullOrWhiteSpace(sv.type))
+            focus = (focus ?? sv.type) + $"""
+
+                The live camera already showed the team: "{sv.type!.Replace("\"", "'")}"{(sv.brand is null ? "" : $", brand {sv.brand}")}{(sv.score is int sc0 ? $", condition {sc0}/100" : "")}{(sv.lo is decimal l0 ? $", value {l0:0}-{sv.hi ?? l0:0} AED" : "")}{(sv.set ? ", as ONE set" : "")}.
+                Keep the same item name, brand and condition{(sv.set ? ", treat it as one set (count 1)" : "")}, and keep valueAed / valueHighAed inside that value range,
+                unless the photo clearly shows that reading was wrong.
+                """;
+
         // v0.13.15: the item the team tapped in the live camera; only that item (or group) is listed
         var prompt = string.IsNullOrWhiteSpace(focus) ? ItemPrompt : ItemPrompt + $"""
 
@@ -164,6 +183,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 Str(g, "conditionNote"), Dec(g, "typicalLowAed"), Dec(g, "typicalHighAed"), Str(g, "priceNote"), model,
                 g.TryGetProperty("electrical", out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False ? el.GetBoolean() : null,
                 Dec(g, "newPriceAed"), Dec(g, "valueAed"), Dec(g, "valueHighAed")));
+        }
+        // the value stays inside what the live camera showed (one item or one set)
+        if (seen is { lo: decimal slo } sv2 && list.Count == 1 && list[0].ValueAed is decimal va)
+        {
+            var shi = sv2.hi ?? slo;
+            var clamped = Math.Clamp(va, slo, Math.Max(slo, shi));
+            list[0] = list[0] with { ValueAed = clamped, ValueHighAed = Math.Max(clamped, Math.Min(list[0].ValueHighAed ?? shi, shi)) };
         }
         return list;
     }

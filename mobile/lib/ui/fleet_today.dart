@@ -35,6 +35,13 @@ class _FleetTodayPageState extends State<FleetTodayPage> {
   // and it is refreshed in the background - it no longer stays empty until a manual refresh
   static Map<String, dynamic>? _keptDay;
   static List<Map<String, dynamic>> _keptToday = [], _keptTomorrow = [], _keptNews = [];
+  static int _keptEpoch = FleetService.epoch;
+  // v0.13.31: what was kept belongs to the person signed in before - dropped after a sign-out
+  static void _checkEpoch() {
+    if (_keptEpoch == FleetService.epoch) return;
+    _keptEpoch = FleetService.epoch; _keptDay = null; _keptToday = []; _keptTomorrow = []; _keptNews = [];
+  }
+  final bool _fresh = (() { _checkEpoch(); return true; })();
   Map<String, dynamic>? _day = _keptDay;                 // running day with route and stops
   List<Map<String, dynamic>> _today = _keptToday;        // today's donors (before the day starts)
   List<Map<String, dynamic>> _tomorrow = _keptTomorrow;
@@ -46,7 +53,7 @@ class _FleetTodayPageState extends State<FleetTodayPage> {
     super.initState();
     FleetService.I.addListener(_changed);
     _load();
-    _t = Timer.periodic(const Duration(seconds: 45), (_) => _load());
+    _t = Timer.periodic(const Duration(seconds: 60), (_) { if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _load(); });   // v0.13.31: every minute, only when on screen
   }
 
   @override
