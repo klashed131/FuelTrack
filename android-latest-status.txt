@@ -1,1 +1,1 @@
-android build 41: failure (commit cd0456238aa8919cabced7678660d028d0c9e4f1)
+android build 42: cancelled (commit 4b9938222b5cdfde45b65d36426f8cbe4115754d)
