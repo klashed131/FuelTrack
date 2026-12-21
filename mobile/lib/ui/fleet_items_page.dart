@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:ft_vision/ft_vision.dart';
 // Items at a stop (v0.12, points 10 to 16): the team photographs the items, the AI groups and counts them and suggests
@@ -9,6 +10,7 @@ import 'dart:io';
 import 'package:flutter/material.dart' hide Text;
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
+import 'package:path_provider/path_provider.dart';
 import '../api.dart';
 import '../fleet_service.dart';
 import '../i18n.dart';
@@ -20,14 +22,6 @@ import 'live_item_camera.dart';
 const _conditions = [('New', Brand.ok), ('Excellent', Brand.primary), ('Good', Brand.gold)];
 /// Why an item was rejected (agreed 20 Dec 2026).
 const _reasons = [('Damaged', 'Damaged'), ('NotWorking', 'Not working'), ('TooOld', 'Too old'), ('NotFitToDistribute', 'Not suitable'), ('Other', 'Other reason')];
-/// The kinds of item the driver taps (same list as the server, which adds the Arabic name).
-const _kinds = <(String, String)>[
-  ('Sofa', 'كنبة'), ('Chair', 'كرسي'), ('Table', 'طاولة'), ('Bed', 'سرير'), ('Mattress', 'مرتبة'), ('Cupboard', 'خزانة'),
-  ('Wardrobe', 'دولاب'), ('TV', 'تلفزيون'), ('Fridge', 'ثلاجة'), ('Washing machine', 'غسالة'), ('Cooker', 'طباخ'),
-  ('Microwave', 'ميكروويف'), ('Air conditioner', 'مكيف'), ('Fan', 'مروحة'), ('Carpet', 'سجادة'), ('Curtains', 'ستائر'),
-  ('Clothes', 'ملابس'), ('Shoes', 'أحذية'), ('Bags', 'حقائب'), ('Toys', 'ألعاب'), ('Books', 'كتب'), ('Kitchen items', 'أدوات مطبخ'),
-  ('Plates', 'صحون'), ('Cups', 'أكواب'), ('Electronics', 'أجهزة إلكترونية'), ('Bicycle', 'دراجة'), ('Boxes', 'صناديق'), ('Other', 'أخرى'),
-];
 
 class FleetItemsPage extends StatefulWidget {
   final Map<String, dynamic> job;
@@ -47,6 +41,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
   void initState() {
     super.initState();
     _load();
+    _loadPending();
   }
 
   Future<void> _load() async {
@@ -57,6 +52,62 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
   /// Photos waiting to be read by Tarahum AI (taken quickly one after another; read in the background, 3 at a time).
   final List<_Pending> _pending = [];
   int _running = 0;
+  Timer? _retry;
+
+  // v0.13.29: photos not sent yet (no connection) are kept on the phone for this donor and sent again automatically,
+  // also after the page or the app was closed
+  Future<File> _store() async => File('${(await getApplicationDocumentsDirectory()).path}/pending_items_$_jobId.json');
+  Future<void> _savePending() async {
+    try {
+      final f = await _store();
+      final keep = _pending.map((p) => {'path': p.path, 'photoId': p.photoId, 'focus': p.focus}).toList();
+      if (keep.isEmpty) { if (await f.exists()) await f.delete(); } else { await f.writeAsString(jsonEncode(keep)); }
+    } catch (_) {}
+  }
+  Future<void> _loadPending() async {
+    try {
+      final f = await _store();
+      if (!await f.exists()) return;
+      for (final m in (jsonDecode(await f.readAsString()) as List).cast<Map>()) {
+        final path = '${m['path']}';
+        if (!File(path).existsSync() || _pending.any((p) => p.photoId == m['photoId'])) continue;
+        _pending.add(_Pending(path, '${m['photoId']}', focus: m['focus'] as String?));
+      }
+      if (mounted) setState(() {});
+      _pump();
+    } catch (_) {}
+  }
+  /// A photo is copied into the app's own folder, so it is still there if the upload has to wait.
+  Future<String> _keep(String path, String photoId) async {
+    try {
+      final dir = Directory('${(await getApplicationDocumentsDirectory()).path}/pending_items');
+      await dir.create(recursive: true);
+      return (await File(path).copy('${dir.path}/$photoId.jpg')).path;
+    } catch (_) { return path; }
+  }
+  Future<void> _forget(_Pending p) async {
+    try { if (p.path.contains('/pending_items/')) await File(p.path).delete(); } catch (_) {}
+  }
+  void _retryLater() {
+    _retry?.cancel();
+    _retry = Timer(const Duration(seconds: 20), () {
+      if (!mounted) return;
+      var any = false;
+      for (final p in _pending) { if (p.state == 'failed') { p.state = 'waiting'; any = true; } }
+      if (any) _pump();
+    });
+  }
+  Future<void> _add2(String path, String? focus) async {
+    final id = const Uuid().v4();
+    final kept = await _keep(path, id);
+    if (!mounted) return;
+    setState(() => _pending.add(_Pending(kept, id, focus: focus)));
+    unawaited(_savePending());
+    _pump();
+  }
+
+  @override
+  void dispose() { _retry?.cancel(); super.dispose(); }
 
   /// The camera opens again right after each photo, so the driver takes all photos quickly; close the camera when done.
   Future<void> _photo() async {
@@ -65,8 +116,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
       try {
         await FtVision.scanItems(baseUrl: Api.baseUrl!, token: Api.tokens.$1 ?? '', lang: AppLang.code.value, onShot: (path, title) {
           if (!mounted) return;
-          setState(() => _pending.add(_Pending(path, const Uuid().v4(), focus: title)));
-          _pump();
+          unawaited(_add2(path, title));
         });
         return;
       } catch (e) {
@@ -77,16 +127,14 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     try {
       await Navigator.push(context, MaterialPageRoute(builder: (_) => LiveItemCamera(onShot: (path) {
         if (!mounted) return;
-        setState(() => _pending.add(_Pending(path, const Uuid().v4())));
-        _pump();
+        unawaited(_add2(path, null));
       })));
       return;
     } catch (_) {/* no camera: the system camera below */}
     while (mounted) {
       final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 72);
       if (x == null) break;
-      setState(() => _pending.add(_Pending(x.path, const Uuid().v4())));
-      _pump();
+      await _add2(x.path, null);
     }
   }
 
@@ -118,9 +166,13 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
         _items.addAll(r.$2.where((e) => !ids.contains(e['id'])));
         _pending.remove(p);
       });
-      if (r.$3 != null) snack(context, r.$3!, error: true);
+      unawaited(_savePending());
+      unawaited(_forget(p));
+      if (r.$3 != null) snack(context, tr(r.$3!), error: r.$2.isEmpty);
     } catch (e) {
+      // v0.13.29: no connection - the photo stays on the phone and is sent again by itself
       if (mounted) setState(() { p.state = 'failed'; p.error = e.toString(); });
+      _retryLater();
     }
   }
 
@@ -165,15 +217,6 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     }
   }
 
-  Future<void> _add(String kind) async {
-    try {
-      final r = await FleetService.I.addItem(_jobId, {'category': kind, 'count': 1, 'condition': 'Good'});
-      if (mounted) setState(() => _items.add(r));
-    } catch (e) {
-      if (mounted) snack(context, e.toString(), error: true);
-    }
-  }
-
   Future<void> _delete(Map<String, dynamic> item) async {
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       title: const Text('Remove this group?'),
@@ -187,20 +230,6 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     } catch (e) {
       if (mounted) snack(context, e.toString(), error: true);
     }
-  }
-
-  Future<String?> _chooseKind() => showModalBottomSheet<String>(context: context, useSafeArea: true, isScrollControlled: true,
-      builder: (c) => SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('What kind of item?', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
-        const SizedBox(height: 12),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final k in _kinds) ActionChip(label: Text(AppLang.isAr ? k.$2 : k.$1), onPressed: () => Navigator.pop(c, k.$1)),
-        ]),
-      ])));
-
-  Future<void> _pickKind() async {
-    final k = await _chooseKind();
-    if (k != null) await _add(k);
   }
 
   @override
@@ -239,8 +268,6 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
                 const Panel(child: Text('Take photos of all the items, one after another: the camera opens again after each photo. Tarahum AI reads them in the background. Then check the list and confirm.',
                     style: TextStyle(color: Brand.ink2))),
               ..._items.map(_card),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(onPressed: _pickKind, icon: const Icon(Icons.add), label: const Text('Add a group by hand')),
             ]),
       bottomNavigationBar: SafeArea(child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -278,29 +305,6 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     )));
   }
 
-  /// v0.13.10: for an item Tarahum AI could not identify, the team adds a description and an estimated value (0 if unknown).
-  Future<void> _details(Map<String, dynamic> i) async {
-    final d = TextEditingController(text: '${i['description'] ?? ''}');
-    final v = TextEditingController(text: (i['unitValueLowAed'] as num?)?.toStringAsFixed(0) ?? '');
-    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      title: Text(tr('Item details')),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        TextField(controller: d, maxLines: 2, decoration: InputDecoration(labelText: tr('Description (what it is, brand, size)'))),
-        const SizedBox(height: 10),
-        TextField(controller: v, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(labelText: tr('Estimated value of one (AED)'), helperText: tr('Put 0 if you don\'t know the price'))),
-      ]),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Cancel'))),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Save'))),
-      ],
-    ));
-    if (ok != true) return;
-    final val = double.tryParse(v.text.trim().replaceAll(',', '')) ?? 0;
-    await _change(i, {'description': d.text.trim(), 'unitValueLowAed': val, 'unitValueHighAed': val, 'confirmed': true});
-  }
-
-  /// One row of the list (v0.13.1): photo, name, details, condition %, price, Accepted / Rejected, reason, and "Does it work?".
   Widget _card(Map<String, dynamic> i) {
     final cond = i['condition'] as String? ?? 'Good';
     final rejected = cond == 'Rejected';
@@ -322,11 +326,13 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               InkWell(
                 // v0.13.10: only an item Tarahum AI could not identify is named and priced by the team
-                onTap: i['byAi'] == true && i['category'] != 'Item' ? null : () async { final k = await _chooseKind(); if (k != null) await _change(i, {'category': k}); },
+                // v0.13.29 (agreed 21 Dec 2026): names come only from Tarahum AI; a photo it could not read yet is read again automatically
+                onTap: null,
                 child: Row(children: [
-                  Flexible(child: Text(i['category'] == 'Item' ? tr('Tap to choose the kind of item') : '$count × ${title ?? ''}',
-                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: i['category'] == 'Item' ? Brand.primary : Brand.ink))),
-                  if (!(i['byAi'] == true && i['category'] != 'Item')) ...[const SizedBox(width: 4), const Icon(Icons.edit_outlined, size: 15, color: Brand.ink2)],
+                  Flexible(child: Text(i['category'] == 'Item'
+                          ? (i['aiGaveUp'] == true ? tr('Could not be recognised') : '✦ ${tr('Waiting for Tarahum AI')}${(i['aiTries'] ?? 0) > 0 ? ' (${i['aiTries']}/3)' : ''}')
+                          : '$count × ${title ?? ''}',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: i['category'] == 'Item' ? (i['aiGaveUp'] == true ? Brand.bad : Brand.primary) : Brand.ink))),
                 ]),
               ),
               if ((desc ?? '') != '') Text('$desc', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
@@ -341,15 +347,6 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
             ])),
             IconButton(onPressed: () => _delete(i), icon: const Icon(Icons.delete_outline, color: Brand.ink2)),
           ]),
-          if (!(i['byAi'] == true && i['category'] != 'Item') && !rejected)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: OutlinedButton.icon(
-                onPressed: () => _details(i),
-                icon: const Icon(Icons.edit_note, size: 18),
-                label: Text(tr('Add description and estimated value')),
-              ),
-            ),
           if (i['suggestReject'] == true && !rejected)
             Padding(padding: const EdgeInsets.only(top: 6), child: Text('The photo suggests these may not be fit to collect. Check them.',
                 style: const TextStyle(color: Brand.bad, fontWeight: FontWeight.w600, fontSize: 13))),

@@ -12,6 +12,13 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.13.29
+  'photo(s) waiting for Tarahum AI': 'صورة/صور بانتظار ذكاء تراحم',
+  'They are read automatically every few minutes (up to 3 tries).': 'تُقرأ تلقائياً كل بضع دقائق (حتى 3 محاولات).',
+  'photo(s) could not be recognised after 3 tries': 'صورة/صور تعذر التعرف عليها بعد 3 محاولات',
+  '– not scanned again. Remove them or correct them by hand.': '– لن تُفحص مرة أخرى. احذفها أو صححها يدوياً.',
+  'Could not be recognised': 'تعذر التعرف عليها',
+  'Waiting for Tarahum AI': 'بانتظار ذكاء تراحم',
   // v0.13.27 reports
   'Build a report': 'إنشاء تقرير',
   'Everything': 'الكل',

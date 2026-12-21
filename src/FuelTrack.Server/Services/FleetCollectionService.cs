@@ -188,12 +188,15 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         // the same photo sent twice (weak signal) returns what was made the first time
         var have = await db.FleetItems.Where(i => i.PhotoId == photoId).ToListAsync(ct);
         if (have.Count > 0) return have;
+        var groups = await ai.IdentifyItemsAsync(jpeg, ct, focus);
+        // v0.13.29 (agreed 21 Dec 2026): Tarahum AI answered but could not name anything - the photo is not kept
+        if (groups is { Count: 0 }) return new List<FleetItem>();
         using var ms = new MemoryStream(jpeg);
         var path = (await files.SaveAsync("fleetitem", photoId, ms)).path;
-        var groups = await ai.IdentifyItemsAsync(jpeg, ct, focus);
         var items = new List<FleetItem>();
-        if (groups is null || groups.Count == 0)
+        if (groups is null)
         {
+            // Tarahum AI could not be reached (no internet, limit, no credit): the photo waits and is read automatically later
             items.Add(new FleetItem { Id = Guid.NewGuid(), JobId = job.Id, DayId = job.DayId, PhotoId = photoId, PhotoPath = path, Category = "Item",
                 Count = 1, Condition = ItemCondition.Good, ByEmployeeId = byId });
         }
@@ -253,6 +256,16 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
             var groups = results[n];
             var list = photos[n].Items;
             if (groups is null || groups.Count == 0) { failed++; continue; }
+            ReplaceWithGroups(list, groups);
+            done++;
+        }
+        return (done, failed);
+    }
+
+    /// <summary>The photo's waiting items are replaced by what Tarahum AI recognised on it.</summary>
+    public void ReplaceWithGroups(List<FleetItem> list, List<ItemGroup> groups)
+    {
+        {
             var first = list[0];
             // the team typed how many there are on an unread photo: that count is kept when Tarahum AI sees one group
             var teamCount = list.All(i => i.AiJson == null) && list.Count == 1 && list[0].Count != 1 ? list[0].Count : (int?)null;
@@ -273,9 +286,39 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
                 SetValue(item);
                 db.FleetItems.Add(item);
             }
+        }
+    }
+
+    /// <summary>
+    /// v0.13.29 (agreed 21 Dec 2026): photos whose items are not recognised yet are read by Tarahum AI by itself (runs only when
+    /// such photos exist). A photo it cannot recognise 3 times is marked "could not be recognised" and never scanned again.
+    /// When Tarahum AI cannot be reached (limit, no credit, no internet) the try is not counted.
+    /// </summary>
+    public async Task<int> AutoRecogniseAsync(CancellationToken ct)
+    {
+        var waiting = await db.FleetItems.Where(i => i.AiJson == null && !i.AiGaveUp && i.PhotoPath != null && !i.ValueEditedByUser).ToListAsync(ct);
+        if (waiting.Count == 0) return 0;
+        var done = 0;
+        var days = new HashSet<Guid>();
+        foreach (var photo in waiting.GroupBy(i => i.PhotoId).OrderBy(g => g.Min(i => i.AiTries)).Take(6))
+        {
+            var list = photo.ToList();
+            var full = files.FullPath(list[0].PhotoPath!);
+            if (!File.Exists(full)) { foreach (var i in list) { i.AiGaveUp = true; } continue; }
+            var groups = await ai.IdentifyItemsAsync(await File.ReadAllBytesAsync(full, ct), ct);
+            if (groups is null) break;                                     // Tarahum AI not reachable now: later, try not counted
+            if (groups.Count == 0)
+            {
+                foreach (var i in list) { i.AiTries++; if (i.AiTries >= 3) i.AiGaveUp = true; }
+                await db.SaveChangesAsync(ct);
+                continue;
+            }
+            ReplaceWithGroups(list, groups);
+            await db.SaveChangesAsync(ct);
+            if (list[0].DayId is Guid d) days.Add(d);
             done++;
         }
-        return (done, failed);
+        return done;
     }
 
     /// <summary>Value of one item for its condition, from the typical second-hand range the AI found (kept in AiJson).</summary>

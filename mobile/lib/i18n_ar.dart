@@ -732,4 +732,9 @@ const arDict = <String, String>{
   "Live": "مباشر",
   "Tap an item to capture just that item, or the round button for the whole view.": "اضغط على المادة لالتقاطها وحدها، أو الزر الدائري لالتقاط المشهد كاملاً.",
   "Take photos one after another, then tap Done.": "التقط الصور واحدة تلو الأخرى، ثم اضغط تم.",
+  // v0.13.29
+  'Waiting for Tarahum AI': 'بانتظار ذكاء تراحم', 'Could not be recognised': 'تعذر التعرف عليها',
+  'Not recognised – move closer or try another angle. The photo was not saved.': 'لم يتم التعرف عليها – اقترب أو جرّب زاوية أخرى. لم تُحفظ الصورة.',
+  'Tarahum AI is not reachable right now. The photo is kept and will be recognised automatically.': 'ذكاء تراحم غير متاح الآن. الصورة محفوظة وسيتم التعرف عليها تلقائياً.',
+  'Type the odometer reading': 'اكتب قراءة العداد', 'Back to the camera': 'العودة إلى الكاميرا', 'Type the odometer reading.': 'اكتب قراءة العداد.',
 };

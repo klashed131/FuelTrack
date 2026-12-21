@@ -70,6 +70,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         priceNote = PriceNoteOf(i.AiJson),
         i.ValueEditedByUser, i.Confirmed, i.CreatedUtc, i.IsElectrical, i.WorkingStatus, i.NotWorkingFoundLater,
         byAi = i.AiJson != null, aiModel = AiModelOf(i.AiJson),
+        waiting = i.AiJson == null && !i.AiGaveUp && i.PhotoPath != null && !i.ValueEditedByUser, i.AiTries, i.AiGaveUp,
     };
 
     private static string? AiModelOf(string? json)
@@ -99,8 +100,10 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         await db.SaveChangesAsync(ct);
         await AfterChangeAsync(job.DayId, ct);
         var recognised = items.Any(i => i.AiJson != null);
-        return Ok(new { aiReady = await ai.VisionReadyAsync(ct), recognised,
-            aiMessage = recognised ? null : AiService.LastGeminiError is string e ? $"Tarahum AI could not recognise the items: {e}. Choose them from the list." : null,
+        // v0.13.29: nothing recognisable on the photo → nothing saved; Tarahum AI not reachable → the photo waits and is read automatically
+        return Ok(new { aiReady = await ai.VisionReadyAsync(ct), recognised, notRecognised = items.Count == 0,
+            aiMessage = items.Count == 0 ? "Not recognised – move closer or try another angle. The photo was not saved."
+                : recognised ? null : "Tarahum AI is not reachable right now. The photo is kept and will be recognised automatically.",
             items = items.Select(ItemDto) });
     }
 
@@ -143,6 +146,8 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         var item = await db.FleetItems.FirstOrDefaultAsync(i => i.Id == id, ct);
         var job = item is null ? null : await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(j => j.Id == item.JobId, ct);
         if (item is null || job is null || !await MayWorkOnAsync(me, job, ct)) return NotFound();
+        if (!IsOffice(me) && (r.Category is not null || r.Description is not null))
+            return BadRequest(new { message = "Item names come from Tarahum AI; the office can correct them in the portal." });
         // v0.13.10 (agreed 20 Dec 2026): items Tarahum AI recognised keep its name, details and price. Only an item it could not
         // identify gets a description and an estimated value from the team (0 when they don't know the price).
         var recognised = item.AiJson != null && item.Category != "Item";
@@ -205,6 +210,8 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         var me = await MeAsync(ct);
         var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
         if (job is null || !await MayWorkOnAsync(me, job, ct)) return NotFound();
+        // v0.13.29 (agreed 21 Dec 2026): drivers add items only by photo, named by Tarahum AI; the office can still add by hand
+        if (!IsOffice(me)) return BadRequest(new { message = "Items are added by photo: Tarahum AI names them." });
         var item = new FleetItem
         {
             Id = Guid.NewGuid(), JobId = job.Id, DayId = job.DayId, PhotoId = Guid.Empty, Category = string.IsNullOrWhiteSpace(r.Category) ? "Item" : r.Category.Trim(),

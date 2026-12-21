@@ -285,7 +285,7 @@ async function driverDay(el, id) {
       ${items.map((i) => { const first = i.hasPhoto && !shownPhoto.has(i.photoId) && (shownPhoto.add(i.photoId), true); const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
         const cond = i.condition === 'Rejected' ? fxChip('bad', tr('Rejected')) : fxChip(i.isElectrical && i.workingStatus !== 'Works' ? 'warn' : 'ok', tr(i.condition) + (i.isElectrical ? ' · ' + (i.workingStatus === 'Works' ? tr('works') : i.workingStatus === 'NotWorking' ? tr('not working') : tr('not tested')) : ''));
         return `<tr><td>${first ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}" data-big="${i.id}" alt="">` : i.hasPhoto ? `<span class="small muted">${tr('same photo')}</span>` : ''}</td>
-        <td><b>${i.category === 'Item' && i.aiScore == null ? tr('Not recognised yet') : esc(cat)}</b>${i.brand && i.brand !== 'Unknown' ? ` <span class="fx-brand">${esc(i.brand)}</span>` : ''}<div class="small muted">${esc((LANG === 'ar' && i.descriptionAr ? i.descriptionAr : i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
+        <td><b>${i.category === 'Item' && i.aiScore == null ? (i.aiGaveUp ? tr('Could not be recognised') : tr('Waiting for Tarahum AI')) : esc(cat)}</b>${i.brand && i.brand !== 'Unknown' ? ` <span class="fx-brand">${esc(i.brand)}</span>` : ''}<div class="small muted">${esc((LANG === 'ar' && i.descriptionAr ? i.descriptionAr : i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
         <td>${esc(d.jobs.find((j) => j.id === i.jobId)?.donorName || '')}</td><td class="num">${n0(i.count)}</td><td>${cond}</td><td class="num">${i.condition === 'Rejected' ? '—' : n0(i.valueLowAed)}</td></tr>`; }).join('')}
     </tbody></table></div>` : `<div class="empty">${tr('No item photos yet.')}</div>`}</section>`;
   loadPhotos(el);
@@ -515,7 +515,7 @@ async function pageFleetDay(el, id) {
   const itemRows = items.map((i) => {
     const job = d.jobs.find((j) => j.id === i.jobId);
     const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
-    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}" class="thumb" data-big="${i.id}">` : ''}</td><td>${i.category === 'Item' && i.aiScore == null ? `<b>${n0(i.count)} ×</b> <span class="chip warn">${tr('Not recognised')}</span>` : `<b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? `<span class="ai-chip" title="${esc(tr('Recognised by Tarahum AI'))}${i.aiModel ? ' · ' + esc(i.aiModel) : ''}">✦ Tarahum AI</span>` : ''}`}${i.size ? `<div class="small muted">${esc(i.size)}</div>` : ''}${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
+    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}" class="thumb" data-big="${i.id}">` : ''}</td><td>${i.category === 'Item' && i.aiScore == null ? `<b>${n0(i.count)} ×</b> <span class="chip ${i.aiGaveUp ? 'bad' : 'warn'}">${i.aiGaveUp ? tr('Could not be recognised') : `✦ ${tr('Waiting for Tarahum AI')}${i.aiTries ? ` (${i.aiTries}/3)` : ''}`}</span>` : `<b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? `<span class="ai-chip" title="${esc(tr('Recognised by Tarahum AI'))}${i.aiModel ? ' · ' + esc(i.aiModel) : ''}">✦ Tarahum AI</span>` : ''}`}${i.size ? `<div class="small muted">${esc(i.size)}</div>` : ''}${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
       <td>${esc(job?.donorName || '')}</td>
       <td>${i.condition === 'Rejected' ? `<span class="chip bad">Rejected</span><div class="small">${esc(REJECT[i.rejectReason] || '')}${i.rejectNote ? ' – ' + esc(LANG === 'ar' && i.rejectNoteAr ? i.rejectNoteAr : i.rejectNote) : ''}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}${i.aiScore != null ? `<div class="small muted">score ${i.aiScore}/100</div>` : ''}${workCell(i, d.status !== 'Active')}</td>
       <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}<div class="small muted">${i.unitValueLowAed != null && i.condition !== 'Rejected' ? `${aed(i.unitValueLowAed)}–${aed(i.unitValueHighAed)} each` : ''}</div>${i.newPriceAed ? `<div class="small muted">${tr('New price')} ~${aed(i.newPriceAed)}</div>` : ''}${i.priceChecked ? `<div><span class="ai-chip" title="${esc(i.priceNote || '')}">✦ ${tr('Price checked online')}</span></div>` : ''}</td></tr>`;
@@ -536,7 +536,8 @@ async function pageFleetDay(el, id) {
       <div class="tile"><div class="label">${tr('Fuel (est.)')}</div><div class="value">${aed(d.fuelCostAed)} <small>AED</small></div><div class="sub">${n1(d.litres)} L ${esc(d.vehicle?.fuel || '')}</div></div></div>
     ${d.aiSummaryEn ? `<div class="card ai-card"><span class="ai-chip big">✦ Tarahum AI</span> <b>${tr('Summary')}</b> <span>${esc(LANG === 'ar' && d.aiSummaryAr ? d.aiSummaryAr : d.aiSummaryEn)}</span></div>` : ''}
     ${(d.items || []).length && d.status !== 'Active' && S.me?.isSuperUser && !(d.items || []).some((i) => i.category === 'Item' && i.aiScore == null) ? `<div class="card ai-card"><span class="ai-chip big">✦ Tarahum AI</span> <span class="small">${tr('Not right? Read every photo again with the newest Tarahum AI model. Items the team already checked by hand are kept.')}</span> <button id="recogAll">${tr('Read all photos again with Tarahum AI')}</button></div>` : ''}
-    ${(d.items || []).some((i) => i.category === 'Item' && i.aiScore == null) ? `<div class="card notice"><b>${tr('Some item photos were not recognised')}</b> <span class="muted small">${tr('(taken before Tarahum AI was set up, or it did not answer).')}</span> <button id="recog">${tr('Recognise with Tarahum AI')}</button></div>` : ''}
+    ${(() => { const w = (d.items || []).filter((i) => i.waiting), g = (d.items || []).filter((i) => i.aiGaveUp && !i.byAi);   // v0.13.29: read automatically
+      return w.length || g.length ? `<div class="card notice">${w.length ? `<b>✦ ${new Set(w.map((i) => i.photoId)).size} ${tr('photo(s) waiting for Tarahum AI')}</b> <span class="muted small">${tr('They are read automatically every few minutes (up to 3 tries).')}</span>` : ''}${g.length ? `<div class="small" style="margin-top:4px"><b>${new Set(g.map((i) => i.photoId)).size} ${tr('photo(s) could not be recognised after 3 tries')}</b> <span class="muted">${tr('– not scanned again. Remove them or correct them by hand.')}</span></div>` : ''}</div>` : ''; })()}
     <div class="grid two" style="margin-top:16px">
       ${d.hasStartPhoto ? `<div class="card"><h2>Odometer out</h2><img data-src="/api/fleet/photo/start/${d.id}" style="width:100%;border-radius:10px"></div>` : ''}
       ${d.hasEndPhoto ? `<div class="card"><h2>Odometer in</h2><img data-src="/api/fleet/photo/end/${d.id}" style="width:100%;border-radius:10px"></div>` : ''}</div>
@@ -569,11 +570,7 @@ async function pageFleetDay(el, id) {
     try { const r = await api(`/api/fleet/days/${id}/items/recognise?all=true`, { method: 'POST' }); toast(r.message, r.done ? 'ok' : 'info'); route(); }
     catch (e) { fail(e); b.disabled = false; b.textContent = tr('Read all photos again with Tarahum AI'); }
   };
-  if ($('#recog')) $('#recog').onclick = async () => {
-    const b = $('#recog'); b.disabled = true; b.innerHTML = '<span class="spin"></span> ' + tr('Reading the photos…');
-    try { const r = await api(`/api/fleet/days/${id}/items/recognise`, { method: 'POST' }); toast(r.message, r.done ? 'ok' : 'bad'); route(); }
-    catch (e) { fail(e); b.disabled = false; b.textContent = tr('Recognise with Tarahum AI'); }
-  };
+
   if (typeof L === 'undefined') return;
   const map = L.map($('#map'), { scrollWheelZoom: false });
   addBaseMap(map);

@@ -62,6 +62,22 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
         if (DateTime.UtcNow < AiService.CameraActiveUntil) return;
         var since = DateTime.UtcNow.AddDays(-14);
 
+        // 0. v0.13.29: item photos not recognised yet are read by themselves (only when there are any; 3 tries, then skipped for good)
+        try
+        {
+            var fleet = sp.GetRequiredService<FleetCollectionService>();
+            var dayIds = await db.FleetItems.Where(i => i.AiJson == null && !i.AiGaveUp && i.PhotoPath != null && !i.ValueEditedByUser)
+                .Select(i => i.DayId).Distinct().ToListAsync(ct);
+            if (dayIds.Count > 0 && await fleet.AutoRecogniseAsync(ct) > 0)
+            {
+                var rep = sp.GetRequiredService<FleetReportService>();
+                foreach (var d in dayIds.OfType<Guid>())
+                    if (await db.FleetDays.AnyAsync(x => x.Id == d && x.Status == FleetDayStatus.Completed, ct))
+                        try { await rep.RefreshAsync(d, ct); } catch (Exception ex) { log.LogWarning(ex, "Report refresh after recognition failed"); }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Automatic item recognition failed"); }
+
         // 1. staff odometer photos
         var readings = await db.OdometerReadings.Where(r => r.AiStatus == null && r.PhotoPath != null && r.CreatedUtc > since)
             .OrderByDescending(r => r.CreatedUtc).Take(8).ToListAsync(ct);
