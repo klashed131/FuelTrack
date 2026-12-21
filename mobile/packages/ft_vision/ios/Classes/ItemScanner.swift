@@ -81,7 +81,9 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
   private var lastTook = ""
   private var failText: String?
   // v0.13.23: items already read, recognised again by their look (Apple Vision feature print) – no tag-follower any more
-  private struct Known { let print: VNFeaturePrintObservation; let title: String; let line: String }
+  private struct Known { let print: VNFeaturePrintObservation; let title: String; let line: String; var set: CGRect? = nil }
+  // v0.13.30: a furniture set (sectional sofa, bedroom set, dining set…) is one item: its whole area is outlined and captured
+  private var setArea: (box: CGRect, title: String, line: String, at: Date)?
   private var known: [Known] = []
   private var centrePrint: VNFeaturePrintObservation?
   private var centreHit: Known?
@@ -464,8 +466,9 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     let paused = now < pausedUntil
     let ready: Bool = still && !scanning && sinceScan > 0.6 && !baseUrl.isEmpty && !paused
     if (newCentre || retry) && ready, let c = centre {
-      let crop = c.box.insetBy(dx: -c.box.width * 0.06, dy: -c.box.height * 0.06).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-      if let jpeg = cropJpeg(pb, box: crop, maxSide: 512) {
+      // v0.13.30: Tarahum AI sees the whole view with the item marked, so it can tell when the item is part of a set
+      let area = visible
+      if let jpeg = markedJpeg(pb, area: area, mark: c.box, maxSide: 768) {
         scanning = true
         lastScan = now
         scanAttitude = motion.deviceMotion?.attitude.copy() as? CMAttitude
@@ -473,7 +476,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         centreAtScan = c.box
         let sentPrint = centrePrint
         let box = c.box
-        send(jpeg, single: true) { [weak self] items in
+        send(jpeg, single: true, marked: true) { [weak self] items in
           guard let self = self else { return }
           self.queue.async {
             self.scanning = false
@@ -481,14 +484,28 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
             self.lastFailed = false
             self.failText = nil
             guard let first = items.first else { return }
+            // the answer's box is on the sent view; a box clearly bigger than the outlined piece is the whole set
+            let fb = CGRect(x: area.minX + first.box.minX * area.width, y: area.minY + first.box.minY * area.height,
+                            width: first.box.width * area.width, height: first.box.height * area.height)
+            let fbArea: CGFloat = fb.width * fb.height
+            let boxArea: CGFloat = box.width * box.height
+            let around: Bool = fb.insetBy(dx: -0.03, dy: -0.03).contains(CGPoint(x: box.midX, y: box.midY))
+            let isSet: Bool = first.isSet || (fbArea > boxArea * 1.6 && around)
+            var rel: CGRect? = nil
+            if isSet && fb.width > 0.02 && box.width > 0 && box.height > 0 {
+              let rx: CGFloat = (fb.minX - box.minX) / box.width
+              let ry: CGFloat = (fb.minY - box.minY) / box.height
+              rel = CGRect(x: rx, y: ry, width: fb.width / box.width, height: fb.height / box.height)
+            }
+            self.setArea = isSet ? (fb.union(box), first.title, first.line, Date()) : nil
             if let p = sentPrint {
-              self.known.append(Known(print: p, title: first.title, line: first.line))
+              self.known.append(Known(print: p, title: first.title, line: first.line, set: rel))
               if self.known.count > 60 { self.known.removeFirst() }
             }
             // still the same item in the middle: show it now
             if let c = self.centre, self.iou(c.box, box) > 0.35 {
-              self.centreHit = sentPrint.map { Known(print: $0, title: first.title, line: first.line) }
-                ?? self.centrePrint.map { Known(print: $0, title: first.title, line: first.line) }
+              self.centreHit = sentPrint.map { Known(print: $0, title: first.title, line: first.line, set: rel) }
+                ?? self.centrePrint.map { Known(print: $0, title: first.title, line: first.line, set: rel) }
             }
           }
         }
@@ -496,9 +513,21 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     }
 
     var snapshot: [Shown] = []
+    // a set read a moment ago is still in view: its whole area keeps the name
+    if let st = setArea, now.timeIntervalSince(st.at) > 45 || turned > 0.25 { setArea = nil }
     if let c = centre {
-      if let k = centreKnown {
-        snapshot = [Shown(id: -1, box: c.box, title: k.title, line: k.line, focus: true, hint: k.title)]
+      let cpt = CGPoint(x: c.box.midX, y: c.box.midY)
+      if let st = setArea, st.box.insetBy(dx: -0.02, dy: -0.02).contains(cpt) {
+        snapshot = [Shown(id: -2, box: st.box, title: st.title, line: st.line, focus: true, hint: st.title)]
+      } else if let k = centreKnown {
+        if let r = k.set {
+          let sx: CGFloat = c.box.minX + r.minX * c.box.width
+          let sy: CGFloat = c.box.minY + r.minY * c.box.height
+          let sb = CGRect(x: sx, y: sy, width: r.width * c.box.width, height: r.height * c.box.height).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+          snapshot = [Shown(id: -2, box: sb, title: k.title, line: k.line, focus: true, hint: k.title)]
+        } else {
+          snapshot = [Shown(id: -1, box: c.box, title: k.title, line: k.line, focus: true, hint: k.title)]
+        }
       } else {
         let nm = centreName.flatMap { iou($0.box, c.box) > 0.4 ? $0.name : nil }
         if paused {
@@ -677,10 +706,25 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     return UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)
   }
 
-  private struct AiItem { let box: CGRect; let title: String; let line: String }
+  /// v0.13.30: the visible view with the outlined item marked by a cyan rectangle (Tarahum AI is told what the mark means).
+  private func markedJpeg(_ buffer: CVPixelBuffer, area: CGRect, mark: CGRect, maxSide: CGFloat) -> Data? {
+    guard let cg = smallImage(buffer, area: area, maxSide: maxSide) else { return nil }
+    let W = CGFloat(cg.width), H = CGFloat(cg.height)
+    let m = CGRect(x: (mark.minX - area.minX) / area.width * W, y: (mark.minY - area.minY) / area.height * H,
+                   width: mark.width / area.width * W, height: mark.height / area.height * H).insetBy(dx: -4, dy: -4)
+    let img = UIGraphicsImageRenderer(size: CGSize(width: W, height: H)).image { ctx in
+      UIImage(cgImage: cg).draw(in: CGRect(x: 0, y: 0, width: W, height: H))
+      ctx.cgContext.setStrokeColor(UIColor(red: 0, green: 0.9, blue: 1, alpha: 1).cgColor)
+      ctx.cgContext.setLineWidth(max(3, W / 160))
+      ctx.cgContext.stroke(m)
+    }
+    return img.jpegData(compressionQuality: 0.8)
+  }
 
-  private func send(_ jpeg: Data, single: Bool = false, done: @escaping ([AiItem]?) -> Void) {
-    guard let url = URL(string: baseUrl + "/api/ai/live-scan" + (single ? "?single=true" : "")) else { done(nil); return }
+  private struct AiItem { let box: CGRect; let title: String; let line: String; var isSet: Bool = false }
+
+  private func send(_ jpeg: Data, single: Bool = false, marked: Bool = false, done: @escaping ([AiItem]?) -> Void) {
+    guard let url = URL(string: baseUrl + "/api/ai/live-scan" + (single ? "?single=true" : "") + (marked ? "&marked=true" : "")) else { done(nil); return }
     var req = URLRequest(url: url, timeoutInterval: 20)
     req.httpMethod = "POST"
     let boundary = "ft\(Int(Date().timeIntervalSince1970 * 1000))"
@@ -744,7 +788,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
         var title = brand == nil ? type : "\(type) · \(brand!)"
         if count > 1 { title += " ×\(count)" }
         out.append(AiItem(box: CGRect(x: min(x0, x1), y: min(y0, y1), width: abs(x1 - x0), height: abs(y1 - y0)), title: title,
-                          line: parts.joined(separator: "  ·  ")))
+                          line: parts.joined(separator: "  ·  "), isSet: it["set"] as? Bool == true))
       }
       done(out)
     }.resume()
@@ -827,7 +871,7 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
       if r.isNull || r.width < 8 || r.height < 8 { L1.frame.isHidden = true; L1.card.isHidden = true; continue }
       // border: bright for the item in the middle, faint for the others
       // the untagged item in the middle has its glowing outline instead of corners
-      L1.frame.isHidden = it.id < 0
+      L1.frame.isHidden = it.id == -1   // a set (-2) shows corners around the whole set
       L1.frame.frame = r
       L1.frame.path = corners(r).cgPath
       L1.frame.strokeColor = (it.focus ? cyan : cyan.withAlphaComponent(0.45)).cgColor
@@ -936,7 +980,9 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     guard let data = photo.fileDataRepresentation(), let ui = UIImage(data: data), let cg = FtVisionPlugin.upright(ui) else { return }
     Task.detached(priority: .userInitiated) {
       var out = cg
-      if let b = shot?.box { out = await ItemScannerController.isolateExact(cg, box: b) }
+      // v0.13.30: a clean, sharp crop of the item (or the whole set) with a margin - no background removal, which made
+      // photos patchy and blurred
+      if let b = shot?.box { out = ItemScannerController.cleanCrop(cg, box: b) }
       let img = UIImage(cgImage: out)
       guard let path = FtVisionPlugin.savePhoto(ItemScannerController.fit(img, maxSide: 1800), prefix: "item") else { return }
       DispatchQueue.main.async {
@@ -954,6 +1000,17 @@ final class ItemScannerController: UIViewController, AVCaptureVideoDataOutputSam
     if s >= 1 { return img }
     let size = CGSize(width: img.size.width * s, height: img.size.height * s)
     return UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+  }
+
+  /// The item with 10 % room around it (at least a fifth of the photo each way), straight from the full-size photo.
+  static func cleanCrop(_ cg: CGImage, box: CGRect) -> CGImage {
+    let W = CGFloat(cg.width), H = CGFloat(cg.height)
+    var b = box.insetBy(dx: -box.width * 0.10, dy: -box.height * 0.10)
+    if b.width < 0.2 { b = b.insetBy(dx: (b.width - 0.2) / 2, dy: 0) }
+    if b.height < 0.2 { b = b.insetBy(dx: 0, dy: (b.height - 0.2) / 2) }
+    let r = CGRect(x: b.minX * W, y: b.minY * H, width: b.width * W, height: b.height * H)
+      .intersection(CGRect(x: 0, y: 0, width: W, height: H)).integral
+    return r.width > 40 && r.height > 40 ? (cg.cropping(to: r) ?? cg) : cg
   }
 
   /// v0.13.20: iOS 27 cuts the item out along its exact outline; otherwise as before.

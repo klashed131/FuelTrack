@@ -22,7 +22,7 @@ public class AiController(AiService ai) : ControllerBase
 
     [HttpPost("live-scan")]
     [RequestSizeLimit(3_000_000)]
-    public async Task<IActionResult> LiveScan(IFormFile frame, [FromQuery] bool single, CancellationToken ct)
+    public async Task<IActionResult> LiveScan(IFormFile frame, [FromQuery] bool single, [FromQuery] bool marked, CancellationToken ct)
     {
         var me = User.UserId();
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
@@ -40,7 +40,7 @@ public class AiController(AiService ai) : ControllerBase
         if (!await ai.VisionReadyAsync(ct)) return Ok(new { ok = false, message = "Tarahum AI is not set up." });
         await using var ms = new MemoryStream();
         await frame.CopyToAsync(ms, ct);
-        var items = await ai.LiveScanAsync(ms.ToArray(), ct, single, me);
+        var items = await ai.LiveScanAsync(ms.ToArray(), ct, single, me, marked);
         if (items is null)
         {
             if (mode != "on" && AiService.LastGeminiStatus is 429 or 402)
@@ -54,7 +54,7 @@ public class AiController(AiService ai) : ControllerBase
             }
             return Ok(new { ok = false, message = AiService.LastGeminiError });
         }
-        return Ok(new { ok = true, engine = AiService.LastLiveEngine, took = AiService.LastLiveMs, items = items.Select(i => new { box = i.Box, i.Type, i.Brand, i.Score, i.ValueLowAed, i.ValueHighAed, i.Branded, i.Electrical, i.Count }) });
+        return Ok(new { ok = true, engine = AiService.LastLiveEngine, took = AiService.LastLiveMs, items = items.Select(i => new { box = i.Box, i.Type, i.Brand, i.Score, i.ValueLowAed, i.ValueHighAed, i.Branded, i.Electrical, i.Count, set = i.Set }) });
     }
 
     /// <summary>v0.13.7: reads the odometer photo right after the scan, so the driver can correct a misread number.</summary>

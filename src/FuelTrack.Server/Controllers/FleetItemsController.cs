@@ -30,7 +30,8 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         var day = job.DayId is Guid d ? await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == d, ct) : null;
         var crew = job.DriverId == me.Id || (day is not null && (day.DriverId == me.Id || day.Helper1Id == me.Id || day.Helper2Id == me.Id));
         if (!crew) return false;
-        return day is null || day.Status == FleetDayStatus.Active || day.StartUtc.AddHours(4).Date == DateTime.UtcNow.AddHours(4).Date;
+        // v0.13.30: the crew can correct a finished day on that day and the next day (then only the office)
+        return day is null || day.Status == FleetDayStatus.Active || day.StartUtc.AddHours(4).Date >= DateTime.UtcNow.AddHours(4).Date.AddDays(-1);
     }
 
     /// <summary>After a same-day correction the day's one report is made again.</summary>

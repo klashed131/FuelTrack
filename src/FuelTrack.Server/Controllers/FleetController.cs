@@ -330,9 +330,10 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var me = await MeAsync(ct);
         var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
         if (job is null || (job.DriverId != me.Id && !IsOffice(me))) return NotFound();
+        var editFrom = DateTime.UtcNow.AddHours(4).Date.AddDays(-1);   // v0.13.30: that day and the next day
         if (!IsOffice(me) && job.DayId is Guid jd && await db.FleetDays.AsNoTracking().AnyAsync(x => x.Id == jd && x.Status == FleetDayStatus.Completed
-                && x.StartUtc.AddHours(4).Date != DateTime.UtcNow.AddHours(4).Date, ct))
-            return BadRequest(new { message = "A finished day can be corrected only on the same day. Ask the supervisor." });
+                && x.StartUtc.AddHours(4).Date < editFrom, ct))
+            return BadRequest(new { message = "A finished day can be corrected on that day and the next day. After that, ask the supervisor." });
         var r = System.Text.Json.JsonSerializer.Deserialize<OutcomeRequest>(data, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         if (!Enum.TryParse<FleetJobStatus>(r.Status, true, out var st) || st is FleetJobStatus.Pending or FleetJobStatus.Arrived)
             return BadRequest(new { message = "Choose what happened." });

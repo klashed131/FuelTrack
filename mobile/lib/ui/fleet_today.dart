@@ -31,10 +31,14 @@ class FleetTodayPage extends StatefulWidget {
 }
 
 class _FleetTodayPageState extends State<FleetTodayPage> {
-  Map<String, dynamic>? _day;                 // running day with route and stops
-  List<Map<String, dynamic>> _today = [];     // today's donors (before the day starts)
-  List<Map<String, dynamic>> _tomorrow = [];
-  List<Map<String, dynamic>> _news = [];      // new assignments not read yet
+  // v0.13.30: the last loaded picture is kept while the app runs, so coming back to Today shows it at once (map, numbers)
+  // and it is refreshed in the background - it no longer stays empty until a manual refresh
+  static Map<String, dynamic>? _keptDay;
+  static List<Map<String, dynamic>> _keptToday = [], _keptTomorrow = [], _keptNews = [];
+  Map<String, dynamic>? _day = _keptDay;                 // running day with route and stops
+  List<Map<String, dynamic>> _today = _keptToday;        // today's donors (before the day starts)
+  List<Map<String, dynamic>> _tomorrow = _keptTomorrow;
+  List<Map<String, dynamic>> _news = _keptNews;          // new assignments not read yet
   Timer? _t;
 
   @override
@@ -56,22 +60,26 @@ class _FleetTodayPageState extends State<FleetTodayPage> {
 
   Future<void> _load() async {
     final f = FleetService.I;
-    await f.refresh();
-    try {
-      final id = f.day?['id'];
-      final d = id == null ? null : Map<String, dynamic>.from(await Api.get('/api/fleet/days/$id') as Map);
-      final now = DateTime.now();
-      final a = await Api.get('/api/fleet/schedule?date=${_ymd(now)}');
-      final b = await Api.get('/api/fleet/schedule?date=${_ymd(now.add(const Duration(days: 1)))}');
-      final notes = await FleetAlerts.check();
-      if (!mounted) return;
-      setState(() {
-        _day = d;
-        _today = (a['jobs'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
-        _tomorrow = (b['jobs'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
-        _news = notes;
-      });
-    } catch (_) {}
+    // everything is asked for at the same time; one failing part no longer blanks the others
+    final now = DateTime.now();
+    List<Map<String, dynamic>> jobsOf(dynamic r) => ((r?['jobs'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e)).toList();
+    final a = Api.get('/api/fleet/schedule?date=${_ymd(now)}').then<dynamic>((v) => v).catchError((_) => null);
+    final b = Api.get('/api/fleet/schedule?date=${_ymd(now.add(const Duration(days: 1)))}').then<dynamic>((v) => v).catchError((_) => null);
+    final n = FleetAlerts.check().then<List<Map<String, dynamic>>?>((v) => v).catchError((_) => null);
+    try { await f.refresh(); } catch (_) {}
+    final id = f.day?['id'];
+    Map<String, dynamic>? d;
+    if (id != null) {
+      try { d = Map<String, dynamic>.from(await Api.get('/api/fleet/days/$id') as Map); } catch (_) { d = _day?['id'] == id ? _day : null; }
+    }
+    final ra = await a, rb = await b, rn = await n;
+    if (!mounted) return;
+    setState(() {
+      _day = _keptDay = d;
+      if (ra != null) _today = _keptToday = jobsOf(ra);
+      if (rb != null) _tomorrow = _keptTomorrow = jobsOf(rb);
+      if (rn != null) _news = _keptNews = rn;
+    });
   }
 
   Future<void> _call(Map j) async {

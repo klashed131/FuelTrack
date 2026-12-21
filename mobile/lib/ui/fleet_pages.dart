@@ -62,7 +62,8 @@ class FleetHomeCard extends StatefulWidget {
 }
 
 class _FleetHomeCardState extends State<FleetHomeCard> {
-  List<Map<String, dynamic>>? _today;
+  static List<Map<String, dynamic>>? _kept;   // v0.13.30: shown at once when coming back, then refreshed
+  List<Map<String, dynamic>>? _today = _kept;
 
   @override
   void initState() {
@@ -80,10 +81,10 @@ class _FleetHomeCardState extends State<FleetHomeCard> {
   void _changed() { if (mounted) setState(() {}); }
 
   Future<void> _load() async {
-    await FleetService.I.refresh();
+    try { await FleetService.I.refresh(); } catch (_) {}
     try {
       final r = await Api.get('/api/fleet/schedule?date=${_ymd(DateTime.now())}');
-      if (mounted) setState(() => _today = (r['jobs'] as List).map((e) => Map<String, dynamic>.from(e)).toList());
+      if (mounted) setState(() => _today = _kept = (r['jobs'] as List).map((e) => Map<String, dynamic>.from(e)).toList());
     } catch (_) {}
   }
 
@@ -954,9 +955,12 @@ class _FleetMyDaysPageState extends State<FleetMyDaysPage> {
                   padding: const EdgeInsets.only(bottom: 10),
                   child: Panel(
                     padding: const EdgeInsets.all(14),
-                    onTap: d['status'] == 'Active'
-                        ? null
-                        : () async { await Navigator.push(context, MaterialPageRoute(builder: (_) => FleetDayReviewPage(dayId: d['id'] as String))); _load(); },
+                    // v0.13.30: every day opens - the running one goes to today's donors, a finished one to its review
+                    onTap: () async {
+                      final live = d['status'] == 'Active' && FleetService.I.day?['id'] == d['id'];
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) => live ? const FleetDayPage() : FleetDayReviewPage(dayId: d['id'] as String)));
+                      _load();
+                    },
                     child: Row(children: [
                       const Icon(Icons.local_shipping_outlined, color: Brand.primary), const SizedBox(width: 12),
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -964,8 +968,8 @@ class _FleetMyDaysPageState extends State<FleetMyDaysPage> {
                         Text('${_hm(d['startUtc'])} → ${d['endUtc'] == null ? '…' : _hm(d['endUtc'])} · ${d['collected']} / ${d['jobsTotal']} ${tr('collected')} · ${d['itemsCollected'] ?? 0} ${tr('items')}',
                             style: const TextStyle(color: Brand.ink2, fontSize: 13)),
                       ])),
-                      if (d['status'] == 'Active') const Text('Out now', style: TextStyle(color: Brand.ok, fontWeight: FontWeight.w700))
-                      else const Icon(Icons.chevron_right),
+                      if (d['status'] == 'Active') const Text('Out now', style: TextStyle(color: Brand.ok, fontWeight: FontWeight.w700)),
+                      const Icon(Icons.chevron_right),
                     ]),
                   ),
                 )),
@@ -981,12 +985,17 @@ String _dayLabel(dynamic utc) {
   return d == null ? '—' : DateFormat('EEE d MMM').format(d);
 }
 
-bool _sameDay(dynamic utc) {
+/// That day or the day before today (the crew may still correct it).
+bool _recentDay(dynamic utc) {
   var t = '${utc ?? ''}';
   if (t.isNotEmpty && !RegExp(r'(Z|[+-]\d\d:?\d\d)$').hasMatch(t)) t = '${t}Z';
   final d = DateTime.tryParse(t)?.toLocal();
-  return d != null && _ymd(d) == _ymd(DateTime.now());
+  if (d == null) return false;
+  final now = DateTime.now();
+  final y = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 1));
+  return !DateTime(d.year, d.month, d.day).isBefore(y);
 }
+
 
 class FleetDayReviewPage extends StatefulWidget {
   final String dayId;
@@ -1014,7 +1023,7 @@ class _FleetDayReviewPageState extends State<FleetDayReviewPage> {
   @override
   Widget build(BuildContext context) {
     final d = _d;
-    final canFix = d != null && _sameDay(d['startUtc']) && FleetService.I.role != 'Helper';
+    final canFix = d != null && (d['status'] == 'Active' || _recentDay(d['startUtc'])) && FleetService.I.role != 'Helper';
     final jobs = d == null ? const <Map<String, dynamic>>[] : (d['jobs'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
     return Scaffold(
       appBar: AppBar(title: Text(d == null ? tr('Working day') : '${_dayLabel(d['startUtc'])} · ${d['vehicle']?['plateNo'] ?? ''}')),
@@ -1049,7 +1058,7 @@ class _FleetDayReviewPageState extends State<FleetDayReviewPage> {
                 ]),
                 const SizedBox(height: 10),
                 Panel(child: Text(canFix
-                    ? tr('You can still correct today\'s donors and items. The report updates by itself.')
+                    ? tr('You can still correct this day\'s donors and items (on that day and the next day). The report updates by itself.')
                     : tr('This day is closed. Ask the supervisor for any correction.'), style: const TextStyle(color: Brand.ink2))),
                 const SizedBox(height: 10),
                 ...jobs.asMap().entries.map((e) {

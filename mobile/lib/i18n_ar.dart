@@ -737,4 +737,6 @@ const arDict = <String, String>{
   'Not recognised – move closer or try another angle. The photo was not saved.': 'لم يتم التعرف عليها – اقترب أو جرّب زاوية أخرى. لم تُحفظ الصورة.',
   'Tarahum AI is not reachable right now. The photo is kept and will be recognised automatically.': 'ذكاء تراحم غير متاح الآن. الصورة محفوظة وسيتم التعرف عليها تلقائياً.',
   'Type the odometer reading': 'اكتب قراءة العداد', 'Back to the camera': 'العودة إلى الكاميرا', 'Type the odometer reading.': 'اكتب قراءة العداد.',
+  // v0.13.30
+  'You can still correct this day\'s donors and items (on that day and the next day). The report updates by itself.': 'لا يزال بإمكانك تصحيح متبرعي هذا اليوم ومواده (في نفس اليوم واليوم التالي). يتحدث التقرير تلقائياً.',
 };

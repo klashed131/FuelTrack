@@ -125,6 +125,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         - electrical: true if the item needs electricity or batteries to work (TV, fridge, washing machine, AC, microwave, laptop, fan, lamp...)
         - you can only judge how it LOOKS; never assume an electrical item works
         - priceNote: in a few words, the new price you used and why the value is that share of it
+        """ + "\n" + SetRule + "\n" + BrandRule + "\n" + SmallThingsRule + "\n" + """
         Return only the JSON.
         """;
 
@@ -175,26 +176,46 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     private static List<string>? cameraModels;
     /// <summary>v0.13.21: while someone uses the live camera, background AI checks wait (they share the free limits).</summary>
     public static DateTime CameraActiveUntil { get; private set; }
-    public record LiveItem(int[] Box, string Type, string? Brand, int? Score, decimal? ValueLowAed, decimal? ValueHighAed, bool Branded, bool Electrical, int Count = 1);
+    public record LiveItem(int[] Box, string Type, string? Brand, int? Score, decimal? ValueLowAed, decimal? ValueHighAed, bool Branded, bool Electrical, int Count = 1, bool Set = false);
 
     private static readonly Dictionary<string, JsonElement> LiveSchema = Schema("""
         {"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object",
           "required":["box","type","count","brand","score","valueLowAed","valueHighAed","branded","electrical"],
           "properties":{"box":{"type":"array","items":{"type":"integer"}},"type":{"type":"string"},"count":{"type":"integer"},"brand":{"type":["string","null"]},
             "score":{"type":["integer","null"]},"valueLowAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},
-            "branded":{"type":"boolean"},"electrical":{"type":"boolean"}}}}}}
+            "branded":{"type":"boolean"},"electrical":{"type":"boolean"},"set":{"type":"boolean"}}}}}}
         """);
+
+    /// <summary>v0.13.30 (21 Dec 2026): furniture that belongs together is one set; brands looked for harder; small things valued per piece.</summary>
+    public const string SetRule = """
+        SETS: furniture that belongs together (same colour, material and style, standing together) is ONE set, never separate pieces:
+        a sectional / modular / L-shaped or U-shaped sofa (all seats, corner, chaise and matching ottomans or poufs) = 1 sectional sofa;
+        a sofa with matching armchairs or loveseat = 1 sofa set; a bed with its matching side tables, dresser, bench or console = 1
+        bedroom set; a dining table with its chairs = 1 dining set; an outdoor table with its chairs or loveseat = 1 outdoor set.
+        Name it as a set with its pieces ("L-shaped 7-seat fabric sectional sofa with 2 ottomans", "black bedroom set: king bed,
+        2 side tables, bench"), count = 1, and value the whole set. Pieces that clearly do not match stay separate.
+        """;
+    public const string BrandRule = """
+        BRAND: look hard for it - logos, badges, labels, stickers, the TV bezel and stand, appliance doors and control panels,
+        printed packaging. If no name is visible but the design clearly belongs to one maker (IKEA, Samsung, LG, Apple, Dyson, Pop Mart...),
+        give that maker followed by " (likely)". Only when you really cannot tell, use null / "Unknown".
+        """;
+    public const string SmallThingsRule = """
+        SMALL THINGS: cups, glasses, plates, cutlery, vases, small toys and similar cheap things are worth only a few dirhams each when
+        used (e.g. a glass tea cup 2-5 AED, a plate 3-8 AED, a small blind-box toy 5-15 AED): value them per piece, realistically.
+        """;
 
     public const string FakeGoodsRule = """
         branded = true ONLY for fashion and luxury goods (handbags, wallets, watches, sunglasses, perfumes, shoes, jewellery,
         designer clothes); always false for electronics, appliances, furniture and everything else.
+        Collectible toys (Labubu, Pop Mart and similar) are very often copies too: value them like unbranded toys unless clearly genuine.
         Branded fashion and luxury goods (handbags, wallets, watches, sunglasses, perfumes, shoes, jewellery, phones) are often
         copies ("first copy"). Never assume they are genuine: unless the photo clearly proves it (box, papers, serial, unmistakable
         quality), value them like a good unbranded item of the same kind, set branded true and add "(authenticity not checked)" to brand.
         """;
 
     /// <summary>Quick look at one camera frame: the items in view with a box, type, brand, condition and value. Uses the fastest model.</summary>
-    public async Task<List<LiveItem>?> LiveScanAsync(byte[] jpeg, CancellationToken ct = default, bool single = false, Guid user = default)
+    public async Task<List<LiveItem>?> LiveScanAsync(byte[] jpeg, CancellationToken ct = default, bool single = false, Guid user = default, bool marked = false)
     {
         // v0.13.20: the open live session first (faster, exact borders); the normal reading if Google refuses it
         if (!single && user != Guid.Empty && liveStream.Available)
@@ -213,7 +234,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             }
         }
         var t0 = System.Diagnostics.Stopwatch.StartNew();
-        var res = await LiveScanOnceAsync(jpeg, ct, single);
+        var res = await LiveScanOnceAsync(jpeg, ct, single, marked);
         LastLiveEngine = "flash"; LastLiveMs = (int)t0.ElapsedMilliseconds;
         return res;
     }
@@ -262,14 +283,31 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             if (box.Length != 4 || box[2] <= box[0] || box[3] <= box[1]) continue;
             list.Add(new LiveItem(box, Str(x, "type") ?? "Item", Str(x, "brand"), Int(x, "score"), Dec(x, "valueLowAed"), Dec(x, "valueHighAed"),
                 x.TryGetProperty("branded", out var br) && br.ValueKind == JsonValueKind.True, x.TryGetProperty("electrical", out var el) && el.ValueKind == JsonValueKind.True,
-                Math.Max(1, Int(x, "count") ?? 1)));
+                Math.Max(1, Int(x, "count") ?? 1), x.TryGetProperty("set", out var st) && st.ValueKind == JsonValueKind.True));
         }
         return list;
     }
 
-    private async Task<List<LiveItem>?> LiveScanOnceAsync(byte[] jpeg, CancellationToken ct, bool single)
+    private async Task<List<LiveItem>?> LiveScanOnceAsync(byte[] jpeg, CancellationToken ct, bool single, bool marked = false)
     {
-        var prompt = single ? $"""
+        var prompt = marked ? $"""
+            Live camera of a charity's collection team in the UAE. The app drew a CYAN RECTANGLE around the item the team points at
+            (the rectangle is not part of the scene). Describe that item. Use the rest of the photo to see whether it is part of a set:
+            {SetRule}
+            Return exactly one entry: set = true when it is part of a set (then type names the whole set and box = [ymin, xmin, ymax,
+            xmax] on a 0-1000 scale around the WHOLE set), else set = false and box = tight around the marked item only.
+            For a group of the same small things (clothes, plates, toys) count = how many you can see and start type with that count.
+            If the marked thing is part of the building (door, window, wall-mounted air conditioner, built-in cupboard, light switch,
+            socket, wall tiles) type = its name followed by " (fixed)"; if it is a person, type = "person".
+            type = a short specific English name with size or kind ("55-inch LED TV", "3-seater fabric sofa").
+            {BrandRule}
+            score = condition 0-100 (clean, undamaged and modern-looking = 85-95; light signs of use = 75-84; clear wear = 65-74;
+            damaged or very old = below 65); valueLowAed / valueHighAed = fair UAE value of this used item (or the whole set) in this
+            condition; electrical = needs power.
+            {SmallThingsRule}
+            {FakeGoodsRule}
+            Return only the JSON.
+            """ : single ? $"""
             This photo is cropped to ONE item (or one group of the same items, e.g. clothes on a rail, plates, toys) that a charity's
             collection team in the UAE is looking at. The item is the one in the MIDDLE that fills most of the photo; ignore
             anything cut off at the edges and anything behind it. Return exactly one entry; for a group, count = how many you can
@@ -278,9 +316,11 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             light switch, socket, wall tiles) type = its name followed by " (fixed)", e.g. "wooden door (fixed)". If it is a person
             or part of a person (hand, arm, face) type = "person". Otherwise:
             box = [0, 0, 1000, 1000]; type = a short specific English name with size or kind ("55-inch LED TV", "canister vacuum cleaner",
-            "3-seater fabric sofa"); brand if a logo or a clearly recognisable design is visible, else null; score = condition 0-100
+            "3-seater fabric sofa"); {BrandRule} score = condition 0-100
             (clean, undamaged and modern-looking = 85-95; light signs of use = 75-84; clear wear = 65-74; damaged or very old = below 65);
             valueLowAed / valueHighAed = fair UAE value of this used item in this condition (not a quick-sale price); electrical = needs power.
+            {SetRule}
+            {SmallThingsRule}
             {FakeGoodsRule}
             Return only the JSON.
             """ : $"""
@@ -298,6 +338,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
               clear wear = 65-74; damaged, broken, stained or very old = below 65
             - valueLowAed / valueHighAed = fair UAE value of the item (or the whole group) used, in
               this condition, not a quick-sale price; electrical = needs power
+            {SetRule}
+            {BrandRule}
+            {SmallThingsRule}
             {FakeGoodsRule}
             Return only the JSON.
             """;
