@@ -746,10 +746,7 @@ const arDict = <String, String>{
   'Reopen': 'إعادة فتح',
   'Go to': 'الذهاب إلى',
   'items confirmed': 'مواد تم تأكيدها',
-  'All items confirmed.': 'تم تأكيد جميع المواد.',
-  'Checked the list - confirm all': 'راجعت القائمة - تأكيد الكل',
   'Follow the planned order, or tap "Go here next" on any donor who is ready now.': 'اتبع الترتيب المخطط، أو اضغط "اذهب إليه الآن" على أي متبرع جاهز الآن.',
   'this donor goes back to the list and you can come back later.': 'يعود هذا المتبرع إلى القائمة ويمكنك الرجوع إليه لاحقاً.',
   'The donor goes back to your list for today. Items already photographed are kept.': 'يعود المتبرع إلى قائمتك لهذا اليوم. تبقى المواد التي تم تصويرها محفوظة.',
-  'Items': 'المواد',
 };
