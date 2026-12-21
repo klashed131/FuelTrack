@@ -35,6 +35,40 @@ public partial class FleetReportService
     private static readonly string[] HouseholdWords = { "plate", "dish", "pot", "pan", "cup", "glass", "cutlery", "kitchen", "utensil", "carpet", "rug", "lamp", "mirror", "decor",
         "vase", "basket", "box", "container", "suitcase", "luggage", "bag", "bucket", "tray", "jug", "bottle", "frame", "clock", "mat", "hanger", "cookware", "spoon", "knife", "bowl" };
 
+    /// <summary>v0.13.33 (21 Dec 2026): one name for the same kind of item, so reports show it once with its total count
+    /// ("Artificial Plant", "Artificial Flowers", "Artificial Tree", "Potted Plant" are one line). Pattern, English, Arabic, group.</summary>
+    private static readonly (string Re, string En, string Ar, string Group)[] Families =
+    {
+        (@"artificial|fake plant|faux|\bplants?\b|flowers?|\btrees?\b|bonsai|foliage|greenery", "Artificial plants and flowers", "نباتات وزهور صناعية", "household"),
+        (@"\btoys?\b|plush|teddy|\bdolls?\b|stuffed", "Toys", "ألعاب", "toys"),
+        (@"clothes|clothing|garments?|\bshirts?\b|\bdress(es)?\b|abaya|kandura", "Clothes", "ملابس", "clothes"),
+        (@"monitor|computer screen", "Computer monitor", "شاشة كمبيوتر", "electronics"),
+        (@"\btv\b|television", "TV", "تلفزيون", "electronics"),
+        (@"\bsafes?\b|safe box|strongbox", "Safe", "خزنة", "household"),
+        (@"flasks?|thermos", "Flasks and thermoses", "ترامس", "household"),
+        (@"vases?\b", "Vases", "مزهريات", "household"),
+        (@"\bdecor|decoration|ornament", "Decor", "ديكور", "household"),
+        (@"suitcases?|luggage|trolley bag", "Suitcases", "حقائب سفر", "household"),
+        (@"vacuum", "Vacuum cleaner", "مكنسة كهربائية", "electronics"),
+        (@"\bsofas?\b|couch|sectional", "Sofa", "كنبة", "furniture"),
+    };
+
+    /// <summary>The one name (and group) an item is shown under in reports; items of the same kind share it.</summary>
+    public static (string Key, string En, string? Ar, string Group) Canon(FleetItem i)
+    {
+        var name = (i.Category ?? "").Trim();
+        var low = name.ToLowerInvariant();
+        // a "TV stand", "plant stand" or "monitor bracket" is furniture, not the thing it holds
+        var holder = System.Text.RegularExpressions.Regex.IsMatch(low, @"\b(stands?|tables?|shel(f|ves)|cabinets?|racks?|units?|mounts?|brackets?|holders?|pots? only)\b");
+        foreach (var f in Families)
+            if ((!holder || f.Group == "furniture") && System.Text.RegularExpressions.Regex.IsMatch(low, f.Re)) return (f.En.ToLowerInvariant(), f.En, f.Ar, f.Group);
+        // singular / plural and spacing do not make a different item ("Container" and "Containers")
+        var key = System.Text.RegularExpressions.Regex.Replace(low, @"[^a-z0-9\u0600-\u06FF]+", " ").Trim();
+        key = System.Text.RegularExpressions.Regex.Replace(key, @"(?<=[a-z]{3})(es|s)\b", "");
+        if (key.Length == 0) key = low;
+        return (key, name.Length > 0 ? char.ToUpper(name[0]) + name[1..] : name, i.CategoryAr, GroupOf(i));
+    }
+
     /// <summary>Which of the six groups an item belongs to (an electrical item is always an appliance).</summary>
     public static string GroupOf(FleetItem i)
     {
@@ -161,15 +195,26 @@ public partial class FleetReportService
         {
             var rows = new List<DocRow>();
             int tq = 0; decimal tv = 0; int tn = 0;
+            // v0.13.33: the same kind of item is one line in one group (it was split by name spelling and by group)
+            var lines = list.GroupBy(i => Canon(i).Key).Select(g =>
+            {
+                var c = g.Select(Canon).ToList();
+                var fixedGroup = Families.Any(f => f.En.Equals(c[0].En, StringComparison.Ordinal));
+                var grp = fixedGroup ? c[0].Group : g.GroupBy(GroupOf).OrderByDescending(x => x.Sum(i => i.Count)).First().Key;
+                var en = fixedGroup ? c[0].En : g.GroupBy(i => Canon(i).En).OrderByDescending(x => x.Sum(i => i.Count)).First().Key;
+                var arN = fixedGroup ? c[0].Ar : g.Select(i => i.CategoryAr).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+                return (Group: grp, Name: Pick(en, arN).Trim(), Items: g.ToList());
+            }).ToList();
             foreach (var (key, en, arG) in Groups)
             {
-                var inG = list.Where(i => GroupOf(i) == key).ToList();
+                var inG = lines.Where(l => l.Group == key).ToList();
                 if (inG.Count == 0) continue;
                 rows.Add(DocRender.RowS("group", ar ? arG : en));
                 int gq = 0; decimal gv = 0; int gn = 0;
-                foreach (var g in inG.GroupBy(i => Pick(i.Category, i.CategoryAr).Trim().ToLowerInvariant()).OrderByDescending(g => g.Sum(i => i.Count)))
+                foreach (var line in inG.OrderByDescending(l => l.Items.Sum(i => i.Count)))
                 {
-                    var name = Pick(g.First().Category, g.First().CategoryAr).Trim();
+                    var g = line.Items;
+                    var name = line.Name;
                     if (name.Length > 0) name = char.ToUpper(name[0]) + name[1..];
                     var q = g.Sum(i => i.Count);
                     var donors = g.Select(i => i.JobId).Distinct().Count();

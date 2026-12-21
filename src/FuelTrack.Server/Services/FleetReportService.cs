@@ -357,8 +357,8 @@ document.querySelectorAll('img.ph').forEach(function (im) {
                 km = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km,
                 stops = jobs.Select(j => new { donor = j.DonorName, outcome = j.Status.ToString(), note = j.OutcomeNote,
                     waitingMin = FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc).WaitingMinutes }),
-                items = items.GroupBy(i => new { i.Category, rejected = i.Condition == ItemCondition.Rejected })
-                    .Select(g => new { g.Key.Category, g.Key.rejected, count = g.Sum(i => i.Count) }),
+                items = items.GroupBy(i => new { Canon(i).En, rejected = i.Condition == ItemCondition.Rejected })
+                    .Select(g => new { Category = g.Key.En, g.Key.rejected, count = g.Sum(i => i.Count) }),
                 valueAed = items.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
                 stopsNotAtDonors = other.Select(o => new { minutes = Math.Round(o.Minutes) }),
                 odometerCheck = new { outPhoto = d.AiStartStatus, inPhoto = d.AiEndStatus },
@@ -442,9 +442,9 @@ document.querySelectorAll('img.ph').forEach(function (im) {
                 items = mine.Sum(i => i.Count), valueLowAed = mine.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
             };
         }).ToList();
-        var byType = good.GroupBy(i => i.Category.Trim().ToLowerInvariant()).Select(g => new
+        var byType = good.GroupBy(i => Canon(i).Key).Select(g => new
         {
-            category = g.First().Category, categoryAr = g.First().CategoryAr, count = g.Sum(i => i.Count),
+            category = Canon(g.First()).En, categoryAr = Canon(g.First()).Ar ?? g.First().CategoryAr, count = g.Sum(i => i.Count),
             donors = g.Select(i => DonorOf(jobs.First(j => j.Id == i.JobId))).Distinct().Count(),
             valueLowAed = g.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
         }).OrderByDescending(x => x.count).ToList();
@@ -476,7 +476,7 @@ document.querySelectorAll('img.ph').forEach(function (im) {
         {
             total = rej.Sum(i => i.Count),
             byReason = rej.GroupBy(i => i.RejectReason).Select(g => new { reason = g.Key.ToString(), count = g.Sum(i => i.Count) }).OrderByDescending(x => x.count),
-            byType = rej.GroupBy(i => i.Category.Trim().ToLowerInvariant()).Select(g => new { category = g.First().Category, categoryAr = g.First().CategoryAr, count = g.Sum(i => i.Count) }).OrderByDescending(x => x.count),
+            byType = rej.GroupBy(i => Canon(i).Key).Select(g => new { category = Canon(g.First()).En, categoryAr = Canon(g.First()).Ar ?? g.First().CategoryAr, count = g.Sum(i => i.Count) }).OrderByDescending(x => x.count),
             byDonor = rej.GroupBy(i => DonorOf(jobOf[i.JobId])).Select(g => new { donor = jobOf[g.First().JobId].DonorName, count = g.Sum(i => i.Count) }).OrderByDescending(x => x.count).Take(20),
             rows = rej.OrderByDescending(i => jobOf[i.JobId].Date).Take(500).Select(i => new
             {
