@@ -50,7 +50,7 @@ perms = """
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 """
 m = re.sub(r'(<manifest[^>]*>)', r'\1' + perms, m, count=1)
-m = re.sub(r'android:label="[^"]*"', 'android:label="FuelTrack"', m, count=1)
+m = re.sub(r'android:label="[^"]*"', 'android:label="Tarahum Logistics"', m, count=1)
 m = m.replace('android:icon="@mipmap/ic_launcher"',
               'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"\n        android:usesCleartextTraffic="true"', 1)
 # Scheduled notifications (idle alert) survive a phone restart
