@@ -370,12 +370,45 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
             var f = seen == ItemCondition.Rejected || Mid(seen) == 0 ? 1m : (decimal)(Mid(item.Condition) / Mid(seen));
             var hi = g.ValueHighAed is decimal h && h >= v ? h : v;
             if (g.NewPriceAed is decimal np && np > 0) { v = Math.Min(v * f, np); hi = Math.Min(hi * f, np); } else { v *= f; hi *= f; }
+            // v0.13.32 (21 Dec 2026): never more than such a used item really sells for - by kind, and the second-hand market seen
+            var (cap, share) = UsedCap(item, g);
+            if (cap is decimal c && c > 0) { v = Math.Min(v, c); hi = Math.Min(hi, Math.Max(c, v)); }
+            if (share is decimal sh && g.NewPriceAed is decimal np2 && np2 > 0) { v = Math.Min(v, np2 * sh); hi = Math.Max(v, Math.Min(hi, np2 * sh)); }
             item.UnitValueLowAed = Math.Round(v * ValueShare, 0); item.UnitValueHighAed = Math.Round(Math.Max(v, hi) * ValueShare, 0);
             return;
         }
         var (tl, th) = TypicalRange(item);
         SetValue(item, tl, th);
     }
+
+    private static readonly string[] DecorWords = { "artificial", "plant", "tree", "flower", "vase", "frame", "painting", "ornament",
+        "decor", "candle", "cushion", "curtain", "figurine" };
+    private static readonly string[] SoftWords = { "cloth", "shirt", "dress", "abaya", "shoe", "bag", "toy", "book", "jacket", "trouser" };
+    private static readonly string[] FurnWords = { "sofa", "couch", "chair", "table", "bed", "mattress", "wardrobe", "cupboard",
+        "cabinet", "desk", "shelf", "drawer", "dresser", "rug", "carpet", "bench", "stool", "ottoman", "console", "furniture" };
+    /// <summary>v0.13.32: the most one used piece of this kind is worth: an AED cap (artificial plants, the used market seen) and a share of the new price.</summary>
+    public static (decimal? Cap, decimal? Share) UsedCap(FleetItem item, ItemGroup g)
+    {
+        decimal? market = g.UsedHighAed ?? g.TypicalHighAed;
+        if (item.IsElectrical) return (market, null);
+        var text = $"{item.Category} {item.Description}".ToLowerInvariant();
+        bool Has(string[] w) => w.Any(text.Contains);
+        if (Has(DecorWords) && !Has(FurnWords))
+        {
+            decimal? plantCap = null;
+            if (text.Contains("artificial") || text.Contains("plant") || text.Contains("tree") || text.Contains("flower"))
+            {
+                var m = System.Text.RegularExpressions.Regex.Match($"{text} {item.Size}".ToLowerInvariant(), @"(\d+(?:\.\d+)?)\s*(cm|m)\b");
+                var cm = m.Success ? decimal.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) * (m.Groups[2].Value == "m" ? 100 : 1) : (decimal?)null;
+                plantCap = cm is null ? 60 : cm < 60 ? 25 : cm <= 120 ? 50 : 100;
+            }
+            return (MinOf(market, plantCap), 0.30m);
+        }
+        if (Has(FurnWords)) return (market, 0.45m);
+        if (Has(SoftWords)) return (market, 0.35m);
+        return (market, null);
+    }
+    private static decimal? MinOf(decimal? a, decimal? b) => a is null ? b : b is null ? a : Math.Min(a.Value, b.Value);
 
     /// <summary>v0.13.10: today's UAE prices found online are added to the item's reading and its value worked out again.</summary>
     public static void ApplyPriceCheck(FleetItem item, PriceCheck p)

@@ -125,18 +125,22 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         - electrical: true if the item needs electricity or batteries to work (TV, fridge, washing machine, AC, microwave, laptop, fan, lamp...)
         - you can only judge how it LOOKS; never assume an electrical item works
         - priceNote: in a few words, the new price you used and why the value is that share of it
-        """ + "\n" + SetRule + "\n" + BrandRule + "\n" + SmallThingsRule + "\n" + """
+        - inFront: true only for the item(s) the photo was taken of: in front, in focus, mostly inside the photo.
+          false for anything behind or beside them (furniture in the background, things cut off at the edge, things only
+          partly visible). Example: plants photographed in a room with an armchair in the corner: the plants are inFront true,
+          the armchair inFront false. When unsure, false
+        """ + "\n" + SetRule + "\n" + BrandRule + "\n" + SmallThingsRule + "\n" + UsedValueRule + "\n" + """
         Return only the JSON.
         """;
 
     private static readonly Dictionary<string, JsonElement> ItemSchema = Schema("""
         {"type":"object","additionalProperties":false,"required":["groups"],"properties":{"groups":{"type":"array","items":{
           "type":"object","additionalProperties":false,
-          "required":["category","categoryAr","description","descriptionAr","brand","size","count","score","conditionNote","newPriceAed","valueAed","valueHighAed","typicalLowAed","typicalHighAed","priceNote","electrical"],
+          "required":["category","categoryAr","description","descriptionAr","brand","size","count","score","conditionNote","newPriceAed","valueAed","valueHighAed","typicalLowAed","typicalHighAed","priceNote","electrical","inFront"],
           "properties":{"category":{"type":"string"},"categoryAr":{"type":"string"},"description":{"type":"string"},"descriptionAr":{"type":"string"},
             "brand":{"type":"string"},"size":{"type":["string","null"]},"count":{"type":"integer"},"score":{"type":"integer"},
             "conditionNote":{"type":"string"},"newPriceAed":{"type":["number","null"]},"valueAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},"typicalLowAed":{"type":["number","null"]},"typicalHighAed":{"type":["number","null"]},
-            "priceNote":{"type":["string","null"]},"electrical":{"type":"boolean"}}}}}}
+            "priceNote":{"type":["string","null"]},"electrical":{"type":"boolean"},"inFront":{"type":"boolean"}}}}}}
         """);
 
     /// <summary>What is in the photo, counted per category, with condition and a typical price. Null when the AI is not set up or fails.</summary>
@@ -174,7 +178,11 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var model = !string.IsNullOrWhiteSpace(s.AnthropicApiKey) ? s.Model : WorkingModel;
         if (json is not JsonElement j || !j.TryGetProperty("groups", out var groups)) return null;
         var list = new List<ItemGroup>();
-        foreach (var g in groups.EnumerateArray())
+        // v0.13.32 (21 Dec 2026): things in the background of the photo (an armchair behind the plants) are not donated items
+        var all = groups.EnumerateArray().ToList();
+        static bool Front(JsonElement g) => !(g.TryGetProperty("inFront", out var f) && f.ValueKind == JsonValueKind.False);
+        if (all.Any(Front)) all = all.Where(Front).ToList();
+        foreach (var g in all)
         {
             var count = Int(g, "count") ?? 1;
             if (count < 1) continue;
@@ -229,6 +237,15 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     public const string SmallThingsRule = """
         SMALL THINGS: cups, glasses, plates, cutlery, vases, small toys and similar cheap things are worth only a few dirhams each when
         used (e.g. a glass tea cup 2-5 AED, a plate 3-8 AED, a small blind-box toy 5-15 AED): value them per piece, realistically.
+        """;
+
+    /// <summary>v0.13.32 (21 Dec 2026): used decor and furniture sell for far less than electronics; artificial plants were valued too high.</summary>
+    public const string UsedValueRule = """
+        USED VALUE BY KIND: used furniture, decor and household things sell for much less than electronics. valueAed at most:
+        decor (artificial plants and trees, flowers, vases, frames, paintings, ornaments, candles, cushions, curtains) 15-30% of the
+        new price; furniture, rugs and carpets 25-45%; clothes, shoes, bags, toys and books 15-35%. Artificial plants used in the UAE:
+        small (under 60 cm) 10-25 AED each, medium (60-120 cm) 20-50 AED, large plants and trees (over 120 cm) 40-100 AED.
+        valueAed is for ONE piece; count multiplies it.
         """;
 
     public const string FakeGoodsRule = """
@@ -331,6 +348,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             damaged or very old = below 65); valueLowAed / valueHighAed = fair UAE value of this used item (or the whole set) in this
             condition; electrical = needs power.
             {SmallThingsRule}
+            {UsedValueRule}
             {FakeGoodsRule}
             Return only the JSON.
             """ : single ? $"""
@@ -347,6 +365,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             valueLowAed / valueHighAed = fair UAE value of this used item in this condition (not a quick-sale price); electrical = needs power.
             {SetRule}
             {SmallThingsRule}
+            {UsedValueRule}
             {FakeGoodsRule}
             Return only the JSON.
             """ : $"""
@@ -367,6 +386,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             {SetRule}
             {BrandRule}
             {SmallThingsRule}
+            {UsedValueRule}
             {FakeGoodsRule}
             Return only the JSON.
             """;

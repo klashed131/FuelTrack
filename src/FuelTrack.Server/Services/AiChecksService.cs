@@ -57,6 +57,20 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             db.AppSettings.Add(new AppSetting { Key = "Maint.OdoAi.v0.13.25", Value = DateTime.UtcNow.ToString("o") });
             await db.SaveChangesAsync(ct);
         }
+        // v0.13.32: item values of the last 30 days worked out again with the used-value limits (artificial plants were too high)
+        if (!await db.AppSettings.AnyAsync(x => x.Key == "Maint.Revalue.v0.13.32", ct))
+        {
+            var from = DateTime.UtcNow.AddDays(-30);
+            var dayIds = await db.FleetDays.Where(d => d.StartUtc > from).Select(d => d.Id).ToListAsync(ct);
+            var items = await db.FleetItems.Where(i => i.AiJson != null && !i.ValueEditedByUser && i.DayId != null && dayIds.Contains(i.DayId.Value)).ToListAsync(ct);
+            foreach (var i in items) FleetCollectionService.SetValue(i);
+            db.AppSettings.Add(new AppSetting { Key = "Maint.Revalue.v0.13.32", Value = DateTime.UtcNow.ToString("o") });
+            await db.SaveChangesAsync(ct);
+            var rep = sp.GetRequiredService<FleetReportService>();
+            foreach (var d in items.Select(i => i.DayId).OfType<Guid>().Distinct())
+                if (await db.FleetDays.AnyAsync(x => x.Id == d && x.Status == FleetDayStatus.Completed, ct))
+                    try { await rep.RefreshAsync(d, ct); } catch (Exception ex) { log.LogWarning(ex, "Report refresh after re-value failed"); }
+        }
         if (!await ai.VisionReadyAsync(ct)) return;
         // v0.13.21: someone is using the live camera - these checks wait so the camera keeps the free Gemini limits
         if (DateTime.UtcNow < AiService.CameraActiveUntil) return;
