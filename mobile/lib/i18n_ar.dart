@@ -755,4 +755,8 @@ const arDict = <String, String>{
   'Is the number right?': 'هل الرقم صحيح؟',
   'It is right': 'الرقم صحيح',
   'Type the odometer number first.': 'اكتب رقم العداد أولاً.',
+  'This donor is planned for a later day. It joins your list on that day.': 'هذا المتبرع مخطط ليوم لاحق. سيظهر في قائمتك في ذلك اليوم.',
+  'Address': 'العنوان',
+  'Phone': 'الهاتف',
+  'Notes': 'ملاحظات',
 };

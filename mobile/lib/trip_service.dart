@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
@@ -51,6 +52,9 @@ class Notify {
       if (seen.contains(id)) return;
       seen.add(id);
       await LocalDb.put('alerted', seen.length > 500 ? seen.sublist(seen.length - 500) : seen);
+      // v0.13.38: with the app open the notice shows inside the app (banner and bell) only - not also in the phone's
+      // notification panel. The panel is for when the app is in the background.
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) return;
       final link = '${n['link'] ?? ''}';
       // the same donor keeps the same phone alert: a change replaces the older alert
       final key = link.startsWith('fleet:') ? link : id;

@@ -579,7 +579,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (job.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading))
             return BadRequest(new { message = "This collection is finished and can't be edited. Its record and report stay as they were." });
         if (d is null || string.IsNullOrWhiteSpace(r.DonorName)) return BadRequest(new { message = "Date and donor name are needed." });
-        if (job.DriverId != r.DriverId && job.Status == FleetJobStatus.Pending) job.DayId = null;
+        // v0.13.38: a donor moved to another driver or another date leaves the running day (tomorrow's donors were showing in today's list)
+        if ((job.DriverId != r.DriverId || job.Date != d.Value) && job.Status == FleetJobStatus.Pending) { job.DayId = null; job.Sequence = 0; }
         var oldDriver = job.DriverId; var oldDate = job.Date; var oldAddr = job.Address;
         Apply(job, r, d.Value);
         if (oldDriver != job.DriverId)
@@ -634,16 +635,28 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         await using (var st = file.OpenReadStream())
             rows = file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ? SheetReader.ReadCsv(st) : SheetReader.ReadXlsx(st);
         if (rows.Count < 2) return BadRequest(new { message = "The file has no rows under the headings." });
+        // v0.13.38: the heading row may sit under a title; "Driver name" is the driver, not the donor
+        var hr = Enumerable.Range(0, Math.Min(10, rows.Count)).FirstOrDefault(r => rows[r].Any(h => { var x = h.Trim().ToLowerInvariant(); return x.Contains("donor") || x.Contains("المتبرع") || x == "name" || x == "الاسم"; }));
+        if (hr > 0) rows = rows.Skip(hr).ToList();
         var head = rows[0].Select(h => h.Trim().ToLowerInvariant()).ToArray();
-        int Col(params string[] names) => Array.FindIndex(head, h => names.Any(n => h == n || h.Contains(n)));
-        int cDate = Col("date", "التاريخ"), cDrv = Col("driver", "السائق"), cDonor = Col("donor", "name", "المتبرع", "الاسم"),
+        var taken = new HashSet<int>();
+        int Col(params string[] names)
+        {
+            var c = Array.FindIndex(head, h => names.Any(n => h == n));
+            if (c < 0 || taken.Contains(c)) c = Enumerable.Range(0, head.Length).FirstOrDefault(k => !taken.Contains(k) && names.Any(n => head[k].Contains(n)), -1);
+            if (c >= 0) taken.Add(c);
+            return c;
+        }
+        int cDrv = Col("driver", "employee", "staff", "assigned", "السائق", "الموظف"), cDate = Col("date", "appointment", "day", "schedule", "التاريخ", "الموعد", "اليوم"),
+            cDonor = Col("donor", "name", "المتبرع", "الاسم"),
             cPhone = Col("mobile", "phone", "contact", "الهاتف", "الجوال", "رقم"), cAddr = Col("address", "area", "location name", "العنوان", "المنطقة"),
             cMap = Col("map", "google", "lat", "الخريطة", "الموقع"), cItems = Col("item", "الأغراض", "المواد"), cNote = Col("note", "ملاحظ"),
             cSeq = Col("order", "sequence", "seq", "الترتيب");
         if (cDonor < 0) return BadRequest(new { message = "A \"Donor\" column is needed." });
         var fallback = ParseDate(date) ?? Today();
-        var crew = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Driver)
-            .Select(e => new { e.Id, e.EmployeeNo, e.FullName }).ToListAsync(ct);
+        var crew = (await db.Employees.AsNoTracking().Where(e => e.IsActive)
+            .Select(e => new { e.Id, e.EmployeeNo, e.FullName, e.FleetRole }).ToListAsync(ct))
+            .Select(e => new CrewName(e.Id, e.EmployeeNo, e.FullName, e.FleetRole)).ToList();
         int added = 0, updated = 0;
         var problems = new List<string>();
         var newFor = new Dictionary<Guid, int>();
@@ -657,10 +670,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             var dn = Cell(cDrv);
             if (dn.Length > 0)
             {
-                var hit = crew.FirstOrDefault(c => string.Equals(c.EmployeeNo, dn, StringComparison.OrdinalIgnoreCase))
-                          ?? crew.FirstOrDefault(c => string.Equals(c.FullName, dn, StringComparison.OrdinalIgnoreCase))
-                          ?? crew.FirstOrDefault(c => c.FullName.Contains(dn, StringComparison.OrdinalIgnoreCase));
-                if (hit is null) problems.Add($"Row {i + 1}: driver \"{dn}\" not found, left unassigned.");
+                var (hit, why) = MatchCrew(crew, dn);
+                if (hit is null) problems.Add($"Row {i + 1}: driver \"{dn}\" {why}, left unassigned.");
                 drv = hit?.Id;
             }
             var req = new JobUpsert(d.ToString("yyyy-MM-dd"), drv, donor, NullIf(Cell(cPhone)), NullIf(Cell(cAddr)), NullIf(Cell(cMap)), null, null,
@@ -684,6 +695,53 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     }
 
     private static string? NullIf(string s) => s.Length == 0 ? null : s;
+
+    private sealed record CrewName(Guid Id, string EmployeeNo, string FullName, FleetRole Role);
+
+    /// <summary>v0.13.38: a driver written as staff write it: employee no., full name, or just one name ("yousaf", "Khalid"),
+    /// with small spelling differences (Yousaf / Yousif / Yusuf). Drivers come before helpers and other staff.</summary>
+    private static (CrewName? hit, string why) MatchCrew(List<CrewName> crew, string written)
+    {
+        static string N(string x) => new string(x.ToLowerInvariant().Where(ch => char.IsLetterOrDigit(ch) || ch == ' ').ToArray()).Trim();
+        var w = N(written);
+        if (w.Length == 0) return (null, "is empty");
+        var byNo = crew.FirstOrDefault(c => string.Equals(c.EmployeeNo, written.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (byNo is not null) return (byNo, "");
+        var exact = crew.Where(c => N(c.FullName) == w).ToList();
+        if (exact.Count == 1) return (exact[0], "");
+        var wt = w.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        static int Lev(string a, string b)
+        {
+            var d = new int[b.Length + 1];
+            for (var j = 0; j <= b.Length; j++) d[j] = j;
+            for (var i = 1; i <= a.Length; i++)
+            {
+                var prev = d[0]; d[0] = i;
+                for (var j = 1; j <= b.Length; j++) { var t = d[j]; d[j] = Math.Min(Math.Min(d[j] + 1, d[j - 1] + 1), prev + (a[i - 1] == b[j - 1] ? 0 : 1)); prev = t; }
+            }
+            return d[b.Length];
+        }
+        // how well the written words fit a person's name: 3 = same word, 2 = one letter off, 1 = start of a word
+        int Fit(CrewName c)
+        {
+            var nt = N(c.FullName).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var total = 0;
+            foreach (var t in wt)
+            {
+                var best = nt.Select(n => n == t ? 3 : t.Length >= 4 && Lev(n, t) <= (t.Length >= 6 ? 2 : 1) ? 2 : t.Length >= 3 && n.StartsWith(t) ? 1 : 0).DefaultIfEmpty(0).Max();
+                if (best == 0) return 0;
+                total += best;
+            }
+            return total;
+        }
+        var scored = crew.Select(c => (c, fit: Fit(c))).Where(x => x.fit > 0).ToList();
+        if (scored.Count == 0) return (null, "not found");
+        var top = scored.Max(x => x.fit);
+        var best = scored.Where(x => x.fit == top).Select(x => x.c).ToList();
+        if (best.Count > 1) { var drivers = best.Where(c => c.Role == FleetRole.Driver).ToList(); if (drivers.Count >= 1) best = drivers; }
+        if (best.Count == 1) return (best[0], "");
+        return (null, $"matches {best.Count} people ({string.Join(", ", best.Take(3).Select(b => b.FullName))}) - write the full name or employee no.");
+    }
 
     private static void Apply(FleetJob job, JobUpsert r, DateOnly d)
     {
@@ -761,6 +819,10 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     {
         var names = await NamesAsync(new[] { d.DriverId, d.Helper1Id ?? Guid.Empty, d.Helper2Id ?? Guid.Empty }.Where(x => x != Guid.Empty), ct);
         var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == d.VehicleId, ct);
+        // v0.13.38: a donor not visited yet whose date is not this day's goes back to its own date
+        var dayDate = DateOnly.FromDateTime(d.StartUtc.AddHours(4));
+        var stray = await db.FleetJobs.Where(j => j.DayId == d.Id && j.Status == FleetJobStatus.Pending && j.Date != dayDate).ToListAsync(ct);
+        if (stray.Count > 0) { foreach (var j in stray) { j.DayId = null; j.Sequence = 0; } await db.SaveChangesAsync(ct); }
         var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == d.Id).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).ToListAsync(ct);
         var jobIds = jobs.Select(j => j.Id).ToList();
         var items = await db.FleetItems.AsNoTracking().Where(i => jobIds.Contains(i.JobId)).ToListAsync(ct);

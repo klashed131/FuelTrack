@@ -112,7 +112,30 @@ public static class SheetReader
         if (s.Length == 0) return null;
         if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var serial) && serial is > 30000 and < 80000)
             return DateOnly.FromDateTime(new DateTime(1899, 12, 30).AddDays(Math.Floor(serial)));
-        var formats = new[] { "yyyy-MM-dd", "d/M/yyyy", "dd/MM/yyyy", "d-M-yyyy", "dd-MM-yyyy", "d.M.yyyy", "d MMM yyyy", "dd MMM yyyy", "d MMMM yyyy", "yyyy/MM/dd" };
-        return DateOnly.TryParseExact(s, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+        // v0.13.38: the ways staff write a date: 23/12/2026, 23/12/26, 23-Dec-2026, 23 Dec, Dec 23, 2026, 23/12, Wednesday,
+        // today / tomorrow (English and Arabic), Arabic digits, with or without a time. A date without a year is the next such day.
+        s = new string(s.Select(ch => ch is >= '\u0660' and <= '\u0669' ? (char)('0' + ch - '\u0660') : ch is >= '\u06F0' and <= '\u06F9' ? (char)('0' + ch - '\u06F0') : ch).ToArray());
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"\s+\d{1,2}:\d{2}(:\d{2})?(\s*[ap]\.?m\.?)?$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim().TrimEnd(',');
+        s = System.Text.RegularExpressions.Regex.Replace(s, @"(\d)(st|nd|rd|th)\b", "$1", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+        var low = s.ToLowerInvariant();
+        if (low is "today" or "اليوم") return today;
+        if (low is "tomorrow" or "غدا" or "غداً" or "بكرة" or "بكره") return today.AddDays(1);
+        if (Enum.TryParse<DayOfWeek>(low, true, out var dow) && !int.TryParse(low, out _))
+        { var k = ((int)dow - (int)today.DayOfWeek + 7) % 7; return today.AddDays(k == 0 ? 7 : k); }
+        var formats = new[] { "yyyy-MM-dd", "d/M/yyyy", "dd/MM/yyyy", "d-M-yyyy", "dd-MM-yyyy", "d.M.yyyy", "d MMM yyyy", "dd MMM yyyy", "d MMMM yyyy", "yyyy/MM/dd",
+            "d/M/yy", "d-M-yy", "d.M.yy", "d-MMM-yyyy", "d-MMM-yy", "d MMM yy", "MMM d yyyy", "MMM d, yyyy", "MMMM d, yyyy", "MMMM d yyyy",
+            "dddd d MMMM yyyy", "dddd, d MMMM yyyy", "ddd d MMM yyyy", "ddd, d MMM yyyy", "yyyy-MM-ddTHH:mm:ss" };
+        if (DateOnly.TryParseExact(s, formats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var d)) return d;
+        // month first (12/23/2026), only when the day can't be a month
+        if (DateOnly.TryParseExact(s, new[] { "M/d/yyyy", "MM/dd/yyyy", "M/d/yy" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var us) && us.Day > 12) return us;
+        // no year: 23/12, 23-12, 23 Dec, Dec 23
+        foreach (var f in new[] { "d/M", "d-M", "d.M", "d MMM", "d MMMM", "MMM d", "MMMM d", "d-MMM" })
+            if (DateTime.TryParseExact(s, f, CultureInfo.InvariantCulture, DateTimeStyles.None, out var nd))
+            {
+                var c = new DateOnly(today.Year, nd.Month, nd.Day);
+                return c < today.AddDays(-30) ? c.AddYears(1) : c;
+            }
+        return null;
     }
 }

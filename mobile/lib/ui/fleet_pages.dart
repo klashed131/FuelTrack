@@ -842,6 +842,48 @@ class _FleetSchedulePageState extends State<FleetSchedulePage> {
 
   void _shift(int n) { _date = _date.add(Duration(days: n)); _load(); }
 
+  Future<void> _details(Map<String, dynamic> j, int n) async {
+    Widget row(String k, String? v, {IconData? icon}) => (v ?? '').isEmpty ? const SizedBox.shrink() : Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 92, child: Text(tr(k), style: const TextStyle(color: Brand.ink2))),
+          Expanded(child: Text(v!, style: const TextStyle(fontWeight: FontWeight.w600))),
+        ]));
+    final phone = (j['donorPhone'] ?? '') as String;
+    final canGo = j['lat'] != null || (j['mapLink'] ?? '') != '' || (j['address'] ?? '') != '';
+    await showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, builder: (c) => SafeArea(child: Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text('$n. ${j['donorName']}', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
+          _chip(j['status']),
+        ]),
+        const SizedBox(height: 6),
+        row('Date', DateFormat('EEEE d MMMM').format(DateTime.parse('${j['date']}'))),
+        row('Address', j['address'] as String?),
+        row('Phone', phone),
+        row('Items', j['items'] as String?),
+        row('Notes', j['notes'] as String?),
+        if (j['arrivedUtc'] != null) row('Arrived', _hm(j['arrivedUtc'])),
+        row('Outcome', j['outcomeNote'] as String?),
+        const SizedBox(height: 12),
+        Row(children: [
+          if (phone.isNotEmpty) Expanded(child: OutlinedButton.icon(onPressed: () => launchUrl(Uri.parse('tel:${phone.replaceAll(' ', '')}')),
+              icon: const Icon(Icons.call_outlined), label: const Text('Call'))),
+          if (phone.isNotEmpty && canGo) const SizedBox(width: 10),
+          if (canGo) Expanded(child: OutlinedButton.icon(onPressed: () {
+            final Uri u = j['lat'] != null
+                ? Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${j['lat']},${j['lng']}&travelmode=driving')
+                : (j['mapLink'] ?? '') != '' ? Uri.parse(j['mapLink']) : Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${Uri.encodeComponent(j['address'])}&travelmode=driving');
+            launchUrl(u, mode: LaunchMode.externalApplication);
+          }, icon: const Icon(Icons.near_me_outlined), label: const Text('Navigate'))),
+        ]),
+        if (_ymd(_date).compareTo(_ymd(DateTime.now())) > 0) const Padding(padding: EdgeInsets.only(top: 10),
+            child: Text('This donor is planned for a later day. It joins your list on that day.', style: TextStyle(color: Brand.ink2, fontSize: 12.5))),
+      ]),
+    )));
+  }
+
   @override
   Widget build(BuildContext context) {
     final today = _ymd(DateTime.now()), sel = _ymd(_date);
@@ -896,7 +938,11 @@ class _FleetSchedulePageState extends State<FleetSchedulePage> {
               final j = e.value;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Panel(
+                // v0.13.38: a planned donor opens (any day) - details, call and directions
+                child: InkWell(
+                 borderRadius: BorderRadius.circular(18),
+                 onTap: () => _details(j, e.key + 1),
+                 child: Panel(
                   padding: const EdgeInsets.all(14),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
@@ -909,6 +955,7 @@ class _FleetSchedulePageState extends State<FleetSchedulePage> {
                     if (j['arrivedUtc'] != null) Text('${tr('Arrived')} ${_hm(j['arrivedUtc'])} · ${_mins(j['minutesThere'] as num?)}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
                     if ((j['outcomeNote'] ?? '') != '') Text('${j['outcomeNote']}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
                   ]),
+                 ),
                 ),
               );
             }),
