@@ -8,13 +8,17 @@ on:
     branches: [main]
     paths: ['mobile/**', '.github/workflows/ios.yml']
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Build Mac: xcode-27 (all camera parts) or macos-latest (Xcode 26, when xcode-27 is not available)'
+        default: 'xcode-27'
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
