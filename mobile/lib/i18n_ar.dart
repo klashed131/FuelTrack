@@ -749,4 +749,10 @@ const arDict = <String, String>{
   'Follow the planned order, or tap "Go here next" on any donor who is ready now.': 'اتبع الترتيب المخطط، أو اضغط "اذهب إليه الآن" على أي متبرع جاهز الآن.',
   'this donor goes back to the list and you can come back later.': 'يعود هذا المتبرع إلى القائمة ويمكنك الرجوع إليه لاحقاً.',
   'The donor goes back to your list for today. Items already photographed are kept.': 'يعود المتبرع إلى قائمتك لهذا اليوم. تبقى المواد التي تم تصويرها محفوظة.',
+  // v0.13.34
+  'is less than the start reading': 'أقل من قراءة البداية',
+  'since the start, but the GPS shows about': 'منذ البداية، لكن نظام تحديد المواقع يُظهر حوالي',
+  'Is the number right?': 'هل الرقم صحيح؟',
+  'It is right': 'الرقم صحيح',
+  'Type the odometer number first.': 'اكتب رقم العداد أولاً.',
 };

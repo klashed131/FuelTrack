@@ -19,9 +19,35 @@ Future<OdometerCapture?> captureOdometer(BuildContext context,
     if (cap == null || !context.mounted) return cap;
     if (cap.photoPath == null) return cap;   // typed without a picture: nothing for Tarahum AI to check
     final checked = await _aiCheck(context, cap, (vehicle['odometerDigitCount'] as num?)?.toInt());
-    if (checked != null) return checked;
-    if (!context.mounted) return null;   // null = retake
+    if (!context.mounted) return null;
+    if (checked == null) continue;   // retake
+    if (await _sane(context, checked, lastKm, gpsKmSinceLast)) return checked;
+    if (!context.mounted) return null;
   }
+}
+
+/// v0.13.34: a number that cannot be right at the end (below the start, or far more km than were driven) is checked once.
+/// Typed numbers are checked too (they used to go straight through). True = use it, false = retake.
+Future<bool> _sane(BuildContext context, OdometerCapture cap, double? startKm, double? gpsKm) async {
+  if (startKm == null || startKm <= 0) return true;
+  final f = NumberFormat('#,##0');
+  final km = cap.confirmed - startKm;
+  String? why;
+  if (km < 0) {
+    why = '${f.format(cap.confirmed)} km ${tr('is less than the start reading')} (${f.format(startKm)} km).';
+  } else if (gpsKm != null && gpsKm >= 1 && km > gpsKm * 1.6 + 30) {
+    why = '${f.format(km)} km ${tr('since the start, but the GPS shows about')} ${f.format(gpsKm)} km.';
+  }
+  if (why == null) return true;
+  final ok = await showDialog<bool>(context: context, barrierDismissible: false, builder: (c) => AlertDialog(
+    title: Text(tr('Check the odometer')),
+    content: Text('$why ${tr('Is the number right?')}'),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Retake'))),
+      FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('It is right'))),
+    ],
+  ));
+  return ok == true;
 }
 
 /// Tarahum AI reads the odometer photo (about 5-15 s, can be skipped). Returns the capture to use, or null to retake.

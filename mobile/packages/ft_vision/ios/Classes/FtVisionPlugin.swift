@@ -85,7 +85,7 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       AVCaptureDevice.requestAccess(for: .video) { granted in
         DispatchQueue.main.async {
           if granted { FtVisionPlugin.topController()?.present(vc, animated: true) }
-          else { result(FlutterError(code: "camera", message: "Camera access is off. Open iPhone Settings → FuelTrack → Camera.", details: nil)) }
+          else { result(FlutterError(code: "camera", message: "Camera access is off. Open iPhone Settings → Tarahum Logistics → Camera.", details: nil)) }
         }
       }
     case "scanItems":
@@ -100,7 +100,7 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       AVCaptureDevice.requestAccess(for: .video) { granted in
         DispatchQueue.main.async {
           if granted { FtVisionPlugin.topController()?.present(vc, animated: true) }
-          else { result(FlutterError(code: "camera", message: "Camera access is off. Open iPhone Settings → FuelTrack → Camera.", details: nil)) }
+          else { result(FlutterError(code: "camera", message: "Camera access is off. Open iPhone Settings → Tarahum Logistics → Camera.", details: nil)) }
         }
       }
     default: // scanDocument
@@ -635,6 +635,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    UIApplication.shared.isIdleTimerDisabled = true   // v0.13.34: the screen stays on while reading the odometer
     if motion.isGyroAvailable { motion.gyroUpdateInterval = 1.0 / 30; motion.startGyroUpdates() }
     queue.async { if !self.session.isRunning { self.session.startRunning() } }
   }
@@ -1041,6 +1042,11 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   @objc private func onShutter() { finish(value: current, steady: false) }
   // v0.13.27: "Type it" keeps a photo of what the camera sees now (as proof) and opens the number to type, keyboard ready
   @objc private func onManual() { manual = true; finish(value: nil, steady: false, readPhoto: false) }
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    UIApplication.shared.isIdleTimerDisabled = false
+  }
+
   @objc private func onCancel() {
     queue.async { self.finished = true }
     motion.stopGyroUpdates()

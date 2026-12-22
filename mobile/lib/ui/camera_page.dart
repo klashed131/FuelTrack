@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../odometer_reader.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 /// Result of an odometer photo.
 class OdometerCapture {
@@ -276,13 +277,14 @@ class _ConfirmReadingState extends State<ConfirmReadingPage> {
           textAlign: TextAlign.center,
           decoration: InputDecoration(suffixText: 'km', border: OutlineInputBorder()),
         ),
-        if (r.expected != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Expected about ${r.expected!.toStringAsFixed(0)} km', textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2))),
+        if (r.expected != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${tr('Expected about')} ${r.expected!.toStringAsFixed(0)} ${tr('km')}', textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2))),
         const SizedBox(height: 24),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
           onPressed: () {
             final v = double.tryParse(_ctl.text);
-            if (v == null || v <= 0) return;
+            // v0.13.34: say why nothing happens (the button did nothing on an empty number)
+            if (v == null || v <= 0) { snack(context, 'Type the odometer number first.', error: true); return; }
             Navigator.pop(context, OdometerCapture(widget.photo, r.value, r.confidence, r.expected, v, widget.texts, widget.box));
           },
           child: const Text('Confirm reading', style: TextStyle(fontSize: 17)),
