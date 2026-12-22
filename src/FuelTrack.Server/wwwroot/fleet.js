@@ -40,6 +40,80 @@ async function pageFleet(el, _id, q) {
 // ---------------------------------------------------------------- today (supervisor dashboard)
 const LIVE_COLOR = { green: '#16a34a', yellow: '#f59e0b', red: '#ef4444' };
 const fxChip = (cls, text) => `<span class="fx-chip ${cls}">${esc(text)}</span>`;
+// ---------------------------------------------------------------- v0.13.35 (agreed 22 Dec 2026): donors on the Today map
+/** After this time (Dubai) a donor not visited yet is late: red pin and an alert for the office. */
+const LATE_AT = '11:30';
+const DONOR_STATES = {
+  waiting: { c: '#f59e0b', l: 'Waiting', g: '' },
+  late: { c: '#dc2626', l: 'Late', g: '' },
+  atdonor: { c: '#4f46e5', l: 'At the donor', g: '' },
+  collected: { c: '#16a34a', l: 'Collected', g: '✓' },
+  rejected: { c: '#ea580c', l: 'Rejected', g: '✕' },
+  moved: { c: '#2563eb', l: 'Rescheduled', g: '↻' },
+  cancelled: { c: '#64748b', l: 'Cancelled', g: '–' },
+};
+const REJECT_LABEL = { Damaged: 'Damaged', TooOld: 'Too old', NotFitToDistribute: 'Not fit to distribute', NotWorking: 'Not working', Other: 'Other' };
+const dubaiHM = () => new Date(Date.now() + 4 * 3600000).toISOString().slice(11, 16);
+/** Which colour a donor is on the map. */
+function donorState(j, today) {
+  switch (j.status) {
+    case 'Collected': return 'collected';
+    case 'Rejected': return 'rejected';
+    case 'Rescheduled': case 'NotAvailable': return 'moved';
+    case 'Cancelled': return 'cancelled';
+    case 'Arrived': case 'Loading': return 'atdonor';
+    default: return j.date < today || (j.date === today && dubaiHM() >= LATE_AT) ? 'late' : 'waiting';
+  }
+}
+const stateChip = (st, label) => `<span class="fx-st" style="--c:${DONOR_STATES[st].c}">${esc(tr(label || DONOR_STATES[st].l))}</span>`;
+const mapsLink = (j) => j.lat != null ? `https://www.google.com/maps/dir/?api=1&destination=${j.lat},${j.lng}` : j.mapLink || null;
+
+/** The card that opens when a donor's pin is clicked. Photos and items load into it afterwards. */
+function donorCard(j, st, stop, stops) {
+  const row = (k, v) => v ? `<div class="fx-pr"><span>${esc(tr(k))}</span><b>${v}</b></div>` : '';
+  const label = j.status === 'NotAvailable' ? 'Not available' : null;
+  const go = mapsLink(j);
+  const note = [j.outcomeNote, LANG === 'ar' ? j.outcomeNoteAr : null].filter(Boolean)[LANG === 'ar' && j.outcomeNoteAr ? 1 : 0] || j.outcomeNote;
+  let out = '';
+  if (st === 'collected') out = `<div class="fx-pbox ok"><b>${n0(j.itemsCollected || 0)} ${tr('items collected')}</b>${j.valueLowAed ? ` · ${n0(j.valueLowAed)} AED` : ''}${j.itemsRejected ? ` · ${n0(j.itemsRejected)} ${tr('rejected')}` : ''}</div>`;
+  if (st === 'rejected') out = `<div class="fx-pbox bad"><b>${tr('Reason')}: ${esc(tr(REJECT_LABEL[j.rejectReason] || 'Not given'))}</b>${note ? `<div>${esc(note)}</div>` : ''}</div>`;
+  if (st === 'moved') out = `<div class="fx-pbox info"><b>${j.rescheduleDate ? `${tr('New date')}: ${fmtDate(j.rescheduleDate + 'T08:00:00Z')}` : tr(label || 'Rescheduled')}</b>${note ? `<div>${esc(note)}</div>` : ''}</div>`;
+  if (st === 'cancelled') out = `<div class="fx-pbox mute"><b>${tr('Cancelled')}</b>${note ? `<div>${esc(note)}</div>` : ''}</div>`;
+  if (st === 'late') out = `<div class="fx-pbox bad"><b>${tr('Not collected by')} ${LATE_AT}</b><div>${tr('Stop')} ${stop} ${tr('of')} ${stops} ${tr('for the driver')}</div></div>`;
+  if (st === 'atdonor') out = `<div class="fx-pbox info"><b>${tr(j.status === 'Loading' ? 'Loading now' : 'Waiting for the donor')}</b>${j.stageMinutes != null ? ` · ${mins(j.stageMinutes)}` : ''}</div>`;
+  const times = [j.arrivedUtc ? `${tr('Arrived')} ${fmtTime(j.arrivedUtc)}` : '', j.doneUtc ? `${tr('Finished')} ${fmtTime(j.doneUtc)}` : '', j.minutesThere != null && j.doneUtc ? mins(j.minutesThere) + ' ' + tr('there') : ''].filter(Boolean).join(' · ');
+  return `<div class="fx-pc" style="--c:${DONOR_STATES[st].c}">
+    <div class="fx-ph"><div><small>${tr('Stop')} ${stop}/${stops}</small><h3>${esc(j.donorName)}</h3></div>${stateChip(st, label)}</div>
+    ${out}
+    <div class="fx-pg">
+      ${row('Address', esc(j.address || '—'))}
+      ${row('Phone', j.donorPhone ? `<a href="tel:${esc(j.donorPhone)}">${esc(j.donorPhone)}</a>` : '')}
+      ${row('Requested', esc(j.items || ''))}
+      ${row('Driver', j.driverName ? esc(j.driverName) + (j.driverPhone ? ` · <a href="tel:${esc(j.driverPhone)}">${tr('Call')}</a>` : '') : `<span class="bad">${tr('No driver')}</span>`)}
+      ${row('Van', esc(j.vehiclePlate || ''))}
+      ${row('Times', times)}
+      ${row('Notes', esc(j.notes || ''))}
+    </div>
+    <div class="fx-pphotos" data-ph="${j.id}"></div>
+    <div class="fx-pa">${go ? `<a href="${esc(go)}" target="_blank" rel="noopener">${tr('Directions')}</a>` : ''}${j.dayId ? `<a href="#/fleet?t=drivers&day=${j.dayId}">${tr('Open working day')} →</a>` : `<a href="#/fleet?t=schedule">${tr('Donor list')} →</a>`}</div>
+  </div>`;
+}
+
+/** Photos for a donor card: the driver's photo and photos of rejected items (rejected), or of what was collected. */
+async function donorPhotos(el, j, st) {
+  const box = el.querySelector(`[data-ph="${j.id}"]`);
+  if (!box || !['rejected', 'collected', 'atdonor'].includes(st)) return;
+  let items = [];
+  try { items = await api(`/api/fleet/jobs/${j.id}/items`); } catch { /* no items */ }
+  const pick = items.filter((i) => i.hasPhoto && (st === 'rejected' ? i.condition === 'Rejected' : i.condition !== 'Rejected'));
+  const seen = new Set(); const shots = [];
+  if (j.hasPhoto) shots.push({ src: `/api/fleet/photo/job/${j.id}`, cap: tr("Driver's photo") });
+  for (const i of pick) { if (seen.has(i.photoId || i.id)) continue; seen.add(i.photoId || i.id); shots.push({ src: `/api/fleet/photo/item/${i.id}`, cap: `${n0(i.count)} × ${i.category}` }); }
+  if (!shots.length) return;
+  box.innerHTML = `<div class="fx-pt">${tr(st === 'rejected' ? 'Rejected items' : 'Items')}</div><div class="fx-pimgs">${shots.slice(0, 6).map((s) => `<figure><img data-src="${s.src}" alt=""><figcaption>${esc(s.cap)}</figcaption></figure>`).join('')}</div>`;
+  loadPhotos(box);
+}
+
 const localDay = (utc) => new Date(toDate(utc).getTime() + 4 * 3600000).toISOString().slice(0, 10);
 
 /** v0.13.26 design C: map across the top with the day's numbers on it, then what needs attention, every van, today's donors,
@@ -63,6 +137,7 @@ async function fleetToday(box) {
   todays.filter((d) => d.status === 'Active' && d.live?.color && d.live.color !== 'green').forEach((d) => att.push({ lvl: d.live.color === 'red' ? 'bad' : 'warn', t: d.live.color === 'red' ? tr('Late or no signal') : tr('Behind plan'), s: `${d.vehicle?.plateNo || ''} · ${d.driverName || ''}${(d.live.reasons || [])[0] ? ' – ' + d.live.reasons[0] : ''}`, go: '#/fleet?t=drivers&day=' + d.id }));
   days.filter((d) => d.odometerOk === false).slice(0, 3).forEach((d) => att.push({ lvl: 'bad', t: tr('Odometer check'), s: `${d.vehicle?.plateNo || ''} · ${fmtDate(d.startUtc)} · ${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}`, go: '#/fleetday/' + d.id }));
   todays.forEach((d) => (d.attention || []).filter((a) => ['untested', 'waiting', 'nopin'].includes(a.kind)).forEach((a) => att.push({ lvl: 'warn', t: { untested: tr('Not tested'), waiting: tr('Waiting at donor'), nopin: tr('No map location') }[a.kind], s: `${d.driverName || ''}: ${a.text}`, go: '#/fleet?t=drivers&day=' + d.id })));
+  (sched.jobs || []).filter((j) => donorState(j, today) === 'late').forEach((j) => att.push({ lvl: 'bad', t: tr('Late donor'), s: `${j.donorName} · ${j.driverName || tr('no driver')}`, go: '#/fleet?t=schedule' }));
   const resch = (sched.jobs || []).filter((j) => j.status === 'Rescheduled');
   if (resch.length) att.push({ lvl: 'warn', t: tr('Rescheduled'), s: `${resch.length} ${tr('donor(s) need a new date')}`, go: '#/fleet?t=schedule' });
   const unassigned = (sched.jobs || []).filter((j) => !j.driverId && j.status === 'Pending');
@@ -86,9 +161,8 @@ async function fleetToday(box) {
   const vans = vehicles.filter((v) => v.isActive !== false || todays.some((d) => d.vehicle?.id === v.id));
 
   // today's donors in order
-  const dot = { Collected: '#16a34a', Arrived: '#4f46e5', Loading: '#4f46e5', Pending: '#cbd5e1', Rescheduled: '#f59e0b', NotAvailable: '#f59e0b', Rejected: '#ef4444', Cancelled: '#ef4444' };
-  const plan = (sched.jobs || []).map((j) => `<a class="fx-plan" href="${j.dayId ? '#/fleet?t=drivers&day=' + j.dayId : '#/fleet?t=schedule'}"><span class="fx-dot" style="background:${dot[j.status] || '#cbd5e1'}"></span><span class="fx-grow"><b>${esc(j.donorName)}</b><span class="muted small"> · ${esc(j.driverName || tr('no driver'))}</span></span>
-      <span class="small ${j.status === 'Collected' ? 'ok' : ['Rejected', 'Cancelled'].includes(j.status) ? 'bad' : ''}">${esc(tr((JOB_STATUS[j.status] || [, j.status])[1]))}${j.doneUtc ? ' ' + fmtTime(j.doneUtc) : j.arrivedUtc ? ' ' + fmtTime(j.arrivedUtc) : ''}</span></a>`).join('');
+  const plan = (sched.jobs || []).map((j) => `<a class="fx-plan" data-pin="${j.id}" href="${j.dayId ? '#/fleet?t=drivers&day=' + j.dayId : '#/fleet?t=schedule'}"><span class="fx-dot" style="background:${DONOR_STATES[donorState(j, today)].c}"></span><span class="fx-grow"><b>${esc(j.donorName)}</b><span class="muted small"> · ${esc(j.driverName || tr('no driver'))}</span></span>
+      ${(() => { const st = donorState(j, today); return stateChip(st, j.status === 'NotAvailable' ? 'Not available' : null) + (j.doneUtc ? ' <span class="small muted">' + fmtTime(j.doneUtc) + '</span>' : ''); })()}</a>`).join('');
 
   // collections per day (last 7 days)
   const week = [...Array(7)].map((_, i) => { const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() - 6 + i); return ymd(d); });
@@ -107,7 +181,9 @@ async function fleetToday(box) {
   box.innerHTML = `
     <section class="fx-hero"><div id="lmMap"></div>
       <div class="fx-kpis" id="fxKpis"></div>
-      <div class="fx-vans"><div class="fx-vans-h"><span class="ai-dot"></span> ${tr('Vans on the road')} <span class="small muted" id="lmAgo"></span></div><div id="lmList"></div></div></section>
+      <div class="fx-vans"><div class="fx-vans-h"><span class="ai-dot"></span> ${tr('Vans on the road')} <span class="small muted" id="lmAgo"></span></div><div id="lmList"></div></div>
+      <div class="fx-legend" id="fxLegend"></div></section>
+    <div class="fx-alerts" id="fxAlerts" aria-live="polite"></div>
     ${att.length ? `<section class="fx-card"><div class="fx-card-h"><h2>${tr('Needs your attention')} <span class="fx-count">${att.length}</span></h2></div>
       <div class="fx-att">${att.slice(0, 10).map((a) => `<a class="fx-att-i ${a.lvl}" href="${a.go}"><b>${esc(a.t)}</b><span>${esc(a.s)}</span></a>`).join('')}</div></section>` : ''}
     <div class="fx-grid3">
@@ -137,6 +213,61 @@ async function fleetToday(box) {
   if (map) { L.control.zoom({ position: 'bottomleft' }).addTo(map); addBaseMap(map); }
   else $('#lmMap').innerHTML = '<div class="empty">Map unavailable.</div>';
   const marks = {}; let fitted = false;
+  // v0.13.35: donor pins (colour by status), a filter by status, and an alert for each late donor
+  let jobsNow = sched.jobs || [];
+  const dmarks = {}; const hidden = new Set(JSON.parse(localStorage.getItem('fx-hide') || '[]'));
+  const stopOf = (j) => { const mine = jobsNow.filter((x) => x.driverId === j.driverId); return [mine.indexOf(j) + 1, mine.length]; };
+  const donorIcon = (j, st) => {
+    const [n] = stopOf(j);
+    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-dp ${st}" style="--c:${DONOR_STATES[st].c}"><svg viewBox="0 0 32 42" aria-hidden="true"><path d="M16 1C7.7 1 1 7.6 1 15.8 1 27 16 41 16 41s15-14 15-25.2C31 7.6 24.3 1 16 1z"/></svg><span>${DONOR_STATES[st].g || n}</span><em>${esc((j.donorName || '').split(' ')[0])}</em></div>` });
+  };
+  const openDonor = (j) => {
+    const m = dmarks[j.id]; if (!m || !map) return;
+    map.flyTo(m.getLatLng(), Math.max(map.getZoom(), 15), { duration: .7 });
+    setTimeout(() => m.openPopup(), 750);
+  };
+  const drawDonors = () => {
+    if (!map) return;
+    const counts = {}; const seenIds = new Set();
+    jobsNow.forEach((j) => {
+      const st = donorState(j, today); counts[st] = (counts[st] || 0) + 1;
+      if (j.lat == null || j.lng == null) return;
+      seenIds.add(j.id);
+      const show = !hidden.has(st);
+      let m = dmarks[j.id];
+      if (!m) {
+        m = dmarks[j.id] = L.marker([j.lat, j.lng], { icon: donorIcon(j, st), riseOnHover: true, keyboard: true, title: j.donorName })
+          .bindPopup('', { className: 'fx-pop', maxWidth: 340, minWidth: 300, autoPanPaddingTopLeft: [20, 120] });
+        m.on('popupopen', (e) => { const jj = jobsNow.find((x) => x.id === j.id) || j; const s2 = donorState(jj, today); const [n, of] = stopOf(jj); e.popup.setContent(donorCard(jj, s2, n, of)); donorPhotos(e.popup.getElement(), jj, s2); });
+      }
+      if (m._st !== st) { m.setIcon(donorIcon(j, st)); m._st = st; m.setZIndexOffset(st === 'late' ? 900 : st === 'atdonor' ? 800 : st === 'waiting' ? 700 : 0); }
+      m.setLatLng([j.lat, j.lng]);
+      if (show && !map.hasLayer(m)) m.addTo(map); else if (!show && map.hasLayer(m)) map.removeLayer(m);
+    });
+    Object.keys(dmarks).forEach((k) => { if (!seenIds.has(k)) { map.removeLayer(dmarks[k]); delete dmarks[k]; } });
+    const noPin = jobsNow.filter((j) => j.lat == null).length;
+    $('#fxLegend').innerHTML = Object.keys(DONOR_STATES).filter((k) => counts[k]).map((k) => `<button class="${hidden.has(k) ? 'off' : ''}" data-st="${k}" aria-pressed="${!hidden.has(k)}" style="--c:${DONOR_STATES[k].c}"><i></i>${esc(tr(DONOR_STATES[k].l))} <b>${counts[k]}</b></button>`).join('')
+      + (noPin ? `<a class="fx-lg-np" href="#/fleet?t=schedule">${noPin} ${tr('without a map location')}</a>` : '');
+    $$('[data-st]', $('#fxLegend')).forEach((b) => b.onclick = () => { const k = b.dataset.st; hidden.has(k) ? hidden.delete(k) : hidden.add(k); localStorage.setItem('fx-hide', JSON.stringify([...hidden])); drawDonors(); });
+  };
+  map?.on('zoomend', () => $('#lmMap').classList.toggle('fx-far', map.getZoom() < 13));
+  // one alert per late donor (once each, until dismissed); the office sees who, where and which driver
+  const lateKey = 'fx-late-' + today;
+  const lateAlerts = () => {
+    const done = new Set(JSON.parse(localStorage.getItem(lateKey) || '[]'));
+    const late = jobsNow.filter((j) => donorState(j, today) === 'late' && !done.has(j.id));
+    const box2 = $('#fxAlerts'); if (!box2) return;
+    box2.innerHTML = late.slice(0, 3).map((j) => { const [n, of] = stopOf(j); return `<div class="fx-alert" role="alert">
+      <div class="fx-alert-h"><span>!</span><b>${tr('Late donor')} – ${tr('not collected by')} ${LATE_AT}</b><button class="fx-x" data-dis="${j.id}" aria-label="${esc(tr('Dismiss'))}">×</button></div>
+      <div class="fx-alert-b"><b>${esc(j.donorName)}</b>${j.address ? ` · ${esc(j.address)}` : ''}${j.donorPhone ? `<div><a href="tel:${esc(j.donorPhone)}">${esc(j.donorPhone)}</a></div>` : ''}
+        <div class="muted">${j.driverName ? `${tr('Driver')}: ${esc(j.driverName)}${j.vehiclePlate ? ' · ' + esc(j.vehiclePlate) : ''} · ${tr('stop')} ${n}/${of}` : tr('No driver assigned')}</div>
+        ${j.items ? `<div class="muted">${tr('Requested')}: ${esc(j.items)}</div>` : ''}</div>
+      <div class="fx-alert-a">${j.lat != null ? `<button class="fx-b" data-show="${j.id}">${tr('Show on map')}</button>` : ''}${j.driverPhone ? `<a class="fx-b" href="tel:${esc(j.driverPhone)}">${tr('Call driver')}</a>` : ''}<button class="fx-b" data-dis="${j.id}">${tr('Dismiss')}</button></div></div>`; }).join('')
+      + (late.length > 3 ? `<div class="fx-alert more"><a href="#/fleet?t=schedule">${late.length - 3} ${tr('more late donors')} →</a></div>` : '');
+    $$('[data-dis]', box2).forEach((b) => b.onclick = () => { done.add(b.dataset.dis); localStorage.setItem(lateKey, JSON.stringify([...done])); lateAlerts(); });
+    $$('[data-show]', box2).forEach((b) => b.onclick = () => { const j = jobsNow.find((x) => x.id === b.dataset.show); if (j) { $('#lmMap').scrollIntoView({ behavior: 'smooth', block: 'center' }); openDonor(j); } });
+  };
+  $$('[data-pin]', box).forEach((a) => a.onclick = (e) => { const j = jobsNow.find((x) => x.id === a.dataset.pin); if (j?.lat != null && map) { e.preventDefault(); $('#lmMap').scrollIntoView({ behavior: 'smooth', block: 'center' }); openDonor(j); } });
   const icon = (d) => {
     const c = LIVE_COLOR[d.live?.color || 'green'];
     const h = d.live?.heading;
@@ -148,8 +279,9 @@ async function fleetToday(box) {
     const all = todays.length ? todays : live;
     const done = all.reduce((a, d) => a + (d.collected || 0), 0), totalJobs = Math.max(all.reduce((a, d) => a + (d.jobsTotal || 0), 0), (sched.jobs || []).length);
     const late = live.filter((d) => d.live?.color && d.live.color !== 'green').length;
+    const lateN = jobsNow.filter((j) => donorState(j, today) === 'late').length;
     $('#fxKpis').innerHTML = `<a class="fx-kpi" href="#/fleet?t=drivers"><span>${tr('Vans out')}</span><b>${live.length}</b><em class="${late ? 'warn' : 'ok'}">● ${late ? late + ' ' + tr('need attention') : tr('all on time')}</em></a>
-      <a class="fx-kpi" href="#/fleet?t=schedule"><span>${tr('Donors collected')}</span><b>${done}<small>/${totalJobs}</small></b><i><s style="width:${totalJobs ? Math.round(100 * done / totalJobs) : 0}%"></s></i></a>
+      <a class="fx-kpi" href="#/fleet?t=schedule"><span>${tr('Donors collected')}</span><b>${done}<small>/${totalJobs}</small></b><i><s style="width:${totalJobs ? Math.round(100 * done / totalJobs) : 0}%"></s></i>${lateN ? `<em class="bad">● ${lateN} ${tr('late')}</em>` : ''}</a>
       <a class="fx-kpi" href="#/fleet?t=drivers"><span>${tr('Items today')}</span><b>${n0(all.reduce((a, d) => a + (d.itemsCollected || 0), 0))}</b><em>${n0(all.reduce((a, d) => a + (d.itemsRejected || 0), 0))} ${tr('rejected')}</em></a>
       <a class="fx-kpi hi" href="#/fleet?t=reports&k=summary"><span>${tr('Value this month')}</span><b>${monthValue >= 10000 ? n1(monthValue / 1000) + 'k' : n0(monthValue)}</b><em>${tr('AED, estimated')}</em></a>`;
     $('#lmList').innerHTML = live.length ? [...live].sort((a, b) => ({ red: 0, yellow: 1 }[a.live?.color] ?? 2) - ({ red: 0, yellow: 1 }[b.live?.color] ?? 2)).map((d) => `<div class="fx-van" data-fly="${d.id}">
@@ -172,12 +304,21 @@ async function fleetToday(box) {
     Object.keys(marks).forEach((k) => { if (!seen.has(k)) { if (marks[k]._next) map.removeLayer(marks[k]._next); map.removeLayer(marks[k]); delete marks[k]; } });
     const pts = live.filter((d) => d.last).map((d) => [d.last.lat, d.last.lng]);
     const wide = window.innerWidth > 980, rtl = document.documentElement.dir === 'rtl';
+    drawDonors();
+    pts.push(...jobsNow.filter((j) => j.lat != null).map((j) => [j.lat, j.lng]));
     if (!fitted && pts.length) { map.fitBounds(pts, { paddingTopLeft: [wide && !rtl ? 420 : 40, 60], paddingBottomRight: [wide && rtl ? 420 : 40, 60].map((x, i) => i === 0 && wide ? Math.max(x, 320) : x), maxZoom: 14 }); fitted = true; }
   };
   let last = Date.now();
-  const load = async () => { try { draw(await api('/api/fleet/live')); last = Date.now(); } catch { /* keep the last picture */ } };
+  const load = async () => {
+    try {
+      const [live, sc] = await Promise.all([api('/api/fleet/live'), api(`/api/fleet/schedule?date=${today}`).catch(() => null)]);
+      if (sc) jobsNow = sc.jobs || [];
+      draw(live); last = Date.now(); lateAlerts();
+    } catch { /* keep the last picture */ }
+  };
   await load();
   const tick = setInterval(() => { if (!document.body.contains(box)) { clearInterval(tick); clearInterval(ago); return; } load(); }, 20000);
+  setTimeout(lateAlerts, 0);
   const ago = setInterval(() => { const e = $('#lmAgo'); if (e) e.textContent = `· ${tr('updated')} ${Math.round((Date.now() - last) / 1000)} s`; }, 1000);
 }
 

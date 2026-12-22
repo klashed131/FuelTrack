@@ -72,7 +72,23 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         else q = q.Where(j => j.DriverId == me.Id);
         var jobs = await q.OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).ToListAsync(ct);
         var names = await NamesAsync(jobs.Where(j => j.DriverId != null).Select(j => j.DriverId!.Value), ct);
-        return Ok(new { date = d.ToString("yyyy-MM-dd"), jobs = jobs.Select(j => JobDto(j, names)) });
+        // v0.13.35: items, value and the driver's phone per donor (for the donor cards on the Today map)
+        var ids = jobs.Select(j => j.Id).ToList();
+        var items = await db.FleetItems.AsNoTracking().Where(i => ids.Contains(i.JobId)).ToListAsync(ct);
+        var drvIds = jobs.Where(j => j.DriverId != null).Select(j => j.DriverId!.Value).Distinct().ToList();
+        var phones = await db.Employees.AsNoTracking().Where(e => drvIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.Phone, ct);
+        var vehIds = jobs.Where(j => j.VehicleId != null).Select(j => j.VehicleId!.Value).Distinct().ToList();
+        var plates = await db.FleetVehicles.AsNoTracking().Where(v => vehIds.Contains(v.Id)).ToDictionaryAsync(v => v.Id, v => v.PlateNo, ct);
+        return Ok(new
+        {
+            date = d.ToString("yyyy-MM-dd"),
+            jobs = jobs.Select(j => new
+            {
+                job = JobDto(j, names, items),
+                driverPhone = IsOffice(me) && j.DriverId is Guid dp ? phones.GetValueOrDefault(dp) : null,
+                vehiclePlate = j.VehicleId is Guid vp ? plates.GetValueOrDefault(vp) : null,
+            }).Select(x => Merge(x.job, x.driverPhone, x.vehiclePlate)),
+        });
     }
 
     // ------------------------------------------------------------------ lists for the start screen
@@ -695,6 +711,16 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     {
         var l = ids.Distinct().ToList();
         return l.Count == 0 ? new() : await db.Employees.AsNoTracking().Where(e => l.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+    }
+
+    /// <summary>The job's fields plus the driver's phone and the van's plate, as one JSON object.</summary>
+    private static Dictionary<string, object?> Merge(object job, string? driverPhone, string? vehiclePlate)
+    {
+        var o = System.Text.Json.JsonSerializer.SerializeToElement(job, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var dict = new Dictionary<string, object?>();
+        foreach (var p in o.EnumerateObject()) dict[p.Name] = p.Value.Clone();
+        dict["driverPhone"] = driverPhone; dict["vehiclePlate"] = vehiclePlate;
+        return dict;
     }
 
     private object JobDto(FleetJob j, Dictionary<Guid, string> names, List<FleetItem>? items = null)
