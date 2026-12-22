@@ -41,6 +41,25 @@ class Notify {
 
   static Future<void> show(int id, String title, String body) => plugin.show(id, tr(title), tr(body), _details);
 
+  static Future<void> _lock = Future.value();
+  /// v0.13.35: a notice from the office pops up on the phone once only. Every check (bell, Today, fleet) uses this one list,
+  /// one check at a time, and a notice keeps one phone id, so it replaces itself instead of stacking.
+  static Future<void> once(Map<String, dynamic> n) {
+    final run = _lock.then((_) async {
+      final id = '${n['id']}';
+      final seen = ((await LocalDb.get('alerted') as List?)?.cast<String>() ?? <String>[]).toList();
+      if (seen.contains(id)) return;
+      seen.add(id);
+      await LocalDb.put('alerted', seen.length > 500 ? seen.sublist(seen.length - 500) : seen);
+      final link = '${n['link'] ?? ''}';
+      // the same donor keeps the same phone alert: a change replaces the older alert
+      final key = link.startsWith('fleet:') ? link : id;
+      try { await show(1000 + (key.hashCode & 0x7fff), '${n['title']}', '${n['body']}'); } catch (_) {}
+    });
+    _lock = run.catchError((_) {});
+    return run;
+  }
+
   /// Re-armed every time the car moves. If the car stops moving, it fires after [minutes].
   static Future<void> armIdle(int minutes) async {
     await plugin.cancel(idleId);

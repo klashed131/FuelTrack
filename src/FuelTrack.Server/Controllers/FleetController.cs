@@ -561,7 +561,10 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var when = job.Date == Today() ? "today" : job.Date == Today().AddDays(1) ? "tomorrow" : job.Date.ToString("ddd d MMM", System.Globalization.CultureInfo.InvariantCulture);
         var body = $"{job.DonorName} · {when}" + (string.IsNullOrWhiteSpace(job.Address) ? "" : $" · {job.Address}") +
                    (string.IsNullOrWhiteSpace(job.Items) ? "" : $" · {job.Items}") + (extra is null ? "" : $" · {extra}");
-        audit.Notify(id, null, title, body.Length > 480 ? body[..480] : body, $"fleet:{job.Id}");
+        // v0.13.35: one notice per donor for the driver: an older unread notice about the same donor is replaced, not repeated
+        var link = $"fleet:{job.Id}";
+        foreach (var n in db.Notifications.Where(n => n.RecipientId == id && n.Link == link && !n.IsRead).ToList()) db.Notifications.Remove(n);
+        audit.Notify(id, null, title, body.Length > 480 ? body[..480] : body, link);
     }
 
     [HttpPut("jobs/{id:guid}")]

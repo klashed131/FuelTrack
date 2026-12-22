@@ -276,12 +276,7 @@ class FleetAlerts {
   static Future<List<Map<String, dynamic>>> check() async {
     final list = (await Api.get('/api/notifications') as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
     final fresh = list.where((n) => n['isRead'] != true && '${n['link'] ?? ''}'.startsWith('fleet:')).toList();
-    final seen = Set<String>.from((await LocalDb.get('fleet_alerted') as List?)?.cast<String>() ?? const []);
-    for (final n in fresh.where((n) => !seen.contains(n['id']))) {
-      try { await Notify.show(2000 + seen.length % 500, '${n['title']}', '${n['body']}'); } catch (_) {}
-      seen.add(n['id'] as String);
-    }
-    await LocalDb.put('fleet_alerted', seen.toList());
+    for (final n in fresh) { await Notify.once(n); }   // v0.13.35: once per notice, shared with the bell's check
     return fresh;
   }
 
