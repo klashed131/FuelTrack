@@ -12,6 +12,32 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.13.39 donor sections / selection
+  'selected': 'محدد',
+  'Keep driver': 'إبقاء السائق',
+  'Apply': 'تطبيق',
+  'Cancel donors': 'إلغاء المتبرعين',
+  'Rescheduled / not available': 'أعيدت جدولته / غير متوفر',
+  'Select all': 'تحديد الكل',
+  'Select': 'تحديد',
+  'Cancel donor': 'إلغاء المتبرع',
+  'Close donor': 'إغلاق المتبرع',
+  'What happened': 'ماذا حدث',
+  'Reason for rejection': 'سبب الرفض',
+  'Why is it cancelled?': 'لماذا أُلغي؟',
+  'Reason / note': 'السبب / ملاحظة',
+  'The driver sees this': 'يراها السائق',
+  'is told, and the donor leaves his list.': 'سيتم إبلاغه، ويُزال المتبرع من قائمته.',
+  'No driver is assigned.': 'لا يوجد سائق معيّن.',
+  'Write the reason.': 'اكتب السبب.',
+  'Choose the new date.': 'اختر الموعد الجديد.',
+  'Donor cancelled': 'تم إلغاء المتبرع',
+  'Donor closed': 'تم إغلاق المتبرع',
+  'Choose a driver or a date.': 'اختر سائقاً أو تاريخاً.',
+  'donors updated': 'متبرعين تم تحديثهم',
+  'already started, not changed': 'بدأ العمل عليهم، لم يتغيروا',
+  'Why are they cancelled?': 'لماذا أُلغيت؟',
+  'donors cancelled': 'متبرعين تم إلغاؤهم',
   // v0.13.35 donors on the map
   'Full screen': 'ملء الشاشة', 'Exit full screen': 'الخروج من ملء الشاشة',
   'At the donor': 'عند المتبرع',

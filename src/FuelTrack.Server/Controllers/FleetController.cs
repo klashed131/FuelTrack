@@ -422,6 +422,9 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (!Enum.TryParse<FleetJobStatus>(r.Status, true, out var st) || st is FleetJobStatus.Pending or FleetJobStatus.Arrived)
             return BadRequest(new { message = "Choose what happened." });
         var wasOpen = job.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading;
+        // v0.13.39: the office (admin / supervisor) can close or cancel a donor; it says why, and the driver is told
+        var byOffice = IsOffice(me) && job.DriverId != me.Id;
+        if (byOffice && string.IsNullOrWhiteSpace(r.Note) && st != FleetJobStatus.Collected) return BadRequest(new { message = "Write the reason." });
         if (job.Status == FleetJobStatus.Rescheduled && !string.Equals(r.Status, "Rescheduled", StringComparison.OrdinalIgnoreCase)) await DropRescheduleCopyAsync(job, ct);
         job.Status = st; job.DoneUtc = DateTime.UtcNow;
         if (!string.IsNullOrWhiteSpace(r.Note)) { job.OutcomeNote = r.Note.Trim(); job.OutcomeNoteAr = null; }
@@ -449,7 +452,9 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (photo is not null) { await using var s = photo.OpenReadStream(); job.OutcomePhotoPath = (await files.SaveAsync("fleet", Guid.NewGuid(), s)).path; }
         job.DayId ??= await db.FleetDays.Where(d => d.DriverId == me.Id && d.Status == FleetDayStatus.Active).Select(d => (Guid?)d.Id).FirstOrDefaultAsync(ct);
         job.UpdatedUtc = DateTime.UtcNow;
-        audit.Log(me.Id, "FleetJob" + st, nameof(FleetJob), job.Id, job.OutcomeNote);
+        audit.Log(me.Id, "FleetJob" + st + (byOffice ? "ByOffice" : ""), nameof(FleetJob), job.Id, job.OutcomeNote);
+        if (byOffice && wasOpen)
+            TellDriver(job.DriverId, st == FleetJobStatus.Cancelled ? "Collection cancelled by the office" : $"The office closed this donor: {StatusWord(st)}", job, job.OutcomeNote);
         if (wasOpen && job.DayId is Guid dayId && job.LegStartUtc is DateTime legStart)
             job.LegActualKm = await fleet.GpsKmAsync(dayId, legStart, job.ArrivedUtc ?? job.DoneUtc.Value, ct);
         await db.SaveChangesAsync(ct);
@@ -555,6 +560,54 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
 
     /// <summary>v0.13.4: the driver (and the day's helpers see it in the schedule) is told about a new or changed collection,
     /// with the details. Shown in the app's bell, as a banner on Today and as a phone alert while the app is active.</summary>
+    private static string StatusWord(FleetJobStatus s) => s switch
+    {
+        FleetJobStatus.Collected => "collected", FleetJobStatus.Rejected => "rejected", FleetJobStatus.NotAvailable => "not available",
+        FleetJobStatus.Rescheduled => "rescheduled", FleetJobStatus.Cancelled => "cancelled", _ => s.ToString().ToLowerInvariant(),
+    };
+
+    public record BulkJobs(List<Guid> Ids, bool SetDriver, Guid? DriverId, string? Date);
+
+    /// <summary>v0.13.39: several donors not visited yet get a driver and / or a date at once. Each driver gets ONE notice listing
+    /// his new donors (and one when donors are taken from him), not one per donor.</summary>
+    [HttpPost("jobs/bulk")]
+    public async Task<IActionResult> Bulk([FromBody] BulkJobs r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var date = string.IsNullOrWhiteSpace(r.Date) ? null : ParseDate(r.Date);
+        if (!string.IsNullOrWhiteSpace(r.Date) && date is null) return BadRequest(new { message = "Choose a valid date." });
+        if (!r.SetDriver && date is null) return BadRequest(new { message = "Choose a driver or a date." });
+        if (r.SetDriver && r.DriverId is Guid dv && !await db.Employees.AnyAsync(e => e.Id == dv && e.IsActive, ct)) return BadRequest(new { message = "Driver not found." });
+        var jobs = await db.FleetJobs.Where(j => r.Ids.Contains(j.Id)).ToListAsync(ct);
+        var skipped = jobs.Count(j => j.Status != FleetJobStatus.Pending);
+        var gained = new Dictionary<Guid, List<FleetJob>>(); var lost = new Dictionary<Guid, List<FleetJob>>();
+        var changed = 0;
+        foreach (var j in jobs.Where(j => j.Status == FleetJobStatus.Pending))
+        {
+            var oldDrv = j.DriverId; var oldDate = j.Date;
+            var newDrv = r.SetDriver ? r.DriverId : j.DriverId; var newDate = date ?? j.Date;
+            if (newDrv == oldDrv && newDate == oldDate) continue;
+            j.DriverId = newDrv; j.Date = newDate; j.DayId = null; j.Sequence = 0; j.UpdatedUtc = DateTime.UtcNow;
+            await LinkToRunningDayAsync(j, ct);
+            if (oldDrv is Guid o && o != newDrv) (lost.TryGetValue(o, out var l) ? l : lost[o] = new()).Add(j);
+            if (newDrv is Guid n) (gained.TryGetValue(n, out var g) ? g : gained[n] = new()).Add(j);
+            changed++;
+        }
+        string When(DateOnly d) => d == Today() ? "today" : d == Today().AddDays(1) ? "tomorrow" : d.ToString("ddd d MMM", System.Globalization.CultureInfo.InvariantCulture);
+        string List(List<FleetJob> js) { var t = string.Join(" · ", js.Take(8).Select(j => $"{j.DonorName} ({When(j.Date)})")); return js.Count > 8 ? t + $" · +{js.Count - 8} more" : t; }
+        foreach (var (drv, js) in gained)
+        {
+            foreach (var j in js) foreach (var n in db.Notifications.Where(n => n.RecipientId == drv && n.Link == $"fleet:{j.Id}" && !n.IsRead).ToList()) db.Notifications.Remove(n);
+            audit.Notify(drv, null, js.Count == 1 ? "New collection for you" : $"{js.Count} collections for you", List(js), js.Count == 1 ? $"fleet:{js[0].Id}" : $"fleet:list:{DateTime.UtcNow.Ticks}");
+        }
+        foreach (var (drv, js) in lost)
+            audit.Notify(drv, null, js.Count == 1 ? "A collection was moved to another driver" : $"{js.Count} collections moved to another driver", List(js), $"fleet:list:{DateTime.UtcNow.Ticks}");
+        audit.Log(me.Id, "FleetJobsBulk", nameof(FleetJob), null, $"{changed} donors · driver {(r.SetDriver ? r.DriverId?.ToString() ?? "none" : "kept")} · date {date?.ToString() ?? "kept"}");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { changed, skipped });
+    }
+
     private void TellDriver(Guid? driverId, string title, FleetJob job, string? extra = null)
     {
         if (driverId is not Guid id) return;

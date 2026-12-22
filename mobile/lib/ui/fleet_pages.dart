@@ -385,7 +385,7 @@ class _FleetDayPageState extends State<FleetDayPage> {
               child: Text('Other stops today', style: TextStyle(fontWeight: FontWeight.w800, color: Brand.ink2))),
           if (driver && rest.any((j) => j['status'] == 'Pending')) const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 10),
               child: Text('Follow the planned order, or tap "Go here next" on any donor who is ready now.', style: TextStyle(color: Brand.ink2, fontSize: 12.5))),
-          ...rest.map((j) => _jobCard(jobs.indexOf(j) + 1, j, driver)),
+          ...statusSections(rest, (j) => _jobCard(jobs.indexOf(j) + 1, j, driver)),
           const SizedBox(height: 18),
           if (driver)
             OutlinedButton.icon(
@@ -934,8 +934,8 @@ class _FleetSchedulePageState extends State<FleetSchedulePage> {
                 )),
           if (_jobs != null && _jobs!.isEmpty) const Panel(child: Text('No collections planned for you on this day.', style: TextStyle(color: Brand.ink2))),
           if (_jobs != null)
-            ..._jobs!.asMap().entries.map((e) {
-              final j = e.value;
+            ...statusSections(_jobs!, (j) {
+              final e = MapEntry(_jobs!.indexOf(j), j);
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 // v0.13.38: a planned donor opens (any day) - details, call and directions
@@ -1243,4 +1243,40 @@ class _NetPhotoState extends State<_NetPhoto> {
           builder: (_, s) => s.hasData ? Image.memory(Uint8List.fromList(s.data!), fit: BoxFit.cover) : Container(color: Brand.line),
         )),
       );
+}
+
+
+// v0.13.39 (agreed 22 Dec 2026): donors shown in sections by status (under way, waiting, collected, rejected,
+// rescheduled / not available, cancelled), each with its count, instead of one mixed list
+const _groups = [
+  ('Under way', ['Arrived', 'Loading'], Color(0xFF4F46E5)),
+  ('Waiting', ['Pending'], Color(0xFFF59E0B)),
+  ('Collected', ['Collected'], Color(0xFF16A34A)),
+  ('Rejected', ['Rejected'], Color(0xFFEA580C)),
+  ('Rescheduled / not available', ['Rescheduled', 'NotAvailable'], Color(0xFF2563EB)),
+  ('Cancelled', ['Cancelled'], Color(0xFF64748B)),
+];
+
+List<Widget> statusSections(List<Map<String, dynamic>> jobs, Widget Function(Map<String, dynamic> j) card) {
+  final out = <Widget>[];
+  for (final g in _groups) {
+    final list = jobs.where((j) => g.$2.contains(j['status'])).toList();
+    if (list.isEmpty) continue;
+    out.add(Padding(
+      padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+      child: Row(children: [
+        Container(width: 10, height: 10, decoration: BoxDecoration(color: g.$3, shape: BoxShape.circle)),
+        const SizedBox(width: 8),
+        Text(tr(g.$1), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: g.$3)),
+        const SizedBox(width: 6),
+        Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+            decoration: BoxDecoration(color: g.$3.withOpacity(.12), borderRadius: BorderRadius.circular(99)),
+            child: Text('${list.length}', style: TextStyle(fontWeight: FontWeight.w800, color: g.$3))),
+      ]),
+    ));
+    out.addAll(list.map(card));
+  }
+  // anything with a status not in the groups is still shown
+  out.addAll(jobs.where((j) => !_groups.any((g) => g.$2.contains(j['status']))).map(card));
+  return out;
 }

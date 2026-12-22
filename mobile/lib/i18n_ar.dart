@@ -759,4 +759,6 @@ const arDict = <String, String>{
   'Address': 'العنوان',
   'Phone': 'الهاتف',
   'Notes': 'ملاحظات',
+  'Under way': 'قيد التنفيذ',
+  'Rescheduled / not available': 'أعيدت جدولته / غير متوفر',
 };

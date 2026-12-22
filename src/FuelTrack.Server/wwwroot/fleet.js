@@ -43,6 +43,7 @@ const fxChip = (cls, text) => `<span class="fx-chip ${cls}">${esc(text)}</span>`
 // ---------------------------------------------------------------- v0.13.35 (agreed 22 Dec 2026): donors on the Today map
 /** After this time (Dubai) a donor not visited yet is late: red pin and an alert for the office. */
 const LATE_AT = '11:30';
+const IS_OFFICE_UI = () => isFleetOffice();
 const DONOR_STATES = {
   waiting: { c: '#f59e0b', l: 'Waiting', g: '' },
   late: { c: '#dc2626', l: 'Late', g: '' },
@@ -95,6 +96,7 @@ function donorCard(j, st, stop, stops) {
       ${row('Notes', esc(j.notes || ''))}
     </div>
     <div class="fx-pphotos" data-ph="${j.id}"></div>
+    ${IS_OFFICE_UI() && OPEN_ST.includes(j.status) ? `<div class="fx-pa fx-office"><button class="fx-b" data-mclose="${j.id}">${tr('Close donor')}</button><button class="fx-b bad" data-mcancel="${j.id}">${tr('Cancel donor')}</button></div>` : ''}
     <div class="fx-pa">${go ? `<a href="${esc(go)}" target="_blank" rel="noopener">${tr('Directions')}</a>` : ''}${j.dayId ? `<a href="#/fleet?t=drivers&day=${j.dayId}">${tr('Open working day')} →</a>` : `<a href="#/fleet?t=schedule">${tr('Donor list')} →</a>`}</div>
   </div>`;
 }
@@ -232,6 +234,9 @@ async function fleetToday(box) {
     const [n, of] = stopOf(jj);
     $('#lmList').hidden = true; $('#lmHead').hidden = true; $('#lmDonor').hidden = false;
     const body = $('#lmDonorBody'); body.innerHTML = donorCard(jj, st, n, of); donorPhotos(body, jj, st);
+    const reload = async () => { try { const sc = await api(`/api/fleet/schedule?date=${today}`); jobsNow = sc.jobs || []; drawDonors(); showDonor(jj, true); } catch { /* next refresh */ } };
+    $('[data-mclose]', body)?.addEventListener('click', () => closeJobModal(jj, false, reload));
+    $('[data-mcancel]', body)?.addEventListener('click', () => closeJobModal(jj, true, reload));
     Object.entries(dmarks).forEach(([k, mk]) => mk.getElement()?.classList.toggle('fx-picked', k === jj.id));
   };
   const closeDonor = () => { picked = null; $('#lmList').hidden = false; $('#lmHead').hidden = false; $('#lmDonor').hidden = true; Object.values(dmarks).forEach((mk) => mk.getElement()?.classList.remove('fx-picked')); };
@@ -494,21 +499,50 @@ async function fleetSchedule(box, q, office) {
       <span class="chip ${when === 'Today' ? 'ok' : 'info'}">${when}</span>
       ${office ? `<select id="drv"><option value="">All drivers</option>${drivers.map((d) => opt(d.id, d.fullName, driver)).join('')}</select><div class="spacer"></div><button id="tpl">Excel template</button><button id="upload">Upload Excel</button><input type="file" id="xl" accept=".xlsx,.csv" hidden><button class="primary" id="addJob">+ Add donor</button>` : ''}
     </div></div>
-    <div class="card"><div class="table-wrap"><table><thead><tr><th>#</th><th>Donor</th><th>Items</th>${office ? '<th>Driver</th>' : ''}<th>Status</th><th>Arrived</th><th>Time there</th><th>Note</th></tr></thead>
-    <tbody>${res.jobs.length ? res.jobs.map((j, i) => `<tr class="${office ? 'click' : ''}" data-job="${j.id}"><td>${i + 1}</td>
-      <td><b>${esc(j.donorName)}</b><div class="small muted"><bdi dir="ltr">${esc(j.donorPhone || '')}</bdi> ${j.address ? '· ' + esc(j.address) : ''}</div>${j.mapLink ? `<a class="small" href="${esc(j.mapLink)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Map</a>` : ''}${j.pinCorrected ? ' <span class="chip info small" title="The pin was moved to where the van stopped on an earlier visit">Pin corrected</span>' : ''}</td>
-      <td class="small">${esc(j.items || '—')}</td>${office ? `<td>${esc(j.driverName || '— not assigned —')}</td>` : ''}
-      <td>${jobChip(j.status)}${j.vehicleFull === true ? ' <span class="chip bad">Vehicle full</span>' : ''}${j.rescheduleDate ? `<div class="small muted">to ${esc(j.rescheduleDate)}</div>` : ''}</td>
-      <td class="small">${j.arrivedUtc ? fmtTime(j.arrivedUtc) + (j.arrivedDistanceM != null ? `<div class="${j.arrivedDistanceM > 300 ? 'bad' : 'muted'}">${n0(j.arrivedDistanceM)} m from donor</div>` : '') : '—'}</td>
-      <td>${mins(j.minutesThere)}${j.waitingMinutes != null ? `<div class="small muted">waited ${mins(j.waitingMinutes)}</div>` : ''}</td><td class="small">${esc(noteOf(j) || j.notes || '')}${j.hasPhoto ? ` <a href="#" data-ph="${j.id}">Photo</a>` : ''}${j.itemsCollected ? `<div>${n0(j.itemsCollected)} items · ${aed(j.valueLowAed)} AED (est.)</div>` : ''}</td></tr>`).join('')
-      : `<tr><td colspan="8" class="empty">${office ? 'No donors planned for this day.' : 'No collections planned for you on this day.'}</td></tr>`}</tbody></table></div></div>`;
+    ${office ? `<div class="sel-bar" id="selBar" hidden><b id="selN">0</b> ${tr('selected')}
+      <select id="bDrv"><option value="">${tr('Keep driver')}</option><option value="none">${tr('— not assigned —')}</option>${drivers.map((d) => opt(d.id, d.fullName)).join('')}</select>
+      <input type="date" id="bDate" title="${esc(tr('New date'))}">
+      <button class="primary" id="bApply">${tr('Apply')}</button><button class="danger" id="bCancel">${tr('Cancel donors')}</button><button id="bClear">${tr('Clear')}</button></div>` : ''}
+    <div id="secs">${jobSections(res.jobs, office, date)}</div>`;
   $('#prev', box).onclick = () => go(shift(-1));
   $('#next', box).onclick = () => go(shift(1));
   $('#today', box).onclick = () => go(dubaiToday());
   $('#dpick', box).onchange = (e) => e.target.value && go(e.target.value);
   $$('[data-ph]', box).forEach((a) => a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); fleetPhoto('job', a.dataset.ph); });
+  $$('[data-fold]', box).forEach((b) => b.onclick = () => {
+    const k = b.dataset.fold;
+    const folded = JSON.parse(localStorage.getItem('fx-fold') || 'null') ?? JOB_GROUPS.filter((g) => g.fold).map((g) => g.k);
+    localStorage.setItem('fx-fold', JSON.stringify(folded.includes(k) ? folded.filter((x) => x !== k) : [...folded, k]));
+    route();
+  });
   if (!office) return;
   $('#drv', box).onchange = (e) => go(date, e.target.value);
+  // selection: tick donors (or Select all), then give them a driver and / or a new date at once, or cancel them
+  const picked = () => $$('.jsel:checked', box).map((c) => c.value);
+  const syncSel = () => {
+    const n = picked().length; $('#selBar', box).hidden = n === 0; $('#selN', box).textContent = n;
+    $$('[data-all]', box).forEach((a) => { const cs = $$('.jsel', a.closest('.job-sec')); a.checked = cs.length > 0 && cs.every((c) => c.checked); a.indeterminate = !a.checked && cs.some((c) => c.checked); });
+  };
+  $$('.jsel', box).forEach((c) => c.onchange = syncSel);
+  $$('[data-all]', box).forEach((a) => a.onchange = () => { $$('.jsel', a.closest('.job-sec')).forEach((c) => c.checked = a.checked); syncSel(); });
+  $('#bClear', box).onclick = () => { $$('.jsel', box).forEach((c) => c.checked = false); syncSel(); };
+  $('#bApply', box).onclick = () => runBusy($('#bApply', box), async () => {
+    const dv = $('#bDrv', box).value; const nd = $('#bDate', box).value;
+    if (!dv && !nd) return toast(tr('Choose a driver or a date.'), 'bad');
+    const r = await api('/api/fleet/jobs/bulk', { method: 'POST', body: { ids: picked(), setDriver: !!dv, driverId: dv && dv !== 'none' ? dv : null, date: nd || null } });
+    toast(`${r.changed} ${tr('donors updated')}${r.skipped ? ` · ${r.skipped} ${tr('already started, not changed')}` : ''}`, 'ok'); route();
+  });
+  $('#bCancel', box).onclick = () => {
+    const ids = picked(); if (!ids.length) return;
+    modal(`${tr('Cancel donors')} (${ids.length})`, `<div class="form">${field('Why are they cancelled?', '<textarea name="note" rows="3"></textarea>', 'full')}</div>`,
+      [{ label: tr('Back') }, { label: tr('Cancel donors'), cls: 'danger', onClick: async (m, close) => {
+        const note = (readForm(m).note || '').trim(); if (!note) throw new Error(tr('Write the reason.'));
+        for (const id of ids) { const fd = new FormData(); fd.append('data', JSON.stringify({ status: 'Cancelled', note })); await api(`/api/fleet/jobs/${id}/outcome`, { method: 'POST', form: fd }); }
+        close(); toast(`${ids.length} ${tr('donors cancelled')}`, 'ok'); route();
+      } }]);
+  };
+  $$('[data-close]', box).forEach((b) => b.onclick = () => closeJobModal(res.jobs.find((x) => x.id === b.dataset.close), false, route));
+  $$('[data-cancel]', box).forEach((b) => b.onclick = () => closeJobModal(res.jobs.find((x) => x.id === b.dataset.cancel), true, route));
   const edit = (j) => {
     const isNew = !j;
     j = j || { date, driverId: driver || null };
@@ -637,6 +671,72 @@ function workCell(i, finished) {
   return chip + (finished && btns.length ? `<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">${btns.join('')}</div>` : '');
 }
 const REJECT = { Damaged: 'Damaged', TooOld: 'Too old', NotFitToDistribute: 'Not suitable', NotWorking: 'Not working', Other: 'Other' };
+// ---------------------------------------------------------------- v0.13.39 (agreed 22 Dec 2026): donors in sections by status,
+// select several to assign a driver / change the date, and the office can close or cancel a donor
+const JOB_GROUPS = [
+  { k: 'progress', l: 'In progress', st: ['Arrived', 'Loading'], c: '#4f46e5' },
+  { k: 'waiting', l: 'Waiting', st: ['Pending'], c: '#f59e0b' },
+  { k: 'collected', l: 'Collected', st: ['Collected'], c: '#16a34a', fold: true },
+  { k: 'rejected', l: 'Rejected', st: ['Rejected'], c: '#ea580c' },
+  { k: 'moved', l: 'Rescheduled / not available', st: ['Rescheduled', 'NotAvailable'], c: '#2563eb' },
+  { k: 'cancelled', l: 'Cancelled', st: ['Cancelled'], c: '#64748b', fold: true },
+];
+const OPEN_ST = ['Pending', 'Arrived', 'Loading'];
+function jobSections(jobs, office, date) {
+  const folded = JSON.parse(localStorage.getItem('fx-fold') || 'null') ?? JOB_GROUPS.filter((g) => g.fold).map((g) => g.k);
+  const order = new Map(jobs.map((j, i) => [j.id, i + 1]));
+  const late = (j) => j.status === 'Pending' && (j.date < dubaiToday() || (j.date === dubaiToday() && dubaiHM() >= LATE_AT));
+  const cols = office ? 10 : 8;
+  const rows = (j) => `<tr class="${office ? 'click' : ''}${late(j) ? ' late-row' : ''}" data-job="${j.id}">
+      ${office ? `<td class="ck" onclick="event.stopPropagation()">${j.status === 'Pending' ? `<input type="checkbox" class="jsel" value="${j.id}" aria-label="${esc(tr('Select'))} ${esc(j.donorName)}">` : ''}</td>` : ''}
+      <td>${order.get(j.id)}</td>
+      <td><b>${esc(j.donorName)}</b>${late(j) ? ` <span class="chip bad">${tr('Late')}</span>` : ''}<div class="small muted"><bdi dir="ltr">${esc(j.donorPhone || '')}</bdi> ${j.address ? '· ' + esc(j.address) : ''}</div>${j.mapLink ? `<a class="small" href="${esc(j.mapLink)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Map</a>` : ''}${j.pinCorrected ? ' <span class="chip info small" title="The pin was moved to where the van stopped on an earlier visit">Pin corrected</span>' : ''}</td>
+      <td class="small">${esc(j.items || '—')}</td>${office ? `<td>${esc(j.driverName || tr('— not assigned —'))}</td>` : ''}
+      <td>${jobChip(j.status)}${j.vehicleFull === true ? ' <span class="chip bad">Vehicle full</span>' : ''}${j.rescheduleDate ? `<div class="small muted">to ${esc(j.rescheduleDate)}</div>` : ''}</td>
+      <td class="small">${j.arrivedUtc ? fmtTime(j.arrivedUtc) + (j.arrivedDistanceM != null ? `<div class="${j.arrivedDistanceM > 300 ? 'bad' : 'muted'}">${n0(j.arrivedDistanceM)} m from donor</div>` : '') : '—'}</td>
+      <td>${mins(j.minutesThere)}${j.waitingMinutes != null ? `<div class="small muted">waited ${mins(j.waitingMinutes)}</div>` : ''}</td>
+      <td class="small">${esc(noteOf(j) || j.notes || '')}${j.hasPhoto ? ` <a href="#" data-ph="${j.id}">Photo</a>` : ''}${j.itemsCollected ? `<div>${n0(j.itemsCollected)} items · ${aed(j.valueLowAed)} AED (est.)</div>` : ''}</td>
+      ${office ? `<td class="acts" onclick="event.stopPropagation()">${OPEN_ST.includes(j.status) ? `<button class="mini" data-close="${j.id}">${tr('Close')}</button> <button class="mini danger" data-cancel="${j.id}">${tr('Cancel')}</button>` : ''}</td>` : ''}</tr>`;
+  if (!jobs.length) return `<div class="card"><div class="empty">${office ? tr('No donors planned for this day.') : tr('No collections planned for you on this day.')}</div></div>`;
+  return JOB_GROUPS.map((g) => {
+    const list = jobs.filter((j) => g.st.includes(j.status));
+    if (!list.length) return '';
+    const fold = folded.includes(g.k);
+    const selectable = office && list.some((j) => j.status === 'Pending');
+    return `<div class="card job-sec${fold ? ' folded' : ''}" data-sec="${g.k}" style="--c:${g.c}">
+      <div class="job-sec-h"><button class="job-sec-t" data-fold="${g.k}" aria-expanded="${!fold}"><span class="dot"></span>${esc(tr(g.l))} <b>${list.length}</b><i>${fold ? '▸' : '▾'}</i></button>
+        ${selectable ? `<label class="small"><input type="checkbox" data-all="${g.k}"> ${tr('Select all')}</label>` : ''}</div>
+      ${fold ? '' : `<div class="table-wrap"><table><thead><tr>${office ? '<th class="ck"></th>' : ''}<th>#</th><th>${tr('Donor')}</th><th>${tr('Items')}</th>${office ? `<th>${tr('Driver')}</th>` : ''}<th>${tr('Status')}</th><th>${tr('Arrived')}</th><th>${tr('Time there')}</th><th>${tr('Note')}</th>${office ? '<th></th>' : ''}</tr></thead>
+      <tbody>${list.map(rows).join('')}</tbody></table></div>`}</div>`;
+  }).join('') + `<span hidden data-cols="${cols}"></span>`;
+}
+
+/** The office closes (with an outcome) or cancels a donor; a reason is written for anything but "collected". */
+function closeJobModal(j, cancel, done) {
+  modal(`${tr(cancel ? 'Cancel donor' : 'Close donor')} · ${j.donorName}`, `<div class="form">
+      ${cancel ? '' : field('What happened', `<select name="status">
+        <option value="Collected">${tr('Collected')}</option><option value="Rejected">${tr('Rejected')}</option>
+        <option value="NotAvailable">${tr('Not available')}</option><option value="Rescheduled">${tr('Rescheduled')}</option><option value="Cancelled">${tr('Cancelled')}</option></select>`)}
+      <div data-only="Rejected" hidden>${field('Reason for rejection', `<select name="rejectReason">${Object.entries(REJECT).map(([k, v]) => `<option value="${k}">${esc(tr(v))}</option>`).join('')}</select>`)}</div>
+      <div data-only="Rescheduled" hidden>${field('New date', `<input type="date" name="rescheduleDate" min="${j.date}">`)}</div>
+      ${field(cancel ? 'Why is it cancelled?' : 'Reason / note', `<textarea name="note" rows="3" placeholder="${esc(tr('The driver sees this'))}"></textarea>`, 'full')}</div>
+      <div class="small muted" style="margin-top:8px">${j.driverName ? `${esc(j.driverName)} ${tr('is told, and the donor leaves his list.')}` : tr('No driver is assigned.')}</div>`,
+    [{ label: tr('Back') }, { label: tr(cancel ? 'Cancel donor' : 'Close donor'), cls: cancel ? 'danger' : 'primary', onClick: async (m, close) => {
+      const f = readForm(m);
+      const status = cancel ? 'Cancelled' : f.status;
+      if (status !== 'Collected' && !(f.note || '').trim()) throw new Error(tr('Write the reason.'));
+      if (status === 'Rescheduled' && !f.rescheduleDate) throw new Error(tr('Choose the new date.'));
+      const fd = new FormData();
+      fd.append('data', JSON.stringify({ status, note: f.note || null, rescheduleDate: f.rescheduleDate || null, rejectReason: status === 'Rejected' ? f.rejectReason : null }));
+      await api(`/api/fleet/jobs/${j.id}/outcome`, { method: 'POST', form: fd });
+      close(); toast(tr(cancel ? 'Donor cancelled' : 'Donor closed'), 'ok'); done?.();
+    } }]);
+  const m = document.querySelector('.modal:last-of-type') || document;
+  const sel = $('select[name=status]', m);
+  const sync = () => $$('[data-only]', m).forEach((d) => d.hidden = d.dataset.only !== (sel?.value || ''));
+  if (sel) { sel.onchange = sync; sync(); }
+}
+
 
 async function fleetPhoto(kind, id) {
   const m = modal('Photo', '<img data-src="/api/fleet/photo/' + kind + '/' + id + '" style="width:100%;border-radius:10px">', [{ label: 'Close' }]);
