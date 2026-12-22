@@ -142,55 +142,8 @@ warning • Unused import: 'camera_page.dart'. Try removing the import directive
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:128:53 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:184:28 • deprecated_member_use
 
-85 issues found. (ran in 19.2s)
+85 issues found. (ran in 17.0s)
 == Build
-               AD_HOC_CODE_SIGNING_ALLOWED = NO
-               COCOAPODS_PARALLEL_CODE_SIGN = true
-               CODE_SIGNING_ALLOWED = YES
-               CODE_SIGNING_REQUIRED = YES
-               CODE_SIGN_CONTEXT_CLASS = XCiPhoneOSCodeSignContext
-               CODE_SIGN_IDENTITY = iPhone Developer
-               CODE_SIGN_INJECT_BASE_ENTITLEMENTS = YES
-[        ] executing: [/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/] xcrun xcodebuild -clonedSourcePackagesDirPath /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages -configuration Release VERBOSE_SCRIPT_LOGGING=YES -workspace Runner.xcworkspace -scheme Runner BUILD_DIR=/Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios -sdk iphoneos -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY="" -resultBundlePath /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/flutter_tools.EhgaTz/flutter_ios_build_temp_dirNx8sqT/temporary_xcresult_bundle -resultBundleVersion 3 FLUTTER_SUPPRESS_ANALYTICS=true COMPILER_INDEX_STORE_ENABLE=NO
-                 /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/xcodebuild -clonedSourcePackagesDirPath /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages -configuration Release VERBOSE_SCRIPT_LOGGING=YES -workspace Runner.xcworkspace -scheme Runner BUILD_DIR=/Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios -sdk iphoneos -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO "CODE_SIGNING_IDENTITY=\"\"" -resultBundlePath /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/flutter_tools.EhgaTz/flutter_ios_build_temp_dirNx8sqT/temporary_xcresult_bundle -resultBundleVersion 3 FLUTTER_SUPPRESS_ANALYTICS=true COMPILER_INDEX_STORE_ENABLE=NO
-                 CODE_SIGNING_ALLOWED = NO
-                 CODE_SIGNING_IDENTITY = ""
-                 CODE_SIGNING_REQUIRED = NO
-                 export AD_HOC_CODE_SIGNING_ALLOWED=NO
-                 export COCOAPODS_PARALLEL_CODE_SIGN=true
-                 export CODE_SIGNING_ALLOWED=NO
-                 export CODE_SIGNING_IDENTITY="\"\""
-                 export CODE_SIGNING_REQUIRED=NO
-                 export CODE_SIGN_CONTEXT_CLASS=XCiPhoneOSCodeSignContext
-                 export CODE_SIGN_ENTITLEMENTS=
-                 export CODE_SIGN_IDENTITY="iPhone Developer"
-                 export CODE_SIGN_INJECT_BASE_ENTITLEMENTS=YES
-                 export CODE_SIGN_KEYCHAIN=
-                 export CODE_SIGN_LOCAL_EXECUTION_IDENTITY=
-                 export CODE_SIGN_RESOURCE_RULES_IN_BUNDLE=
-                 export CODE_SIGN_STYLE=
-                 export OTHER_CODE_SIGN_FLAGS=
-                 export SWIFT_STDLIB_TOOL_CODE_SIGN_IDENTITY=
-                 export SWIFT_STDLIB_TOOL_OTHER_CODE_SIGN_FLAGS=
-                 export SigningCert=
-             note: Building targets in dependency order
-             clang: error: linker command failed with exit code 1 (use -v to see invocation)
-             ** BUILD FAILED **
-1071:           This will become an error in a future version of Flutter. Please contact the plugin maintainers to request Swift Package Manager adoption.
-1278:[   +2 ms] Error output from CocoaPods:
-5315:             SwiftCompile normal arm64 Compiling\ resource_bundle_accessor.swift,\ AuthenticationChallengeResponse.swift,\ AuthenticationChallengeResponseProxyAPIDelegate.swift,\ ColorProxyAPIDelegate.swift,\ ErrorProxyAPIDelegate.swift,\ FlutterAssetManager.swift,\ FlutterViewFactory.swift,\ FrameInfoProxyAPIDelegate.swift,\ GetTrustResultResponse.swift,\ GetTrustResultResponseProxyAPIDelega
-5384:             SwiftDriverJobDiscovery normal arm64 Compiling resource_bundle_accessor.swift, AuthenticationChallengeResponse.swift, AuthenticationChallengeResponseProxyAPIDelegate.swift, ColorProxyAPIDelegate.swift, ErrorProxyAPIDelegate.swift, FlutterAssetManager.swift, FlutterViewFactory.swift, FrameInfoProxyAPIDelegate.swift, GetTrustResultResponse.swift, GetTrustResultResponseProxyAPIDeleg
-5959:             ScanDependencies /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/geolocator_apple.build/Release-iphoneos/geolocator_apple.build/Objects-normal/arm64/ErrorCodes.o /Users/runner/.pub-cache/hosted/pub.dev/geolocator_apple-2.5.0/darwin/geolocator_apple/Sources/geolocator_apple/Constants/ErrorCodes.m normal arm64 object
-6165:             CompileC /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/geolocator_apple.build/Release-iphoneos/geolocator_apple.build/Objects-normal/arm64/ErrorCodes.o /Users/runner/.pub-cache/hosted/pub.dev/geolocator_apple-2.5.0/darwin/geolocator_apple/Sources/geolocator_apple/Constants/ErrorCodes.m normal arm64 objective-c co
-7871:             ScanDependencies /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/SDWebImage.build/Release-iphoneos/SDWebImage.build/Objects-normal/arm64/SDWebImageError.o /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages/checkouts/SDWebImage/SDWebImage/Core/SDWebImageError.m normal arm64 objective-c com.apple.
-7885:             CompileC /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/SDWebImage.build/Release-iphoneos/SDWebImage.build/Objects-normal/arm64/SDWebImageError.o /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages/checkouts/SDWebImage/SDWebImage/Core/SDWebImageError.m normal arm64 objective-c com.apple.compiler
-8781:             clang: error: linker command failed with exit code 1 (use -v to see invocation)
-8850:             "errorCount" : 2,
-8851:             "errors" : [
-8853:                 "issueType" : "Error",
-8857:                 "issueType" : "Error",
-8874:                 "message" : "Expression is 'async' but is not marked with 'await'; this is an error in the Swift 6 language mode",
-8880:                 "message" : "Expression is 'async' but is not marked with 'await'; this is an error in the Swift 6 language mode",
-8898:[  +47 ms] Error (Xcode): Framework 'FoundationModels' not found
-8900:[   +3 ms] Error (Xcode): Linker command failed with exit code 1 (use -v to see invocation)
-8903:[   +7 ms] Encountered error while building for device.
+== Package .ipa
+-rw-r--r--  1 runner  staff  11382475 Dec 22 19:40 build/FuelTrack.ipa
+== BUILD OK
