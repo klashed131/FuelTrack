@@ -13,6 +13,7 @@ document.documentElement.classList.add('notranslate');
 /* eslint-disable quote-props */
 const AR = {
   // v0.13.35 donors on the map
+  'Full screen': 'ملء الشاشة', 'Exit full screen': 'الخروج من ملء الشاشة',
   'At the donor': 'عند المتبرع',
   'Late donor': 'متبرع متأخر',
   'not collected by': 'لم يُستلم حتى',

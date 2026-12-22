@@ -181,7 +181,9 @@ async function fleetToday(box) {
   box.innerHTML = `
     <section class="fx-hero"><div id="lmMap"></div>
       <div class="fx-kpis" id="fxKpis"></div>
-      <div class="fx-vans"><div class="fx-vans-h"><span class="ai-dot"></span> ${tr('Vans on the road')} <span class="small muted" id="lmAgo"></span></div><div id="lmList"></div></div>
+      <div class="fx-vans"><div class="fx-vans-h" id="lmHead"><span class="ai-dot"></span> ${tr('Vans on the road')} <span class="small muted" id="lmAgo"></span></div><div id="lmList"></div>
+        <div id="lmDonor" hidden><button class="fx-back" id="lmBack">← ${tr('Vans on the road')}</button><div id="lmDonorBody"></div></div></div>
+      <button class="fx-full" id="fxFull" title="${esc(tr('Full screen'))}" aria-label="${esc(tr('Full screen'))}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>${tr('Full screen')}</span></button>
       <div class="fx-legend" id="fxLegend"></div></section>
     <div class="fx-alerts" id="fxAlerts" aria-live="polite"></div>
     ${att.length ? `<section class="fx-card"><div class="fx-card-h"><h2>${tr('Needs your attention')} <span class="fx-count">${att.length}</span></h2></div>
@@ -221,11 +223,34 @@ async function fleetToday(box) {
     const [n] = stopOf(j);
     return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-dp ${st}" style="--c:${DONOR_STATES[st].c}"><svg viewBox="0 0 32 42" aria-hidden="true"><path d="M16 1C7.7 1 1 7.6 1 15.8 1 27 16 41 16 41s15-14 15-25.2C31 7.6 24.3 1 16 1z"/></svg><span>${DONOR_STATES[st].g || n}</span><em>${esc((j.donorName || '').split(' ')[0])}</em></div>` });
   };
+  // v0.13.36: the donor's card opens in the side panel (it was a popup, hidden under the boxes at the top)
+  let picked = null, pickedSt = null;
+  const showDonor = (j, force) => {
+    const jj = jobsNow.find((x) => x.id === j.id) || j; const st = donorState(jj, today);
+    if (!force && picked === jj.id && pickedSt === st) return;
+    picked = jj.id; pickedSt = st;
+    const [n, of] = stopOf(jj);
+    $('#lmList').hidden = true; $('#lmHead').hidden = true; $('#lmDonor').hidden = false;
+    const body = $('#lmDonorBody'); body.innerHTML = donorCard(jj, st, n, of); donorPhotos(body, jj, st);
+    Object.entries(dmarks).forEach(([k, mk]) => mk.getElement()?.classList.toggle('fx-picked', k === jj.id));
+  };
+  const closeDonor = () => { picked = null; $('#lmList').hidden = false; $('#lmHead').hidden = false; $('#lmDonor').hidden = true; Object.values(dmarks).forEach((mk) => mk.getElement()?.classList.remove('fx-picked')); };
+  $('#lmBack').onclick = closeDonor;
   const openDonor = (j) => {
     const m = dmarks[j.id]; if (!m || !map) return;
     map.flyTo(m.getLatLng(), Math.max(map.getZoom(), 15), { duration: .7 });
-    setTimeout(() => m.openPopup(), 750);
+    showDonor(j, true);
   };
+  // full screen map (Esc or the button again to leave)
+  const hero = $('.fx-hero', box);
+  const setFull = (on) => {
+    hero.classList.toggle('full', on); document.body.classList.toggle('fx-noscroll', on);
+    $('#fxFull span').textContent = tr(on ? 'Exit full screen' : 'Full screen');
+    setTimeout(() => map?.invalidateSize(), 50);
+  };
+  $('#fxFull').onclick = () => setFull(!hero.classList.contains('full'));
+  const onKey = (e) => { if (e.key === 'Escape') { if (!$('#lmDonor')?.hidden) closeDonor(); else if (hero.classList.contains('full')) setFull(false); } };
+  document.addEventListener('keydown', onKey);
   const drawDonors = () => {
     if (!map) return;
     const counts = {}; const seenIds = new Set();
@@ -237,10 +262,9 @@ async function fleetToday(box) {
       let m = dmarks[j.id];
       if (!m) {
         m = dmarks[j.id] = L.marker([j.lat, j.lng], { icon: donorIcon(j, st), riseOnHover: true, keyboard: true, title: j.donorName })
-          .bindPopup('', { className: 'fx-pop', maxWidth: 340, minWidth: 300, autoPanPaddingTopLeft: [20, 120] });
-        m.on('popupopen', (e) => { const jj = jobsNow.find((x) => x.id === j.id) || j; const s2 = donorState(jj, today); const [n, of] = stopOf(jj); e.popup.setContent(donorCard(jj, s2, n, of)); donorPhotos(e.popup.getElement(), jj, s2); });
+          .on('click', () => showDonor(j, true));
       }
-      if (m._st !== st) { m.setIcon(donorIcon(j, st)); m._st = st; m.setZIndexOffset(st === 'late' ? 900 : st === 'atdonor' ? 800 : st === 'waiting' ? 700 : 0); }
+      if (m._st !== st) { m.setIcon(donorIcon(j, st)); m._st = st; if (picked === j.id) setTimeout(() => m.getElement()?.classList.add('fx-picked')); m.setZIndexOffset(st === 'late' ? 900 : st === 'atdonor' ? 800 : st === 'waiting' ? 700 : 0); }
       m.setLatLng([j.lat, j.lng]);
       if (show && !map.hasLayer(m)) m.addTo(map); else if (!show && map.hasLayer(m)) map.removeLayer(m);
     });
@@ -317,7 +341,7 @@ async function fleetToday(box) {
     } catch { /* keep the last picture */ }
   };
   await load();
-  const tick = setInterval(() => { if (!document.body.contains(box)) { clearInterval(tick); clearInterval(ago); return; } load(); }, 20000);
+  const tick = setInterval(() => { if (!document.body.contains(box)) { clearInterval(tick); clearInterval(ago); document.removeEventListener('keydown', onKey); document.body.classList.remove('fx-noscroll'); return; } load(); if (picked) { const j = jobsNow.find((x) => x.id === picked); if (j) showDonor(j); } }, 20000);
   setTimeout(lateAlerts, 0);
   const ago = setInterval(() => { const e = $('#lmAgo'); if (e) e.textContent = `· ${tr('updated')} ${Math.round((Date.now() - last) / 1000)} s`; }, 1000);
 }
