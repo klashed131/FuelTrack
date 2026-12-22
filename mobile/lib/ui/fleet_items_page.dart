@@ -218,14 +218,41 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
       );
 
   Future<void> _change(Map<String, dynamic> item, Map<String, dynamic> change) async {
-    final i = _items.indexOf(item);
     try {
       final r = await FleetService.I.updateItem(item['id'], change);
-      if (mounted) setState(() => _items[i] = r);
+      // v0.13.37: found by id (the list may have been reloaded meanwhile; the old index then pointed nowhere)
+      final i = _items.indexWhere((x) => x['id'] == item['id']);
+      if (mounted && i >= 0) setState(() => _items[i] = r);
     } catch (e) {
       if (mounted) snack(context, e.toString(), error: true);
     }
   }
+
+  /// v0.13.37: + and - change the number at once on screen; the new number is sent once the taps stop (it used to wait for
+  /// the server after every tap, so quick taps were lost and the number seemed not to change).
+  final Map<String, Timer> _countSend = {};
+  void _bump(Map<String, dynamic> item, int delta) {
+    final id = '${item['id']}';
+    final before = _sentCount[id] ?? ((item['count'] as num?)?.toInt() ?? 0);
+    _sentCount[id] = before;
+    final now = (((item['count'] as num?)?.toInt() ?? 0) + delta).clamp(1, 100000);
+    setState(() => item['count'] = now);
+    _countSend[id]?.cancel();
+    _countSend[id] = Timer(const Duration(milliseconds: 700), () async {
+      _countSend.remove(id);
+      try {
+        final r = await FleetService.I.updateItem(id, {'count': now});
+        _sentCount.remove(id);
+        final i = _items.indexWhere((x) => x['id'] == id);
+        if (mounted && i >= 0 && !_countSend.containsKey(id)) setState(() => _items[i] = r);
+      } catch (e) {
+        final i = _items.indexWhere((x) => x['id'] == id);
+        if (mounted && i >= 0) setState(() => _items[i]['count'] = _sentCount.remove(id) ?? before);
+        if (mounted) snack(context, e.toString(), error: true);
+      }
+    });
+  }
+  final Map<String, int> _sentCount = {};
 
   Future<void> _delete(Map<String, dynamic> item) async {
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
@@ -373,9 +400,9 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
               onChanged: (v) => v == null ? null : _change(i, {'accepted': v, 'confirmed': true}),
             )),
             const SizedBox(width: 10),
-            IconButton.filledTonal(onPressed: count > 1 ? () => _change(i, {'count': count - 1}) : null, icon: const Icon(Icons.remove, size: 18)),
+            IconButton.filledTonal(onPressed: count > 1 ? () => _bump(i, -1) : null, icon: const Icon(Icons.remove, size: 18)),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text('$count', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
-            IconButton.filledTonal(onPressed: () => _change(i, {'count': count + 1}), icon: const Icon(Icons.add, size: 18)),
+            IconButton.filledTonal(onPressed: () => _bump(i, 1), icon: const Icon(Icons.add, size: 18)),
           ]),
           const SizedBox(height: 10),
           if (rejected)
