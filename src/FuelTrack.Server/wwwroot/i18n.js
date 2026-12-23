@@ -12,6 +12,10 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.13.43
+  'requests': 'طلبات',
+  'From the donor\'s request of': 'من طلب المتبرع بتاريخ',
+  '(the one with the full details)': '(الطلب الذي يحتوي على كامل التفاصيل)',
   // v0.13.42 duplicates, ticks
   'Archived duplicates': 'مكررات مؤرشفة',
   'Archived': 'مؤرشف',

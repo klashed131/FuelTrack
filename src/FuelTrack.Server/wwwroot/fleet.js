@@ -1192,6 +1192,7 @@ async function fleetRequests(box, q) {
     if (S.group) p.set('group', S.group); if (S.q) p.set('q', S.q); if (S.to) p.set('to', S.to); if (S.drv) p.set('driverId', S.drv);
     $('#rRows', box).innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     const r = S.res = await api('/api/fleet/requests?' + p);
+    if (r.donors) r.items = r.items.map((x) => ({ ...x.row, requestCount: x.requestCount }));
     S.group = r.group;
     r.items.forEach((j) => S.byId[j.id] = j);
     $('#rGroup', box).innerHTML = Object.entries(RQ_GROUPS).map(([k, l]) => `<option value="${k}" ${k === r.group ? 'selected' : ''}>${esc(tr(l))} (${r.counts[k] || 0})</option>`).join('');
@@ -1202,7 +1203,7 @@ async function fleetRequests(box, q) {
         ${sel ? `<input type="checkbox" class="jsel" value="${j.id}" aria-label="${esc(tr('Select'))} ${esc(j.donorName)}">` : ''}
         <div class="rq-main"><div class="rq-top"><b>${esc(j.donorName)}</b><span class="chip ${RQ_TONE[j.status] || 'grey'}">${esc(statusLbl(j.status))}</span></div>
           <div class="small muted"><bdi dir="ltr">${esc(j.donorPhone || '')}</bdi>${j.address ? ' · ' + esc(j.address) : ''}</div>
-          <div class="small muted">${fmtDate(j.date + 'T08:00:00Z')} · ${esc(j.driverName || tr('No driver'))} ${tag(j)}</div></div></div>`).join('')
+          <div class="small muted">${fmtDate(j.date + 'T08:00:00Z')} · ${esc(j.driverName || tr('No driver'))} ${tag(j)}${j.requestCount > 1 ? ` <span class="chip info">${j.requestCount} ${tr('requests')}</span>` : ''}</div></div></div>`).join('')
       : `<div class="empty">${S.q ? tr('No donor found with that name or number.') : tr('Nothing here.')}</div>`;
     const a = (r.page - 1) * r.size;
     $('#rCount', box).textContent = r.total ? `${a + 1}–${Math.min(r.total, a + r.size)} ${tr('of')} ${r.total}` : '0';
@@ -1236,7 +1237,7 @@ async function fleetRequests(box, q) {
       ${j.archived ? `<div class="rq-note warn">${tr('Archived')}: ${esc(j.archivedReason || '')} ${tr('Deleted on')} ${fmtDate(j.deleteOn + 'T08:00:00Z')}. <button class="mini" data-a="restore">${tr('Restore')}</button></div>` : ''}
       ${j.late ? `<div class="rq-note bad">${tr('Late')}: ${tr('not collected by')} ${LATE_AT}</div>` : ''}
       ${['Rejected', 'Cancelled', 'NotAvailable'].includes(j.status) ? `<div class="rq-note bad"><b>${esc(statusLbl(j.status))}${j.rejectReason ? ': ' + esc(tr(REJECT[j.rejectReason] || j.rejectReason)) : ''}</b>${j.outcomeNote ? ' – ' + esc(LANG === 'ar' && j.outcomeNoteAr ? j.outcomeNoteAr : j.outcomeNote) : ''}</div>` : ''}
-      <div class="rq-sec"><h4>${tr('Donor')}</h4>
+      <div class="rq-sec" id="rDonor"><h4>${tr('Donor')}</h4>
         ${row('Phone', j.donorPhone ? `<a href="tel:${esc(j.donorPhone)}">${esc(j.donorPhone)}</a>` : '')}
         ${row('Address', esc(j.address || ''))}
         ${row('Map', go ? `<a href="${esc(go)}" target="_blank" rel="noopener">${tr('Open in Google Maps')}</a>` : `<span class="bad">${tr('No location')}</span>`)}</div>
@@ -1278,6 +1279,16 @@ async function fleetRequests(box, q) {
       const hr = await api(`/api/fleet/requests/${j.id}/history`);
       if (S.pick !== j.id) return;
       (S.best ||= {})[j.id] = hr.best;
+      // v0.13.43: the donor's most complete details (map, phone, address) from all his requests
+      const b = hr.best;
+      if (b && ((b.lat != null || b.mapLink) && j.lat == null && !j.mapLink || (b.address && !j.address) || (b.donorPhone && !j.donorPhone))) {
+        const go2 = b.lat != null ? `https://www.google.com/maps/dir/?api=1&destination=${b.lat},${b.lng}` : b.mapLink;
+        $('#rDonor', d).innerHTML = `<h4>${tr('Donor')}</h4>
+          ${row('Phone', b.donorPhone ? `<a href="tel:${esc(b.donorPhone)}">${esc(b.donorPhone)}</a>` : '')}
+          ${row('Address', esc(b.address || ''))}
+          ${row('Map', go2 ? `<a href="${esc(go2)}" target="_blank" rel="noopener">${tr('Open in Google Maps')}</a>` : `<span class="bad">${tr('No location')}</span>`)}
+          <div class="small muted">${tr('From the donor\'s request of')} ${fmtDate(b.fromDate + 'T08:00:00Z')} ${tr('(the one with the full details)')}</div>`;
+      }
       const h = hr.items, o = hr.otherNames || [];
       [...h, ...o].forEach((x) => S.byId[x.id] = x);
       const line = (x) => `<a href="#" class="rq-h" data-h="${x.id}"><span>${fmtDate(x.date + 'T08:00:00Z')} · ${o.includes(x) ? '<b>' + esc(x.donorName) + '</b> · ' : ''}${esc(x.items || '—')}</span><span class="chip ${RQ_TONE[x.status] || 'grey'}">${esc(statusLbl(x.status))}</span></a>`;

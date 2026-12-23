@@ -74,6 +74,18 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
         counts["arch"] = await archived.CountAsync(ct);
         var g = group is not null && (Groups.ContainsKey(group) || group == "arch") ? group : counts["new"] > 0 ? "new" : "prog";
         var list = search.Length > 0 ? scoped : g == "arch" ? archived : scoped.Where(j => Groups[g].Contains(j.Status));
+        if (search.Length > 0)
+        {
+            // v0.13.43: a search finds DONORS: one row per donor (same name and phone), his latest request, and how many he has
+            var found = await list.ToListAsync(ct);
+            var donors = found.GroupBy(j => FleetDuplicates.Name(j.DonorName) + "|" + FleetDuplicates.Phone(j.DonorPhone))
+                .Select(gr => (latest: gr.OrderByDescending(j => j.Date).ThenByDescending(j => j.CreatedUtc).First(), n: gr.Count())).ToList();
+            donors = sort == "asc" ? donors.OrderBy(d => d.latest.Date).ToList() : donors.OrderByDescending(d => d.latest.Date).ToList();
+            var pageRows = donors.Skip((page - 1) * size).Take(size).ToList();
+            var dtos = await RowsAsync(pageRows.Select(d => d.latest).ToList(), ct);
+            var counted = dtos.Select((o, i) => (object)new { row = o, requestCount = pageRows[i].n }).ToList();
+            return Ok(new { group = g, counts, total = donors.Count, page, size, donors = true, items = counted });
+        }
         var total = await list.CountAsync(ct);
         list = sort == "asc" ? list.OrderBy(j => j.Date).ThenBy(j => j.Sequence).ThenBy(j => j.CreatedUtc)
                              : list.OrderByDescending(j => j.Date).ThenBy(j => j.Sequence).ThenByDescending(j => j.CreatedUtc);
