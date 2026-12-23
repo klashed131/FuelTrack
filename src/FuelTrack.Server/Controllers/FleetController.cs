@@ -876,7 +876,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == d.VehicleId, ct);
         // v0.13.38: a donor not visited yet whose date is not this day's goes back to its own date
         var dayDate = DateOnly.FromDateTime(d.StartUtc.AddHours(4));
-        var stray = await db.FleetJobs.Where(j => j.DayId == d.Id && j.Status == FleetJobStatus.Pending && j.Date != dayDate).ToListAsync(ct);
+        // v0.13.45: also a donor of another date closed without any visit (it showed in this day's timeline)
+        var stray = await db.FleetJobs.Where(j => j.DayId == d.Id && j.Date != dayDate && j.ArrivedUtc == null && !db.FleetItems.Any(i => i.JobId == j.Id)).ToListAsync(ct);
         if (stray.Count > 0) { foreach (var j in stray) { j.DayId = null; j.Sequence = 0; } await db.SaveChangesAsync(ct); }
         var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == d.Id).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).ToListAsync(ct);
         var jobIds = jobs.Select(j => j.Id).ToList();

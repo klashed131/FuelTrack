@@ -1051,3 +1051,7 @@ tr.late-row td { background: #fef2f2; }
 .dup-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: start; } .dup-c { background: #f8fafc; border-radius: 10px; padding: 10px; display: grid; gap: 4px; }
 .dup-c button { justify-self: start; margin-top: 4px; } .rq-note.warn { background: #fffbeb; color: #92400e; }
 @media (max-width: 900px) { .dup-row { grid-template-columns: 1fr; } }
+
+/* v0.13.45 day timeline */
+.fx-tl-h { margin: 14px 0 6px 64px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
+.fx-cl { display: grid; gap: 8px; } .fx-cl-i { background: #f8fafc; border-radius: 10px; padding: 8px 12px; }

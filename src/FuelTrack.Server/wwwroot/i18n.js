@@ -12,6 +12,10 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.13.45
+  'Still to visit': 'لم تتم زيارتهم بعد',
+  'Closed without a visit': 'أُغلقت دون زيارة',
+  'finished': 'انتهى',
   // v0.13.43
   'requests': 'طلبات',
   'From the donor\'s request of': 'من طلب المتبرع بتاريخ',

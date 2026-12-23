@@ -418,13 +418,15 @@ async function driverDay(el, id) {
   const live = d.status === 'Active';
   // the timeline: leaving base, each donor and each stop that was not at a donor, in time order
   const ev = [{ t: d.startUtc, kind: 'base', html: `<b>${tr('Left base')}</b><div class="small muted">${tr('Odometer')} ${n0(d.startOdometerKm)}${d.aiStartStatus === 'Match' ? ' · ✓' : d.aiStartStatus ? ' · ' + tr('check photo') : ''}</div>` }];
-  d.jobs.forEach((j) => {
+  // v0.13.45: donors closed without any visit (cancelled, not available...) are listed apart, not in the time order
+  const unvisited = d.jobs.filter((j) => !j.arrivedUtc && !['Pending', 'Arrived', 'Loading'].includes(j.status));
+  d.jobs.filter((j) => !unvisited.includes(j)).forEach((j) => {
     const doneish = !['Pending'].includes(j.status);
     const col = { Collected: 'ok', Rejected: 'bad', Cancelled: 'bad', Rescheduled: 'warn', NotAvailable: 'warn', Arrived: 'now', Loading: 'now' }[j.status] || 'plan';
     const vals = j.status === 'Collected' ? ` · ${n0(j.itemsCollected)} ${tr('items')} · ${n0(j.valueLowAed)} AED` : '';
     ev.push({ t: j.arrivedUtc || j.doneUtc || null, kind: col, html: `<b>${esc(j.donorName)}</b> ${doneish ? fxChip(col === 'now' ? 'pri' : col === 'plan' ? 'grey' : col, tr((JOB_STATUS[j.status] || [, j.status])[1])) : ''}
       ${j.address ? `<div class="small muted">${esc(j.address)}</div>` : ''}
-      ${j.arrivedUtc ? `<div class="small">${tr('waiting')} ${mins(j.waitingMinutes)} · ${tr('loading')} ${mins(j.loadingMinutes)}${j.callCount ? ` · ${j.callCount} ${tr('calls')}` : ''}${vals}</div>` : `<div class="small muted">${live && d.current?.id === j.id ? tr('On the way') : tr('Planned')}</div>`}
+      ${j.arrivedUtc ? `<div class="small">${tr('Arrived')} ${fmtTime(j.arrivedUtc)}${j.doneUtc ? ` → ${tr('finished')} ${fmtTime(j.doneUtc)}` : ''} · ${tr('waiting')} ${mins(j.waitingMinutes)} · ${tr('loading')} ${mins(j.loadingMinutes)}${j.callCount ? ` · ${j.callCount} ${tr('calls')}` : ''}${vals}</div>` : `<div class="small muted">${live && d.current?.id === j.id ? tr('On the way') : tr('Planned')}</div>`}
       ${noteOf(j) ? `<div class="fx-quote">“${esc(noteOf(j))}”</div>` : ''}` });
   });
   (d.stops || []).filter((s) => s.unplanned && s.minutes >= 5).forEach((s) => ev.push({ t: s.fromUtc, kind: 'warn', html: `<b>${tr('Stop not at a donor')}</b> ${fxChip('warn', mins(s.minutes))}<div class="small muted"><a href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">${tr('map')}</a></div>` }));
@@ -447,7 +449,12 @@ async function driverDay(el, id) {
     <div class="fx-day-g"><div id="fxTl"><h3>${tr('Timeline')}</h3><div class="fx-tl">
       ${timed.map((e) => `<div class="fx-tl-i ${e.kind}"><time>${fmtTime(e.t)}</time><i></i><div>${e.html}</div></div>`).join('')}
       ${live ? `<div class="fx-tl-i now"><time>${tr('Now')}</time><i></i><div><b>${d.current ? `${{ Driving: tr('Driving to'), Nearby: tr('Nearby'), Waiting: tr('Waiting at'), Loading: tr('Loading at') }[d.current.stage] || ''} ${esc(d.current.donorName)}` : tr('All donors done')}</b></div></div>` : ''}
-      ${later.map((e) => `<div class="fx-tl-i plan"><time>${tr('later')}</time><i></i><div>${e.html}</div></div>`).join('')}</div></div>
+      ${later.length ? `<div class="fx-tl-h">${tr('Still to visit')} (${later.length})</div>` : ''}
+      ${later.map((e) => `<div class="fx-tl-i plan"><time>${tr('later')}</time><i></i><div>${e.html}</div></div>`).join('')}</div>
+      ${unvisited.length ? `<h3 style="margin-top:18px">${tr('Closed without a visit')} (${unvisited.length})</h3><div class="fx-cl">${unvisited.map((j) => `<div class="fx-cl-i">
+        <div><b>${esc(j.donorName)}</b> ${fxChip(j.status === 'Rescheduled' || j.status === 'NotAvailable' ? 'warn' : 'bad', tr((JOB_STATUS[j.status] || [, j.status])[1]))}${j.address ? ` <span class="small muted">${esc(j.address)}</span>` : ''}</div>
+        <div class="small muted">${j.doneUtc ? fmtTime(j.doneUtc) : ''}${j.rescheduleDate ? ` · ${tr('New date')}: ${esc(j.rescheduleDate)}` : ''}</div>
+        ${noteOf(j) ? `<div class="fx-quote">“${esc(noteOf(j))}”</div>` : ''}</div>`).join('')}</div>` : ''}</div>
       <div class="fx-side"><div id="fxMap"></div>
         <div class="fx-odo" id="fxOdo"><h3>${tr('Odometer photos')}</h3><div>${d.hasStartPhoto ? `<img data-src="/api/fleet/photo/start/${d.id}" data-odo="start" alt="${esc(tr('Odometer out'))}">` : `<span>${tr('Out')} – ${tr('no photo')}</span>`}${d.hasEndPhoto ? `<img data-src="/api/fleet/photo/end/${d.id}" data-odo="end" alt="${esc(tr('Odometer in'))}">` : `<span>${tr('In')} – ${tr(live ? 'not yet' : 'no photo')}</span>`}</div></div>
         ${checks.length ? `<div class="fx-check"><b>${tr('To check')}</b>${checks.map((c) => `<div>${esc(c)}</div>`).join('')}</div>` : `<div class="fx-ok">✓ ${tr('Nothing to check')}</div>`}</div></div>
