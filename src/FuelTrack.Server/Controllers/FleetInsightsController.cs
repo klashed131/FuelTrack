@@ -1,0 +1,317 @@
+// v0.13.40 (agreed 23 Dec 2026): the office's Donors dashboard (requests by status, search, sort, pages, a donor's history)
+// and the Drivers performance page (work, fuel, driving behaviour, score, history) for appraisals.
+// (c) 2026 Faraz Moula. All rights reserved.
+using System.Collections.Concurrent;
+using FuelTrack.Core.Calc;
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Auth;
+using FuelTrack.Server.Data;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Controllers;
+
+[ApiController]
+[Authorize]
+[Route("api/fleet")]
+public class FleetInsightsController(AppDbContext db) : ControllerBase
+{
+    private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
+    private bool IsOffice(Employee me) => me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
+    private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+    private static readonly TimeOnly LateAt = new(11, 30);
+
+    // ================================================================== requests (Donors tab)
+    // new = not started; prog = at the donor / loading; done = collected; cr = cancelled, rejected, not available.
+    // A rescheduled visit is not listed itself: its copy is a normal request on the new date, tagged "Rescheduled from …".
+    private static readonly Dictionary<string, FleetJobStatus[]> Groups = new()
+    {
+        ["new"] = new[] { FleetJobStatus.Pending },
+        ["prog"] = new[] { FleetJobStatus.Arrived, FleetJobStatus.Loading },
+        ["done"] = new[] { FleetJobStatus.Collected },
+        ["cr"] = new[] { FleetJobStatus.Cancelled, FleetJobStatus.Rejected, FleetJobStatus.NotAvailable },
+    };
+
+    private static string Digits(string? s) => new((s ?? "").Where(char.IsDigit).ToArray());
+
+    [HttpGet("requests")]
+    public async Task<IActionResult> Requests([FromQuery] string? group, [FromQuery] string? q, [FromQuery] string? from, [FromQuery] string? to,
+        [FromQuery] string? sort, [FromQuery] int page = 1, [FromQuery] int size = 10, [FromQuery] Guid? driverId = null, CancellationToken ct = default)
+    {
+        var me = await MeAsync(ct);
+        var office = IsOffice(me);
+        size = Math.Clamp(size, 5, 100); page = Math.Max(1, page);
+        var f = DateOnly.TryParse(from, out var fd) ? fd : Today().AddDays(-30);
+        var t = DateOnly.TryParse(to, out var td) ? td : (DateOnly?)null;
+
+        var all = db.FleetJobs.AsNoTracking().Where(j => j.Status != FleetJobStatus.Rescheduled);
+        if (!office) all = all.Where(j => j.DriverId == me.Id);
+        else if (driverId is Guid dv) all = all.Where(j => j.DriverId == dv);
+        var search = (q ?? "").Trim();
+        IQueryable<FleetJob> scoped;
+        if (search.Length > 0)
+        {
+            // a search looks through every date and status (to find a donor and make a new request for them)
+            var digits = Digits(search);
+            var low = search.ToLower();
+            scoped = digits.Length >= 4
+                ? all.Where(j => j.DonorPhone != null && j.DonorPhone.Replace(" ", "").Replace("-", "").Replace("+", "").Contains(digits.TrimStart('0')))
+                : all.Where(j => j.DonorName.ToLower().Contains(low) || (j.Address != null && j.Address.ToLower().Contains(low)));
+        }
+        else
+        {
+            scoped = all.Where(j => j.Date >= f);
+            if (t is DateOnly tt) scoped = scoped.Where(j => j.Date <= tt);
+        }
+
+        var counts = new Dictionary<string, int>();
+        foreach (var (k, st) in Groups) counts[k] = await scoped.CountAsync(j => st.Contains(j.Status), ct);
+        var g = group is not null && Groups.ContainsKey(group) ? group : counts["new"] > 0 ? "new" : "prog";
+        var list = search.Length > 0 ? scoped : scoped.Where(j => Groups[g].Contains(j.Status));
+        var total = await list.CountAsync(ct);
+        list = sort == "asc" ? list.OrderBy(j => j.Date).ThenBy(j => j.Sequence).ThenBy(j => j.CreatedUtc)
+                             : list.OrderByDescending(j => j.Date).ThenBy(j => j.Sequence).ThenByDescending(j => j.CreatedUtc);
+        var rows = await list.Skip((page - 1) * size).Take(size).ToListAsync(ct);
+        return Ok(new { group = g, counts, total, page, size, items = await RowsAsync(rows, ct) });
+    }
+
+    /// <summary>Everything the list and the details panel show for each request.</summary>
+    private async Task<List<object>> RowsAsync(List<FleetJob> rows, CancellationToken ct)
+    {
+        var ids = rows.Select(j => j.Id).ToList();
+        var items = await db.FleetItems.AsNoTracking().Where(i => ids.Contains(i.JobId)).ToListAsync(ct);
+        var people = rows.Where(j => j.DriverId != null).Select(j => j.DriverId!.Value).Distinct().ToList();
+        var names = await db.Employees.AsNoTracking().Where(e => people.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+        var vans = rows.Where(j => j.VehicleId != null).Select(j => j.VehicleId!.Value).Distinct().ToList();
+        var plates = await db.FleetVehicles.AsNoTracking().Where(v => vans.Contains(v.Id)).ToDictionaryAsync(v => v.Id, v => v.PlateNo, ct);
+        // "Rescheduled from 21 Dec – reason": the earlier visit of the same donor that moved to this date
+        var copies = rows.Where(j => (j.Notes ?? "").StartsWith("Rescheduled from", StringComparison.OrdinalIgnoreCase)).ToList();
+        var origins = new Dictionary<Guid, FleetJob>();
+        if (copies.Count > 0)
+        {
+            var dates = copies.Select(c => (DateOnly?)c.Date).Distinct().ToList();
+            var moved = await db.FleetJobs.AsNoTracking().Where(j => j.Status == FleetJobStatus.Rescheduled && dates.Contains(j.RescheduleDate)).ToListAsync(ct);
+            foreach (var c in copies)
+            {
+                var o = moved.Where(m => m.RescheduleDate == c.Date && (Digits(m.DonorPhone) == Digits(c.DonorPhone) && Digits(c.DonorPhone).Length > 0 || m.DonorName == c.DonorName))
+                    .OrderByDescending(m => m.Date).FirstOrDefault();
+                if (o is not null) origins[c.Id] = o;
+            }
+        }
+        return rows.Select(j =>
+        {
+            var mine = items.Where(i => i.JobId == j.Id).ToList();
+            var good = mine.Where(i => i.Condition != ItemCondition.Rejected).ToList();
+            origins.TryGetValue(j.Id, out var o);
+            var late = j.Status == FleetJobStatus.Pending && (j.Date < Today() || j.Date == Today() && TimeOnly.FromDateTime(DateTime.UtcNow.AddHours(4)) >= LateAt);
+            return (object)new
+            {
+                j.Id, date = j.Date.ToString("yyyy-MM-dd"), status = j.Status.ToString(), j.DonorName, j.DonorPhone, j.Address, j.MapLink, j.Lat, j.Lng,
+                j.Items, j.Notes, j.Sequence, j.DriverId, driverName = j.DriverId is Guid d ? names.GetValueOrDefault(d) : null,
+                vehiclePlate = j.VehicleId is Guid v ? plates.GetValueOrDefault(v) : null, j.DayId,
+                j.ArrivedUtc, j.DoneUtc, j.OutcomeNote, j.OutcomeNoteAr, rejectReason = j.Status == FleetJobStatus.Rejected ? j.RejectReason.ToString() : null,
+                hasPhoto = j.OutcomePhotoPath != null, j.CreatedUtc, late,
+                minutesThere = j.ArrivedUtc != null && j.DoneUtc != null ? Math.Round((j.DoneUtc.Value - j.ArrivedUtc.Value).TotalMinutes) : (double?)null,
+                itemsCollected = good.Sum(i => i.Count), itemsRejected = mine.Where(i => i.Condition == ItemCondition.Rejected).Sum(i => i.Count),
+                valueAed = good.Sum(i => (i.UnitValueLowAed ?? 0) * i.Count), photos = mine.Count(i => i.PhotoPath != null),
+                rescheduledFrom = o?.Date.ToString("yyyy-MM-dd"), rescheduleReason = o?.OutcomeNote,
+            };
+        }).ToList();
+    }
+
+    /// <summary>A donor's earlier requests (same phone, or same name when there is no phone).</summary>
+    [HttpGet("requests/{id:guid}/history")]
+    public async Task<IActionResult> History(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var j = await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (j is null) return NotFound();
+        var phone = Digits(j.DonorPhone).TrimStart('0');
+        var near = phone.Length >= 6
+            ? await db.FleetJobs.AsNoTracking().Where(x => x.Id != id && x.DonorPhone != null && x.DonorPhone.Replace(" ", "").Replace("-", "").Replace("+", "").Contains(phone)).ToListAsync(ct)
+            : await db.FleetJobs.AsNoTracking().Where(x => x.Id != id && x.DonorName == j.DonorName).ToListAsync(ct);
+        return Ok(await RowsAsync(near.OrderByDescending(x => x.Date).Take(30).ToList(), ct));
+    }
+
+    // ================================================================== drivers' performance (Drivers tab)
+    public const double VanSpeedLimitKmh = 100;
+    private record DayFacts(Guid DayId, DateOnly Date, double Km, double? Litres, decimal? FuelAed, double DrivingMin, double IdleMin,
+        double OverSpeedMin, int HarshBrakes, int HarshAccels, double NightMin);
+    /// <summary>Finished days do not change: their driving facts are worked out once per server run.</summary>
+    private static readonly ConcurrentDictionary<Guid, DayFacts> DayCache = new();
+
+    private async Task<DayFacts> FactsAsync(FleetDay d, CancellationToken ct)
+    {
+        if (d.Status != FleetDayStatus.Active && DayCache.TryGetValue(d.Id, out var c)) return c;
+        var pts = await db.FleetPoints.AsNoTracking().Where(p => p.DayId == d.Id).OrderBy(p => p.Utc)
+            .Select(p => new { p.Utc, p.SpeedKmh, p.AccuracyM }).ToListAsync(ct);
+        var seq = pts.Select(p => (p.Utc, p.SpeedKmh, p.AccuracyM)).ToList();
+        var km = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km;
+        DayFacts f;
+        if (seq.Count >= 2)
+        {
+            var sp = GeoMath.Speeds(seq, VanSpeedLimitKmh);
+            var dv = DrivingBehaviour.Analyse(seq);
+            f = new(d.Id, DateOnly.FromDateTime(d.StartUtc.AddHours(4)), km, d.Litres, d.FuelCostAed, dv.DrivingMinutes, dv.IdleMinutes,
+                sp.OverLimitMinutes, dv.HarshBrakes, dv.HarshAccels, dv.NightMinutes);
+        }
+        else f = new(d.Id, DateOnly.FromDateTime(d.StartUtc.AddHours(4)), km, d.Litres, d.FuelCostAed, d.DrivingMinutes, 0, 0, 0, 0, 0);
+        if (d.Status != FleetDayStatus.Active) DayCache[d.Id] = f;
+        return f;
+    }
+
+    public record Perf(Guid Id, string Name, int Days, int Visited, int Collected, int OnTime, int WithOutcome, int Late, double? AvgMinutes,
+        int Items, decimal ValueAed, double Km, double Litres, decimal FuelAed, double? KmPerL, double OverSpeedPer100, double HarshPer100,
+        double BrakesPer100, double AccelsPer100, double IdlePct, double NightPct, double? CollectedPct, double? OnTimePct, int? Score,
+        Dictionary<string, int?> Parts);
+
+    private async Task<Dictionary<Guid, (List<FleetDay> days, List<DayFacts> facts, List<FleetJob> jobs, List<FleetItem> items)>> LoadAsync(
+        List<Guid> drivers, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var fu = from.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = to.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
+        var days = await db.FleetDays.AsNoTracking().Where(d => drivers.Contains(d.DriverId) && d.StartUtc >= fu && d.StartUtc < tu).ToListAsync(ct);
+        var dayIds = days.Select(d => d.Id).ToList();
+        var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId != null && dayIds.Contains(j.DayId.Value)).ToListAsync(ct);
+        var jobIds = jobs.Select(j => j.Id).ToList();
+        var items = await db.FleetItems.AsNoTracking().Where(i => jobIds.Contains(i.JobId)).ToListAsync(ct);
+        var facts = new Dictionary<Guid, DayFacts>();
+        foreach (var d in days) facts[d.Id] = await FactsAsync(d, ct);
+        return drivers.ToDictionary(id => id, id =>
+        {
+            var dd = days.Where(d => d.DriverId == id).ToList();
+            var ids = dd.Select(d => d.Id).ToHashSet();
+            var jj = jobs.Where(j => ids.Contains(j.DayId!.Value)).ToList();
+            var ji = jj.Select(j => j.Id).ToHashSet();
+            return (dd, dd.Select(d => facts[d.Id]).ToList(), jj, items.Where(i => ji.Contains(i.JobId)).ToList());
+        });
+    }
+
+    private static Perf Compute(Guid id, string name, List<FleetDay> days, List<DayFacts> facts, List<FleetJob> jobs, List<FleetItem> items, double? fleetKmPerL)
+    {
+        var visited = jobs.Where(j => j.ArrivedUtc != null || j.Status is FleetJobStatus.Collected or FleetJobStatus.Rejected or FleetJobStatus.NotAvailable).ToList();
+        var outcome = jobs.Where(j => j.Status is FleetJobStatus.Collected or FleetJobStatus.Rejected or FleetJobStatus.NotAvailable or FleetJobStatus.Rescheduled).ToList();
+        var collected = jobs.Count(j => j.Status == FleetJobStatus.Collected);
+        bool OnTime(FleetJob j) => j.ArrivedUtc is DateTime a && TimeOnly.FromDateTime(a.AddHours(4)) <= LateAt && DateOnly.FromDateTime(a.AddHours(4)) <= j.Date;
+        var timed = jobs.Where(j => j.ArrivedUtc != null || j.Status == FleetJobStatus.Pending).ToList();
+        var onTime = timed.Count(OnTime);
+        var mins = jobs.Where(j => j.ArrivedUtc != null && j.DoneUtc != null).Select(j => (j.DoneUtc!.Value - j.ArrivedUtc!.Value).TotalMinutes).Where(m => m is > 0 and < 600).ToList();
+        var good = items.Where(i => i.Condition != ItemCondition.Rejected).ToList();
+        var km = facts.Sum(f => f.Km); var litres = facts.Sum(f => f.Litres ?? 0); var fuel = facts.Sum(f => f.FuelAed ?? 0);
+        var kmL = litres > 1 ? km / litres : (double?)null;
+        var per100 = km > 5 ? 100 / km : 0;
+        var drive = facts.Sum(f => f.DrivingMin); var idle = facts.Sum(f => f.IdleMin);
+        var os = facts.Sum(f => f.OverSpeedMin) * per100; var hb = facts.Sum(f => f.HarshBrakes) * per100; var ha = facts.Sum(f => f.HarshAccels) * per100;
+        var idlePct = drive + idle > 0 ? 100 * idle / (drive + idle) : 0; var nightPct = drive > 0 ? 100 * facts.Sum(f => f.NightMin) / drive : 0;
+        double? colPct = outcome.Count > 0 ? 100.0 * collected / outcome.Count : null;
+        double? onPct = timed.Count > 0 ? 100.0 * onTime / timed.Count : null;
+        // score: on time 30%, collected 25%, driving behaviour 30%, fuel use 15% (a part with no data is left out and the rest re-weighted)
+        double? driving = km > 5 ? Math.Clamp(100 - (os * 2 + (hb + ha) * 10 + idlePct * 0.5), 0, 100) : null;
+        double? fuelPart = kmL is double k && fleetKmPerL is double fl && fl > 0 ? Math.Clamp((k / fl - 0.6) / 0.4 * 100, 0, 100) : null;
+        var parts = new (double? v, double w, string k)[] { (onPct, .30, "onTime"), (colPct, .25, "collected"), (driving, .30, "driving"), (fuelPart, .15, "fuel") };
+        var wsum = parts.Where(p => p.v != null).Sum(p => p.w);
+        int? score = wsum > 0 ? (int)Math.Round(parts.Where(p => p.v != null).Sum(p => p.v!.Value * p.w) / wsum) : null;
+        return new Perf(id, name, days.Count, visited.Count, collected, onTime, outcome.Count, timed.Count - onTime, mins.Count > 0 ? Math.Round(mins.Average()) : null,
+            good.Sum(i => i.Count), good.Sum(i => (i.UnitValueLowAed ?? 0) * i.Count), Math.Round(km), Math.Round(litres, 1), fuel, kmL is null ? null : Math.Round(kmL.Value, 1),
+            Math.Round(os, 1), Math.Round(hb + ha, 2), Math.Round(hb, 2), Math.Round(ha, 2), Math.Round(idlePct, 1), Math.Round(nightPct, 1),
+            colPct is null ? null : Math.Round(colPct.Value), onPct is null ? null : Math.Round(onPct.Value), score,
+            parts.ToDictionary(p => p.k, p => p.v is null ? (int?)null : (int)Math.Round(p.v.Value)));
+    }
+
+    private static (DateOnly from, DateOnly to) Period(string? from, string? to)
+    {
+        var t = DateOnly.TryParse(to, out var td) ? td : Today();
+        var f = DateOnly.TryParse(from, out var fd) ? fd : new DateOnly(t.Year, t.Month, 1);
+        return (f, t);
+    }
+
+    private async Task<List<Perf>> AllAsync(DateOnly f, DateOnly t, CancellationToken ct)
+    {
+        var drivers = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Driver).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
+        var data = await LoadAsync(drivers.Select(d => d.Id).ToList(), f, t, ct);
+        var fkm = data.Values.SelectMany(v => v.facts).Sum(x => x.Km); var fl = data.Values.SelectMany(v => v.facts).Sum(x => x.Litres ?? 0);
+        double? fleetKmL = fl > 1 ? fkm / fl : null;
+        return drivers.Select(d => { var x = data[d.Id]; return Compute(d.Id, d.FullName, x.days, x.facts, x.jobs, x.items, fleetKmL); }).ToList();
+    }
+
+    private static object FleetAverage(List<Perf> all)
+    {
+        var w = all.Where(p => p.Km > 5).ToList();
+        double Avg(Func<Perf, double> f) => w.Count > 0 ? Math.Round(w.Average(f), 2) : 0;
+        var km = all.Sum(p => p.Km); var l = all.Sum(p => p.Litres);
+        return new { overSpeedPer100 = Avg(p => p.OverSpeedPer100), brakesPer100 = Avg(p => p.BrakesPer100), accelsPer100 = Avg(p => p.AccelsPer100),
+            idlePct = Avg(p => p.IdlePct), nightPct = Avg(p => p.NightPct), kmPerL = l > 1 ? Math.Round(km / l, 1) : (double?)null,
+            onTimePct = all.Where(p => p.OnTimePct != null).Select(p => p.OnTimePct!.Value).DefaultIfEmpty().Average(),
+            collectedPct = all.Where(p => p.CollectedPct != null).Select(p => p.CollectedPct!.Value).DefaultIfEmpty().Average() };
+    }
+
+    [HttpGet("performance")]
+    public async Task<IActionResult> Performance([FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
+    {
+        if (!IsOffice(await MeAsync(ct))) return Forbid();
+        var (f, t) = Period(from, to);
+        var all = await AllAsync(f, t, ct);
+        return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), drivers = all.OrderByDescending(p => p.Score ?? -1).ThenBy(p => p.Name), fleet = FleetAverage(all) });
+    }
+
+    [HttpGet("performance/{id:guid}")]
+    public async Task<IActionResult> Driver(Guid id, [FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
+    {
+        if (!IsOffice(await MeAsync(ct))) return Forbid();
+        var (f, t) = Period(from, to);
+        var all = await AllAsync(f, t, ct);
+        var me = all.FirstOrDefault(p => p.Id == id);
+        if (me is null) return NotFound();
+        var emp = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == id, ct);
+        // score over the last 6 months
+        var trend = new List<object>();
+        for (var k = 5; k >= 0; k--)
+        {
+            var m0 = new DateOnly(t.Year, t.Month, 1).AddMonths(-k); var m1 = m0.AddMonths(1).AddDays(-1);
+            var allM = await AllAsync(m0, m1, ct);
+            var p = allM.FirstOrDefault(x => x.Id == id);
+            trend.Add(new { month = m0.ToString("yyyy-MM"), score = p?.Score, days = p?.Days ?? 0 });
+        }
+        var data = await LoadAsync(new() { id }, f, t, ct);
+        var (days, facts, jobs, items) = data[id];
+        var vans = days.Select(d => d.VehicleId).Distinct().ToList();
+        var plates = await db.FleetVehicles.AsNoTracking().Where(v => vans.Contains(v.Id)).ToDictionaryAsync(v => v.Id, v => v.PlateNo, ct);
+        var history = days.OrderByDescending(d => d.StartUtc).Select(d =>
+        {
+            var fx = facts.First(x => x.DayId == d.Id); var jj = jobs.Where(j => j.DayId == d.Id).ToList();
+            return new
+            {
+                d.Id, date = fx.Date.ToString("yyyy-MM-dd"), van = plates.GetValueOrDefault(d.VehicleId), km = Math.Round(fx.Km), litres = fx.Litres, fuelAed = fx.FuelAed,
+                donors = jj.Count, collected = jj.Count(j => j.Status == FleetJobStatus.Collected),
+                late = jj.Count(j => j.ArrivedUtc is DateTime a ? TimeOnly.FromDateTime(a.AddHours(4)) > LateAt : j.Status == FleetJobStatus.Pending),
+                overSpeedMin = Math.Round(fx.OverSpeedMin), harsh = fx.HarshBrakes + fx.HarshAccels, status = d.Status.ToString(),
+            };
+        });
+        var fleet = FleetAverage(all);
+        return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), driver = me, since = (string?)null,
+            usualVan = days.GroupBy(d => d.VehicleId).OrderByDescending(g => g.Count()).Select(g => plates.GetValueOrDefault(g.Key)).FirstOrDefault(),
+            fleet, trend, history, summary = Summary(me, all, trend.Cast<dynamic>().Select(x => (int?)x.score).ToList()) });
+    }
+
+    /// <summary>Short appraisal notes from the numbers (what went well, what to talk about).</summary>
+    private static List<string> Summary(Perf p, List<Perf> all, List<int?> trend)
+    {
+        var s = new List<string>();
+        if (p.Days == 0) { s.Add("No working days in this period."); return s; }
+        var w = all.Where(x => x.Km > 5).ToList();
+        double Avg(Func<Perf, double> f) => w.Count > 0 ? w.Average(f) : 0;
+        s.Add($"{p.Days} working days, {p.Visited} donors visited, {p.Collected} collected ({p.CollectedPct ?? 0}%), {p.Items} items worth about AED {p.ValueAed:N0}.");
+        if (p.OnTimePct is double ot) s.Add(ot >= 90 ? $"Reaches donors on time ({ot}%)." : $"On time {ot}%: {p.Late} donors were reached after {LateAt:HH\\:mm} or not visited.");
+        if (p.Km > 5)
+        {
+            if (p.OverSpeedPer100 > Avg(x => x.OverSpeedPer100) * 1.5 && p.OverSpeedPer100 > 0.5) s.Add($"Over-speeding is high: {p.OverSpeedPer100} min above {VanSpeedLimitKmh} km/h per 100 km (fleet {Avg(x => x.OverSpeedPer100):0.0}).");
+            if (p.HarshPer100 > Avg(x => x.HarshPer100) * 1.5 && p.HarshPer100 > 0.5) s.Add($"Harsh braking / starts {p.HarshPer100} per 100 km, fleet {Avg(x => x.HarshPer100):0.0}: worth a talk about driving style.");
+            if (p.IdlePct > Math.Max(15, Avg(x => x.IdlePct) * 1.3)) s.Add($"Engine idle {p.IdlePct}% of the time (fleet {Avg(x => x.IdlePct):0}%).");
+            if (s.Count <= 2) s.Add("Driving behaviour is in line with the fleet or better.");
+        }
+        var tr = trend.Where(x => x != null).Select(x => x!.Value).ToList();
+        if (tr.Count >= 3) s.Add(tr[^1] > tr[0] + 4 ? $"Improving: score {tr[0]} → {tr[^1]} over the months." : tr[^1] < tr[0] - 4 ? $"Going down: score {tr[0]} → {tr[^1]} over the months." : "Score is steady over the months.");
+        return s;
+    }
+}

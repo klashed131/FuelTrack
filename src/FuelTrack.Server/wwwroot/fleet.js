@@ -30,11 +30,11 @@ async function pageFleet(el, _id, q) {
   $$('[data-t]', el).forEach((b) => b.onclick = () => (location.hash = '#/fleet?t=' + b.dataset.t));
   const box = $('#ftab', el);
   if (tab === 'today' && office) return fleetToday(box);
-  if (tab === 'drivers' && office) return fleetDrivers(box, q);
+  if (tab === 'drivers' && office) return q.get('v') === 'perf' ? fleetPerformance(box, q) : fleetDrivers(box, q);
   if (tab === 'vehicles' && office) { await fleetVehicles(box); const c = document.createElement('div'); box.appendChild(c); return fleetCosts(c, q); }
   if (tab === 'reports' && office) return fleetReports(box, q);
   if (tab === 'days') return fleetDays(box, q, office);
-  return fleetSchedule(box, q, office);
+  return office ? fleetRequests(box, q) : fleetSchedule(box, q, office);
 }
 
 // ---------------------------------------------------------------- today (supervisor dashboard)
@@ -392,7 +392,7 @@ async function fleetDrivers(box, q) {
   const days = await api(`/api/fleet/days?from=${date}&to=${date}`);
   const pick = q.get('day') || days.find((d) => d.status === 'Active')?.id || days[0]?.id;
   const out = days.filter((d) => d.status === 'Active').length;
-  box.innerHTML = `<div class="fx-sub"><div><b>${days.length}</b> ${tr('driver(s) at work')} · ${out} ${tr('out')}, ${days.length - out} ${tr('back')}</div>
+  box.innerHTML = `${driversSwitch('today')}<div class="fx-sub"><div><b>${days.length}</b> ${tr('driver(s) at work')} · ${out} ${tr('out')}, ${days.length - out} ${tr('back')}</div>
       <label class="small muted">${tr('Day')} <input type="date" id="fxD" value="${date}"></label></div>
     <div class="fx-drivers">${days.map((d) => {
       const pct = d.jobsTotal ? Math.round(100 * d.jobsDone / d.jobsTotal) : (d.status === 'Active' ? 0 : 100);
@@ -404,6 +404,7 @@ async function fleetDrivers(box, q) {
         <div class="fx-drv-f"><span>${d.jobsDone}/${d.jobsTotal} ${tr('donors')}</span><span>${n0(d.itemsCollected)} ${tr('items')}</span><span>${tr('Out')} ${fmtTime(d.startUtc)}</span></div></button>`;
     }).join('') || `<div class="fx-card empty">${tr('Nobody started a working day on this date.')}</div>`}</div>
     <div id="fxDay"></div>`;
+  wireDriversSwitch(box);
   $('#fxD', box).onchange = (e) => (location.hash = '#/fleet?t=drivers&d=' + e.target.value);
   $$('[data-day]', box).forEach((b) => b.onclick = () => (location.hash = `#/fleet?t=drivers&d=${date}&day=${b.dataset.day}`));
   if (pick) await driverDay($('#fxDay', box), pick);
@@ -1111,3 +1112,306 @@ async function fleetCosts(box, q) {
   $('#f2', box).onchange = (e) => go(f, e.target.value);
   $$('[data-veh]', box).forEach((row) => row.onclick = () => (location.hash = '#/fleetvehicle/' + row.dataset.veh));
 }
+
+// ================================================================ v0.13.40 (agreed 23 Dec 2026)
+// Donors dashboard (office): requests on the left by status (New / In progress / Completed / Cancelled & rejected), search by
+// name or phone through every date, newest or oldest first, 10–100 per page; the chosen request's details on the right with
+// its actions, the donor's earlier requests, and "New request for this donor" (filled in from the earlier one).
+const RQ_GROUPS = { new: 'New', prog: 'In progress', done: 'Completed', cr: 'Cancelled / rejected' };
+const RQ_TONE = { Pending: 'warn', Arrived: 'info', Loading: 'info', Collected: 'ok', Rejected: 'bad', Cancelled: 'grey', NotAvailable: 'bad' };
+
+function jobEditor(j, drivers, done) {
+  const isNew = !j?.id;
+  j = j || {};
+  modal(isNew ? tr('Add donor') : tr('Edit') + ' ' + j.donorName, `<div class="form">
+    ${field('Date', `<input type="date" name="date" value="${esc(j.date || dubaiToday())}">`)}
+    ${field('Driver', `<select name="driverId" data-type="nullable"><option value="">— not assigned —</option>${drivers.map((d) => opt(d.id, d.fullName, j.driverId)).join('')}</select>`)}
+    ${field('Donor name', `<input name="donorName" value="${esc(j.donorName || '')}">`)}
+    ${field('Donor mobile', `<input name="donorPhone" data-type="nullable" value="${esc(j.donorPhone || '')}">`)}
+    ${field('Address / area', `<input name="address" data-type="nullable" value="${esc(j.address || '')}">`, 'full')}
+    ${field('Google Maps link (or "lat, lng")', `<input name="mapLink" data-type="nullable" value="${esc(j.mapLink || (j.lat != null ? `${j.lat}, ${j.lng}` : ''))}">`, 'full')}
+    ${field('Items', `<textarea name="items" data-type="nullable" rows="2">${esc(j.items || '')}</textarea>`, 'full')}
+    ${field('Note for the driver', `<input name="notes" data-type="nullable" value="${esc(j.notes || '')}">`, 'full')}
+    ${field('Order in the day', `<input name="sequence" data-type="number" type="number" min="0" value="${j.sequence ?? ''}">`)}</div>
+    ${j.fromId ? `<div class="small muted" style="margin-top:8px">${tr('Filled in from the donor\'s earlier request. Check the date, items and driver.')}</div>` : ''}`,
+    [...(!isNew && j.status === 'Pending' ? [{ label: tr('Delete'), cls: 'danger', onClick: async (m, close) => { await api('/api/fleet/jobs/' + j.id, { method: 'DELETE' }); close(); done?.(); } }] : []),
+      { label: tr('Cancel') }, { label: tr('Save'), cls: 'primary', onClick: async (m, close) => {
+        const f = readForm(m);
+        if (!f.donorName) throw new Error(tr('Donor name is needed.'));
+        const r = await api(isNew ? '/api/fleet/jobs' : '/api/fleet/jobs/' + j.id, { method: isNew ? 'POST' : 'PUT', body: f });
+        close(); toast(tr('Saved'), 'ok'); done?.(r);
+      } }]);
+}
+
+async function fleetRequests(box, q) {
+  const crew = await api('/api/fleet/crew');
+  const drivers = crew.filter((c) => c.fleetRole === 'Driver');
+  const S = {
+    group: q.get('g') || null, q: '', sort: localStorage.getItem('rq-sort') || 'desc', page: 1, size: +(localStorage.getItem('rq-size') || 10),
+    from: q.get('from') || ymd(new Date(Date.now() + 4 * 3600000 - 30 * 864e5)), to: q.get('to') || '', drv: q.get('drv') || '',
+    pick: q.get('id') || null, res: null, byId: {},
+  };
+  box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">
+      <label class="small muted">${tr('From')} <input type="date" id="rFrom" value="${S.from}"></label>
+      <label class="small muted">${tr('To')} <input type="date" id="rTo" value="${S.to}"></label>
+      <select id="rDrv"><option value="">${tr('All drivers')}</option>${drivers.map((d) => opt(d.id, d.fullName, S.drv)).join('')}</select>
+      <div class="spacer"></div><button id="tpl">${tr('Excel template')}</button><button id="upload">${tr('Upload Excel')}</button><input type="file" id="xl" accept=".xlsx,.csv" hidden>
+      <button class="primary" id="addJob">+ ${tr('Add donor')}</button></div></div>
+    <div class="sel-bar" id="selBar" hidden><b id="selN">0</b> ${tr('selected')}
+      <select id="bDrv"><option value="">${tr('Keep driver')}</option><option value="none">${tr('— not assigned —')}</option>${drivers.map((d) => opt(d.id, d.fullName)).join('')}</select>
+      <input type="date" id="bDate" title="${esc(tr('New date'))}">
+      <button class="primary" id="bApply">${tr('Apply')}</button><button class="danger" id="bCancel">${tr('Cancel donors')}</button><button id="bClear">${tr('Clear')}</button></div>
+    <div class="rq">
+      <div class="card rq-list">
+        <div class="rq-head">
+          <div class="row"><select id="rGroup" class="rq-group" aria-label="${esc(tr('Status'))}"></select>
+            <button id="rSort" class="rq-sort"></button></div>
+          <div class="row"><input id="rQ" type="search" placeholder="${esc(tr('Search donor name or phone'))}" autocomplete="off">
+            <label class="small rq-all" id="rAllWrap"><input type="checkbox" id="rAll"> ${tr('All')}</label></div>
+        </div>
+        <div id="rRows" class="rq-rows"></div>
+        <div class="rq-foot"><span id="rCount"></span><span class="row"><label class="small muted" for="rSize">${tr('Per page')}</label>
+          <select id="rSize">${[10, 25, 50, 100].map((n) => `<option ${n === S.size ? 'selected' : ''}>${n}</option>`).join('')}</select>
+          <button id="rPrev" aria-label="${esc(tr('Previous page'))}">‹</button><button id="rNext" aria-label="${esc(tr('Next page'))}">›</button></span></div>
+      </div>
+      <div class="card rq-det" id="rDet"></div>
+    </div>`;
+
+  const keep = () => history.replaceState(null, '', `#/fleet?t=schedule&g=${S.group || ''}&from=${S.from}&to=${S.to}${S.drv ? '&drv=' + S.drv : ''}${S.pick ? '&id=' + S.pick : ''}`);
+  const sortLbl = () => $('#rSort', box).textContent = S.sort === 'desc' ? tr('Newest first') + ' ↓' : tr('Oldest first') + ' ↑';
+  sortLbl();
+  const tag = (j) => [
+    j.late ? `<span class="chip bad">${tr('Late')}</span>` : '',
+    j.rescheduledFrom ? `<span class="chip info" title="${esc(j.rescheduleReason || '')}">↻ ${tr('Rescheduled from')} ${fmtDate(j.rescheduledFrom + 'T08:00:00Z')}</span>` : '',
+  ].join(' ');
+  const statusLbl = (s) => tr({ Pending: 'New', Arrived: 'At the donor', Loading: 'Loading', Collected: 'Collected', Rejected: 'Rejected', Cancelled: 'Cancelled', NotAvailable: 'Not available' }[s] || s);
+
+  const load = async (keepPick) => {
+    const p = new URLSearchParams({ sort: S.sort, page: S.page, size: S.size, from: S.from });
+    if (S.group) p.set('group', S.group); if (S.q) p.set('q', S.q); if (S.to) p.set('to', S.to); if (S.drv) p.set('driverId', S.drv);
+    $('#rRows', box).innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+    const r = S.res = await api('/api/fleet/requests?' + p);
+    S.group = r.group;
+    r.items.forEach((j) => S.byId[j.id] = j);
+    $('#rGroup', box).innerHTML = Object.entries(RQ_GROUPS).map(([k, l]) => `<option value="${k}" ${k === r.group ? 'selected' : ''}>${esc(tr(l))} (${r.counts[k] || 0})</option>`).join('');
+    $('#rGroup', box).disabled = !!S.q;
+    const sel = r.group === 'new' && !S.q;
+    $('#rAllWrap', box).hidden = !sel;
+    $('#rRows', box).innerHTML = r.items.length ? r.items.map((j) => `<div class="rq-row ${j.id === S.pick ? 'on' : ''}" data-id="${j.id}" tabindex="0" role="button">
+        ${sel ? `<input type="checkbox" class="jsel" value="${j.id}" aria-label="${esc(tr('Select'))} ${esc(j.donorName)}">` : ''}
+        <div class="rq-main"><div class="rq-top"><b>${esc(j.donorName)}</b><span class="chip ${RQ_TONE[j.status] || 'grey'}">${esc(statusLbl(j.status))}</span></div>
+          <div class="small muted"><bdi dir="ltr">${esc(j.donorPhone || '')}</bdi>${j.address ? ' · ' + esc(j.address) : ''}</div>
+          <div class="small muted">${fmtDate(j.date + 'T08:00:00Z')} · ${esc(j.driverName || tr('No driver'))} ${tag(j)}</div></div></div>`).join('')
+      : `<div class="empty">${S.q ? tr('No donor found with that name or number.') : tr('Nothing here.')}</div>`;
+    const a = (r.page - 1) * r.size;
+    $('#rCount', box).textContent = r.total ? `${a + 1}–${Math.min(r.total, a + r.size)} ${tr('of')} ${r.total}` : '0';
+    $('#rPrev', box).disabled = r.page <= 1; $('#rNext', box).disabled = a + r.size >= r.total;
+    $$('.rq-row', box).forEach((row) => {
+      const open = (e) => { if (e.target.classList.contains('jsel')) return; S.pick = row.dataset.id; $$('.rq-row', box).forEach((x) => x.classList.toggle('on', x === row)); details(); keep(); };
+      row.onclick = open; row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } };
+    });
+    $$('.jsel', box).forEach((c) => c.onchange = syncSel); syncSel();
+    if (!keepPick || !S.byId[S.pick]) S.pick = r.items[0]?.id || null;
+    $$('.rq-row', box).forEach((x) => x.classList.toggle('on', x.dataset.id === S.pick));
+    details(); keep();
+  };
+
+  const details = async () => {
+    const d = $('#rDet', box);
+    const j = S.byId[S.pick];
+    if (!j) { d.innerHTML = `<div class="empty">${tr('Choose a request on the left to see its details.')}</div>`; return; }
+    const open = ['Pending', 'Arrived', 'Loading'].includes(j.status);
+    const row = (k, v) => v ? `<div class="rq-kv"><span>${esc(tr(k))}</span><b>${v}</b></div>` : '';
+    const go = j.lat != null ? `https://www.google.com/maps/dir/?api=1&destination=${j.lat},${j.lng}` : j.mapLink;
+    d.innerHTML = `<div class="rq-dh"><div><h3>${esc(j.donorName)}</h3><div class="small muted">${fmtDate(j.date + 'T08:00:00Z')}${j.sequence ? ` · ${tr('stop')} ${j.sequence}` : ''}</div></div>
+        <span class="chip ${RQ_TONE[j.status] || 'grey'}">${esc(statusLbl(j.status))}</span></div>
+      ${j.rescheduledFrom ? `<div class="rq-note info">↻ ${tr('Rescheduled from')} ${fmtDate(j.rescheduledFrom + 'T08:00:00Z')}${j.rescheduleReason ? ' – ' + esc(j.rescheduleReason) : ''}</div>` : ''}
+      ${j.late ? `<div class="rq-note bad">${tr('Late')}: ${tr('not collected by')} ${LATE_AT}</div>` : ''}
+      ${['Rejected', 'Cancelled', 'NotAvailable'].includes(j.status) ? `<div class="rq-note bad"><b>${esc(statusLbl(j.status))}${j.rejectReason ? ': ' + esc(tr(REJECT[j.rejectReason] || j.rejectReason)) : ''}</b>${j.outcomeNote ? ' – ' + esc(LANG === 'ar' && j.outcomeNoteAr ? j.outcomeNoteAr : j.outcomeNote) : ''}</div>` : ''}
+      <div class="rq-sec"><h4>${tr('Donor')}</h4>
+        ${row('Phone', j.donorPhone ? `<a href="tel:${esc(j.donorPhone)}">${esc(j.donorPhone)}</a>` : '')}
+        ${row('Address', esc(j.address || ''))}
+        ${row('Map', go ? `<a href="${esc(go)}" target="_blank" rel="noopener">${tr('Open in Google Maps')}</a>` : `<span class="bad">${tr('No location')}</span>`)}</div>
+      <div class="rq-sec"><h4>${tr('Request')}</h4>
+        ${row('Items', esc(j.items || '—'))}
+        ${row('Driver', esc(j.driverName || tr('— not assigned —')) + (j.vehiclePlate ? ' · ' + esc(j.vehiclePlate) : ''))}
+        ${row('Notes', esc(j.notes || ''))}
+        ${row('Arrived', j.arrivedUtc ? fmtTime(j.arrivedUtc) + (j.minutesThere != null ? ` · ${mins(j.minutesThere)} ${tr('there')}` : '') : '')}</div>
+      ${j.status === 'Collected' || j.itemsCollected ? `<div class="rq-sec"><h4>${tr('Collected')}</h4>
+        ${row('Items', `${n0(j.itemsCollected)}${j.itemsRejected ? ` · ${n0(j.itemsRejected)} ${tr('rejected')}` : ''}`)}
+        ${row('Value', j.valueAed ? `${n0(j.valueAed)} AED (${tr('est.')})` : '')}
+        ${row('Photos', j.photos ? `${j.photos}` : '')}</div>` : ''}
+      <div class="rq-sec"><h4>${tr('Actions')}</h4><div class="rq-acts">
+        ${j.status === 'Pending' ? `<button data-a="edit">${tr('Edit')} / ${tr('assign driver')} / ${tr('change date')}</button>` : ''}
+        ${j.status !== 'Pending' && FINISHED.includes(j.status) ? `<button data-a="record">${tr('View record and report')}</button>` : ''}
+        ${['Arrived', 'Loading'].includes(j.status) ? `<a class="btn" href="#/fleet?t=today">${tr('Open on map')}</a>` : ''}
+        ${open ? `<button data-a="close">${tr('Close')}</button><button class="danger" data-a="cancel">${tr('Cancel')}</button>` : ''}
+        ${j.hasPhoto ? `<button data-a="photo">${tr("Driver's photo")}</button>` : ''}
+        <button class="primary" data-a="again">↻ ${tr('New request for this donor')}</button></div>
+        <div class="small muted" style="margin-top:6px">${tr('Opens a new request with the name, phone, address and location already filled in.')}</div></div>
+      <div class="rq-sec"><h4>${tr('Earlier requests from this donor')}</h4><div id="rHist" class="small muted">…</div></div>`;
+    const act = (k, f) => { const b = $(`[data-a="${k}"]`, d); if (b) b.onclick = f; };
+    act('edit', () => jobEditor(j, drivers, () => load(true)));
+    act('record', () => jobRecord(j));
+    act('photo', () => fleetPhoto('job', j.id));
+    act('close', () => closeJobModal(j, false, () => load(true)));
+    act('cancel', () => closeJobModal(j, true, () => load(true)));
+    act('again', () => jobEditor({ donorName: j.donorName, donorPhone: j.donorPhone, address: j.address, mapLink: j.mapLink, lat: j.lat, lng: j.lng,
+      driverId: j.driverId, date: dubaiToday(), fromId: j.id }, drivers, () => { S.group = 'new'; S.q = ''; $('#rQ', box).value = ''; load(); }));
+    try {
+      const h = await api(`/api/fleet/requests/${j.id}/history`);
+      if (S.pick !== j.id) return;
+      h.forEach((x) => S.byId[x.id] = x);
+      $('#rHist', box).innerHTML = h.length ? h.map((x) => `<a href="#" class="rq-h" data-h="${x.id}"><span>${fmtDate(x.date + 'T08:00:00Z')} · ${esc(x.items || '—')}</span><span class="chip ${RQ_TONE[x.status] || 'grey'}">${esc(statusLbl(x.status))}</span></a>`).join('') : tr('None');
+      $$('[data-h]', d).forEach((a) => a.onclick = (e) => { e.preventDefault(); S.pick = a.dataset.h; $$('.rq-row', box).forEach((x) => x.classList.toggle('on', x.dataset.id === S.pick)); details(); });
+    } catch { $('#rHist', box).textContent = '—'; }
+  };
+
+  // selection (New): tick, or "All" for this page, then a driver and / or a date for all of them, or cancel them
+  const picked = () => $$('.jsel:checked', box).map((c) => c.value);
+  function syncSel() {
+    const n = picked().length; $('#selBar', box).hidden = n === 0; $('#selN', box).textContent = n;
+    const cs = $$('.jsel', box); const a = $('#rAll', box);
+    a.checked = cs.length > 0 && cs.every((c) => c.checked); a.indeterminate = !a.checked && cs.some((c) => c.checked);
+  }
+  $('#rAll', box).onchange = (e) => { $$('.jsel', box).forEach((c) => c.checked = e.target.checked); syncSel(); };
+  $('#bClear', box).onclick = () => { $$('.jsel', box).forEach((c) => c.checked = false); syncSel(); };
+  $('#bApply', box).onclick = () => runBusy($('#bApply', box), async () => {
+    const dv = $('#bDrv', box).value; const nd = $('#bDate', box).value;
+    if (!dv && !nd) return toast(tr('Choose a driver or a date.'), 'bad');
+    const r = await api('/api/fleet/jobs/bulk', { method: 'POST', body: { ids: picked(), setDriver: !!dv, driverId: dv && dv !== 'none' ? dv : null, date: nd || null } });
+    toast(`${r.changed} ${tr('donors updated')}${r.skipped ? ` · ${r.skipped} ${tr('already started, not changed')}` : ''}`, 'ok'); load(true);
+  });
+  $('#bCancel', box).onclick = () => {
+    const ids = picked(); if (!ids.length) return;
+    modal(`${tr('Cancel donors')} (${ids.length})`, `<div class="form">${field('Why are they cancelled?', '<textarea name="note" rows="3"></textarea>', 'full')}</div>`,
+      [{ label: tr('Back') }, { label: tr('Cancel donors'), cls: 'danger', onClick: async (m, close) => {
+        const note = (readForm(m).note || '').trim(); if (!note) throw new Error(tr('Write the reason.'));
+        for (const id of ids) { const fd = new FormData(); fd.append('data', JSON.stringify({ status: 'Cancelled', note })); await api(`/api/fleet/jobs/${id}/outcome`, { method: 'POST', form: fd }); }
+        close(); toast(`${ids.length} ${tr('donors cancelled')}`, 'ok'); load(true);
+      } }]);
+  };
+
+  $('#rGroup', box).onchange = (e) => { S.group = e.target.value; S.page = 1; S.pick = null; load(); };
+  $('#rSort', box).onclick = () => { S.sort = S.sort === 'desc' ? 'asc' : 'desc'; localStorage.setItem('rq-sort', S.sort); sortLbl(); S.page = 1; load(); };
+  let t0; $('#rQ', box).oninput = (e) => { clearTimeout(t0); t0 = setTimeout(() => { S.q = e.target.value.trim(); S.page = 1; S.pick = null; load(); }, 300); };
+  $('#rSize', box).onchange = (e) => { S.size = +e.target.value; localStorage.setItem('rq-size', S.size); S.page = 1; load(true); };
+  $('#rPrev', box).onclick = () => { S.page--; load(); };
+  $('#rNext', box).onclick = () => { S.page++; load(); };
+  $('#rFrom', box).onchange = (e) => { S.from = e.target.value; S.page = 1; load(); };
+  $('#rTo', box).onchange = (e) => { S.to = e.target.value; S.page = 1; load(); };
+  $('#rDrv', box).onchange = (e) => { S.drv = e.target.value; S.page = 1; load(); };
+  $('#addJob', box).onclick = () => jobEditor(null, drivers, () => { S.group = 'new'; load(); });
+  $('#tpl', box).onclick = () => {
+    const csv = '\ufeffDate,Driver,Donor,Mobile,Address / Area,Map link,Items,Note,Order\n' + `${dubaiToday()},Yousif,Donor name,0501234567,"Al Barsha, Dubai",25.11,55.20,"Sofa, 2 cupboards",Call before arriving,1\n`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'Tarahum donors template.csv'; a.click();
+  };
+  $('#upload', box).onclick = () => $('#xl', box).click();
+  $('#xl', box).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const fd = new FormData(); fd.append('file', file); fd.append('date', dubaiToday());
+    try {
+      const r = await api('/api/fleet/jobs/import', { method: 'POST', form: fd });
+      modal(tr('Donors uploaded'), `<p><b>${r.added}</b> ${tr('added')} · <b>${r.updated}</b> ${tr('updated')}.</p>${r.problems.length ? `<ul class="small">${r.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : `<p class="muted">${tr('Everything was read.')}</p>`}`,
+        [{ label: 'OK', cls: 'primary', onClick: async (m, close) => { close(); S.group = 'new'; load(); } }]);
+    } catch (err) { fail(err); }
+    e.target.value = '';
+  };
+  await load(true);
+}
+
+// ================================================================ Drivers: performance and history (for appraisals)
+async function fleetPerformance(box, q) {
+  const today = dubaiToday();
+  const mStart = today.slice(0, 8) + '01';
+  const last = new Date(mStart + 'T00:00:00'); last.setMonth(last.getMonth() - 1);
+  const lastEnd = new Date(mStart + 'T00:00:00'); lastEnd.setDate(0);
+  const q3 = new Date(mStart + 'T00:00:00'); q3.setMonth(q3.getMonth() - 2);
+  const PERIODS = { month: [mStart, today, 'This month'], last: [ymd(last), ymd(lastEnd), 'Last month'], q3: [ymd(q3), today, 'Last 3 months'], year: [today.slice(0, 4) + '-01-01', today, 'This year'] };
+  let per = q.get('p') || 'month';
+  let from = q.get('from') || PERIODS[per]?.[0] || mStart, to = q.get('to') || PERIODS[per]?.[1] || today;
+  let pick = q.get('id');
+  box.innerHTML = `${driversSwitch('perf')}
+    <div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">
+      <select id="pPer">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === per ? 'selected' : ''}>${esc(tr(v[2]))}</option>`).join('')}<option value="custom" ${per === 'custom' ? 'selected' : ''}>${tr('Choose dates…')}</option></select>
+      <label class="small muted">${tr('From')} <input type="date" id="pFrom" value="${from}"></label><label class="small muted">${tr('To')} <input type="date" id="pTo" value="${to}"></label>
+      <div class="spacer"></div><span class="small muted">${tr('Over-speeding: above')} 100 km/h · ${tr('late: not reached by')} ${LATE_AT}</span></div></div>
+    <div class="pf"><div class="card pf-list"><input id="pQ" type="search" placeholder="${esc(tr('Search driver'))}"><div id="pRows"></div></div><div class="card pf-det" id="pDet"></div></div>`;
+  const keep = () => history.replaceState(null, '', `#/fleet?t=drivers&v=perf&p=${per}&from=${from}&to=${to}${pick ? '&id=' + pick : ''}`);
+  const scoreCol = (s) => s == null ? '#94a3b8' : s >= 85 ? '#16a34a' : s >= 75 ? '#d97706' : '#dc2626';
+  const ini = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
+  let list = [];
+  const loadList = async () => {
+    $('#pRows', box).innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+    const r = await api(`/api/fleet/performance?from=${from}&to=${to}`);
+    list = r.drivers;
+    if (!pick || !list.some((d) => d.id === pick)) pick = list[0]?.id || null;
+    drawList(); detail();
+  };
+  const drawList = () => {
+    const s = ($('#pQ', box).value || '').toLowerCase();
+    $('#pRows', box).innerHTML = list.filter((d) => d.name.toLowerCase().includes(s)).map((d) => `<div class="pf-row ${d.id === pick ? 'on' : ''}" data-id="${d.id}" role="button" tabindex="0">
+        <span class="pf-av">${esc(ini(d.name))}</span><span class="pf-nm"><b>${esc(d.name)}</b><span class="small muted">${d.days} ${tr('days')} · ${d.collected} ${tr('collected')}</span></span>
+        <b class="pf-sc" style="color:${scoreCol(d.score)}">${d.score ?? '—'}</b></div>`).join('') || `<div class="empty">${tr('No drivers')}</div>`;
+    $$('.pf-row', box).forEach((r) => { const o = () => { pick = r.dataset.id; drawList(); detail(); }; r.onclick = o; r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o(); } }; });
+  };
+  const detail = async () => {
+    keep();
+    const d = $('#pDet', box);
+    if (!pick) { d.innerHTML = `<div class="empty">${tr('No drivers')}</div>`; return; }
+    d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+    const r = await api(`/api/fleet/performance/${pick}?from=${from}&to=${to}`);
+    const p = r.driver, f = r.fleet;
+    const kc = (l, v, sub) => `<div class="pf-k"><span>${esc(tr(l))}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+    const bar = (l, v, avg, max, unit = '') => `<div class="pf-bar"><span>${esc(tr(l))}</span><span class="pf-tr"><i style="width:${Math.min(100, (v || 0) / max * 100)}%;background:${v > avg * 1.3 && v > 0 ? '#dc2626' : v > avg ? '#d97706' : '#16a34a'}"></i><em style="left:${Math.min(100, avg / max * 100)}%" title="${esc(tr('Fleet average'))}"></em></span><b>${v ?? 0}${unit}</b><small>${tr('fleet')} ${(+avg).toFixed(1)}${unit}</small></div>`;
+    const maxT = Math.max(100, ...r.trend.map((t) => t.score || 0));
+    d.innerHTML = `<div class="pf-h"><span class="pf-av lg">${esc(ini(p.name))}</span><div style="flex:1"><h3>${esc(p.name)}</h3><div class="small muted">${r.usualVan ? tr('Usually van') + ' ' + esc(r.usualVan) + ' · ' : ''}${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}</div></div>
+        <div class="pf-score" style="--c:${scoreCol(p.score)}"><b>${p.score ?? '—'}</b><span>${tr('score')} / 100</span></div></div>
+      <div class="pf-sec"><div class="row" style="justify-content:space-between"><h4>${tr('Summary')}</h4><span id="pExp"><button>${tr('Appraisal')}</button></span></div>
+        <ul class="pf-sum">${r.summary.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></div>
+      <div class="pf-sec"><h4>${tr('Work')}</h4><div class="pf-ks">
+        ${kc('Days worked', p.days)}${kc('Donors visited', p.visited)}${kc('Collected', p.collectedPct != null ? p.collectedPct + '%' : '—', `${p.collected} / ${p.withOutcome}`)}${kc('On time', p.onTimePct != null ? p.onTimePct + '%' : '—', `${tr('fleet')} ${Math.round(f.onTimePct || 0)}%`)}
+        ${kc('Late donors', p.late)}${kc('Avg time per donor', p.avgMinutes != null ? mins(p.avgMinutes) : '—')}${kc('Items collected', n0(p.items))}${kc('Value (AED)', n0(p.valueAed))}</div></div>
+      <div class="pf-sec"><h4>${tr('Fuel and distance')}</h4><div class="pf-ks">
+        ${kc('Km driven', n0(p.km))}${kc('Fuel (litres)', p.litres ? n0(p.litres) : '—')}${kc('Fuel (AED)', p.fuelAed ? n0(p.fuelAed) : '—')}${kc('Km per litre', p.kmPerL ?? '—', f.kmPerL ? `${tr('fleet')} ${f.kmPerL}` : '')}</div></div>
+      <div class="pf-sec"><h4>${tr('Driving behaviour')} <span class="small muted">(${tr('grey line = fleet average')})</span></h4>
+        ${bar('Over-speed min / 100 km', p.overSpeedPer100, f.overSpeedPer100, Math.max(5, f.overSpeedPer100 * 3))}
+        ${bar('Harsh brakes / 100 km', p.brakesPer100, f.brakesPer100, Math.max(2, f.brakesPer100 * 3))}
+        ${bar('Harsh starts / 100 km', p.accelsPer100, f.accelsPer100, Math.max(2, f.accelsPer100 * 3))}
+        ${bar('Engine idle', p.idlePct, f.idlePct, Math.max(30, f.idlePct * 2), '%')}
+        ${bar('Night driving', p.nightPct, f.nightPct, Math.max(20, f.nightPct * 2), '%')}</div>
+      <div class="pf-sec"><h4>${tr('Score, last 6 months')}</h4><div class="pf-cols">${r.trend.map((t) => `<div><span>${t.score ?? '—'}</span><i style="height:${t.score ? Math.max(4, t.score / maxT * 80) : 2}px;background:${scoreCol(t.score)}"></i>${esc(new Date(t.month + '-01T00:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'short' }))}</div>`).join('')}</div>
+        <div class="small muted">${tr('Score')} = ${tr('on time')} 30% · ${tr('collected')} 25% · ${tr('driving')} 30% · ${tr('fuel use')} 15%${Object.values(p.parts).some((x) => x == null) ? ' · ' + tr('parts without data are left out') : ''}</div></div>
+      <div class="pf-sec"><h4>${tr('History')}</h4>${r.history.length ? `<div class="table-wrap"><table><thead><tr><th>${tr('Date')}</th><th>${tr('Van')}</th><th>Km</th><th>${tr('Donors')}</th><th>${tr('Collected')}</th><th>${tr('Late')}</th><th>${tr('Over-speed')}</th><th>${tr('Harsh')}</th><th>${tr('Fuel')}</th></tr></thead>
+        <tbody>${r.history.map((h) => `<tr class="click" data-day="${h.id}"><td>${fmtDate(h.date + 'T08:00:00Z')}</td><td>${esc(h.van || '')}</td><td>${n0(h.km)}</td><td>${h.donors}</td><td>${h.collected}</td><td class="${h.late ? 'bad' : ''}">${h.late}</td><td>${h.overSpeedMin ? h.overSpeedMin + ' min' : '—'}</td><td>${h.harsh || '—'}</td><td>${h.litres ? h.litres + ' L' : '—'}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No working days in this period.')}</div>`}</div>`;
+    $$('tr[data-day]', d).forEach((tr_) => tr_.onclick = () => (location.hash = `#/fleet?t=drivers&day=${tr_.dataset.day}`));
+    // appraisal: PDF / Excel (Tarahum logo top right, watermark) from the same numbers
+    exportButtons($('#pExp button', d), async () => ({
+      title: `${tr('Driver appraisal')} – ${p.name}`, subtitle: `${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}`, lang: LANG,
+      fileName: `Appraisal ${p.name} ${r.from} to ${r.to}`,
+      tiles: [{ label: tr('Score'), value: `${p.score ?? '—'} / 100`, hi: true }, { label: tr('On time'), value: p.onTimePct != null ? p.onTimePct + '%' : '—' },
+        { label: tr('Collected'), value: p.collectedPct != null ? p.collectedPct + '%' : '—' }, { label: tr('Km driven'), value: n0(p.km) }],
+      sections: [
+        { heading: tr('Summary'), text: r.summary.join('\n') },
+        { heading: tr('Work'), columns: [{ h: tr('Measure') }, { h: tr('Value') }], rows: [
+          [tr('Days worked'), p.days], [tr('Donors visited'), p.visited], [tr('Collected'), `${p.collected} / ${p.withOutcome}`], [tr('On time'), p.onTimePct != null ? p.onTimePct + '%' : '—'],
+          [tr('Late donors'), p.late], [tr('Avg time per donor'), p.avgMinutes != null ? mins(p.avgMinutes) : '—'], [tr('Items collected'), p.items], [tr('Value (AED)'), n0(p.valueAed)]].map((c) => ({ cells: c })) },
+        { heading: tr('Fuel and driving'), columns: [{ h: tr('Measure') }, { h: tr('Driver') }, { h: tr('Fleet average') }], rows: [
+          [tr('Km driven'), n0(p.km), ''], [tr('Km per litre'), p.kmPerL ?? '—', f.kmPerL ?? '—'], [tr('Over-speed min / 100 km'), p.overSpeedPer100, f.overSpeedPer100],
+          [tr('Harsh brakes / 100 km'), p.brakesPer100, f.brakesPer100], [tr('Harsh starts / 100 km'), p.accelsPer100, f.accelsPer100], [tr('Engine idle'), p.idlePct + '%', f.idlePct + '%'],
+          [tr('Night driving'), p.nightPct + '%', f.nightPct + '%']].map((c) => ({ cells: c })) },
+        { heading: tr('History'), columns: [{ h: tr('Date') }, { h: tr('Van') }, { h: 'Km', fmt: 'int' }, { h: tr('Donors'), fmt: 'int' }, { h: tr('Collected'), fmt: 'int' }, { h: tr('Late'), fmt: 'int' }, { h: tr('Over-speed min'), fmt: 'int' }, { h: tr('Harsh'), fmt: 'int' }],
+          rows: r.history.map((h) => ({ cells: [h.date, h.van || '', h.km, h.donors, h.collected, h.late, h.overSpeedMin, h.harsh] })) },
+      ],
+    }));
+  };
+  const setPer = (k) => { per = k; if (PERIODS[k]) { [from, to] = PERIODS[k]; $('#pFrom', box).value = from; $('#pTo', box).value = to; } loadList(); };
+  $('#pPer', box).onchange = (e) => setPer(e.target.value);
+  $('#pFrom', box).onchange = (e) => { from = e.target.value; per = 'custom'; $('#pPer', box).value = 'custom'; loadList(); };
+  $('#pTo', box).onchange = (e) => { to = e.target.value; per = 'custom'; $('#pPer', box).value = 'custom'; loadList(); };
+  $('#pQ', box).oninput = drawList;
+  wireDriversSwitch(box);
+  await loadList();
+}
+const driversSwitch = (v) => `<div class="seg pf-switch"><button data-v="today" class="${v === 'today' ? 'on' : ''}">${tr('At work today')}</button><button data-v="perf" class="${v === 'perf' ? 'on' : ''}">${tr('Performance and history')}</button></div>`;
+const wireDriversSwitch = (box) => $$('.pf-switch [data-v]', box).forEach((b) => b.onclick = () => (location.hash = b.dataset.v === 'perf' ? '#/fleet?t=drivers&v=perf' : '#/fleet?t=drivers'));
