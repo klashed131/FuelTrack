@@ -772,6 +772,7 @@ const arDict = <String, String>{
   'Black points': 'النقاط السوداء',
   'Road fine': 'مخالفة مرورية',
   'from you': 'منك',
+  "Map link saved: tap Navigate. Distance shows once the location is read.": "رابط الخريطة محفوظ: اضغط على التنقل. تظهر المسافة بعد قراءة الموقع.",
   'No map location for this donor: call to get it.': 'لا يوجد موقع لهذا المتبرع: اتصل به لأخذه.',
   'Nearest next': 'الأقرب التالي',
   'To do': 'المتبقي',

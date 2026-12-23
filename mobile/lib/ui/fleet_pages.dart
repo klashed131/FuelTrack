@@ -565,7 +565,9 @@ class _FleetDayPageState extends State<FleetDayPage> {
             const Icon(Icons.route_outlined, size: 17, color: Brand.primary), const SizedBox(width: 6),
             Text('≈ $away ${tr('from you')}', style: const TextStyle(color: Brand.primary, fontWeight: FontWeight.w700, fontSize: 13)),
           ])),
-          if (open && j['lat'] == null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(tr('No map location for this donor: call to get it.'), style: const TextStyle(color: Brand.warn, fontSize: 12.5))),
+          // v0.13.45: a map link (short Google link) is a location too: Navigate opens it; the server fills the distance in shortly
+          if (open && j['lat'] == null && (j['mapLink'] ?? '') == '') Padding(padding: const EdgeInsets.only(top: 6), child: Text(tr('No map location for this donor: call to get it.'), style: const TextStyle(color: Brand.warn, fontSize: 12.5))),
+          if (open && j['lat'] == null && (j['mapLink'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 6), child: Text(tr('Map link saved: tap Navigate. Distance shows once the location is read.'), style: const TextStyle(color: Brand.ink2, fontSize: 12.5))),
           if (!open) Padding(padding: const EdgeInsets.only(top: 6),
               child: Text([
                 if (j['arrivedUtc'] != null) '${tr('Arrived')} ${_hm(j['arrivedUtc'])} · ${_mins(j['minutesThere'] as num?)}',
