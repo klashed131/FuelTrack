@@ -383,7 +383,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     {
         var s = await ai.GetSettingsAsync(ct);
         static string? Mask(string? k) => string.IsNullOrWhiteSpace(k) ? null : "••••" + k[^Math.Min(4, k.Length)..];
-        return Ok(new { anthropicKey = Mask(s.AnthropicApiKey), s.Model, openAiKey = Mask(s.OpenAiApiKey), s.TranscribeModel, googleMapsKey = Mask(s.GoogleMapsApiKey), geminiKey = Mask(s.GeminiApiKey), s.GeminiModel, s.ValuePercent, s.LivePrices, s.Quality });
+        return Ok(new { anthropicKey = Mask(s.AnthropicApiKey), s.Model, openAiKey = Mask(s.OpenAiApiKey), s.TranscribeModel, googleMapsKey = Mask(s.GoogleMapsApiKey), tomTomKey = Mask(s.TomTomApiKey), geminiKey = Mask(s.GeminiApiKey), s.GeminiModel, s.ValuePercent, s.LivePrices, s.Quality });
     }
 
     /// <summary>Settings → AI services → Test: does the saved key work?</summary>
@@ -396,7 +396,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     }
 
     public record AiUpdate(string? AnthropicApiKey, string? Model, string? OpenAiApiKey, string? TranscribeModel, string? GoogleMapsApiKey, bool? ClearAnthropic, bool? ClearOpenAi, bool? ClearGoogle,
-        string? GeminiApiKey = null, string? GeminiModel = null, bool? ClearGemini = null, int? ValuePercent = null, string? LivePrices = null, string? Quality = null);
+        string? GeminiApiKey = null, string? GeminiModel = null, bool? ClearGemini = null, int? ValuePercent = null, string? LivePrices = null, string? Quality = null, string? TomTomApiKey = null, bool? ClearTomTom = null);
 
     /// <summary>Keys stay on the server and are never sent back in full. An empty field keeps the saved key.</summary>
     [HttpPut("ai-settings")]
@@ -412,6 +412,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
             AnthropicApiKey = Pick(r.AnthropicApiKey, s.AnthropicApiKey, r.ClearAnthropic),
             OpenAiApiKey = Pick(r.OpenAiApiKey, s.OpenAiApiKey, r.ClearOpenAi),
             GoogleMapsApiKey = Pick(r.GoogleMapsApiKey, s.GoogleMapsApiKey, r.ClearGoogle),
+            TomTomApiKey = Pick(r.TomTomApiKey, s.TomTomApiKey, r.ClearTomTom),
             GeminiApiKey = Pick(r.GeminiApiKey, s.GeminiApiKey, r.ClearGemini),
             GeminiModel = string.IsNullOrWhiteSpace(r.GeminiModel) ? s.GeminiModel : r.GeminiModel.Trim(),
             ValuePercent = r.ValuePercent is int vp ? Math.Clamp(vp, 10, 200) : s.ValuePercent,

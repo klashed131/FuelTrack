@@ -55,6 +55,23 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         });
     }
 
+    public record EtaDto(Guid JobId, double Km, double Minutes, DateTime Utc);
+    /// <summary>v0.13.53: the driver's iPhone sends Apple Maps' road km and minutes with live traffic to the donors still to visit.</summary>
+    [HttpPost("day/{id:guid}/etas")]
+    public async Task<IActionResult> Etas(Guid id, [FromBody] List<EtaDto> etas, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == id, ct);
+        if (day is null || day.DriverId != me.Id) return NotFound();
+        var ids = etas.Select(e => e.JobId).ToList();
+        var jobs = await db.FleetJobs.Where(j => j.DayId == id && ids.Contains(j.Id)).ToListAsync(ct);
+        foreach (var e in etas)
+            if (jobs.FirstOrDefault(j => j.Id == e.JobId) is { } j && e.Km is >= 0 and < 500 && e.Minutes is >= 0 and < 600)
+            { j.EtaKm = Math.Round(e.Km, 1); j.EtaMinutes = Math.Round(e.Minutes); j.EtaUtc = DateTime.SpecifyKind(e.Utc, DateTimeKind.Utc) > DateTime.UtcNow ? DateTime.UtcNow : DateTime.SpecifyKind(e.Utc, DateTimeKind.Utc); }
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
     // ------------------------------------------------------------------ v0.13.52: working-hours location (fleet drivers)
     // Agreed with Faraz Moula (23 Dec 2026): fleet drivers only, on days they have donors, 07:00-16:00 Dubai time; after 16:00
     // only while the collection day is still running (recorded with the day as before). The driver sees a notice in the app.
@@ -990,7 +1007,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             minutesThere = j.ArrivedUtc is DateTime a ? Math.Round(((j.DoneUtc ?? DateTime.UtcNow) - a).TotalMinutes) : (double?)null,
             // v0.12
             stage, stageSince, stageMinutes = stageSince is DateTime ss && stage != "Done" ? Math.Round((DateTime.UtcNow - ss).TotalMinutes) : (double?)null,
-            j.NearbyUtc, j.LoadingUtc, j.CallCount, j.LegStartUtc, j.LegPlannedKm, j.LegPlannedMinutes, j.LegRouteSource, j.LegFuelAed, j.LegActualKm, j.PinCorrected, j.PinApprox, j.ArrivedPressedUtc,
+            j.NearbyUtc, j.LoadingUtc, j.CallCount, j.LegStartUtc, j.LegPlannedKm, j.LegPlannedMinutes, j.LegRouteSource, j.LegFuelAed, j.EtaKm, j.EtaMinutes, j.EtaUtc, j.LegActualKm, j.PinCorrected, j.PinApprox, j.ArrivedPressedUtc,
             rejectReason = j.RejectReason == RejectReason.None ? null : j.RejectReason.ToString(), voiceId = j.OutcomeVoiceId,
             driveMinutes = times.DriveMinutes, waitingMinutes = times.WaitingMinutes, loadingMinutes = times.LoadingMinutes,
             itemsCollected = mine?.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count),
@@ -1107,7 +1124,14 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         }
         // v0.13.47: from where the van is now to the donor he is driving to (road ≈ straight line × 1.35; Dubai rush hours slower; +3 min to park)
         (double km, double min)? leg = null;
-        if (current is { Status: FleetJobStatus.Pending, Lat: double tl, Lng: double tg } && d.LastLat is double vl && d.LastLng is double vg)
+        var traffic = false;
+        if (current is { Status: FleetJobStatus.Pending, EtaUtc: DateTime eu, EtaKm: double ek, EtaMinutes: double em } && eu > now.AddMinutes(-10))
+        {
+            // v0.13.53: Apple Maps on the driver's iPhone, with live traffic (time already driven since then taken off)
+            var gone = (now - eu).TotalMinutes;
+            leg = (ek, Math.Max(0, Math.Round(em - gone))); traffic = true;
+        }
+        else if (current is { Status: FleetJobStatus.Pending, Lat: double tl, Lng: double tg } && d.LastLat is double vl && d.LastLng is double vg)
         {
             var km = Math.Round(GeoMath.HaversineKm(vl, vg, tl, tg) * 1.35, 1);
             var h = now.AddHours(4).Hour;
@@ -1120,7 +1144,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         {
             color, reasons, lateMinutes = late, stoppedAwayMinutes = stoppedAway, silentMinutes = Math.Round(silent), heading,
             next = current is null ? null : new { current.Id, current.DonorName, current.Address, current.Lat, current.Lng, status = current.Status.ToString(), etaMinutes = etaMin,
-                kmLeft = leg?.km, minutesLeft = leg?.min, arriveUtc = leg is { } lg ? now.AddMinutes(lg.min) : (DateTime?)null },
+                kmLeft = leg?.km, minutesLeft = leg?.min, arriveUtc = leg is { } lg ? now.AddMinutes(lg.min) : (DateTime?)null, traffic },
         };
     }
 

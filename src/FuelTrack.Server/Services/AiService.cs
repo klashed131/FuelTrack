@@ -26,6 +26,8 @@ public record AiSettings
     public string TranscribeModel { get; init; } = "gpt-4o-transcribe";
     /// <summary>Optional Google Maps key: leg distance and drive time from Google instead of OpenStreetMap.</summary>
     public string? GoogleMapsApiKey { get; init; }
+    /// <summary>v0.13.53: free TomTom key (developer.tomtom.com, no card): road km and drive time WITH LIVE TRAFFIC when no Google key.</summary>
+    public string? TomTomApiKey { get; init; }
     /// <summary>Free Google Gemini key (aistudio.google.com): photos, documents, prices, translation AND voice notes, no card needed.
     /// Used when no Claude / OpenAI key is set.</summary>
     public string? GeminiApiKey { get; init; }

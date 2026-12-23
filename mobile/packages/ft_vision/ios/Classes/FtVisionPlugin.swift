@@ -25,6 +25,9 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
+    case "eta":
+      RouteEta.run(fromLat: args["fromLat"] as? Double ?? 0, fromLng: args["fromLng"] as? Double ?? 0,
+                   to: args["to"] as? [[String: Any]] ?? [], result: result)
     case "dutyWake":
       DutyWake.shared.set(args["on"] as? Bool ?? false)
       result(DutyWake.shared.permission())

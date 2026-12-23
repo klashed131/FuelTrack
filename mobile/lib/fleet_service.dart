@@ -65,6 +65,45 @@ class FleetService extends ChangeNotifier {
     }
   }
 
+  // ------------------------------------------------------------ v0.13.53 driving time with live traffic (iPhone: Apple Maps)
+  /// jobId -> (road km, minutes with traffic, when asked). Only iPhones fill it; Android keeps the estimate.
+  final Map<String, (double, double, DateTime)> etas = {};
+  DateTime _etaAll = DateTime(2000), _etaNext = DateTime(2000);
+
+  /// The donor the van is driving to (or will go to next).
+  String? get nextJobId => ((day?['live'] as Map?)?['next'] as Map?)?['id'] as String? ?? (day?['current'] as Map?)?['id'] as String?;
+
+  /// all: every donor still to visit (the list page, at most every 3 min); otherwise only the next donor (every 3 min,
+  /// also in the background). The answers go to the office too.
+  Future<void> refreshEtas({bool all = false}) async {
+    if (!Platform.isIOS || day == null || last == null) return;
+    final now = DateTime.now();
+    if (now.difference(all ? _etaAll : _etaNext).inSeconds < 170) return;
+    final jobs = ((day!['jobs'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map))
+        .where((j) => j['status'] == 'Pending' && j['lat'] != null).toList();
+    final want = all ? jobs.take(12).toList() : jobs.where((j) => j['id'] == nextJobId).toList();
+    if (want.isEmpty) return;
+    if (all) _etaAll = now; else _etaNext = now;
+    if (all) _etaNext = now;
+    final r = await FtVision.eta(last!.latitude, last!.longitude,
+        [for (final j in want) {'id': j['id'], 'lat': (j['lat'] as num).toDouble(), 'lng': (j['lng'] as num).toDouble()}]);
+    if (r.isEmpty) return;
+    r.forEach((id, v) => etas[id] = (v.$1, v.$2, now));
+    notifyListeners();
+    try {
+      await Api.post('/api/fleet/day/${day!['id']}/etas', [
+        for (final e in r.entries) {'jobId': e.key, 'km': e.value.$1, 'minutes': e.value.$2, 'utc': now.toUtc().toIso8601String()}
+      ]);
+    } catch (_) {}
+  }
+
+  /// (km, minutes, live traffic?) from Apple Maps when asked in the last 10 minutes.
+  (double, int)? etaFor(String id) {
+    final e = etas[id];
+    if (e == null || DateTime.now().difference(e.$3).inMinutes > 10) return null;
+    return (e.$1, e.$2.round());
+  }
+
   Future<void> _sendDuty() async {
     if (_dutyOut.isEmpty) return;
     try {
@@ -84,7 +123,7 @@ class FleetService extends ChangeNotifier {
   /// v0.13.31: sign-out - nothing of this person's fleet day stays in memory
   Future<void> reset() async {
     await _stopStream();
-    day = null; role = 'None'; kmToday = 0; last = null; duty = null;
+    day = null; role = 'None'; kmToday = 0; last = null; duty = null; etas.clear();
     _outbox.clear(); _dutyOut.clear(); _dutyStart?.cancel();
     if (Platform.isIOS) unawaited(FtVision.dutyWake(false));
     epoch++;
@@ -314,6 +353,7 @@ class FleetService extends ChangeNotifier {
         _outbox.add({'utc': DateTime.now().toUtc().toIso8601String(), 'lat': p.latitude, 'lng': p.longitude, 'speedKmh': 0.0, 'accuracyM': p.accuracy});
       }
       await _send();
+      if (recording) unawaited(refreshEtas());
       if (!recording) {
         if (p != null && dutyNow && DateTime.now().difference(p.timestamp).inSeconds > 55) {
           _dutyOut.add({'utc': DateTime.now().toUtc().toIso8601String(), 'lat': p.latitude, 'lng': p.longitude, 'speedKmh': 0.0, 'accuracyM': p.accuracy});

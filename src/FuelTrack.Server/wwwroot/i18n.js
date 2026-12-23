@@ -12,6 +12,9 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.13.53
+  'with traffic': 'مع حركة المرور',
+  'TomTom key (free, live traffic for drivers: developer.tomtom.com)': 'مفتاح TomTom (مجاني، حركة المرور المباشرة للسائقين: developer.tomtom.com)',
   // v0.13.52
   'Working hours outside the day': 'ساعات العمل خارج يوم الجمع',
   'Before leaving base': 'قبل مغادرة المقر',

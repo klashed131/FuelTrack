@@ -776,6 +776,10 @@ public class FleetJob : Entity
     public double? LegPlannedMinutes { get; set; }
     /// <summary>v0.13.52: who worked out the planned leg: "Google Maps" (with live traffic) or "OpenStreetMap" (road, no traffic).</summary>
     public string? LegRouteSource { get; set; }
+    /// <summary>v0.13.53: latest drive time WITH LIVE TRAFFIC from the van to this donor (driver's iPhone: Apple Maps).</summary>
+    public double? EtaKm { get; set; }
+    public double? EtaMinutes { get; set; }
+    public DateTime? EtaUtc { get; set; }
     public decimal? LegFuelAed { get; set; }
     /// <summary>GPS km actually driven on this leg (worked out when the stop is done).</summary>
     public double? LegActualKm { get; set; }

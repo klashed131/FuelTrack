@@ -1794,6 +1794,7 @@ async function pageSettings(el) {
             ${field('Speech-to-text model', '<input name="transcribeModel" id="aiT">')}
             ${field('OpenAI API key (voice notes to text)', '<input name="openAiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK2">', 'full')}
             ${field('Google Maps key (optional, road distances)', '<input name="googleMapsApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK3">', 'full')}
+            ${field('TomTom key (free, live traffic for drivers: developer.tomtom.com)', '<input name="tomTomApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK5">', 'full')}
             <div class="full small muted" id="aiState">…</div>
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="aiSave">Save AI settings</button><button id="aiTest">Test Tarahum AI</button></div>
             <div class="full small" id="aiTestOut"></div>
@@ -1823,8 +1824,8 @@ async function pageSettings(el) {
     api('/api/fleet/ai-settings').then((a) => {
       $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || ''; $('#aiVP').value = a.valuePercent ?? 100; $('#aiLP').value = a.livePrices || 'auto'; $('#aiQ').value = a.quality || 'smart';
       $('#aiK4').placeholder = a.geminiKey || 'not set';
-      $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set';
-      $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
+      $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set'; $('#aiK5').placeholder = a.tomTomKey || 'not set';
+      $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'} · TomTom ${a.tomTomKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
     }).catch(() => ($('#aiState').textContent = ''));
     const voiceState = async () => {
       try {
@@ -1845,11 +1846,11 @@ async function pageSettings(el) {
       b.disabled = false; b.textContent = tr('Test Tarahum AI');
     };
     // keys are sent only when typed or pasted by the person (never a value the browser filled in by itself)
-    ['#aiK1', '#aiK2', '#aiK3', '#aiK4'].forEach((k) => { const i = $(k); i.value = ''; i.dataset.typed = ''; i.addEventListener('input', () => (i.dataset.typed = '1')); });
+    ['#aiK1', '#aiK2', '#aiK3', '#aiK4', '#aiK5'].forEach((k) => { const i = $(k); i.value = ''; i.dataset.typed = ''; i.addEventListener('input', () => (i.dataset.typed = '1')); });
     $('#aiSave').onclick = async () => {
       const body = readForm($('#aif'));
       body.valuePercent = body.valuePercent ? Number(body.valuePercent) : undefined;
-      for (const [k, n] of [['#aiK1', 'anthropicApiKey'], ['#aiK2', 'openAiApiKey'], ['#aiK3', 'googleMapsApiKey'], ['#aiK4', 'geminiApiKey']]) if (!$(k).dataset.typed) delete body[n];
+      for (const [k, n] of [['#aiK1', 'anthropicApiKey'], ['#aiK2', 'openAiApiKey'], ['#aiK3', 'googleMapsApiKey'], ['#aiK4', 'geminiApiKey'], ['#aiK5', 'tomTomApiKey']]) if (!$(k).dataset.typed) delete body[n];
       if (body.geminiApiKey && (body.geminiApiKey.trim().length < 30 || /\s/.test(body.geminiApiKey.trim()))) { toast(tr('That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com.'), 'bad'); return; }
       try { await api('/api/fleet/ai-settings', { method: 'PUT', body }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
     };

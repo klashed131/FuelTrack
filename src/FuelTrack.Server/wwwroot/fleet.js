@@ -75,7 +75,7 @@ function legText(nx) {
   if (!nx || nx.status !== 'Pending') return '';
   if (nx.kmLeft == null) return nx.lat == null ? tr('donor has no map location yet') : '';
   if (nx.minutesLeft === 0) return tr('almost there');
-  return `${n1(nx.kmLeft)} km ${tr('left')} · ≈ ${n0(nx.minutesLeft)} min · ${tr('arrives about')} ${fmtTime(nx.arriveUtc)}`;
+  return `${n1(nx.kmLeft)} km ${tr('left')} · ≈ ${n0(nx.minutesLeft)} min${nx.traffic ? ' ' + tr('with traffic') : ''} · ${tr('arrives about')} ${fmtTime(nx.arriveUtc)}`;
 }
 // v0.13.49: one small icon set for the fleet pages (line icons, the same on every computer)
 const FX_IC = {

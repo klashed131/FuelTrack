@@ -293,7 +293,12 @@ class _FleetDayPageState extends State<FleetDayPage> {
     super.initState();
     FleetService.I.addListener(_changed);
     FleetService.I.refresh();
-    _t = Timer.periodic(const Duration(seconds: 30), (_) { if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) FleetService.I.refresh(); });   // v0.13.31: not while the app is in the background
+    _t = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      FleetService.I.refresh();
+      FleetService.I.refreshEtas(all: true);   // v0.13.53: Apple Maps with live traffic (every 3 min at most)
+    });
+    Future.delayed(const Duration(seconds: 2), () => FleetService.I.refreshEtas(all: true));   // v0.13.31: not while the app is in the background
   }
 
   @override
@@ -443,6 +448,9 @@ class _FleetDayPageState extends State<FleetDayPage> {
   /// v0.13.44: about how far by road and how long from where the van is now (Dubai city driving; slower in rush hours).
   /// Navigate opens Google Maps with live traffic for the exact route.
   (double km, int min)? _trip(Map<String, dynamic> j) {
+    // v0.13.53: Apple Maps' answer with live traffic when the iPhone has one
+    final live = FleetService.I.etaFor('${j['id']}');
+    if (live != null) return live;
     final here = FleetService.I.last;
     if (here == null || j['lat'] == null) return null;
     final m = Geolocator.distanceBetween(here.latitude, here.longitude, (j['lat'] as num).toDouble(), (j['lng'] as num).toDouble());
@@ -455,7 +463,7 @@ class _FleetDayPageState extends State<FleetDayPage> {
     final t = _trip(j);
     if (t == null) return null;
     final km = t.$1 < 1 ? '${(t.$1 * 1000).round()} m' : '${t.$1.toStringAsFixed(1)} km';
-    return '$km · ${t.$2} ${tr('min')}';
+    return FleetService.I.etaFor('${j['id']}') != null ? '$km · ${t.$2} ${tr('min')} ${tr('with traffic')}' : '$km · ${t.$2} ${tr('min')}';
   }
   String _show = 'todo';
   /// the nearest donor not visited yet (suggested as the next stop)
@@ -587,7 +595,7 @@ class _FleetDayPageState extends State<FleetDayPage> {
               Expanded(child: Text(
                 '${tr('Road')}: ${(j['legPlannedKm'] as num).toStringAsFixed(1)} km'
                 '${j['legPlannedMinutes'] != null ? ' · ≈ ${(j['legPlannedMinutes'] as num).round()} min' : ''}'
-                '${j['legRouteSource'] == 'Google Maps' ? ' ${tr('with traffic')}' : ''}'
+                '${j['legRouteSource'] == 'Google Maps' || j['legRouteSource'] == 'TomTom' ? ' ${tr('with traffic')}' : ''}'
                 ' (${j['legRouteSource'] ?? tr('estimate')}, ${tr('checked')} ${_hm(j['legStartUtc'])})',
                 style: const TextStyle(color: Brand.primary, fontWeight: FontWeight.w600, fontSize: 12.5))),
             ])),

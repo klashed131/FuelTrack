@@ -24,6 +24,20 @@ class OdometerScan {
 class FtVision {
   static const _channel = MethodChannel('ft_vision');
 
+  /// v0.13.53 (iPhone): road km and minutes WITH LIVE TRAFFIC from Apple Maps, for each target {id, lat, lng}.
+  /// Returns id -> (km, minutes); empty on Android or when Apple does not answer.
+  static Future<Map<String, (double, double)>> eta(double fromLat, double fromLng, List<Map<String, dynamic>> to) async {
+    try {
+      final r = await _channel.invokeMethod<List<dynamic>>('eta', {'fromLat': fromLat, 'fromLng': fromLng, 'to': to});
+      return {
+        for (final e in r ?? const [])
+          if (e is Map) '${e['id']}': ((e['km'] as num).toDouble(), (e['min'] as num).toDouble())
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
   /// v0.13.52 (iPhone): wake the app again after it was closed, when the phone moves (working-hours recording).
   /// Returns the location permission: "Always", "WhenInUse", "Denied" or "NotDetermined".
   static Future<String> dutyWake(bool on) async {

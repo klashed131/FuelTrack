@@ -174,8 +174,20 @@ public class RouteService(HttpClient http, IConfiguration config, ILogger<RouteS
     /// v0.12: road km and drive minutes for a leg between two stops. Google Maps when an admin added a key
     /// (Settings → AI services), otherwise the free OpenStreetMap route service. (null, null) when neither answers.
     /// </summary>
-    public async Task<(double? Km, double? Minutes, string Source)> LegAsync(double lat1, double lng1, double lat2, double lng2, string? googleKey, CancellationToken ct = default)
+    public async Task<(double? Km, double? Minutes, string Source)> LegAsync(double lat1, double lng1, double lat2, double lng2, string? googleKey, CancellationToken ct = default, string? tomTomKey = null)
     {
+        // v0.13.53: TomTom (free key, live traffic) when there is no Google key
+        if (string.IsNullOrWhiteSpace(googleKey) && !string.IsNullOrWhiteSpace(tomTomKey))
+        {
+            try
+            {
+                var url = FormattableString.Invariant($"https://api.tomtom.com/routing/1/calculateRoute/{lat1},{lng1}:{lat2},{lng2}/json?traffic=true&travelMode=car&routeType=fastest&key={Uri.EscapeDataString(tomTomKey.Trim())}");
+                using var doc = JsonDocument.Parse(await http.GetStringAsync(url, ct));
+                var sum = doc.RootElement.GetProperty("routes")[0].GetProperty("summary");
+                return (Math.Round(sum.GetProperty("lengthInMeters").GetDouble() / 1000.0, 1), Math.Round(sum.GetProperty("travelTimeInSeconds").GetDouble() / 60.0, 0), "TomTom");
+            }
+            catch (Exception ex) { log.LogWarning(ex, "TomTom leg lookup failed"); }
+        }
         if (!string.IsNullOrWhiteSpace(googleKey))
         {
             try

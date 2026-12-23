@@ -71,12 +71,13 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         double la = fromLat ?? s.OfficeLat, lo = fromLng ?? s.OfficeLng;
         if (next.Lat is double tLat && next.Lng is double tLng)
         {
-            var key = (await ai.GetSettingsAsync(ct)).GoogleMapsApiKey;
+            var aiS = await ai.GetSettingsAsync(ct);
+            var key = aiS.GoogleMapsApiKey;
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(10));
             try
             {
-                var leg = await routes.LegAsync(la, lo, tLat, tLng, key, cts.Token);
+                var leg = await routes.LegAsync(la, lo, tLat, tLng, key, cts.Token, tomTomKey: aiS.TomTomApiKey);
                 next.LegPlannedKm = leg.Km ?? Math.Round(GeoMath.HaversineKm(la, lo, tLat, tLng) * 1.3, 1);   // road ≈ 1.3 × straight line
                 next.LegPlannedMinutes = leg.Minutes;
                 next.LegRouteSource = leg.Km is null ? null : leg.Source;
