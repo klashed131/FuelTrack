@@ -21,6 +21,8 @@ namespace FuelTrack.Server.Controllers;
 [Route("api/fleet")]
 public class FleetController(AppDbContext db, FileStorage files, AuditService audit, FleetCollectionService fleet, FleetReportService reports, SettingsService settings) : ControllerBase
 {
+    private static DateTime Min(DateTime a, DateTime b) => a < b ? a : b;
+    private static DateTime Max(DateTime a, DateTime b) => a > b ? a : b;
     private const double StopRadiusM = 150, StopMinutes = 4, ArrivedNearM = 300, UnexplainedMinutes = 10;
 
     // ------------------------------------------------------------------ who may do what
@@ -238,6 +240,26 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             start = i;
         }
         var jobs = await db.FleetJobs.Where(j => j.DayId == day.Id).ToListAsync(ct);
+        // v0.13.49: "Arrived" tapped too early (still at the last donor or on the way): when the stop is finished, the place the van
+        // really stood during the visit is found; if it is far from where "Arrived" was tapped, the arrival time becomes the
+        // time the van got there and the donor's pin moves to that place.
+        foreach (var j in jobs.Where(j => !j.ArrivedChecked && j.ArrivedUtc != null && j.DoneUtc != null))
+        {
+            j.ArrivedChecked = true;
+            var at = stops.Where(s => s.ToUtc > j.ArrivedUtc && s.FromUtc < j.DoneUtc)
+                .OrderByDescending(s => (Min(s.ToUtc, j.DoneUtc!.Value) - Max(s.FromUtc, j.ArrivedUtc!.Value)).TotalMinutes).FirstOrDefault();
+            if (at is null || at.FromUtc <= j.ArrivedUtc!.Value.AddMinutes(2)) continue;
+            var tapFar = j.ArrivedLat is double tl && j.ArrivedLng is double tg && GeoMath.HaversineKm(tl, tg, at.Lat, at.Lng) * 1000 > ArrivedNearM;
+            if (!tapFar) continue;
+            j.ArrivedPressedUtc = j.ArrivedUtc;
+            j.ArrivedUtc = at.FromUtc;
+            if (j.NearbyUtc < at.FromUtc) j.NearbyUtc = at.FromUtc;
+            if (j.LoadingUtc < at.FromUtc) j.LoadingUtc = at.FromUtc;
+            j.ArrivedLat = at.Lat; j.ArrivedLng = at.Lng;
+            j.ArrivedDistanceM = j.Lat is double jl && j.Lng is double jg ? Math.Round(GeoMath.HaversineKm(at.Lat, at.Lng, jl, jg) * 1000) : null;
+            if (j.Lat is null || j.PinApprox) { j.Lat = at.Lat; j.Lng = at.Lng; j.PinApprox = false; }
+            await fleet.SavePinAsync(j, ct);
+        }
         foreach (var s in stops)
         {
             var near = jobs.Where(j => j.ArrivedUtc is not null && j.ArrivedUtc >= s.FromUtc.AddMinutes(-10) && j.ArrivedUtc <= s.ToUtc.AddMinutes(5))
@@ -534,6 +556,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             db.AppSettings.Add(new AppSetting { Key = "Stops.v0.13.47." + d.Id, Value = "1" });
             await db.SaveChangesAsync(ct);
         }
+        // v0.13.49: the same item on two photos of one donor is marked for the team to confirm
+        foreach (var jid in await db.FleetJobs.Where(x => x.DayId == d.Id).Select(x => x.Id).ToListAsync(ct)) await fleet.FlagDuplicatesAsync(jid, ct);
         return Ok(await DayDtoAsync(d, true, ct));
     }
 
@@ -905,7 +929,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             minutesThere = j.ArrivedUtc is DateTime a ? Math.Round(((j.DoneUtc ?? DateTime.UtcNow) - a).TotalMinutes) : (double?)null,
             // v0.12
             stage, stageSince, stageMinutes = stageSince is DateTime ss && stage != "Done" ? Math.Round((DateTime.UtcNow - ss).TotalMinutes) : (double?)null,
-            j.NearbyUtc, j.LoadingUtc, j.CallCount, j.LegStartUtc, j.LegPlannedKm, j.LegPlannedMinutes, j.LegFuelAed, j.LegActualKm, j.PinCorrected, j.PinApprox,
+            j.NearbyUtc, j.LoadingUtc, j.CallCount, j.LegStartUtc, j.LegPlannedKm, j.LegPlannedMinutes, j.LegFuelAed, j.LegActualKm, j.PinCorrected, j.PinApprox, j.ArrivedPressedUtc,
             rejectReason = j.RejectReason == RejectReason.None ? null : j.RejectReason.ToString(), voiceId = j.OutcomeVoiceId,
             driveMinutes = times.DriveMinutes, waitingMinutes = times.WaitingMinutes, loadingMinutes = times.LoadingMinutes,
             itemsCollected = mine?.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count),

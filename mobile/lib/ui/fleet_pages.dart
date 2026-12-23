@@ -540,6 +540,15 @@ class _FleetDayPageState extends State<FleetDayPage> {
     );
   }
 
+  static (IconData, Color) _stIcon(String status) => switch (status) {
+        'Collected' => (Icons.check_circle_outline, Brand.ok),
+        'Rejected' || 'Cancelled' || 'NotAvailable' => (Icons.cancel_outlined, Brand.bad),
+        'Rescheduled' => (Icons.event_repeat, Brand.warn),
+        'Arrived' => (Icons.hourglass_top, Brand.warn),
+        'Loading' => (Icons.inventory_2_outlined, Brand.primary),
+        _ => (Icons.home_outlined, Brand.primary),
+      };
+
   Widget _jobCard(int n, Map<String, dynamic> j, bool driver) {
     final status = j['status'] as String;
     final open = _isOpen(status);
@@ -550,12 +559,22 @@ class _FleetDayPageState extends State<FleetDayPage> {
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            CircleAvatar(radius: 14, backgroundColor: Brand.soft, child: Text('$n', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
-            const SizedBox(width: 10),
+            // v0.13.49: an icon for the donor's state, with the stop number on it
+            Stack(clipBehavior: Clip.none, children: [
+              CircleAvatar(radius: 17, backgroundColor: _stIcon(status).$2.withOpacity(.14), child: Icon(_stIcon(status).$1, size: 19, color: _stIcon(status).$2)),
+              PositionedDirectional(end: -4, bottom: -4, child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Brand.line)),
+                child: Text('$n', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 10.5)))),
+            ]),
+            const SizedBox(width: 12),
             Expanded(child: Text('${j['donorName']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
             _chip(status),
           ]),
-          if ((j['address'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 6), child: Text('${j['address']}', style: const TextStyle(color: Brand.ink2))),
+          if ((j['address'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [
+            const Icon(Icons.place_outlined, size: 17, color: Brand.ink2), const SizedBox(width: 6),
+            Expanded(child: Text('${j['address']}', style: const TextStyle(color: Brand.ink2))),
+          ])),
           if ((j['items'] ?? '') != '' && open) Padding(padding: const EdgeInsets.only(top: 6),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Icon(Icons.inventory_2_outlined, size: 18, color: Brand.gold), const SizedBox(width: 6),

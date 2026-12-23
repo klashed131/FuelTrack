@@ -269,6 +269,38 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     }
   }
 
+  Future<void> _dup(Map<String, dynamic> i, bool same) async {
+    try {
+      final list = await FleetService.I.answerDuplicate(i['id'] as String, same);
+      if (mounted) setState(() { _items..clear()..addAll(list); });
+    } catch (e) {
+      if (mounted) snack(context, e.toString(), error: true);
+    }
+  }
+
+  /// v0.13.49: the same item seems to be on two photos: the team says which it is.
+  Widget _dupBox(Map<String, dynamic> i) {
+    final other = _items.firstWhere((o) => o['id'] == i['dupOfId'], orElse: () => <String, dynamic>{});
+    final name = AppLang.isAr ? (other['categoryAr'] ?? other['category']) : other['category'];
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: const Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFFDE68A))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          if (other.isNotEmpty) Padding(padding: const EdgeInsetsDirectional.only(end: 8), child: SizedBox(width: 40, height: 40, child: FittedBox(child: _thumb(other)))),
+          Expanded(child: Text('${tr('Looks like the same item as on another photo')}${name == null ? '' : ': $name'}. ${tr('Is it the same item?')}',
+              style: const TextStyle(color: Color(0xFF92400E), fontWeight: FontWeight.w600, fontSize: 13))),
+        ]),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 6, children: [
+          FilledButton.tonal(onPressed: () => _dup(i, true), child: Text(tr('Same item – remove this'))),
+          OutlinedButton(onPressed: () => _dup(i, false), child: Text(tr('Different – keep both'))),
+        ]),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final collected = _items.where((i) => i['condition'] != 'Rejected').fold<int>(0, (s, i) => s + ((i['count'] as num?)?.toInt() ?? 0));
@@ -385,6 +417,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
             ])),
             IconButton(onPressed: () => _delete(i), icon: const Icon(Icons.delete_outline, color: Brand.ink2)),
           ]),
+          if (i['dupOfId'] != null) _dupBox(i),
           if (i['suggestReject'] == true && !rejected)
             Padding(padding: const EdgeInsets.only(top: 6), child: Text('The photo suggests these may not be fit to collect. Check them.',
                 style: const TextStyle(color: Brand.bad, fontWeight: FontWeight.w600, fontSize: 13))),

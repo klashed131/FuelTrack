@@ -72,6 +72,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         i.ValueEditedByUser, i.Confirmed, i.CreatedUtc, i.IsElectrical, i.WorkingStatus, i.NotWorkingFoundLater,
         byAi = i.AiJson != null, aiModel = AiModelOf(i.AiJson),
         waiting = i.AiJson == null && !i.AiGaveUp && i.PhotoPath != null && !i.ValueEditedByUser, i.AiTries, i.AiGaveUp,
+        i.DupOfId,
     };
 
     private static string? AiModelOf(string? json)
@@ -99,6 +100,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         { job.ArrivedUtc ??= DateTime.UtcNow; job.LoadingUtc ??= DateTime.UtcNow; job.Status = FleetJobStatus.Loading; }   // photos mean loading has started
         var items = await fleet.AnalysePhotoAsync(job, photoId == Guid.Empty ? Guid.NewGuid() : photoId, ms.ToArray(), me.Id, ct, focus, live);
         await db.SaveChangesAsync(ct);
+        await fleet.FlagDuplicatesAsync(job.Id, ct);
         await AfterChangeAsync(job.DayId, ct);
         var recognised = items.Any(i => i.AiJson != null);
         // v0.13.29: nothing recognisable on the photo → nothing saved; Tarahum AI not reachable → the photo waits and is read automatically
@@ -121,6 +123,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         if (all && !User.IsSuper()) return BadRequest(new { message = "Only the super user can read all photos again." });
         var (done, failed) = await fleet.RecogniseAgainAsync(dayId, all, ct);
         await db.SaveChangesAsync(ct);
+        foreach (var jid in await db.FleetItems.Where(i => i.DayId == dayId).Select(i => i.JobId).Distinct().ToListAsync(ct)) await fleet.FlagDuplicatesAsync(jid, ct);
         if (done > 0) await reports.RefreshAsync(dayId, ct);
         return Ok(new { done, failed, message = failed > 0 && done == 0 ? $"Not recognised: {AiService.LastGeminiError}" : done == 0 && failed == 0 ? "Nothing to read again: every photo is already recognised or was checked by hand." : $"{done} photo(s) read by Tarahum AI{(AiService.WorkingModel is string m ? $" ({m})" : "")}." });
     }
@@ -131,6 +134,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         var me = await MeAsync(ct);
         var job = await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(j => j.Id == id, ct);
         if (job is null || !await MayWorkOnAsync(me, job, ct)) return NotFound();
+        await fleet.FlagDuplicatesAsync(id, ct);
         var items = await db.FleetItems.AsNoTracking().Where(i => i.JobId == id).OrderBy(i => i.CreatedUtc).ToListAsync(ct);
         return Ok(items.Select(ItemDto));
     }
@@ -225,6 +229,28 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         await db.SaveChangesAsync(ct);
         await AfterChangeAsync(job.DayId, ct);
         return Ok(ItemDto(item));
+    }
+
+    public record DupAnswer(bool Same);
+    /// <summary>v0.13.49: the team answers "is this the same item as the one on the other photo?" Same = this entry is removed;
+    /// not the same = both are kept (two of them) and it is not asked again.</summary>
+    [HttpPost("items/{id:guid}/duplicate")]
+    public async Task<IActionResult> Duplicate(Guid id, [FromBody] DupAnswer r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var item = await db.FleetItems.FirstOrDefaultAsync(i => i.Id == id, ct);
+        var job = item is null ? null : await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(j => j.Id == item.JobId, ct);
+        if (item is null || job is null || !await MayWorkOnAsync(me, job, ct)) return NotFound();
+        if (r.Same)
+        {
+            db.FleetItems.Remove(item);
+            audit.Log(me.Id, "FleetItemDuplicateRemoved", nameof(FleetItem), item.Id, $"{item.Count} × {item.Category} (same as {item.DupOfId})");
+        }
+        else { item.DupChecked = true; item.DupOfId = null; item.Confirmed = true; }
+        await db.SaveChangesAsync(ct);
+        await AfterChangeAsync(job.DayId, ct);
+        var items = await db.FleetItems.AsNoTracking().Where(i => i.JobId == job.Id).OrderBy(i => i.CreatedUtc).ToListAsync(ct);
+        return Ok(items.Select(ItemDto));
     }
 
     [HttpDelete("items/{id:guid}")]

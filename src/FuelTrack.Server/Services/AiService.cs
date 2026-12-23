@@ -92,6 +92,11 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         Do NOT list the room around them (walls, floor, carpet, curtains, windows, lamps, built-in furniture, the furniture the
         item stands or lies on, people, phones or bags of the team) unless that thing is itself clearly the subject of the photo.
         Example: a laptop photographed lying on a sofa is "1 Laptop", not a laptop and a sofa.
+        v0.13.49: ONE THING, ONE ENTRY. An item's own case, bag, box, cover or packaging is part of that item, never a second item
+        (roller skates in their carrying bag = "1 Roller skates with carrying bag", not roller skates plus a bag or "fabrics").
+        Normally a photo shows ONE donated item or one group; list more than one only when several DIFFERENT donated things are
+        clearly placed together in the front for the photo. Things cut off at the edges, out of focus, behind the item, in another
+        room or on shelves in the background are never listed.
         If you are not sure what an item is, describe what you see (e.g. "Small wooden side table") instead of guessing a brand.
         Look at the photo and list every group of donated items. Put mixed items into categories
         (for example Toys by type, Plates, Cups, Spoons, Forks, Boxes) and COUNT each category carefully,
@@ -290,6 +295,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         Look only at the image in the latest message. List the items in view that could be donated (at most 8, the biggest and
         most central first). Do NOT list walls, floor, ceiling, doors, windows, light switches, sockets, ceiling lights,
         air-conditioner units fixed to the wall, curtain rails or people.
+        An item's own case, bag, box or cover is part of that item (skates in their bag = one entry). Things far behind the
+        item being shown, cut off at the edges or out of focus are not listed.
         For each item:
         - box = [ymin, xmin, ymax, xmax] on a 0-1000 scale of the latest image, tight around that item only
         - type = a short, specific English name ("2-door wooden wardrobe", "55-inch LED TV", "white hard-shell suitcase",

@@ -12,6 +12,26 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.13.49
+  'Donor profile': 'ملف المتبرع',
+  'This visit': 'هذه الزيارة',
+  'left base': 'غادر المقر',
+  'arrived': 'وصل',
+  'done': 'انتهى',
+  'now': 'الآن',
+  '"Arrived" was tapped at': 'تم الضغط على "وصلت" الساعة',
+  'but GPS shows the van got there at': 'لكن نظام GPS يبيّن أن المركبة وصلت الساعة',
+  'Not visited yet.': 'لم تتم الزيارة بعد.',
+  'Items donated': 'الأغراض المتبرع بها',
+  'Possible duplicate': 'قد يكون مكرراً',
+  'Earlier visits': 'الزيارات السابقة',
+  'First visit to this donor.': 'أول زيارة لهذا المتبرع.',
+  '"Arrived" tapped early at': 'تم الضغط على "وصلت" مبكراً الساعة',
+  'Also on the photo above': 'موجود أيضاً في الصورة أعلاه',
+  'Looks like the same item as': 'يبدو أنه نفس الغرض مثل',
+  'another photo': 'صورة أخرى',
+  'Same item – remove this': 'نفس الغرض – احذف هذا',
+  'Different – keep both': 'مختلف – احتفظ بالاثنين',
   // v0.13.45
   'left': 'متبقية',
   'arrives about': 'يصل حوالي',

@@ -262,6 +262,42 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         return (done, failed);
     }
 
+    // ------------------------------------------------------------------ v0.13.49: the same item photographed twice
+    private static readonly HashSet<string> DupStop = new(StringComparer.OrdinalIgnoreCase)
+    { "with", "and", "the", "for", "kids", "kid", "set", "approx", "used", "about", "donated", "mixed", "assorted", "item", "items", "one", "two", "from", "inside", "piece", "pieces" };
+    private static string DupCat(string? c)
+    {
+        var x = new string((c ?? "").ToLowerInvariant().Where(char.IsLetter).ToArray());
+        if (x == "clothing") x = "clothes";
+        return x.EndsWith("es") && x.Length > 4 && x != "clothes" && x != "shoes" ? x[..^2] : x.EndsWith('s') && x.Length > 3 ? x[..^1] : x;
+    }
+    private static HashSet<string> DupWords(FleetItem i) => System.Text.RegularExpressions.Regex.Matches(((i.Category ?? "") + " " + (i.Description ?? "")).ToLowerInvariant(), "[a-z]{3,}")
+        .Select(m => m.Value.TrimEnd('s')).Where(w => !DupStop.Contains(w)).ToHashSet();
+    public static bool LooksSame(FleetItem a, FleetItem b)
+    {
+        if (a.PhotoId == b.PhotoId || a.Category == "Item" || b.Category == "Item") return false;
+        string ca = DupCat(a.Category), cb = DupCat(b.Category);
+        if (ca.Length == 0 || !(ca == cb || ca.Contains(cb) || cb.Contains(ca))) return false;
+        var wa = DupWords(a); var wb = DupWords(b);
+        if (wa.Count == 0 || wb.Count == 0) return true;
+        var sim = (double)wa.Intersect(wb).Count() / wa.Union(wb).Count();
+        var sameBrand = a.Brand is { Length: > 0 } ba && !ba.StartsWith("Unknown", StringComparison.OrdinalIgnoreCase) && string.Equals(ba, b.Brand, StringComparison.OrdinalIgnoreCase);
+        return sim >= 0.34 || sameBrand;
+    }
+
+    /// <summary>Marks an item that looks like an item already on another photo of the same donor, for the team to confirm.</summary>
+    public async Task FlagDuplicatesAsync(Guid jobId, CancellationToken ct = default)
+    {
+        var items = await db.FleetItems.Where(i => i.JobId == jobId).OrderBy(i => i.CreatedUtc).ToListAsync(ct);
+        foreach (var it in items)
+        {
+            if (it.DupChecked || it.AiJson == null) { it.DupOfId = null; continue; }
+            if (it.DupOfId is Guid d && items.Any(o => o.Id == d)) continue;
+            it.DupOfId = items.TakeWhile(o => o.Id != it.Id).FirstOrDefault(o => o.DupOfId == null && LooksSame(o, it))?.Id;
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
     /// <summary>The photo's waiting items are replaced by what Tarahum AI recognised on it.</summary>
     public void ReplaceWithGroups(List<FleetItem> list, List<ItemGroup> groups)
     {
@@ -315,6 +351,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
             }
             ReplaceWithGroups(list, groups);
             await db.SaveChangesAsync(ct);
+            await FlagDuplicatesAsync(list[0].JobId, ct);
             if (list[0].DayId is Guid d) days.Add(d);
             done++;
         }

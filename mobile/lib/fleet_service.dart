@@ -212,6 +212,10 @@ class FleetService extends ChangeNotifier {
 
   Future<void> deleteItem(String id) => Api.delete('/api/fleet/items/$id');
 
+  /// v0.13.49: "is this the same item as the one on the other photo?" Returns the stop's items afterwards.
+  Future<List<Map<String, dynamic>>> answerDuplicate(String id, bool same) async =>
+      ((await Api.post('/api/fleet/items/$id/duplicate', {'same': same})) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
   /// A voice note's current state (its text once the server has it).
   Future<Map<String, dynamic>> voice(String id) async => Map<String, dynamic>.from(await Api.get('/api/fleet/voice/$id') as Map);
 

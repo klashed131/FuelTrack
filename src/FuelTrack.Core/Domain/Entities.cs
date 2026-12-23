@@ -642,6 +642,10 @@ public class FleetItem : Entity
     public string? WorkingStatus { get; set; }
     /// <summary>Marked not working by the warehouse / office after collection.</summary>
     public bool NotWorkingFoundLater { get; set; }
+    /// <summary>v0.13.49: looks like the same item as this one on another photo of the same donor (the team decides).</summary>
+    public Guid? DupOfId { get; set; }
+    /// <summary>The team said it is a different item: not asked again.</summary>
+    public bool DupChecked { get; set; }
 }
 
 /// <summary>v0.12: a branded collection report saved on the server (PDF, or the HTML page when no PDF printer is available).</summary>
@@ -764,6 +768,9 @@ public class FleetJob : Entity
     public bool PinCorrected { get; set; }
     /// <summary>v0.13.45: position found from the address only (area level); the first visit corrects it.</summary>
     public bool PinApprox { get; set; }
+    /// <summary>v0.13.49: "Arrived" was tapped before the van got there; ArrivedUtc was moved to when GPS shows it arrived.</summary>
+    public DateTime? ArrivedPressedUtc { get; set; }
+    public bool ArrivedChecked { get; set; }
     public DateTime? GeoTriedUtc { get; set; }
     public RejectReason RejectReason { get; set; }
     /// <summary>Outcome note in Arabic (OutcomeNote is English); filled by the voice note.</summary>
