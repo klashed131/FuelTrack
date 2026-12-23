@@ -35,6 +35,12 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
         var ai = sp.GetRequiredService<AiService>();
         var files = sp.GetRequiredService<FileStorage>();
         await RevalueOnceAsync(sp, db, ct);
+        if (!await db.AppSettings.AnyAsync(x => x.Key == "Maint.AiRejects.v0.13.50", ct))
+        {
+            await sp.GetRequiredService<FleetCollectionService>().UndoAiRejectsAsync(ct);
+            db.AppSettings.Add(new AppSetting { Key = "Maint.AiRejects.v0.13.50", Value = DateTime.UtcNow.ToString("o") });
+            await db.SaveChangesAsync(ct);
+        }
         await RecalcFleetKmOnceAsync(sp, db, ct);
         if (!await db.AppSettings.AnyAsync(x => x.Key == "Maint.OdoAi.v0.13.7", ct))
         {

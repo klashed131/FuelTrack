@@ -776,6 +776,7 @@ const arDict = <String, String>{
   "Is it the same item?": "هل هو نفس الغرض؟",
   "Same item – remove this": "نفس الغرض – احذف هذا",
   "Different – keep both": "مختلف – احتفظ بالاثنين",
+  "Condition looks low on the photo. Not rejected: check it and reject only if it is not fit.": "الحالة تبدو ضعيفة في الصورة. لم يُرفض: تحقق منه وارفضه فقط إن لم يكن صالحاً.",
   "Map link saved: tap Navigate. Distance shows once the location is read.": "رابط الخريطة محفوظ: اضغط على التنقل. تظهر المسافة بعد قراءة الموقع.",
   'No map location for this donor: call to get it.': 'لا يوجد موقع لهذا المتبرع: اتصل به لأخذه.',
   'Nearest next': 'الأقرب التالي',

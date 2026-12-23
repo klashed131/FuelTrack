@@ -12,6 +12,8 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.13.50
+  'check': 'يُرجى التحقق',
   // v0.13.49
   'Donor profile': 'ملف المتبرع',
   'This visit': 'هذه الزيارة',

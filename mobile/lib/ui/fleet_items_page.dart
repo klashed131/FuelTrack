@@ -385,9 +385,13 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     final working = i['workingStatus'] as String?;
     final value = (i['valueLowAed'] as num?)?.toDouble() ?? 0;
     final score = i['aiScore'] as num?;
+    // v0.13.50: Tarahum AI never rejects by itself; a low condition is shown with a red border for the team to decide
+    final low = i['suggestReject'] == true && !rejected;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Panel(
+      child: Container(
+        decoration: low ? BoxDecoration(borderRadius: BorderRadius.circular(21), border: Border.all(color: Brand.bad, width: 2)) : null,
+        child: Panel(
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -419,7 +423,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
           ]),
           if (i['dupOfId'] != null) _dupBox(i),
           if (i['suggestReject'] == true && !rejected)
-            Padding(padding: const EdgeInsets.only(top: 6), child: Text('The photo suggests these may not be fit to collect. Check them.',
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text(tr('Condition looks low on the photo. Not rejected: check it and reject only if it is not fit.'),
                 style: const TextStyle(color: Brand.bad, fontWeight: FontWeight.w600, fontSize: 13))),
           const SizedBox(height: 10),
           Row(children: [
@@ -484,6 +488,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
           ],
         ]),
       ),
+    ),
     );
   }
 }

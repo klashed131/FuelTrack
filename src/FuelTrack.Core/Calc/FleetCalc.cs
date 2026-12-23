@@ -107,8 +107,8 @@ public static class FleetCalc
         null => ItemCondition.Good,
         >= 90 => ItemCondition.New,
         >= 78 => ItemCondition.Excellent,
-        >= MinCollectScore => ItemCondition.Good,
-        _ => ItemCondition.Rejected,
+        // v0.13.50 (23 Dec 2026): Tarahum AI never rejects by itself; a low score is only flagged (red) for the team to check
+        _ => ItemCondition.Good,
     };
 
     /// <summary>

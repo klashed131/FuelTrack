@@ -298,6 +298,22 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>v0.13.50: items Tarahum AI marked "Rejected" by itself (nobody confirmed it) go back to accepted, flagged red.</summary>
+    public async Task<int> UndoAiRejectsAsync(CancellationToken ct = default)
+    {
+        var since = DateTime.UtcNow.AddDays(-60);
+        var list = await db.FleetItems.Where(i => i.Condition == ItemCondition.Rejected && !i.Confirmed && !i.ValueEditedByUser
+            && i.AiJson != null && i.RejectNote == null && i.CreatedUtc > since).ToListAsync(ct);
+        foreach (var i in list)
+        {
+            i.Condition = ItemCondition.Good; i.RejectReason = RejectReason.None;
+            if (i.WorkingStatus == "NotWorking" && !i.NotWorkingFoundLater) i.WorkingStatus = "NotTested";
+            SetValue(i);
+        }
+        await db.SaveChangesAsync(ct);
+        return list.Count;
+    }
+
     /// <summary>The photo's waiting items are replaced by what Tarahum AI recognised on it.</summary>
     public void ReplaceWithGroups(List<FleetItem> list, List<ItemGroup> groups)
     {
