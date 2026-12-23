@@ -9,7 +9,7 @@ const JOB_STATUS = {
   NotAvailable: ['warn', 'Not available'], Rescheduled: ['warn', 'Rescheduled'], Cancelled: ['bad', 'Cancelled'], Rejected: ['bad', 'Rejected'],
 };
 const jobChip = (s) => { const [c, l] = JOB_STATUS[s] || ['info', s]; return `<span class="chip ${c}">${esc(l)}</span>`; };
-const mins = (m) => (m == null ? '—' : m >= 60 ? `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m` : `${Math.round(m)} min`);
+const mins = (m) => { if (m == null) return '—'; m = Math.round(m); return m >= 60 ? `${Math.floor(m / 60)}${tr('h')} ${String(m % 60).padStart(2, '0')}${tr('m')}` : `${m} ${tr('min')}`; };
 const ymd = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const dubaiToday = () => new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10);
 

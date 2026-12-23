@@ -47,7 +47,7 @@ h3 { font-size: 14px; margin: 0 0 8px; font-weight: 650; }
 .main { min-width: 0; }
 .topbar { display: flex; align-items: center; gap: 12px; padding: 14px 28px; background: rgba(243, 246, 251, .9); backdrop-filter: blur(6px); position: sticky; top: 0; z-index: 20; border-bottom: 1px solid var(--line); }
 .topbar .spacer { flex: 1; }
-.content { padding: 24px 28px 48px; max-width: 1400px; }
+.content { padding: 24px 28px 48px; max-width: 2200px; } /* v0.13.51: uses the whole screen */
 .page-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
 .page-head .spacer { flex: 1; }
 .crumb { color: var(--ink-2); font-size: 13px; margin-bottom: 6px; }
