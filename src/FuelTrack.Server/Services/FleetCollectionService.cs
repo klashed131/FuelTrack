@@ -264,6 +264,27 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         return (done, failed);
     }
 
+    // ------------------------------------------------------------------ v0.13.54: live traffic for phones without Apple Maps
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> etaAsked = new();
+    /// <summary>When the driver's phone sends no traffic time (Android) and a TomTom or Google key is saved, the server asks
+    /// for the time from the van to the donor he is driving to, at most once a minute.</summary>
+    public async Task ServerEtaAsync(FleetDay d, FleetJob job, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        if (job.Status != FleetJobStatus.Pending || job.Lat is not double tl || job.Lng is not double tg || d.LastLat is not double vl || d.LastLng is not double vg) return;
+        if (job.EtaUtc is DateTime eu && (now - eu).TotalSeconds < 90) return;          // the iPhone answered recently
+        if (etaAsked.TryGetValue(job.Id, out var asked) && (now - asked).TotalSeconds < 60) return;
+        var k = await ai.GetSettingsAsync(ct);
+        if (string.IsNullOrWhiteSpace(k.TomTomApiKey) && string.IsNullOrWhiteSpace(k.GoogleMapsApiKey)) return;
+        etaAsked[job.Id] = now;
+        var leg = await routes.LegAsync(vl, vg, tl, tg, k.GoogleMapsApiKey, ct, tomTomKey: k.TomTomApiKey);
+        if (leg.Km is null || leg.Minutes is null || leg.Source == "OpenStreetMap") return;
+        var row = await db.FleetJobs.FirstOrDefaultAsync(x => x.Id == job.Id, ct);
+        if (row is null) return;
+        row.EtaKm = job.EtaKm = leg.Km; row.EtaMinutes = job.EtaMinutes = leg.Minutes; row.EtaUtc = job.EtaUtc = now;
+        await db.SaveChangesAsync(ct);
+    }
+
     // ------------------------------------------------------------------ v0.13.49: the same item photographed twice
     private static readonly HashSet<string> DupStop = new(StringComparer.OrdinalIgnoreCase)
     { "with", "and", "the", "for", "kids", "kid", "set", "approx", "used", "about", "donated", "mixed", "assorted", "item", "items", "one", "two", "from", "inside", "piece", "pieces" };

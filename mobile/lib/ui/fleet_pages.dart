@@ -296,7 +296,7 @@ class _FleetDayPageState extends State<FleetDayPage> {
     _t = Timer.periodic(const Duration(seconds: 30), (_) {
       if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
       FleetService.I.refresh();
-      FleetService.I.refreshEtas(all: true);   // v0.13.53: Apple Maps with live traffic (every 3 min at most)
+      FleetService.I.refreshEtas(all: true);   // v0.13.54: Apple Maps with live traffic (every minute)
     });
     Future.delayed(const Duration(seconds: 2), () => FleetService.I.refreshEtas(all: true));   // v0.13.31: not while the app is in the background
   }
@@ -451,6 +451,12 @@ class _FleetDayPageState extends State<FleetDayPage> {
     // v0.13.53: Apple Maps' answer with live traffic when the iPhone has one
     final live = FleetService.I.etaFor('${j['id']}');
     if (live != null) return live;
+    // v0.13.54: the server's time with traffic (TomTom / Google) for phones without Apple Maps
+    final at = DateTime.tryParse('${j['etaUtc'] ?? ''}');
+    if (at != null && j['etaKm'] != null && DateTime.now().toUtc().difference(at.toUtc()).inMinutes < 3) {
+      final left = (j['etaMinutes'] as num).toDouble() - DateTime.now().toUtc().difference(at.toUtc()).inSeconds / 60;
+      return ((j['etaKm'] as num).toDouble(), left < 0 ? 0 : left.round());
+    }
     final here = FleetService.I.last;
     if (here == null || j['lat'] == null) return null;
     final m = Geolocator.distanceBetween(here.latitude, here.longitude, (j['lat'] as num).toDouble(), (j['lng'] as num).toDouble());

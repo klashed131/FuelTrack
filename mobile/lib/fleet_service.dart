@@ -73,12 +73,13 @@ class FleetService extends ChangeNotifier {
   /// The donor the van is driving to (or will go to next).
   String? get nextJobId => ((day?['live'] as Map?)?['next'] as Map?)?['id'] as String? ?? (day?['current'] as Map?)?['id'] as String?;
 
-  /// all: every donor still to visit (the list page, at most every 3 min); otherwise only the next donor (every 3 min,
-  /// also in the background). The answers go to the office too.
+  /// all: every donor still to visit (the list page, every minute); otherwise only the next donor (every 30 s, also in
+  /// the background). The answers go to the office too.
   Future<void> refreshEtas({bool all = false}) async {
     if (!Platform.isIOS || day == null || last == null) return;
     final now = DateTime.now();
-    if (now.difference(all ? _etaAll : _etaNext).inSeconds < 170) return;
+    // v0.13.54: next donor every 30 s, the whole list every minute (Apple allows about 50 a minute per phone)
+    if (now.difference(all ? _etaAll : _etaNext).inSeconds < (all ? 55 : 25)) return;
     final jobs = ((day!['jobs'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map))
         .where((j) => j['status'] == 'Pending' && j['lat'] != null).toList();
     final want = all ? jobs.take(12).toList() : jobs.where((j) => j['id'] == nextJobId).toList();
@@ -383,6 +384,7 @@ class FleetService extends ChangeNotifier {
       return;
     }
     if (p.accuracy > 80) return;
+    unawaited(refreshEtas());   // v0.13.54: while driving, the next donor's time with traffic every 30 s
     final prev = last;
     if (prev != null) {
       final d = Geolocator.distanceBetween(prev.latitude, prev.longitude, p.latitude, p.longitude) / 1000;

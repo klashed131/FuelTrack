@@ -1043,6 +1043,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
                 unplanned = s.Unexplained });
         }
         var current = running ? FleetCollectionService.Current(jobs) : null;
+        if (running && current is not null) { try { await fleet.ServerEtaAsync(d, current, ct); } catch { } }   // v0.13.54
         var live = running ? await LiveStatusAsync(d, current, ct) : null;
         var attention = detail || running ? Attention(d, jobs, items, current) : null;
         var times = jobs.Select(j => FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc)).ToList();
