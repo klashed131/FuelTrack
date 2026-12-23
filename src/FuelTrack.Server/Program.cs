@@ -68,7 +68,9 @@ builder.Services.AddScoped<FleetReportService>();
 builder.Services.AddScoped<FleetVehicleService>();
 builder.Services.AddHttpClient("ai", c => c.Timeout = TimeSpan.FromSeconds(120));
 builder.Services.AddHostedService<FleetHousekeeping>();
-builder.Services.AddHostedService<AiChecksService>();   // v0.13: Tarahum AI checks of odometer photos, fuel bills, registration cards
+builder.Services.AddHostedService<AiChecksService>();
+builder.Services.AddHttpClient("geo", c => c.Timeout = TimeSpan.FromSeconds(12)).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<DonorLocator>();   // v0.13.45: map positions from short links / addresses   // v0.13: Tarahum AI checks of odometer photos, fuel bills, registration cards
 builder.Services.AddSingleton<LivePositions>();
 builder.Services.AddSingleton<FileStorage>();
 builder.Services.AddHttpClient<RouteService>(c => c.Timeout = TimeSpan.FromSeconds(8));

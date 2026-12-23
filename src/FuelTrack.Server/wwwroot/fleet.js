@@ -87,7 +87,7 @@ function donorCard(j, st, stop, stops) {
     <div class="fx-ph"><div><small>${tr('Stop')} ${stop}/${stops}</small><h3>${esc(j.donorName)}</h3></div>${stateChip(st, label)}</div>
     ${out}
     <div class="fx-pg">
-      ${row('Address', esc(j.address || '—'))}
+      ${row('Address', esc(j.address || '—') + (j.pinApprox ? ` <span class="chip warn small" title="${esc(tr('Placed from the address only; the first visit corrects it'))}">${tr('approx. location')}</span>` : ''))}
       ${row('Phone', j.donorPhone ? `<a href="tel:${esc(j.donorPhone)}">${esc(j.donorPhone)}</a>` : '')}
       ${row('Requested', esc(j.items || ''))}
       ${row('Driver', j.driverName ? esc(j.driverName) + (j.driverPhone ? ` · <a href="tel:${esc(j.driverPhone)}">${tr('Call')}</a>` : '') : `<span class="bad">${tr('No driver')}</span>`)}

@@ -13,6 +13,8 @@ document.documentElement.classList.add('notranslate');
 /* eslint-disable quote-props */
 const AR = {
   // v0.13.45
+  'approx. location': 'موقع تقريبي',
+  'Placed from the address only; the first visit corrects it': 'حُدد من العنوان فقط، وتصححه أول زيارة',
   'Still to visit': 'لم تتم زيارتهم بعد',
   'Closed without a visit': 'أُغلقت دون زيارة',
   'finished': 'انتهى',

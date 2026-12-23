@@ -738,7 +738,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             await fleet.ApplyPinAsync(job, ct);
             await LinkToRunningDayAsync(job, ct);
             db.FleetJobs.Add(job);
-            if (job.Lat is null && (job.MapLink ?? "").Length > 0) problems.Add($"Row {i + 1}: the map link for {donor} has no location in it (open it and copy the full link, or type \"lat, lng\").");
+
             added++;
         }
         audit.Log(me.Id, "FleetJobsImported", nameof(FleetJob), null, $"{file.FileName}: {added} added, {updated} updated");
@@ -800,11 +800,18 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
 
     private static void Apply(FleetJob job, JobUpsert r, DateOnly d)
     {
+        var placeChanged = (job.MapLink ?? "") != (r.MapLink?.Trim() ?? "") || (job.Address ?? "") != (r.Address?.Trim() ?? "");
         job.Date = d; job.DriverId = r.DriverId; job.DonorName = r.DonorName.Trim(); job.DonorPhone = r.DonorPhone?.Trim();
         job.Address = r.Address?.Trim(); job.MapLink = r.MapLink?.Trim(); job.Items = r.Items?.Trim(); job.Notes = r.Notes?.Trim();
         job.Sequence = r.Sequence ?? job.Sequence;
-        if (r.Lat is not null && r.Lng is not null) { job.Lat = r.Lat; job.Lng = r.Lng; }
-        else if (MapLinkCoords(r.MapLink) is { } c) { job.Lat = c.lat; job.Lng = c.lng; }
+        if (r.Lat is not null && r.Lng is not null) { job.Lat = r.Lat; job.Lng = r.Lng; job.PinApprox = false; }
+        else if (MapLinkCoords(r.MapLink) is { } c) { job.Lat = c.lat; job.Lng = c.lng; job.PinApprox = false; }
+        else if (job.Lat is null || (placeChanged && !job.PinCorrected))
+        {
+            // v0.13.45: short links and addresses are opened / looked up by the server (DonorLocator)
+            if (placeChanged) { job.Lat = null; job.Lng = null; job.PinApprox = false; }
+            job.GeoTriedUtc = null; DonorLocator.Kick();
+        }
     }
 
     /// <summary>Coordinates written in a Google Maps link (…@25.23,55.56… or ?q=25.23,55.56 or …!3d25.23!4d55.56).</summary>
@@ -860,7 +867,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             minutesThere = j.ArrivedUtc is DateTime a ? Math.Round(((j.DoneUtc ?? DateTime.UtcNow) - a).TotalMinutes) : (double?)null,
             // v0.12
             stage, stageSince, stageMinutes = stageSince is DateTime ss && stage != "Done" ? Math.Round((DateTime.UtcNow - ss).TotalMinutes) : (double?)null,
-            j.NearbyUtc, j.LoadingUtc, j.CallCount, j.LegStartUtc, j.LegPlannedKm, j.LegPlannedMinutes, j.LegFuelAed, j.LegActualKm, j.PinCorrected,
+            j.NearbyUtc, j.LoadingUtc, j.CallCount, j.LegStartUtc, j.LegPlannedKm, j.LegPlannedMinutes, j.LegFuelAed, j.LegActualKm, j.PinCorrected, j.PinApprox,
             rejectReason = j.RejectReason == RejectReason.None ? null : j.RejectReason.ToString(), voiceId = j.OutcomeVoiceId,
             driveMinutes = times.DriveMinutes, waitingMinutes = times.WaitingMinutes, loadingMinutes = times.LoadingMinutes,
             itemsCollected = mine?.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count),

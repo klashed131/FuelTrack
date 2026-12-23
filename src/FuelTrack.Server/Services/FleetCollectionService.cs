@@ -131,7 +131,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         var pin = await db.FleetDonorPins.AsNoTracking().FirstOrDefaultAsync(p => p.DonorKey == key, ct);
         if (pin is null) return;
         if (job.Lat is double a && job.Lng is double b && GeoMath.HaversineKm(a, b, pin.Lat, pin.Lng) * 1000 < 150) return;
-        job.Lat = pin.Lat; job.Lng = pin.Lng; job.PinCorrected = true;
+        job.Lat = pin.Lat; job.Lng = pin.Lng; job.PinCorrected = true; job.PinApprox = false;
     }
 
     // ------------------------------------------------------------------ spoken notes (point 31)

@@ -760,6 +760,9 @@ public class FleetJob : Entity
     public double? LegActualKm { get; set; }
     /// <summary>The donor's pin was moved from an earlier visit (where the van really stopped).</summary>
     public bool PinCorrected { get; set; }
+    /// <summary>v0.13.45: position found from the address only (area level); the first visit corrects it.</summary>
+    public bool PinApprox { get; set; }
+    public DateTime? GeoTriedUtc { get; set; }
     public RejectReason RejectReason { get; set; }
     /// <summary>Outcome note in Arabic (OutcomeNote is English); filled by the voice note.</summary>
     public string? OutcomeNoteAr { get; set; }
