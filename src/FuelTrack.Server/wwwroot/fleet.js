@@ -30,7 +30,7 @@ async function pageFleet(el, _id, q) {
   $$('[data-t]', el).forEach((b) => b.onclick = () => (location.hash = '#/fleet?t=' + b.dataset.t));
   const box = $('#ftab', el);
   if (tab === 'today' && office) return fleetToday(box);
-  if (tab === 'drivers' && office) return q.get('v') === 'perf' ? fleetPerformance(box, q) : fleetDrivers(box, q);
+  if (tab === 'drivers' && office) return q.get('v') === 'perf' ? fleetPerformance(box, q) : q.get('v') === 'fines' ? fleetFines(box, q) : fleetDrivers(box, q);
   if (tab === 'vehicles' && office) { await fleetVehicles(box); const c = document.createElement('div'); box.appendChild(c); return fleetCosts(c, q); }
   if (tab === 'reports' && office) return fleetReports(box, q);
   if (tab === 'days') return fleetDays(box, q, office);
@@ -1331,27 +1331,29 @@ async function fleetPerformance(box, q) {
   let per = q.get('p') || 'month';
   let from = q.get('from') || PERIODS[per]?.[0] || mStart, to = q.get('to') || PERIODS[per]?.[1] || today;
   let pick = q.get('id');
+  let role = q.get('r') === 'helpers' ? 'helpers' : 'drivers';
   box.innerHTML = `${driversSwitch('perf')}
     <div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">
       <select id="pPer">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === per ? 'selected' : ''}>${esc(tr(v[2]))}</option>`).join('')}<option value="custom" ${per === 'custom' ? 'selected' : ''}>${tr('Choose dates…')}</option></select>
       <label class="small muted">${tr('From')} <input type="date" id="pFrom" value="${from}"></label><label class="small muted">${tr('To')} <input type="date" id="pTo" value="${to}"></label>
       <div class="spacer"></div><span class="small muted">${tr('Over-speeding: above')} 100 km/h · ${tr('late: not reached by')} ${LATE_AT}</span></div></div>
-    <div class="pf"><div class="card pf-list"><input id="pQ" type="search" placeholder="${esc(tr('Search driver'))}"><div id="pRows"></div></div><div class="card pf-det" id="pDet"></div></div>`;
-  const keep = () => history.replaceState(null, '', `#/fleet?t=drivers&v=perf&p=${per}&from=${from}&to=${to}${pick ? '&id=' + pick : ''}`);
+    <div class="pf"><div class="card pf-list"><div class="seg pf-role"><button data-r="drivers">${tr('Drivers')}</button><button data-r="helpers">${tr('Helpers')}</button></div><input id="pQ" type="search" placeholder="${esc(tr('Search'))}"><div id="pRows"></div></div><div class="card pf-det" id="pDet"></div></div>`;
+  const keep = () => history.replaceState(null, '', `#/fleet?t=drivers&v=perf&r=${role}&p=${per}&from=${from}&to=${to}${pick ? '&id=' + pick : ''}`);
   const scoreCol = (s) => s == null ? '#94a3b8' : s >= 85 ? '#16a34a' : s >= 75 ? '#d97706' : '#dc2626';
   const ini = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
   let list = [];
   const loadList = async () => {
     $('#pRows', box).innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
-    const r = await api(`/api/fleet/performance?from=${from}&to=${to}`);
-    list = r.drivers;
+    $$('[data-r]', box).forEach((b) => b.classList.toggle('on', b.dataset.r === role));
+    const r = await api(role === 'helpers' ? `/api/fleet/helpers-performance?from=${from}&to=${to}` : `/api/fleet/performance?from=${from}&to=${to}`);
+    list = role === 'helpers' ? r.helpers : r.drivers;
     if (!pick || !list.some((d) => d.id === pick)) pick = list[0]?.id || null;
     drawList(); detail();
   };
   const drawList = () => {
     const s = ($('#pQ', box).value || '').toLowerCase();
     $('#pRows', box).innerHTML = list.filter((d) => d.name.toLowerCase().includes(s)).map((d) => `<div class="pf-row ${d.id === pick ? 'on' : ''}" data-id="${d.id}" role="button" tabindex="0">
-        <span class="pf-av">${esc(ini(d.name))}</span><span class="pf-nm"><b>${esc(d.name)}</b><span class="small muted">${d.days} ${tr('days')} · ${d.collected} ${tr('collected')}</span></span>
+        <span class="pf-av">${esc(ini(d.name))}</span><span class="pf-nm"><b>${esc(d.name)}</b><span class="small muted">${d.days} ${tr('days')} · ${d.collected} ${tr('collected')}${d.fines ? ` · <span class="bad">${d.fines} ${tr('fines')}</span>` : ''}</span></span>
         <b class="pf-sc" style="color:${scoreCol(d.score)}">${d.score ?? '—'}</b></div>`).join('') || `<div class="empty">${tr('No drivers')}</div>`;
     $$('.pf-row', box).forEach((r) => { const o = () => { pick = r.dataset.id; drawList(); detail(); }; r.onclick = o; r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o(); } }; });
   };
@@ -1359,6 +1361,7 @@ async function fleetPerformance(box, q) {
     keep();
     const d = $('#pDet', box);
     if (!pick) { d.innerHTML = `<div class="empty">${tr('No drivers')}</div>`; return; }
+    if (role === 'helpers') return helperDetail(d, pick, from, to, scoreCol, ini);
     d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     const r = await api(`/api/fleet/performance/${pick}?from=${from}&to=${to}`);
     const p = r.driver, f = r.fleet;
@@ -1374,6 +1377,8 @@ async function fleetPerformance(box, q) {
         ${kc('Late donors', p.late)}${kc('Avg time per donor', p.avgMinutes != null ? mins(p.avgMinutes) : '—')}${kc('Items collected', n0(p.items))}${kc('Value (AED)', n0(p.valueAed))}</div></div>
       <div class="pf-sec"><h4>${tr('Fuel and distance')}</h4><div class="pf-ks">
         ${kc('Km driven', n0(p.km))}${kc('Fuel (litres)', p.litres ? n0(p.litres) : '—')}${kc('Fuel (AED)', p.fuelAed ? n0(p.fuelAed) : '—')}${kc('Km per litre', p.kmPerL ?? '—', f.kmPerL ? `${tr('fleet')} ${f.kmPerL}` : '')}</div></div>
+      <div class="pf-sec"><h4>${tr('Road fines')}</h4>${r.fines.length ? `<div class="pf-ks">${kc('Fines', r.fines.length)}${kc('Amount (AED)', n0(p.finesAed))}${kc('Black points', p.blackPoints)}</div>
+        <div class="table-wrap" style="margin-top:8px"><table><tbody>${r.fines.map((x) => `<tr><td>${x.occurred ? fmtDate(x.occurred) + ' ' + fmtTime(x.occurred) : ''}</td><td>${esc(x.violation || '')}</td><td class="small">${esc(x.place || '')}</td><td>${n0(x.amountAed)} AED</td><td>${x.blackPoints || 0} ${tr('pts')}</td><td>${x.hasPhoto ? `<a href="#" data-fph="${x.id}">${tr('Screenshot')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="small muted">${tr('No road fines in this period.')}</div>`}</div>
       <div class="pf-sec"><h4>${tr('Driving behaviour')} <span class="small muted">(${tr('grey line = fleet average')})</span></h4>
         ${bar('Over-speed min / 100 km', p.overSpeedPer100, f.overSpeedPer100, Math.max(5, f.overSpeedPer100 * 3))}
         ${bar('Harsh brakes / 100 km', p.brakesPer100, f.brakesPer100, Math.max(2, f.brakesPer100 * 3))}
@@ -1381,10 +1386,11 @@ async function fleetPerformance(box, q) {
         ${bar('Engine idle', p.idlePct, f.idlePct, Math.max(30, f.idlePct * 2), '%')}
         ${bar('Night driving', p.nightPct, f.nightPct, Math.max(20, f.nightPct * 2), '%')}</div>
       <div class="pf-sec"><h4>${tr('Score, last 6 months')}</h4><div class="pf-cols">${r.trend.map((t) => `<div><span>${t.score ?? '—'}</span><i style="height:${t.score ? Math.max(4, t.score / maxT * 80) : 2}px;background:${scoreCol(t.score)}"></i>${esc(new Date(t.month + '-01T00:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'short' }))}</div>`).join('')}</div>
-        <div class="small muted">${tr('Score')} = ${tr('on time')} 30% · ${tr('collected')} 25% · ${tr('driving')} 30% · ${tr('fuel use')} 15%${Object.values(p.parts).some((x) => x == null) ? ' · ' + tr('parts without data are left out') : ''}</div></div>
+        <div class="small muted">${tr('Score')} = ${tr('on time')} 30% · ${tr('collected')} 25% · ${tr('driving')} 25% · ${tr('fuel use')} 15% · ${tr('road fines')} 5%${Object.values(p.parts).some((x) => x == null) ? ' · ' + tr('parts without data are left out') : ''}</div></div>
       <div class="pf-sec"><h4>${tr('History')}</h4>${r.history.length ? `<div class="table-wrap"><table><thead><tr><th>${tr('Date')}</th><th>${tr('Van')}</th><th>Km</th><th>${tr('Donors')}</th><th>${tr('Collected')}</th><th>${tr('Late')}</th><th>${tr('Over-speed')}</th><th>${tr('Harsh')}</th><th>${tr('Fuel')}</th></tr></thead>
         <tbody>${r.history.map((h) => `<tr class="click" data-day="${h.id}"><td>${fmtDate(h.date + 'T08:00:00Z')}</td><td>${esc(h.van || '')}</td><td>${n0(h.km)}</td><td>${h.donors}</td><td>${h.collected}</td><td class="${h.late ? 'bad' : ''}">${h.late}</td><td>${h.overSpeedMin ? h.overSpeedMin + ' min' : '—'}</td><td>${h.harsh || '—'}</td><td>${h.litres ? h.litres + ' L' : '—'}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No working days in this period.')}</div>`}</div>`;
     $$('tr[data-day]', d).forEach((tr_) => tr_.onclick = () => (location.hash = `#/fleet?t=drivers&day=${tr_.dataset.day}`));
+    $$('[data-fph]', d).forEach((a) => a.onclick = (e) => { e.preventDefault(); openDocument(`/api/fleet/fines/${a.dataset.fph}/photo`, tr('Fine')); });
     // appraisal: PDF / Excel (Tarahum logo top right, watermark) from the same numbers
     exportButtons($('#pExp button', d), async () => ({
       title: `${tr('Driver appraisal')} – ${p.name}`, subtitle: `${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}`, lang: LANG,
@@ -1400,6 +1406,8 @@ async function fleetPerformance(box, q) {
           [tr('Km driven'), n0(p.km), ''], [tr('Km per litre'), p.kmPerL ?? '—', f.kmPerL ?? '—'], [tr('Over-speed min / 100 km'), p.overSpeedPer100, f.overSpeedPer100],
           [tr('Harsh brakes / 100 km'), p.brakesPer100, f.brakesPer100], [tr('Harsh starts / 100 km'), p.accelsPer100, f.accelsPer100], [tr('Engine idle'), p.idlePct + '%', f.idlePct + '%'],
           [tr('Night driving'), p.nightPct + '%', f.nightPct + '%']].map((c) => ({ cells: c })) },
+        { heading: tr('Road fines'), text: r.fines.length ? '' : tr('No road fines in this period.'), columns: r.fines.length ? [{ h: tr('Date') }, { h: tr('Violation') }, { h: tr('Place') }, { h: 'AED', fmt: 'int' }, { h: tr('Black points'), fmt: 'int' }] : [],
+          rows: r.fines.map((x) => ({ cells: [x.occurred ? fmtDate(x.occurred) : '', x.violation || '', x.place || '', x.amountAed || 0, x.blackPoints || 0] })) },
         { heading: tr('History'), columns: [{ h: tr('Date') }, { h: tr('Van') }, { h: 'Km', fmt: 'int' }, { h: tr('Donors'), fmt: 'int' }, { h: tr('Collected'), fmt: 'int' }, { h: tr('Late'), fmt: 'int' }, { h: tr('Over-speed min'), fmt: 'int' }, { h: tr('Harsh'), fmt: 'int' }],
           rows: r.history.map((h) => ({ cells: [h.date, h.van || '', h.km, h.donors, h.collected, h.late, h.overSpeedMin, h.harsh] })) },
       ],
@@ -1410,8 +1418,112 @@ async function fleetPerformance(box, q) {
   $('#pFrom', box).onchange = (e) => { from = e.target.value; per = 'custom'; $('#pPer', box).value = 'custom'; loadList(); };
   $('#pTo', box).onchange = (e) => { to = e.target.value; per = 'custom'; $('#pPer', box).value = 'custom'; loadList(); };
   $('#pQ', box).oninput = drawList;
+  $$('[data-r]', box).forEach((b) => b.onclick = () => { role = b.dataset.r; pick = null; loadList(); });
   wireDriversSwitch(box);
   await loadList();
 }
-const driversSwitch = (v) => `<div class="seg pf-switch"><button data-v="today" class="${v === 'today' ? 'on' : ''}">${tr('At work today')}</button><button data-v="perf" class="${v === 'perf' ? 'on' : ''}">${tr('Performance and history')}</button></div>`;
-const wireDriversSwitch = (box) => $$('.pf-switch [data-v]', box).forEach((b) => b.onclick = () => (location.hash = b.dataset.v === 'perf' ? '#/fleet?t=drivers&v=perf' : '#/fleet?t=drivers'));
+const driversSwitch = (v) => `<div class="seg pf-switch"><button data-v="today" class="${v === 'today' ? 'on' : ''}">${tr('At work today')}</button><button data-v="perf" class="${v === 'perf' ? 'on' : ''}">${tr('Performance and history')}</button><button data-v="fines" class="${v === 'fines' ? 'on' : ''}">${tr('Road fines')}</button></div>`;
+const wireDriversSwitch = (box) => $$('.pf-switch [data-v]', box).forEach((b) => b.onclick = () => (location.hash = b.dataset.v === 'today' ? '#/fleet?t=drivers' : '#/fleet?t=drivers&v=' + b.dataset.v));
+
+// ================================================================ v0.13.41 (agreed 23 Dec 2026): road fines, helper scores
+async function fleetFines(box, q) {
+  const [crew, vans] = await Promise.all([api('/api/fleet/crew'), api('/api/fleet/vehicles').catch(() => [])]);
+  const drivers = crew.filter((c) => c.fleetRole === 'Driver');
+  let view = q.get('s') || 'ToCheck';
+  box.innerHTML = `${driversSwitch('fines')}
+    <div class="card fn-up" id="fnDrop"><div><b>${tr('Upload fine screenshots')}</b><div class="small muted">${tr('From the Dubai Police or RTA app / website – one or many at once. Tarahum AI reads every fine, finds who had the van at that time and suggests the driver. You confirm before it goes on his record.')}</div></div>
+      <div class="row"><button class="primary" id="fnPick">${tr('Choose screenshots')}</button><a class="btn" href="https://www.dubaipolice.gov.ae/wps/portal/home/services/individualservicescontent/finesinquiryandpayment" target="_blank" rel="noopener">${tr('Dubai Police fines')} ↗</a></div>
+      <input type="file" id="fnFiles" accept="image/*,.pdf" multiple hidden></div>
+    <div class="seg pf-switch" style="margin:4px 0 12px"><button data-s="ToCheck">${tr('To confirm')}</button><button data-s="Confirmed">${tr('Confirmed')}</button><button data-s="Dismissed">${tr('Dismissed')}</button></div>
+    <div id="fnList"></div>`;
+  wireDriversSwitch(box);
+  const when = (f) => f.occurred ? `${fmtDate(f.occurred)} ${fmtTime(f.occurred)}` : tr('date not read');
+  const load = async () => {
+    $$('[data-s]', box).forEach((b) => b.classList.toggle('on', b.dataset.s === view));
+    $('#fnList', box).innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+    const list = await api('/api/fleet/fines?status=' + view);
+    if (!list.length) { $('#fnList', box).innerHTML = `<div class="card"><div class="empty">${tr(view === 'ToCheck' ? 'No fines waiting. Upload screenshots above.' : 'Nothing here.')}</div></div>`; return; }
+    if (view !== 'ToCheck') {
+      $('#fnList', box).innerHTML = `<div class="card"><div class="table-wrap"><table><thead><tr><th>${tr('Date')}</th><th>${tr('Van')}</th><th>${tr('Driver')}</th><th>${tr('Violation')}</th><th>${tr('Place')}</th><th>AED</th><th>${tr('Black points')}</th><th>${tr('Fine no.')}</th><th></th></tr></thead>
+        <tbody>${list.map((f) => `<tr><td>${when(f)}</td><td>${esc(f.van || f.plateText || '')}</td><td>${esc(f.driverName || '—')}</td><td>${esc(f.violation || '')}</td><td class="small">${esc(f.place || '')}</td><td>${n0(f.amountAed)}</td><td>${f.blackPoints || 0}</td><td class="small">${esc(f.fineNo || '')}</td>
+          <td>${f.hasPhoto ? `<a href="#" data-ph="${f.id}">${tr('Screenshot')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+    } else {
+      $('#fnList', box).innerHTML = list.map((f) => `<div class="card fn-card" data-id="${f.id}">
+        <div class="fn-img">${f.hasPhoto ? `<img data-src="/api/fleet/fines/${f.id}/photo" alt="" data-ph="${f.id}">` : ''}</div>
+        <div class="fn-body"><div class="form">
+          ${field('Date and time', `<input type="datetime-local" name="occurred" value="${f.occurred ? new Date(new Date(f.occurred).getTime() + 4 * 3600e3).toISOString().slice(0, 16) : ''}">`)}
+          ${field('Van', `<select name="vehicleId" data-type="nullable"><option value="">${esc(f.plateText || tr('— choose —'))}</option>${vans.map((v) => opt(v.id, v.plateNo + (v.make ? ' · ' + v.make : ''), f.vehicleId)).join('')}</select>`)}
+          ${field('Violation', `<input name="violation" value="${esc(f.violation || '')}">`, 'full')}
+          ${field('Place', `<input name="place" value="${esc(f.place || '')}">`)}
+          ${field('Amount (AED)', `<input name="amountAed" data-type="number" type="number" value="${f.amountAed ?? ''}">`)}
+          ${field('Black points', `<input name="blackPoints" data-type="number" type="number" min="0" value="${f.blackPoints ?? 0}">`)}
+          ${field('Fine no.', `<input name="fineNo" value="${esc(f.fineNo || '')}">`)}</div>
+          <div class="fn-sug ${f.suggestedDriverId ? 'ok' : 'warn'}">${f.suggestedDriverId ? '✦ ' : ''}${esc(f.suggestionNote || '')}</div>
+          <div class="row fn-act"><label class="small muted">${tr('Driver')}</label><select class="fn-drv"><option value="">${tr('— choose —')}</option>${drivers.map((d) => opt(d.id, d.fullName, f.suggestedDriverId)).join('')}</select>
+            <button class="primary" data-ok>${tr('Confirm and save on his record')}</button><button data-save>${tr('Save details')}</button><button class="danger" data-no>${tr('Dismiss')}</button></div></div></div>`).join('');
+      loadPhotos($('#fnList', box));
+      $$('.fn-card', box).forEach((c) => {
+        const id = c.dataset.id;
+        const save = async () => { const f = readForm(c); f.occurred = f.occurred || null; return api(`/api/fleet/fines/${id}`, { method: 'PUT', body: f }); };
+        $('[data-save]', c).onclick = (e) => runBusy(e.currentTarget, async () => { await save(); toast(tr('Saved'), 'ok'); load(); });
+        $('[data-ok]', c).onclick = (e) => runBusy(e.currentTarget, async () => {
+          const dv = $('.fn-drv', c).value; if (!dv) return toast(tr('Choose the driver.'), 'bad');
+          await save(); await api(`/api/fleet/fines/${id}/confirm`, { method: 'POST', body: { driverId: dv } });
+          toast(tr('Fine saved on the driver\'s record'), 'ok'); load();
+        });
+        $('[data-no]', c).onclick = (e) => runBusy(e.currentTarget, async () => { await api(`/api/fleet/fines/${id}/dismiss`, { method: 'POST' }); load(); });
+      });
+    }
+    $$('[data-ph]', box).forEach((a) => a.onclick = (e) => { e.preventDefault(); openDocument(`/api/fleet/fines/${a.dataset.ph}/photo`, tr('Fine')); });
+  };
+  $$('[data-s]', box).forEach((b) => b.onclick = () => { view = b.dataset.s; history.replaceState(null, '', `#/fleet?t=drivers&v=fines&s=${view}`); load(); });
+  $('#fnPick', box).onclick = () => $('#fnFiles', box).click();
+  $('#fnFiles', box).onchange = (e) => runBusy($('#fnPick', box), async () => {
+    const fs = [...e.target.files]; if (!fs.length) return;
+    const fd = new FormData(); fs.forEach((f) => fd.append('files', f));
+    const r = await api('/api/fleet/fines/read', { method: 'POST', form: fd });
+    toast(`${r.added} ${tr('fines read')}${r.duplicates ? ` · ${r.duplicates} ${tr('already saved')}` : ''}`, 'ok');
+    if (r.problems.length) modal(tr('Some files could not be read'), `<ul class="small">${r.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`, [{ label: 'OK', cls: 'primary' }]);
+    e.target.value = ''; view = 'ToCheck'; load();
+  });
+  await load();
+}
+
+/** A helper's page (same layout as a driver's): attendance, loading speed, team result, ratings, history. */
+async function helperDetail(d, id, from, to, scoreCol, ini) {
+  d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+  const r = await api(`/api/fleet/helpers-performance/${id}?from=${from}&to=${to}`);
+  const p = r.helper;
+  const kc = (l, v, sub) => `<div class="pf-k"><span>${esc(tr(l))}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  const rateTxt = (x) => x == null ? '—' : x >= 85 ? tr('Good') : x >= 55 ? tr('OK') : tr('Poor');
+  const word = { 3: tr('Good'), 2: tr('OK'), 1: tr('Poor') };
+  const month = to.slice(0, 7);
+  const maxT = 100;
+  d.innerHTML = `<div class="pf-h"><span class="pf-av lg">${esc(ini(p.name))}</span><div style="flex:1"><h3>${esc(p.name)}</h3><div class="small muted">${tr('Helper')} · ${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}</div></div>
+      <div class="pf-score" style="--c:${scoreCol(p.score)}"><b>${p.score ?? '—'}</b><span>${tr('score')} / 100</span></div></div>
+    <div class="pf-sec"><div class="row" style="justify-content:space-between"><h4>${tr('Summary')}</h4><span id="pExp"><button>${tr('Appraisal')}</button></span></div><ul class="pf-sum">${r.summary.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></div>
+    <div class="pf-sec"><h4>${tr('Work')}</h4><div class="pf-ks">
+      ${kc('Attendance', p.attendancePct != null ? p.attendancePct + '%' : '—', `${p.days} / ${p.workingDays} ${tr('days')}`)}${kc('Loading speed', p.minPerItem != null ? p.minPerItem + ' ' + tr('min / item') : '—', `${tr('helpers')} ${r.avgMinPerItem || '—'}`)}
+      ${kc('Team result', p.collectedPct != null ? p.collectedPct + '%' : '—', `${p.collected} ${tr('collected')}`)}${kc('Items loaded', n0(p.items))}
+      ${kc("Driver's rating", rateTxt(p.driverRating))}${kc("Supervisor's rating", rateTxt(p.supervisorRating))}</div></div>
+    <div class="pf-sec"><h4>${tr("Supervisor's rating for")} ${esc(new Date(month + '-01T00:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'long', year: 'numeric' }))}</h4>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${[3, 2, 1].map((n) => `<button data-rate="${n}" class="${r.monthly.find((m) => m.month === month)?.rating === n ? 'primary' : ''}">${word[n]}</button>`).join('')}
+        <input id="rateNote" placeholder="${esc(tr('Note (optional)'))}" value="${esc(r.monthly.find((m) => m.month === month)?.note || '')}" style="flex:1;min-width:180px"></div></div>
+    <div class="pf-sec"><h4>${tr('Score, last 6 months')}</h4><div class="pf-cols">${r.trend.map((t) => `<div><span>${t.score ?? '—'}</span><i style="height:${t.score ? Math.max(4, t.score / maxT * 80) : 2}px;background:${scoreCol(t.score)}"></i>${esc(new Date(t.month + '-01T00:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'short' }))}</div>`).join('')}</div>
+      <div class="small muted">${tr('Score')} = ${tr('attendance')} 25% · ${tr('loading speed')} 30% · ${tr('team result')} 20% · ${tr('rating (driver and supervisor)')} 25%</div></div>
+    <div class="pf-sec"><h4>${tr('History')}</h4>${r.history.length ? `<div class="table-wrap"><table><thead><tr><th>${tr('Date')}</th><th>${tr('Van')}</th><th>${tr('Driver')}</th><th>${tr('Donors')}</th><th>${tr('Collected')}</th><th>${tr("Driver's rating")}</th></tr></thead>
+      <tbody>${r.history.map((h) => `<tr class="click" data-day="${h.id}"><td>${fmtDate(h.date + 'T08:00:00Z')}</td><td>${esc(h.van || '')}</td><td>${esc(h.driver || '')}</td><td>${h.donors}</td><td>${h.collected}</td><td>${h.driverRating ? word[h.driverRating] : '—'}${h.note ? ` <span class="small muted">${esc(h.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No working days in this period.')}</div>`}</div>`;
+  $$('tr[data-day]', d).forEach((x) => x.onclick = () => (location.hash = `#/fleet?t=drivers&day=${x.dataset.day}`));
+  $$('[data-rate]', d).forEach((b) => b.onclick = () => runBusy(b, async () => {
+    await api(`/api/fleet/helpers/${id}/monthly-rating`, { method: 'POST', body: { month, rating: +b.dataset.rate, note: $('#rateNote', d).value || null } });
+    toast(tr('Saved'), 'ok'); helperDetail(d, id, from, to, scoreCol, ini);
+  }));
+  exportButtons($('#pExp button', d), async () => ({
+    title: `${tr('Helper appraisal')} – ${p.name}`, subtitle: `${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}`, lang: LANG, fileName: `Appraisal ${p.name} ${r.from} to ${r.to}`,
+    tiles: [{ label: tr('Score'), value: `${p.score ?? '—'} / 100`, hi: true }, { label: tr('Attendance'), value: p.attendancePct != null ? p.attendancePct + '%' : '—' },
+      { label: tr('Loading speed'), value: p.minPerItem != null ? p.minPerItem + ' ' + tr('min / item') : '—' }, { label: tr('Team result'), value: p.collectedPct != null ? p.collectedPct + '%' : '—' }],
+    sections: [{ heading: tr('Summary'), text: r.summary.join('\n') },
+      { heading: tr('History'), columns: [{ h: tr('Date') }, { h: tr('Van') }, { h: tr('Driver') }, { h: tr('Donors'), fmt: 'int' }, { h: tr('Collected'), fmt: 'int' }, { h: tr("Driver's rating") }],
+        rows: r.history.map((h) => ({ cells: [h.date, h.van || '', h.driver || '', h.donors, h.collected, h.driverRating ? word[h.driverRating] : ''] })) }],
+  }));
+}

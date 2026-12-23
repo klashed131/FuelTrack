@@ -1033,3 +1033,11 @@ tr.late-row td { background: #fef2f2; }
 .pf-tr em { position: absolute; top: -3px; width: 2px; height: 15px; background: #475569; }
 .pf-cols { display: flex; align-items: flex-end; gap: 10px; height: 110px; margin-bottom: 6px; } .pf-cols div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: #64748b; } .pf-cols i { width: 100%; border-radius: 4px 4px 0 0; }
 @media (max-width: 1100px) { .rq, .pf { grid-template-columns: 1fr; } .rq-list, .pf-list { position: static; } .pf-ks { grid-template-columns: repeat(2, 1fr); } .pf-bar { grid-template-columns: 1fr 1fr 50px; } .pf-bar small { display: none; } }
+
+/* v0.13.41 road fines, helpers */
+.pf-role { display: flex; margin: 10px 10px 0; } .pf-role button { flex: 1; border: 0; background: none; padding: 7px; border-radius: 9px; font-weight: 650; cursor: pointer; } .pf-role button.on { background: #0f172a; color: #fff; }
+.fn-up { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; } .fn-up .row { display: flex; gap: 8px; }
+.fn-card { display: grid; grid-template-columns: 220px 1fr; gap: 16px; } .fn-img img { width: 100%; border-radius: 10px; cursor: zoom-in; background: #f1f5f9; min-height: 120px; object-fit: contain; }
+.fn-sug { margin: 10px 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; } .fn-sug.ok { background: #f0fdf4; color: #166534; } .fn-sug.warn { background: #fffbeb; color: #92400e; }
+.fn-act { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+@media (max-width: 900px) { .fn-card { grid-template-columns: 1fr; } }

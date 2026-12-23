@@ -106,6 +106,8 @@ class MorePage extends StatelessWidget {
         ],
         if (FleetService.I.office && !office)
           item(Icons.local_shipping_outlined, 'Fleet', 'Live vehicles, donors and daily logs', const PortalPage(route: 'fleet', title: 'Fleet')),
+        if (FleetService.I.role == 'Driver')
+          item(Icons.gavel_outlined, 'My road fines', 'Fines the office put on your record', const MyFinesPage()),
         item(Icons.settings_outlined, 'Settings', 'Language, home location, password, app version', const SettingsPage()),
       ]),
     );

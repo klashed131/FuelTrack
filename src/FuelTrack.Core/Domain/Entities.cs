@@ -777,3 +777,45 @@ public class Place : Entity
     public Guid? CreatedById { get; set; }
     public bool IsActive { get; set; } = true;
 }
+
+
+/// <summary>v0.13.41: a road fine (Dubai Police / RTA) read from a screenshot. The fine does not name the driver: the system
+/// suggests who had the van at that time, and the office confirms before it goes on the driver's record.</summary>
+public class FleetFine : Entity
+{
+    public Guid? VehicleId { get; set; }
+    public string? PlateText { get; set; }
+    public string? FineNo { get; set; }
+    public DateTime? OccurredUtc { get; set; }
+    public string? Place { get; set; }
+    public string? Violation { get; set; }
+    public decimal? AmountAed { get; set; }
+    public int BlackPoints { get; set; }
+    public string? Source { get; set; }
+    public string? PhotoPath { get; set; }
+    public string? AiJson { get; set; }
+    public Guid? SuggestedDriverId { get; set; }
+    public Guid? SuggestedDayId { get; set; }
+    public string? SuggestionNote { get; set; }
+    public Guid? DriverId { get; set; }
+    /// <summary>ToCheck, Confirmed or Dismissed.</summary>
+    public string Status { get; set; } = "ToCheck";
+    public Guid? ConfirmedById { get; set; }
+    public DateTime? ConfirmedUtc { get; set; }
+    public string? Notes { get; set; }
+    public Guid? CreatedById { get; set; }
+}
+
+/// <summary>v0.13.41: how a helper (labourer) did: the driver rates each helper at the end of the day (DayId set),
+/// the supervisor once a month (Month set). 3 = good, 2 = OK, 1 = poor.</summary>
+public class FleetHelperRating : Entity
+{
+    public Guid HelperId { get; set; }
+    public Guid? DayId { get; set; }
+    public string? Month { get; set; }
+    public Guid RaterId { get; set; }
+    /// <summary>Driver or Supervisor.</summary>
+    public string Source { get; set; } = "Driver";
+    public int Rating { get; set; }
+    public string? Note { get; set; }
+}

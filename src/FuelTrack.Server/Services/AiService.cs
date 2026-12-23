@@ -479,6 +479,34 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Str(j, "workshop"), Str(j, "plateNo"), Str(j, "details"));
     }
 
+    // ================================================================== v0.13.41: road fines
+    public record FineRead(string? FineNo, string? DateTime, string? Place, string? Violation, decimal? AmountAed, int? BlackPoints, string? PlateNo, string? Source);
+    private const string FinePrompt = """
+        This is a screenshot or document of UAE traffic fines (for example from the Dubai Police app or website, or RTA).
+        It may show one fine or a list of fines. For EVERY fine shown return: fineNo (ticket / fine number), dateTime (when the
+        offence happened, "YYYY-MM-DD HH:mm" in UAE time; time null if not shown), place (location / street), violation
+        (short English description of the offence), amountAed (fine amount in AED), blackPoints (number, 0 if none shown),
+        plateNo (plate as shown, with code and emirate if shown, e.g. "Dubai A 43819"), source (who issued it: Dubai Police, RTA,
+        Abu Dhabi Police, Sharjah Police...). Use null for anything not shown. Do not guess. Return only the JSON.
+        """;
+    private static readonly Dictionary<string, JsonElement> FineSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["fines"],"properties":{"fines":{"type":"array","items":{"type":"object","additionalProperties":false,
+         "required":["fineNo","dateTime","place","violation","amountAed","blackPoints","plateNo","source"],
+         "properties":{"fineNo":{"type":["string","null"]},"dateTime":{"type":["string","null"]},"place":{"type":["string","null"]},"violation":{"type":["string","null"]},
+           "amountAed":{"type":["number","null"]},"blackPoints":{"type":["integer","null"]},"plateNo":{"type":["string","null"]},"source":{"type":["string","null"]}}}}}}
+        """);
+
+    public async Task<List<FineRead>?> ReadFinesAsync(byte[] bytes, string mime, CancellationToken ct = default)
+    {
+        BetaContentBlockParam block = mime == "application/pdf"
+            ? new BetaRequestDocumentBlock { Source = new BetaBase64PdfSource { Data = Convert.ToBase64String(bytes) } }
+            : Image(bytes, mime);
+        var json = await AskAsync(FinePrompt, FineSchema, webSearch: false, ct, [(bytes, mime)], block);
+        if (json is not JsonElement j || !j.TryGetProperty("fines", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+        return arr.EnumerateArray().Select(f => new FineRead(Str(f, "fineNo"), Str(f, "dateTime"), Str(f, "place"), Str(f, "violation"), Dec(f, "amountAed"),
+            Int(f, "blackPoints"), Str(f, "plateNo"), Str(f, "source"))).ToList();
+    }
+
     // ================================================================== vehicle market value
     private static readonly Dictionary<string, JsonElement> ValueSchema = Schema("""
         {"type":"object","additionalProperties":false,"required":["lowAed","highAed","note"],

@@ -330,8 +330,13 @@ class _FleetDayPageState extends State<FleetDayPage> {
     final cap = await captureOdometer(context, title: 'End of day: odometer', vehicle: v,
         lastKm: (d['startOdometerKm'] as num?)?.toDouble(), gpsKmSinceLast: f.kmToday);
     if (cap == null || !mounted) return;
+    final dayId = '${d['id']}';
+    final helpers = ((d['helpers'] as List?) ?? []).map((h) => Map<String, dynamic>.from(h as Map)).where((h) => h['id'] != null).toList();
     await _run(() async {
       final r = await f.endDay(odometerKm: cap.confirmed, photoPath: cap.photoPath, at: await TripService.currentPosition());
+      if (!mounted) return;
+      // v0.13.41: the driver rates each helper for the day (part of the helper's score)
+      if (helpers.isNotEmpty) await rateHelpers(context, dayId, helpers);
       if (!mounted) return;
       await Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => FleetDaySummaryPage(day: r)));
     });
@@ -1279,4 +1284,106 @@ List<Widget> statusSections(List<Map<String, dynamic>> jobs, Widget Function(Map
   // anything with a status not in the groups is still shown
   out.addAll(jobs.where((j) => !_groups.any((g) => g.$2.contains(j['status']))).map(card));
   return out;
+}
+
+
+// v0.13.41 (agreed 23 Dec 2026): at the end of the day the driver rates each helper: Good, OK or Poor
+Future<void> rateHelpers(BuildContext context, String dayId, List<Map<String, dynamic>> helpers) async {
+  final picks = <String, int>{};
+  final note = <String, TextEditingController>{for (final h in helpers) '${h['id']}': TextEditingController()};
+  await showModalBottomSheet(context: context, isScrollControlled: true, isDismissible: false, showDragHandle: true, builder: (c) => StatefulBuilder(
+    builder: (c, set) => SafeArea(child: Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(c).viewInsets.bottom),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('How did your helpers work today?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 4),
+        const Text('Only the office sees this.', style: TextStyle(color: Brand.ink2)),
+        const SizedBox(height: 12),
+        for (final h in helpers) ...[
+          Text('${h['name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+          const SizedBox(height: 6),
+          Row(children: [
+            for (final o in const [(3, 'Good', Color(0xFF16A34A)), (2, 'OK', Color(0xFFD97706)), (1, 'Poor', Color(0xFFDC2626))]) Expanded(child: Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                label: SizedBox(width: double.infinity, child: Text(o.$2, textAlign: TextAlign.center)),
+                selected: picks['${h['id']}'] == o.$1,
+                selectedColor: o.$3.withOpacity(.18),
+                onSelected: (_) => set(() => picks['${h['id']}'] = o.$1),
+              ),
+            )),
+          ]),
+          TextField(controller: note['${h['id']}'], decoration: const InputDecoration(hintText: 'Note (optional)', isDense: true)),
+          const SizedBox(height: 14),
+        ],
+        Row(children: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Skip')),
+          const Spacer(),
+          FilledButton(onPressed: picks.isEmpty ? null : () async {
+            try {
+              await Api.post('/api/fleet/day/$dayId/helper-ratings', picks.entries.map((e) => {'helperId': e.key, 'rating': e.value, 'note': note[e.key]!.text.trim().isEmpty ? null : note[e.key]!.text.trim()}).toList());
+            } catch (_) {}
+            if (c.mounted) Navigator.pop(c);
+          }, child: const Text('Save')),
+        ]),
+      ]),
+    )),
+  ));
+}
+
+/// v0.13.41: the driver's own road fines (after the office confirmed them), with the screenshot
+class MyFinesPage extends StatefulWidget {
+  const MyFinesPage({super.key});
+  @override
+  State<MyFinesPage> createState() => _MyFinesPageState();
+}
+
+class _MyFinesPageState extends State<MyFinesPage> {
+  List<Map<String, dynamic>>? _list;
+  String? _error;
+  @override
+  void initState() { super.initState(); _load(); }
+  Future<void> _load() async {
+    try {
+      final r = await Api.get('/api/fleet/fines');
+      if (mounted) setState(() => _list = (r as List).map((e) => Map<String, dynamic>.from(e as Map)).toList());
+    } catch (e) { if (mounted) setState(() => _error = e.toString()); }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final l = _list;
+    final total = l?.fold<num>(0, (a, f) => a + ((f['amountAed'] as num?) ?? 0)) ?? 0;
+    final pts = l?.fold<num>(0, (a, f) => a + ((f['blackPoints'] as num?) ?? 0)) ?? 0;
+    return Scaffold(
+      appBar: AppBar(title: const Text('My road fines')),
+      body: RefreshIndicator(onRefresh: _load, child: ListView(padding: const EdgeInsets.all(16), children: [
+        if (_error != null) Text(_error!, style: const TextStyle(color: Brand.bad)),
+        if (l == null && _error == null) const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator())),
+        if (l != null && l.isEmpty) const Panel(child: Text('No road fines on your record.', style: TextStyle(color: Brand.ink2))),
+        if (l != null && l.isNotEmpty) Panel(child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${l.length}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)), Text(tr('fines'), style: const TextStyle(color: Brand.ink2))])),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('AED ${NumberFormat('#,##0').format(total)}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)), Text(tr('Amount'), style: const TextStyle(color: Brand.ink2))])),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('$pts', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)), Text(tr('Black points'), style: const TextStyle(color: Brand.ink2))])),
+        ])),
+        const SizedBox(height: 10),
+        ...?l?.map((f) => Padding(padding: const EdgeInsets.only(bottom: 10), child: Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text('${f['violation'] ?? tr('Road fine')}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+            Text('AED ${NumberFormat('#,##0').format((f['amountAed'] as num?) ?? 0)}', style: const TextStyle(fontWeight: FontWeight.w800, color: Brand.bad)),
+          ]),
+          const SizedBox(height: 4),
+          Text([
+            if (f['occurred'] != null) DateFormat('d MMM yyyy, HH:mm').format(DateTime.parse('${f['occurred']}').toUtc().add(const Duration(hours: 4))),
+            if ((f['van'] ?? '') != '') '${tr('Van')} ${f['van']}',
+            if (((f['blackPoints'] as num?) ?? 0) > 0) '${f['blackPoints']} ${tr('Black points')}',
+          ].join(' · '), style: const TextStyle(color: Brand.ink2)),
+          if ((f['place'] ?? '') != '') Text('${f['place']}', style: const TextStyle(color: Brand.ink2)),
+          if (f['hasPhoto'] == true) ...[const SizedBox(height: 8), _NetPhoto('/api/fleet/fines/${f['id']}/photo', height: 160)],
+        ])))),
+      ])),
+    );
+  }
 }

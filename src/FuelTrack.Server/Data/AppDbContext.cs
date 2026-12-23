@@ -35,6 +35,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<FleetDonorPin> FleetDonorPins => Set<FleetDonorPin>();
     public DbSet<VoiceNote> VoiceNotes => Set<VoiceNote>();
     public DbSet<FleetItem> FleetItems => Set<FleetItem>();
+    public DbSet<FleetFine> FleetFines => Set<FleetFine>();
+    public DbSet<FleetHelperRating> FleetHelperRatings => Set<FleetHelperRating>();
     public DbSet<FleetReport> FleetReports => Set<FleetReport>();
     public DbSet<FleetFuelFill> FleetFuelFills => Set<FleetFuelFill>();
 
@@ -164,6 +166,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FleetItem>(e => { e.HasIndex(x => x.JobId); e.HasIndex(x => x.DayId); e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.UnitValueLowAed).HasPrecision(12, 2); e.Property(x => x.UnitValueHighAed).HasPrecision(12, 2); e.Property(x => x.Category).HasMaxLength(100); });
         b.Entity<FleetReport>(e => e.HasIndex(x => x.DayId));
+        b.Entity<FleetFine>(e => { e.HasIndex(x => x.DriverId); e.HasIndex(x => x.Status); e.HasIndex(x => x.FineNo); e.Property(x => x.AmountAed).HasPrecision(10, 2);
+            e.Property(x => x.Status).HasMaxLength(20); e.Property(x => x.FineNo).HasMaxLength(60); e.Property(x => x.PlateText).HasMaxLength(40); e.Property(x => x.Source).HasMaxLength(60); });
+        b.Entity<FleetHelperRating>(e => { e.HasIndex(x => new { x.HelperId, x.DayId }); e.HasIndex(x => new { x.HelperId, x.Month }); e.Property(x => x.Month).HasMaxLength(7); e.Property(x => x.Source).HasMaxLength(20); });
         b.Entity<FleetFuelFill>(e => { e.HasIndex(x => x.ImportKey).IsUnique(); e.HasIndex(x => new { x.VehicleId, x.Utc }); e.Property(x => x.AmountAed).HasPrecision(10, 2); e.Property(x => x.ImportKey).HasMaxLength(200); });
     }
 }
