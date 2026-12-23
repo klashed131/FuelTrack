@@ -1020,12 +1020,22 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
                 heading = Math.Round((Math.Atan2(y, x) * 180 / Math.PI + 360) % 360);
             }
         }
+        // v0.13.47: from where the van is now to the donor he is driving to (road ≈ straight line × 1.35; Dubai rush hours slower; +3 min to park)
+        (double km, double min)? leg = null;
+        if (current is { Status: FleetJobStatus.Pending, Lat: double tl, Lng: double tg } && d.LastLat is double vl && d.LastLng is double vg)
+        {
+            var km = Math.Round(GeoMath.HaversineKm(vl, vg, tl, tg) * 1.35, 1);
+            var h = now.AddHours(4).Hour;
+            var kmh = h is >= 7 and < 10 or >= 16 and < 20 ? 28 : 38;
+            leg = (km, km < 0.3 ? 0 : Math.Round(km / kmh * 60 + 3));
+        }
         double? etaMin = current is { Status: FleetJobStatus.Pending, LegStartUtc: DateTime l2, LegPlannedMinutes: double p2 }
             ? Math.Max(0, Math.Round((l2.AddMinutes(p2) - now).TotalMinutes)) : null;
         return new
         {
             color, reasons, lateMinutes = late, stoppedAwayMinutes = stoppedAway, silentMinutes = Math.Round(silent), heading,
-            next = current is null ? null : new { current.Id, current.DonorName, current.Address, current.Lat, current.Lng, status = current.Status.ToString(), etaMinutes = etaMin },
+            next = current is null ? null : new { current.Id, current.DonorName, current.Address, current.Lat, current.Lng, status = current.Status.ToString(), etaMinutes = etaMin,
+                kmLeft = leg?.km, minutesLeft = leg?.min, arriveUtc = leg is { } lg ? now.AddMinutes(lg.min) : (DateTime?)null },
         };
     }
 

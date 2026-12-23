@@ -1055,3 +1055,8 @@ tr.late-row td { background: #fef2f2; }
 /* v0.13.45 day timeline */
 .fx-tl-h { margin: 14px 0 6px 64px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
 .fx-cl { display: grid; gap: 8px; } .fx-cl-i { background: #f8fafc; border-radius: 10px; padding: 8px 12px; }
+
+/* v0.13.47 driving to */
+.fx-leg { font-size: 12.5px; font-weight: 600; color: #4338ca; margin-top: 2px; }
+.fx-coming { background: #eef2ff; color: #3730a3; border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; font-size: 13px; }
+.fx-coming div { font-weight: 600; margin-top: 2px; }

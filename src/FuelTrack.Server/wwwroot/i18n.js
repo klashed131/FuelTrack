@@ -13,6 +13,13 @@ document.documentElement.classList.add('notranslate');
 /* eslint-disable quote-props */
 const AR = {
   // v0.13.45
+  'left': 'متبقية',
+  'arrives about': 'يصل حوالي',
+  'almost there': 'وصل تقريباً',
+  'donor has no map location yet': 'لا يوجد موقع للمتبرع بعد',
+  'driving to': 'متجه إلى',
+  'at': 'عند',
+  'is driving here': 'متجه إلى هنا',
   'Unexplained stop': 'توقف غير مبرر',
   'Unexplained stops': 'توقفات غير مبررة',
   'unexplained stop(s)': 'توقف/توقفات غير مبررة',

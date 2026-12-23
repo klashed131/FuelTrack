@@ -70,6 +70,13 @@ const stateChip = (st, label) => `<span class="fx-st" style="--c:${DONOR_STATES[
 const mapsLink = (j) => j.lat != null ? `https://www.google.com/maps/dir/?api=1&destination=${j.lat},${j.lng}` : j.mapLink || null;
 
 /** The card that opens when a donor's pin is clicked. Photos and items load into it afterwards. */
+// v0.13.47: "6.3 km left · ≈ 14 min · arrives about 10:17" for the donor the van is driving to
+function legText(nx) {
+  if (!nx || nx.status !== 'Pending') return '';
+  if (nx.kmLeft == null) return nx.lat == null ? tr('donor has no map location yet') : '';
+  if (nx.minutesLeft === 0) return tr('almost there');
+  return `${n1(nx.kmLeft)} km ${tr('left')} · ≈ ${n0(nx.minutesLeft)} min · ${tr('arrives about')} ${fmtTime(nx.arriveUtc)}`;
+}
 function donorCard(j, st, stop, stops) {
   const row = (k, v) => v ? `<div class="fx-pr"><span>${esc(tr(k))}</span><b>${v}</b></div>` : '';
   const label = j.status === 'NotAvailable' ? 'Not available' : null;
@@ -155,7 +162,7 @@ async function fleetToday(box) {
     else if (d.status === 'Active') st = fxChip(d.live?.color === 'red' ? 'bad' : d.live?.color === 'yellow' ? 'warn' : 'ok', d.live?.color === 'red' ? tr('Late / no signal') : d.live?.color === 'yellow' ? tr('Behind plan') : tr('On time'));
     else st = fxChip('grey', tr('Back') + ' ' + fmtTime(d.endUtc));
     const now = !d ? (v.isActive === false ? '—' : tr('No job today')) : d.status === 'Active'
-      ? (d.atDonor ? `${tr('At')} ${esc(d.atDonor)}` : d.live?.next ? `${tr('Next')}: ${esc(d.live.next.donorName)}` : tr('All donors done'))
+      ? (d.atDonor ? `${tr('At')} ${esc(d.atDonor)}` : d.live?.next ? `${tr(d.live.next.status === 'Pending' ? 'Driving to' : 'At')} <b>${esc(d.live.next.donorName)}</b>${legText(d.live.next) ? `<div class="small muted">${legText(d.live.next)}</div>` : ''}` : tr('All donors done'))
       : `${d.collected}/${d.jobsTotal} ${tr('donors collected')}`;
     return `<tr class="click" data-go="${d ? '#/fleet?t=drivers&day=' + d.id : '#/fleetvehicle/' + v.id}"><td><b>${esc(v.plateNo)}</b><div class="small muted">${esc(v.name || '')}</div></td><td>${d ? esc(d.driverName || '') : '—'}</td><td>${st}</td><td>${now}</td>
       <td class="num">${d ? n1(d.kmUsed) : '—'}</td><td class="num">${d ? aed(d.fuelCostAed) : '—'}</td><td>${d?.status === 'Active' && d.last ? `<span class="${d.last.minutesAgo > 10 ? 'bad' : 'ok'}">${d.last.minutesAgo < 1 ? tr('now') : n0(d.last.minutesAgo) + ' min'}</span>` : '<span class="muted">—</span>'}</td></tr>`;
@@ -233,7 +240,8 @@ async function fleetToday(box) {
     picked = jj.id; pickedSt = st;
     const [n, of] = stopOf(jj);
     $('#lmList').hidden = true; $('#lmHead').hidden = true; $('#lmDonor').hidden = false;
-    const body = $('#lmDonorBody'); body.innerHTML = donorCard(jj, st, n, of); donorPhotos(body, jj, st);
+    const coming = liveNow.find((d) => d.live?.next?.id === jj.id && d.live.next.status === 'Pending');
+    const body = $('#lmDonorBody'); body.innerHTML = (coming ? `<div class="fx-coming"><b>${esc(coming.vehicle?.plateNo || '')} · ${esc(coming.driverName || '')}</b> ${tr('is driving here')}${legText(coming.live.next) ? `<div>${legText(coming.live.next)}</div>` : ''}</div>` : '') + donorCard(jj, st, n, of); donorPhotos(body, jj, st);
     const reload = async () => { try { const sc = await api(`/api/fleet/schedule?date=${today}`); jobsNow = sc.jobs || []; drawDonors(); showDonor(jj, true); } catch { /* next refresh */ } };
     $('[data-mclose]', body)?.addEventListener('click', () => closeJobModal(jj, false, reload));
     $('[data-mcancel]', body)?.addEventListener('click', () => closeJobModal(jj, true, reload));
@@ -304,7 +312,9 @@ async function fleetToday(box) {
       <div class="fx-veh-tag">${esc(d.vehicle?.plateNo || '')} · ${esc((d.driverName || '').split(' ')[0])}</div></div>` });
   };
   const glide = (m, to) => { const f = m.getLatLng(); const t0 = performance.now(); const step = (t) => { const k = Math.min(1, (t - t0) / 1200); m.setLatLng([f.lat + (to[0] - f.lat) * k, f.lng + (to[1] - f.lng) * k]); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); };
+  let liveNow = [];
   const draw = (live) => {
+    liveNow = live;
     const all = todays.length ? todays : live;
     const done = all.reduce((a, d) => a + (d.collected || 0), 0), totalJobs = Math.max(all.reduce((a, d) => a + (d.jobsTotal || 0), 0), (sched.jobs || []).length);
     const late = live.filter((d) => d.live?.color && d.live.color !== 'green').length;
@@ -315,7 +325,7 @@ async function fleetToday(box) {
       <a class="fx-kpi hi" href="#/fleet?t=reports&k=summary"><span>${tr('Value this month')}</span><b>${monthValue >= 10000 ? n1(monthValue / 1000) + 'k' : n0(monthValue)}</b><em>${tr('AED, estimated')}</em></a>`;
     $('#lmList').innerHTML = live.length ? [...live].sort((a, b) => ({ red: 0, yellow: 1 }[a.live?.color] ?? 2) - ({ red: 0, yellow: 1 }[b.live?.color] ?? 2)).map((d) => `<div class="fx-van" data-fly="${d.id}">
         <div class="fx-van-h"><b>${esc(d.vehicle?.plateNo || '')}</b> ${fxChip(d.live?.color === 'red' ? 'bad' : d.live?.color === 'yellow' ? 'warn' : 'ok', d.live?.color === 'red' ? tr('Late') : d.live?.color === 'yellow' ? tr('Behind') : tr('On time'))}</div>
-        <div class="small">${esc(d.driverName || '')} · ${d.live?.next ? `${tr('next')}: ${esc(d.live.next.donorName)}` : tr('all donors done')}</div>
+        <div class="small">${esc(d.driverName || '')} · ${d.live?.next ? `${tr(d.live.next.status === 'Pending' ? 'driving to' : 'at')} <b>${esc(d.live.next.donorName)}</b>` : tr('all donors done')}</div>${legText(d.live?.next) ? `<div class="fx-leg">→ ${legText(d.live.next)}</div>` : ''}
         <div class="small muted">${d.jobsDone}/${d.jobsTotal} ${tr('donors')} · ${d.last ? (d.last.minutesAgo < 1 ? tr('just now') : n0(d.last.minutesAgo) + ' min ago') : '—'}</div>
         <div class="fx-van-a">${d.driverPhone ? `<a href="tel:${esc(d.driverPhone)}">${tr('Call')}</a>` : ''}<a href="#/fleet?t=drivers&day=${d.id}">${tr('Open day')} →</a></div></div>`).join('')
       : `<div class="small muted" style="padding:6px 2px">${tr('No vehicle is out right now.')}</div>`;
@@ -448,7 +458,7 @@ async function driverDay(el, id) {
       <a href="#" data-scroll="fxItems" class="hi"><span>${tr(live ? 'Value so far' : 'Value collected')}</span><b>${n0(d.valueLowAed)}</b><em>AED · ${n0(d.itemsCollected)} ${tr('items')}</em></a></div>
     <div class="fx-day-g"><div id="fxTl"><h3>${tr('Timeline')}</h3><div class="fx-tl">
       ${timed.map((e) => `<div class="fx-tl-i ${e.kind}"><time>${fmtTime(e.t)}</time><i></i><div>${e.html}</div></div>`).join('')}
-      ${live ? `<div class="fx-tl-i now"><time>${tr('Now')}</time><i></i><div><b>${d.current ? `${{ Driving: tr('Driving to'), Nearby: tr('Nearby'), Waiting: tr('Waiting at'), Loading: tr('Loading at') }[d.current.stage] || ''} ${esc(d.current.donorName)}` : tr('All donors done')}</b></div></div>` : ''}
+      ${live ? `<div class="fx-tl-i now"><time>${tr('Now')}</time><i></i><div><b>${d.current ? `${{ Driving: tr('Driving to'), Nearby: tr('Nearby'), Waiting: tr('Waiting at'), Loading: tr('Loading at') }[d.current.stage] || ''} ${esc(d.current.donorName)}` : tr('All donors done')}</b>${legText(d.live?.next) ? `<div class="fx-leg">${legText(d.live.next)}</div>` : ''}</div></div>` : ''}
       ${later.length ? `<div class="fx-tl-h">${tr('Still to visit')} (${later.length})</div>` : ''}
       ${later.map((e) => `<div class="fx-tl-i plan"><time>${tr('later')}</time><i></i><div>${e.html}</div></div>`).join('')}</div>
       ${unvisited.length ? `<h3 style="margin-top:18px">${tr('Closed without a visit')} (${unvisited.length})</h3><div class="fx-cl">${unvisited.map((j) => `<div class="fx-cl-i">
