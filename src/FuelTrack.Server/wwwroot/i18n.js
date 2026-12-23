@@ -12,7 +12,30 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.13.42 duplicates, ticks
+  'Archived duplicates': 'مكررات مؤرشفة',
+  'Archived': 'مؤرشف',
+  'Deleted on': 'يُحذف في',
+  'Restore': 'استعادة',
+  'Restored': 'تمت الاستعادة',
+  'Same phone, but another name': 'نفس الهاتف لكن باسم آخر',
+  'no map': 'بدون خريطة',
+  'Keep this one': 'إبقاء هذا',
+  'possible duplicates to check': 'طلبات قد تكون مكررة للمراجعة',
+  'Same phone with another name, or same name with another phone. Choose which to keep; the other is archived (its history is kept).': 'نفس الهاتف باسم آخر، أو نفس الاسم بهاتف آخر. اختر الذي تريد إبقاءه، والآخر يُؤرشف (يبقى سجله).',
+  'They are different donors': 'هما متبرعان مختلفان',
+  'Kept, the other is archived': 'تم الإبقاء عليه، والآخر مؤرشف',
+  'Same phone, different name': 'نفس الهاتف، اسم مختلف',
+  'Same name, different phone': 'نفس الاسم، هاتف مختلف',
+  'donors ticked': 'متبرعين محددين',
+  'Use the dark bar above to give them a driver or a date, or to cancel them.': 'استخدم الشريط الداكن أعلاه لتعيين سائق أو تاريخ لهم، أو لإلغائهم.',
+  'Open the donor again and retry.': 'افتح المتبرع مرة أخرى وحاول مجدداً.',
+  'Back to': 'العودة إلى',
+  'this is an earlier request': 'هذا طلب سابق',
   // v0.13.41 fines / helpers
+  'Dubai Police website': 'موقع شرطة دبي',
+  'Services → Traffic Services → Fines Inquiry and Payment (sign in with UAE PASS)': 'الخدمات ← خدمات المرور ← الاستعلام عن المخالفات ودفعها (الدخول بالهوية الرقمية)',
+  "To check a fine there: Services → Traffic Services → Fines Inquiry and Payment, then search by the van\\'s plate (sign in with UAE PASS). The Dubai Police app works the same way.": 'للتحقق من مخالفة: الخدمات ← خدمات المرور ← الاستعلام عن المخالفات ودفعها، ثم ابحث برقم لوحة المركبة (الدخول بالهوية الرقمية). تطبيق شرطة دبي يعمل بالطريقة نفسها.',
   'Attendance': 'الحضور',
   'Black points': 'النقاط السوداء',
   'Choose screenshots': 'اختر لقطات الشاشة',

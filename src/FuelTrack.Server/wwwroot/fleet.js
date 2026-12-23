@@ -1117,7 +1117,7 @@ async function fleetCosts(box, q) {
 // Donors dashboard (office): requests on the left by status (New / In progress / Completed / Cancelled & rejected), search by
 // name or phone through every date, newest or oldest first, 10–100 per page; the chosen request's details on the right with
 // its actions, the donor's earlier requests, and "New request for this donor" (filled in from the earlier one).
-const RQ_GROUPS = { new: 'New', prog: 'In progress', done: 'Completed', cr: 'Cancelled / rejected' };
+const RQ_GROUPS = { new: 'New', prog: 'In progress', done: 'Completed', cr: 'Cancelled / rejected', arch: 'Archived duplicates' };
 const RQ_TONE = { Pending: 'warn', Arrived: 'info', Loading: 'info', Collected: 'ok', Rejected: 'bad', Cancelled: 'grey', NotAvailable: 'bad' };
 
 function jobEditor(j, drivers, done) {
@@ -1161,6 +1161,7 @@ async function fleetRequests(box, q) {
       <select id="bDrv"><option value="">${tr('Keep driver')}</option><option value="none">${tr('— not assigned —')}</option>${drivers.map((d) => opt(d.id, d.fullName)).join('')}</select>
       <input type="date" id="bDate" title="${esc(tr('New date'))}">
       <button class="primary" id="bApply">${tr('Apply')}</button><button class="danger" id="bCancel">${tr('Cancel donors')}</button><button id="bClear">${tr('Clear')}</button></div>
+    <div id="dupBox"></div>
     <div class="rq">
       <div class="card rq-list">
         <div class="rq-head">
@@ -1207,7 +1208,11 @@ async function fleetRequests(box, q) {
     $('#rCount', box).textContent = r.total ? `${a + 1}–${Math.min(r.total, a + r.size)} ${tr('of')} ${r.total}` : '0';
     $('#rPrev', box).disabled = r.page <= 1; $('#rNext', box).disabled = a + r.size >= r.total;
     $$('.rq-row', box).forEach((row) => {
-      const open = (e) => { if (e.target.classList.contains('jsel')) return; S.pick = row.dataset.id; $$('.rq-row', box).forEach((x) => x.classList.toggle('on', x === row)); details(); keep(); };
+      const open = (e) => {
+        if (e.target.classList.contains('jsel')) return;
+        if (picked().length) { $$('.jsel', box).forEach((c) => c.checked = false); $('#selBar', box).hidden = true; $$('.rq-row', box).forEach((r) => r.classList.remove('ticked')); lastSel = 0; }
+        S.pick = row.dataset.id; $$('.rq-row', box).forEach((x) => x.classList.toggle('on', x === row)); details(); keep();
+      };
       row.onclick = open; row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } };
     });
     $$('.jsel', box).forEach((c) => c.onchange = syncSel); syncSel();
@@ -1223,9 +1228,12 @@ async function fleetRequests(box, q) {
     const open = ['Pending', 'Arrived', 'Loading'].includes(j.status);
     const row = (k, v) => v ? `<div class="rq-kv"><span>${esc(tr(k))}</span><b>${v}</b></div>` : '';
     const go = j.lat != null ? `https://www.google.com/maps/dir/?api=1&destination=${j.lat},${j.lng}` : j.mapLink;
-    d.innerHTML = `<div class="rq-dh"><div><h3>${esc(j.donorName)}</h3><div class="small muted">${fmtDate(j.date + 'T08:00:00Z')}${j.sequence ? ` · ${tr('stop')} ${j.sequence}` : ''}</div></div>
+    const back = S.back && S.back !== j.id && !$$('.rq-row', box).some((x) => x.dataset.id === j.id) ? S.back : null;
+    if (!back) S.back = null;
+    d.innerHTML = `${back ? `<button class="rq-back" id="rBack">← ${tr('Back to')} ${esc(S.byId[back]?.donorName || '')} · ${tr('this is an earlier request')}</button>` : ''}<div class="rq-dh"><div><h3>${esc(j.donorName)}</h3><div class="small muted">${fmtDate(j.date + 'T08:00:00Z')}${j.sequence ? ` · ${tr('stop')} ${j.sequence}` : ''}</div></div>
         <span class="chip ${RQ_TONE[j.status] || 'grey'}">${esc(statusLbl(j.status))}</span></div>
       ${j.rescheduledFrom ? `<div class="rq-note info">↻ ${tr('Rescheduled from')} ${fmtDate(j.rescheduledFrom + 'T08:00:00Z')}${j.rescheduleReason ? ' – ' + esc(j.rescheduleReason) : ''}</div>` : ''}
+      ${j.archived ? `<div class="rq-note warn">${tr('Archived')}: ${esc(j.archivedReason || '')} ${tr('Deleted on')} ${fmtDate(j.deleteOn + 'T08:00:00Z')}. <button class="mini" data-a="restore">${tr('Restore')}</button></div>` : ''}
       ${j.late ? `<div class="rq-note bad">${tr('Late')}: ${tr('not collected by')} ${LATE_AT}</div>` : ''}
       ${['Rejected', 'Cancelled', 'NotAvailable'].includes(j.status) ? `<div class="rq-note bad"><b>${esc(statusLbl(j.status))}${j.rejectReason ? ': ' + esc(tr(REJECT[j.rejectReason] || j.rejectReason)) : ''}</b>${j.outcomeNote ? ' – ' + esc(LANG === 'ar' && j.outcomeNoteAr ? j.outcomeNoteAr : j.outcomeNote) : ''}</div>` : ''}
       <div class="rq-sec"><h4>${tr('Donor')}</h4>
@@ -1250,29 +1258,53 @@ async function fleetRequests(box, q) {
         <button class="primary" data-a="again">↻ ${tr('New request for this donor')}</button></div>
         <div class="small muted" style="margin-top:6px">${tr('Opens a new request with the name, phone, address and location already filled in.')}</div></div>
       <div class="rq-sec"><h4>${tr('Earlier requests from this donor')}</h4><div id="rHist" class="small muted">…</div></div>`;
-    const act = (k, f) => { const b = $(`[data-a="${k}"]`, d); if (b) b.onclick = f; };
+    if (back) $('#rBack', d).onclick = () => { S.pick = back; S.back = null; $$('.rq-row', box).forEach((x) => x.classList.toggle('on', x.dataset.id === S.pick)); details(); };
+    const act = (k, f) => { const b = $(`[data-a="${k}"]`, d); if (b) b.onclick = () => { if (S.pick !== j.id) return toast(tr('Open the donor again and retry.'), 'bad'); f(); }; };
     act('edit', () => jobEditor(j, drivers, () => load(true)));
     act('record', () => jobRecord(j));
     act('photo', () => fleetPhoto('job', j.id));
     act('close', () => closeJobModal(j, false, () => load(true)));
     act('cancel', () => closeJobModal(j, true, () => load(true)));
-    act('again', () => jobEditor({ donorName: j.donorName, donorPhone: j.donorPhone, address: j.address, mapLink: j.mapLink, lat: j.lat, lng: j.lng,
-      driverId: j.driverId, date: dubaiToday(), fromId: j.id }, drivers, () => { S.group = 'new'; S.q = ''; $('#rQ', box).value = ''; load(); }));
+    act('restore', async () => { await api(`/api/fleet/requests/${j.id}/restore`, { method: 'POST' }); toast(tr('Restored'), 'ok'); load(); });
+    // "New request for this donor": the donor's most complete details (map, phone, address) from all his requests
+    act('again', async () => {
+      let b = S.best?.[j.id];
+      if (!b) { try { b = (await api(`/api/fleet/requests/${j.id}/history`)).best; } catch { b = null; } }
+      b = b || j;
+      jobEditor({ donorName: b.donorName, donorPhone: b.donorPhone, address: b.address, mapLink: b.mapLink, lat: b.lat, lng: b.lng,
+        driverId: j.driverId, date: dubaiToday(), fromId: j.id }, drivers, () => { S.group = 'new'; S.q = ''; $('#rQ', box).value = ''; load(); });
+    });
     try {
-      const h = await api(`/api/fleet/requests/${j.id}/history`);
+      const hr = await api(`/api/fleet/requests/${j.id}/history`);
       if (S.pick !== j.id) return;
-      h.forEach((x) => S.byId[x.id] = x);
-      $('#rHist', box).innerHTML = h.length ? h.map((x) => `<a href="#" class="rq-h" data-h="${x.id}"><span>${fmtDate(x.date + 'T08:00:00Z')} · ${esc(x.items || '—')}</span><span class="chip ${RQ_TONE[x.status] || 'grey'}">${esc(statusLbl(x.status))}</span></a>`).join('') : tr('None');
-      $$('[data-h]', d).forEach((a) => a.onclick = (e) => { e.preventDefault(); S.pick = a.dataset.h; $$('.rq-row', box).forEach((x) => x.classList.toggle('on', x.dataset.id === S.pick)); details(); });
+      (S.best ||= {})[j.id] = hr.best;
+      const h = hr.items, o = hr.otherNames || [];
+      [...h, ...o].forEach((x) => S.byId[x.id] = x);
+      const line = (x) => `<a href="#" class="rq-h" data-h="${x.id}"><span>${fmtDate(x.date + 'T08:00:00Z')} · ${o.includes(x) ? '<b>' + esc(x.donorName) + '</b> · ' : ''}${esc(x.items || '—')}</span><span class="chip ${RQ_TONE[x.status] || 'grey'}">${esc(statusLbl(x.status))}</span></a>`;
+      $('#rHist', box).innerHTML = (h.length ? h.map(line).join('') : tr('None'))
+        + (o.length ? `<div class="small muted" style="margin-top:10px">${tr('Same phone, but another name')}:</div>${o.map(line).join('')}` : '');
+      $$('[data-h]', d).forEach((a) => a.onclick = (e) => { e.preventDefault(); const back = j.id; S.pick = a.dataset.h; S.back = back; $$('.rq-row', box).forEach((x) => x.classList.toggle('on', x.dataset.id === S.pick)); details(); });
     } catch { $('#rHist', box).textContent = '—'; }
   };
 
   // selection (New): tick, or "All" for this page, then a driver and / or a date for all of them, or cancel them
   const picked = () => $$('.jsel:checked', box).map((c) => c.value);
+  // v0.13.42: ticking decides what the right side shows (a ticked donor was not the one opened, so Cancel could hit the wrong donor)
+  let lastSel = 0;
   function syncSel() {
-    const n = picked().length; $('#selBar', box).hidden = n === 0; $('#selN', box).textContent = n;
+    const ids = picked(); const n = ids.length; $('#selBar', box).hidden = n === 0; $('#selN', box).textContent = n;
     const cs = $$('.jsel', box); const a = $('#rAll', box);
     a.checked = cs.length > 0 && cs.every((c) => c.checked); a.indeterminate = !a.checked && cs.some((c) => c.checked);
+    $$('.rq-row', box).forEach((r) => r.classList.toggle('ticked', ids.includes(r.dataset.id)));
+    if (n === 1 && (lastSel !== 1 || S.pick !== ids[0])) { S.pick = ids[0]; $$('.rq-row', box).forEach((x) => x.classList.toggle('on', x.dataset.id === S.pick)); details(); }
+    else if (n > 1) { $$('.rq-row', box).forEach((x) => x.classList.remove('on')); manyDetails(ids); }
+    else if (n === 0 && lastSel > 1) { S.pick = null; $('#rDet', box).innerHTML = `<div class="empty">${tr('Choose a request on the left to see its details.')}</div>`; }
+    lastSel = n;
+  }
+  function manyDetails(ids) {
+    S.pick = null;
+    $('#rDet', box).innerHTML = `<div class="rq-dh"><div><h3>${ids.length} ${tr('donors ticked')}</h3><div class="small muted">${tr('Use the dark bar above to give them a driver or a date, or to cancel them.')}</div></div></div>
+      <div class="rq-sec">${ids.map((id) => S.byId[id]).filter(Boolean).map((j) => `<div class="rq-h"><span><b>${esc(j.donorName)}</b> · <bdi dir="ltr">${esc(j.donorPhone || '')}</bdi> · ${fmtDate(j.date + 'T08:00:00Z')}</span><span>${esc(j.driverName || tr('No driver'))}</span></div>`).join('')}</div>`;
   }
   $('#rAll', box).onchange = (e) => { $$('.jsel', box).forEach((c) => c.checked = e.target.checked); syncSel(); };
   $('#bClear', box).onclick = () => { $$('.jsel', box).forEach((c) => c.checked = false); syncSel(); };
@@ -1292,6 +1324,22 @@ async function fleetRequests(box, q) {
       } }]);
   };
 
+  const dups = async () => {
+    let list = [];
+    try { list = await api('/api/fleet/requests/duplicates'); } catch { /* not shown */ }
+    const el = $('#dupBox', box);
+    if (!list.length) { el.innerHTML = ''; return; }
+    const card = (x, other) => `<div class="dup-c"><b>${esc(x.donorName)}</b> <bdi dir="ltr" class="small">${esc(x.donorPhone || '—')}</bdi>
+      <div class="small muted">${esc(x.address || '—')} · ${fmtDate(x.date + 'T08:00:00Z')} · ${esc(x.driverName || tr('No driver'))}</div>
+      <div class="small">${x.lat != null || x.mapLink ? '📍 ' + tr('map') : '<span class="bad">' + tr('no map') + '</span>'} · ${esc(x.items || '—')}</div>
+      <button class="mini primary" data-keep="${x.id}" data-drop="${other.id}">${tr('Keep this one')}</button></div>`;
+    el.innerHTML = `<div class="card dup"><details ${list.length <= 3 ? 'open' : ''}><summary><b>${list.length} ${tr('possible duplicates to check')}</b> <span class="small muted">${tr('Same phone with another name, or same name with another phone. Choose which to keep; the other is archived (its history is kept).')}</span></summary>
+      ${list.map((p) => `<div class="dup-p"><div class="dup-why">${esc(tr(p.why))}</div><div class="dup-row">${card(p.a, p.b)}${card(p.b, p.a)}
+        <button class="mini" data-ign="${p.a.id}|${p.b.id}">${tr('They are different donors')}</button></div></div>`).join('')}</details></div>`;
+    $$('[data-keep]', el).forEach((b) => b.onclick = () => runBusy(b, async () => { await api('/api/fleet/requests/duplicates/keep', { method: 'POST', body: { keepId: b.dataset.keep, dropId: b.dataset.drop } }); toast(tr('Kept, the other is archived'), 'ok'); dups(); load(true); }));
+    $$('[data-ign]', el).forEach((b) => b.onclick = () => runBusy(b, async () => { const [a, c] = b.dataset.ign.split('|'); await api('/api/fleet/requests/duplicates/ignore', { method: 'POST', body: { a, b: c } }); dups(); }));
+  };
+  dups();
   $('#rGroup', box).onchange = (e) => { S.group = e.target.value; S.page = 1; S.pick = null; load(); };
   $('#rSort', box).onclick = () => { S.sort = S.sort === 'desc' ? 'asc' : 'desc'; localStorage.setItem('rq-sort', S.sort); sortLbl(); S.page = 1; load(); };
   let t0; $('#rQ', box).oninput = (e) => { clearTimeout(t0); t0 = setTimeout(() => { S.q = e.target.value.trim(); S.page = 1; S.pick = null; load(); }, 300); };
@@ -1432,7 +1480,8 @@ async function fleetFines(box, q) {
   let view = q.get('s') || 'ToCheck';
   box.innerHTML = `${driversSwitch('fines')}
     <div class="card fn-up" id="fnDrop"><div><b>${tr('Upload fine screenshots')}</b><div class="small muted">${tr('From the Dubai Police or RTA app / website – one or many at once. Tarahum AI reads every fine, finds who had the van at that time and suggests the driver. You confirm before it goes on his record.')}</div></div>
-      <div class="row"><button class="primary" id="fnPick">${tr('Choose screenshots')}</button><a class="btn" href="https://www.dubaipolice.gov.ae/wps/portal/home/services/individualservicescontent/finesinquiryandpayment" target="_blank" rel="noopener">${tr('Dubai Police fines')} ↗</a></div>
+      <div class="row"><button class="primary" id="fnPick">${tr('Choose screenshots')}</button><a class="btn" href="https://www.dubaipolice.gov.ae/" target="_blank" rel="noopener" title="${esc(tr('Services → Traffic Services → Fines Inquiry and Payment (sign in with UAE PASS)'))}">${tr('Dubai Police website')} ↗</a></div>
+      <div class="small muted" style="flex-basis:100%">${tr('To check a fine there: Services → Traffic Services → Fines Inquiry and Payment, then search by the van\'s plate (sign in with UAE PASS). The Dubai Police app works the same way.')}</div>
       <input type="file" id="fnFiles" accept="image/*,.pdf" multiple hidden></div>
     <div class="seg pf-switch" style="margin:4px 0 12px"><button data-s="ToCheck">${tr('To confirm')}</button><button data-s="Confirmed">${tr('Confirmed')}</button><button data-s="Dismissed">${tr('Dismissed')}</button></div>
     <div id="fnList"></div>`;

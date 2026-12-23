@@ -15,6 +15,7 @@ namespace FuelTrack.Server.Services;
 
 public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksService> log) : BackgroundService
 {
+    private static DateTime lastDup = DateTime.MinValue;
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         await Task.Delay(TimeSpan.FromMinutes(1), stop);
@@ -56,6 +57,13 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             }
             db.AppSettings.Add(new AppSetting { Key = "Maint.OdoAi.v0.13.25", Value = DateTime.UtcNow.ToString("o") });
             await db.SaveChangesAsync(ct);
+        }
+        // v0.13.42: duplicate donor requests archived, and archived ones older than 30 days deleted (once a day)
+        if (DateTime.UtcNow - lastDup > TimeSpan.FromHours(20))
+        {
+            lastDup = DateTime.UtcNow;
+            try { await FleetDuplicates.ArchiveExactAsync(db, ct); await FleetDuplicates.PurgeAsync(db, ct); }
+            catch (Exception ex) { log.LogWarning(ex, "Duplicate donor clean-up failed"); }
         }
         // v0.13.32: item values of the last 30 days worked out again with the used-value limits (artificial plants were too high)
         if (!await db.AppSettings.AnyAsync(x => x.Key == "Maint.Revalue.v0.13.32", ct))

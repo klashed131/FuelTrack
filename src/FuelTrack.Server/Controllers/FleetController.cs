@@ -274,6 +274,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         job.DayId ??= await db.FleetDays.Where(d => d.DriverId == me.Id && d.Status == FleetDayStatus.Active).Select(d => (Guid?)d.Id).FirstOrDefaultAsync(ct);
         job.UpdatedUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+        await FleetDuplicates.ArchiveExactAsync(db, ct);   // v0.13.42
         return Ok(JobDto(job, new()));
     }
 
@@ -744,6 +745,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         foreach (var (drvId, n) in newFor)
             audit.Notify(drvId, null, "New collections assigned", $"{n} new donor{(n == 1 ? "" : "s")} added to your schedule. Open Schedule to see them.", "fleet:schedule");
         await db.SaveChangesAsync(ct);
+        await FleetDuplicates.ArchiveExactAsync(db, ct);   // v0.13.42
         return Ok(new { added, updated, problems });
     }
 

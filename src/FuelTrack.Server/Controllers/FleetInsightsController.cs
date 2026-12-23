@@ -6,6 +6,7 @@ using FuelTrack.Core.Calc;
 using FuelTrack.Core.Domain;
 using FuelTrack.Server.Auth;
 using FuelTrack.Server.Data;
+using FuelTrack.Server.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -67,8 +68,12 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
 
         var counts = new Dictionary<string, int>();
         foreach (var (k, st) in Groups) counts[k] = await scoped.CountAsync(j => st.Contains(j.Status), ct);
-        var g = group is not null && Groups.ContainsKey(group) ? group : counts["new"] > 0 ? "new" : "prog";
-        var list = search.Length > 0 ? scoped : scoped.Where(j => Groups[g].Contains(j.Status));
+        // v0.13.42: archived duplicates (kept 30 days, then deleted)
+        var archived = db.FleetJobs.IgnoreQueryFilters().AsNoTracking().Where(j => j.ArchivedUtc != null);
+        if (!office) archived = archived.Where(j => j.DriverId == me.Id);
+        counts["arch"] = await archived.CountAsync(ct);
+        var g = group is not null && (Groups.ContainsKey(group) || group == "arch") ? group : counts["new"] > 0 ? "new" : "prog";
+        var list = search.Length > 0 ? scoped : g == "arch" ? archived : scoped.Where(j => Groups[g].Contains(j.Status));
         var total = await list.CountAsync(ct);
         list = sort == "asc" ? list.OrderBy(j => j.Date).ThenBy(j => j.Sequence).ThenBy(j => j.CreatedUtc)
                              : list.OrderByDescending(j => j.Date).ThenBy(j => j.Sequence).ThenByDescending(j => j.CreatedUtc);
@@ -116,6 +121,8 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
                 itemsCollected = good.Sum(i => i.Count), itemsRejected = mine.Where(i => i.Condition == ItemCondition.Rejected).Sum(i => i.Count),
                 valueAed = good.Sum(i => (i.UnitValueLowAed ?? 0) * i.Count), photos = mine.Count(i => i.PhotoPath != null),
                 rescheduledFrom = o?.Date.ToString("yyyy-MM-dd"), rescheduleReason = o?.OutcomeNote,
+                archived = j.ArchivedUtc, j.ArchivedReason, j.DuplicateOfId,
+                deleteOn = j.ArchivedUtc?.AddDays(FleetDuplicates.DeleteAfterDays).ToString("yyyy-MM-dd"), completeness = FleetDuplicates.Completeness(j),
             };
         }).ToList();
     }
@@ -128,11 +135,72 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
         if (!IsOffice(me)) return Forbid();
         var j = await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (j is null) return NotFound();
-        var phone = Digits(j.DonorPhone).TrimStart('0');
-        var near = phone.Length >= 6
-            ? await db.FleetJobs.AsNoTracking().Where(x => x.Id != id && x.DonorPhone != null && x.DonorPhone.Replace(" ", "").Replace("-", "").Replace("+", "").Contains(phone)).ToListAsync(ct)
+        var phone = FleetDuplicates.Phone(j.DonorPhone);
+        var name = FleetDuplicates.Name(j.DonorName);
+        // same phone (any name) or same name: "same donor" only when BOTH match; the rest is shown apart
+        var near = phone.Length >= 7
+            ? await db.FleetJobs.AsNoTracking().Where(x => x.Id != id && x.DonorPhone != null && x.DonorPhone.Replace(" ", "").Replace("-", "").Replace("+", "").EndsWith(phone)).ToListAsync(ct)
             : await db.FleetJobs.AsNoTracking().Where(x => x.Id != id && x.DonorName == j.DonorName).ToListAsync(ct);
-        return Ok(await RowsAsync(near.OrderByDescending(x => x.Date).Take(30).ToList(), ct));
+        var same = near.Where(x => FleetDuplicates.Name(x.DonorName) == name).OrderByDescending(x => x.Date).Take(30).ToList();
+        var other = near.Where(x => FleetDuplicates.Name(x.DonorName) != name).OrderByDescending(x => x.Date).Take(10).ToList();
+        // the most complete details of this donor (for "New request for this donor")
+        var best = same.Append(j).OrderByDescending(FleetDuplicates.Completeness).ThenByDescending(x => x.Date).First();
+        return Ok(new { items = await RowsAsync(same, ct), otherNames = await RowsAsync(other, ct),
+            best = new { best.DonorName, best.DonorPhone, best.Address, best.MapLink, best.Lat, best.Lng, fromDate = best.Date.ToString("yyyy-MM-dd") } });
+    }
+
+    // ================================================================== v0.13.42 duplicates
+    [HttpGet("requests/duplicates")]
+    public async Task<IActionResult> Duplicates(CancellationToken ct)
+    {
+        if (!IsOffice(await MeAsync(ct))) return Forbid();
+        await FleetDuplicates.ArchiveExactAsync(db, ct);
+        var pairs = await FleetDuplicates.PossibleAsync(db, ct);
+        var ids = pairs.SelectMany(p => new[] { p.A, p.B }).Distinct().ToList();
+        var rows = (await RowsAsync(await db.FleetJobs.AsNoTracking().Where(j => ids.Contains(j.Id)).ToListAsync(ct), ct)).ToDictionary(r => (Guid)((dynamic)r).Id);
+        return Ok(pairs.Select(p => new { a = rows.GetValueOrDefault(p.A), b = rows.GetValueOrDefault(p.B), why = p.Why }).Where(x => x.a != null && x.b != null));
+    }
+
+    public record KeepOne(Guid KeepId, Guid DropId);
+
+    [HttpPost("requests/duplicates/keep")]
+    public async Task<IActionResult> Keep([FromBody] KeepOne r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var keep = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == r.KeepId, ct);
+        var drop = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == r.DropId, ct);
+        if (keep is null || drop is null) return NotFound();
+        if (drop.Status != FleetJobStatus.Pending || drop.ArrivedUtc != null) return BadRequest(new { message = "This request was already visited: its history is kept." });
+        if (keep.Lat == null && drop.Lat != null) { keep.Lat = drop.Lat; keep.Lng = drop.Lng; }
+        if (string.IsNullOrWhiteSpace(keep.MapLink)) keep.MapLink = drop.MapLink;
+        if (string.IsNullOrWhiteSpace(keep.Address)) keep.Address = drop.Address;
+        if (string.IsNullOrWhiteSpace(keep.Items)) keep.Items = drop.Items;
+        drop.ArchivedUtc = DateTime.UtcNow; drop.DuplicateOfId = keep.Id; drop.DayId = null;
+        drop.ArchivedReason = $"Duplicate: {me.FullName} kept \"{keep.DonorName}\" ({keep.DonorPhone}) of {keep.Date:d MMM}.";
+        await db.SaveChangesAsync(ct);
+        return Ok();
+    }
+
+    public record Ignore(Guid A, Guid B);
+
+    [HttpPost("requests/duplicates/ignore")]
+    public async Task<IActionResult> NotDuplicates([FromBody] Ignore r, CancellationToken ct)
+    {
+        if (!IsOffice(await MeAsync(ct))) return Forbid();
+        await FleetDuplicates.IgnoreAsync(db, r.A, r.B, ct);
+        return Ok();
+    }
+
+    [HttpPost("requests/{id:guid}/restore")]
+    public async Task<IActionResult> Restore(Guid id, CancellationToken ct)
+    {
+        if (!IsOffice(await MeAsync(ct))) return Forbid();
+        var j = await db.FleetJobs.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (j is null) return NotFound();
+        j.ArchivedUtc = null; j.ArchivedReason = null; j.DuplicateOfId = null; j.UpdatedUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return Ok();
     }
 
     // ================================================================== drivers' performance (Drivers tab)

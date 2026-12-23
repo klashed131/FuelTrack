@@ -155,7 +155,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FleetDay>(e => { e.HasIndex(x => new { x.DriverId, x.StartUtc }); e.HasIndex(x => x.Status); e.Property(x => x.FuelCostAed).HasPrecision(10, 2); });
         b.Entity<FleetPoint>(e => e.HasIndex(x => new { x.DayId, x.Utc }));
         b.Entity<FleetStop>(e => e.HasIndex(x => x.DayId));
-        b.Entity<FleetJob>(e => { e.HasIndex(x => new { x.Date, x.DriverId }); e.Property(x => x.DonorName).HasMaxLength(200); });
+        b.Entity<FleetJob>(e => { e.HasQueryFilter(x => x.ArchivedUtc == null); e.HasIndex(x => new { x.Date, x.DriverId }); e.Property(x => x.DonorName).HasMaxLength(200); });
         // Fleet collections (v0.12)
         b.Entity<FleetJob>(e => e.Property(x => x.LegFuelAed).HasPrecision(10, 2));
         b.Entity<FleetVehicle>(e => { e.Property(x => x.PurchasePriceAed).HasPrecision(12, 2); e.Property(x => x.MarketValueLowAed).HasPrecision(12, 2); e.Property(x => x.MarketValueHighAed).HasPrecision(12, 2); });

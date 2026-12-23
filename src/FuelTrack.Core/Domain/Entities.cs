@@ -764,6 +764,10 @@ public class FleetJob : Entity
     /// <summary>Outcome note in Arabic (OutcomeNote is English); filled by the voice note.</summary>
     public string? OutcomeNoteAr { get; set; }
     public Guid? OutcomeVoiceId { get; set; }
+    /// <summary>v0.13.42: a duplicate request (same donor name and phone, never visited) is archived; deleted 30 days later.</summary>
+    public DateTime? ArchivedUtc { get; set; }
+    public string? ArchivedReason { get; set; }
+    public Guid? DuplicateOfId { get; set; }
 }
 
 
