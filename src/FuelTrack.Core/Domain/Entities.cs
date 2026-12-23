@@ -714,6 +714,8 @@ public class FleetStop
     public double Lng { get; set; }
     public double Minutes { get; set; }
     public Guid? JobId { get; set; }
+    /// <summary>v0.13.47: a real standstill of 10 min or more, not at a donor, the base or a saved place (traffic / signals don't count).</summary>
+    public bool Unexplained { get; set; }
 }
 
 /// <summary>A donor collection planned for a day (uploaded by the supervisor) and what happened there.</summary>

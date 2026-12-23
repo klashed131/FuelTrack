@@ -429,12 +429,12 @@ async function driverDay(el, id) {
       ${j.arrivedUtc ? `<div class="small">${tr('Arrived')} ${fmtTime(j.arrivedUtc)}${j.doneUtc ? ` → ${tr('finished')} ${fmtTime(j.doneUtc)}` : ''} · ${tr('waiting')} ${mins(j.waitingMinutes)} · ${tr('loading')} ${mins(j.loadingMinutes)}${j.callCount ? ` · ${j.callCount} ${tr('calls')}` : ''}${vals}</div>` : `<div class="small muted">${live && d.current?.id === j.id ? tr('On the way') : tr('Planned')}</div>`}
       ${noteOf(j) ? `<div class="fx-quote">“${esc(noteOf(j))}”</div>` : ''}` });
   });
-  (d.stops || []).filter((s) => s.unplanned && s.minutes >= 5).forEach((s) => ev.push({ t: s.fromUtc, kind: 'warn', html: `<b>${tr('Stop not at a donor')}</b> ${fxChip('warn', mins(s.minutes))}<div class="small muted"><a href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">${tr('map')}</a></div>` }));
+  (d.stops || []).filter((s) => s.unplanned).forEach((s) => ev.push({ t: s.fromUtc, kind: 'warn', html: `<b>${tr('Unexplained stop')}</b> ${fxChip('warn', mins(s.minutes))}<div class="small muted">${tr('Van did not move')} ${fmtTime(s.fromUtc)} – ${fmtTime(s.toUtc)} · <a href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">${tr('map')}</a></div>` }));
   if (d.endUtc) ev.push({ t: d.endUtc, kind: 'base', html: `<b>${tr('Back at base')}</b><div class="small muted">${tr('Odometer')} ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</div>` });
   const timed = ev.filter((e) => e.t).sort((a, b) => new Date(a.t) - new Date(b.t)), later = ev.filter((e) => !e.t);
   const checks = [...(d.attention || []).map((a) => a.text)];
   if (d.odometerOk === false) checks.push(tr('Odometer readings do not match the distance driven'));
-  if ((d.unplannedStops || 0) > 0) checks.push(`${d.unplannedStops} ${tr('stop(s) not at a donor')} (${mins(d.unplannedMinutes)})`);
+  if ((d.unplannedStops || 0) > 0) checks.push(`${d.unplannedStops} ${tr('unexplained stop(s)')} (${mins(d.unplannedMinutes)})`);
   const shownPhoto = new Set();
   el.innerHTML = `<section class="fx-card fx-day">
     <div class="fx-day-h"><div><h2>${esc(d.driverName)}${LANG === 'ar' ? '' : "'s day"}</h2><div class="muted small">${esc(d.vehicle?.plateNo || '')} ${esc(d.vehicle?.name || '')} · ${tr('helpers')}: ${d.helpers.map((h) => esc(h.name)).join(', ') || tr('none')}${d.driverPhone ? ` · <bdi dir="ltr">${esc(d.driverPhone)}</bdi>` : ''}</div></div>
@@ -443,7 +443,7 @@ async function driverDay(el, id) {
       <a href="#" data-scroll="fxTl"><span>${tr('Out – in')}</span><b>${fmtTime(d.startUtc)} – ${d.endUtc ? fmtTime(d.endUtc) : '…'}</b><em>${mins(d.totalMinutes)}</em></a>
       <a href="#" data-scroll="fxOdo" class="${d.odometerOk === false ? 'warn' : ''}"><span>${tr('Distance')}</span><b>${n1(d.kmUsed)} km</b><em>${n0(d.startOdometerKm)} → ${d.endOdometerKm != null ? n0(d.endOdometerKm) : '…'}</em></a>
       <a href="#" data-scroll="fxTl"><span>${tr('At donors')}</span><b>${mins((d.waitingMinutes || 0) + (d.loadingMinutes || 0))}</b><em>${d.calls ?? 0} ${tr('calls')}</em></a>
-      <a href="#" data-scroll="fxMap" class="${(d.unplannedStops || 0) > 0 ? 'warn' : ''}"><span>${tr('Other stops')}</span><b>${d.unplannedStops ?? 0}</b><em>${mins(d.unplannedMinutes)}</em></a>
+      <a href="#" data-scroll="fxMap" class="${(d.unplannedStops || 0) > 0 ? 'warn' : ''}"><span>${tr('Unexplained stops')}</span><b>${d.unplannedStops ?? 0}</b><em>${mins(d.unplannedMinutes)}</em></a>
       <a href="#/fleetday/${d.id}"><span>${tr('Fuel (est.)')}</span><b>${n1(d.litres)} L</b><em>${aed(d.fuelCostAed)} AED</em></a>
       <a href="#" data-scroll="fxItems" class="hi"><span>${tr(live ? 'Value so far' : 'Value collected')}</span><b>${n0(d.valueLowAed)}</b><em>AED · ${n0(d.itemsCollected)} ${tr('items')}</em></a></div>
     <div class="fx-day-g"><div id="fxTl"><h3>${tr('Timeline')}</h3><div class="fx-tl">
@@ -805,7 +805,7 @@ async function pageFleetDay(el, id) {
       <div class="tile ok"><div class="label">${tr('Items collected')}</div><div class="value">${n0(d.itemsCollected)}</div><div class="sub">${n0(d.itemsRejected)} ${tr('rejected')}</div></div>
       <div class="tile"><div class="label">${tr('Estimated value')}</div><div class="value">${aed(d.valueLowAed)} <small>AED</small></div><div class="sub">${tr('low end of UAE second-hand prices')}</div></div>
       <div class="tile"><div class="label">${tr('At donors')}</div><div class="value">${mins((d.waitingMinutes || 0) + (d.loadingMinutes || 0))}</div><div class="sub">${tr('waiting')} ${mins(d.waitingMinutes)} · ${tr('loading')} ${mins(d.loadingMinutes)} · ${d.calls} ${tr('calls')}</div></div>
-      <div class="tile${(d.unplannedStops ?? 0) > 0 ? ' warn' : ''}"><div class="label">${tr('Other stops')}</div><div class="value">${d.unplannedStops ?? 0}</div><div class="sub">${mins(d.unplannedMinutes)} ${tr('not at a donor')}</div></div>
+      <div class="tile${(d.unplannedStops ?? 0) > 0 ? ' warn' : ''}"><div class="label">${tr('Unexplained stops')}</div><div class="value">${d.unplannedStops ?? 0}</div><div class="sub">${mins(d.unplannedMinutes)} · ${tr('10 min+ not moving')}</div></div>
       <div class="tile"><div class="label">${tr('Fuel (est.)')}</div><div class="value">${aed(d.fuelCostAed)} <small>AED</small></div><div class="sub">${n1(d.litres)} L ${esc(d.vehicle?.fuel || '')}</div></div></div>
     ${d.aiSummaryEn ? `<div class="card ai-card"><span class="ai-chip big">✦ Tarahum AI</span> <b>${tr('Summary')}</b> <span>${esc(LANG === 'ar' && d.aiSummaryAr ? d.aiSummaryAr : d.aiSummaryEn)}</span></div>` : ''}
     ${(d.items || []).length && d.status !== 'Active' && S.me?.isSuperUser && !(d.items || []).some((i) => i.category === 'Item' && i.aiScore == null) ? `<div class="card ai-card"><span class="ai-chip big">✦ Tarahum AI</span> <span class="small">${tr('Not right? Read every photo again with the newest Tarahum AI model. Items the team already checked by hand are kept.')}</span> <button id="recogAll">${tr('Read all photos again with Tarahum AI')}</button></div>` : ''}

@@ -13,6 +13,11 @@ document.documentElement.classList.add('notranslate');
 /* eslint-disable quote-props */
 const AR = {
   // v0.13.45
+  'Unexplained stop': 'توقف غير مبرر',
+  'Unexplained stops': 'توقفات غير مبررة',
+  'unexplained stop(s)': 'توقف/توقفات غير مبررة',
+  'Van did not move': 'لم تتحرك المركبة',
+  '10 min+ not moving': '10 دقائق أو أكثر دون حركة',
   'approx. location': 'موقع تقريبي',
   'Placed from the address only; the first visit corrects it': 'حُدد من العنوان فقط، وتصححه أول زيارة',
   'Still to visit': 'لم تتم زيارتهم بعد',

@@ -19,9 +19,9 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/fleet")]
-public class FleetController(AppDbContext db, FileStorage files, AuditService audit, FleetCollectionService fleet, FleetReportService reports) : ControllerBase
+public class FleetController(AppDbContext db, FileStorage files, AuditService audit, FleetCollectionService fleet, FleetReportService reports, SettingsService settings) : ControllerBase
 {
-    private const double StopRadiusM = 150, StopMinutes = 4, ArrivedNearM = 300;
+    private const double StopRadiusM = 150, StopMinutes = 4, ArrivedNearM = 300, UnexplainedMinutes = 10;
 
     // ------------------------------------------------------------------ who may do what
     private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
@@ -243,6 +243,37 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             var near = jobs.Where(j => j.ArrivedUtc is not null && j.ArrivedUtc >= s.FromUtc.AddMinutes(-10) && j.ArrivedUtc <= s.ToUtc.AddMinutes(5))
                 .OrderBy(j => Math.Abs((j.ArrivedUtc!.Value - s.FromUtc).TotalMinutes)).FirstOrDefault();
             s.JobId = near?.Id;
+        }
+        // v0.13.47: only a real standstill counts as an "unexplained stop": 10 min or more, the van not moving at all
+        // (every GPS point within 60 m, almost no speed), away from the base, a saved place and the donors.
+        // Slow traffic and waiting at signals move the van, so they are never counted.
+        var rs = await settings.GetAsync();
+        var places = await db.Places.AsNoTracking().Where(p => p.IsActive).ToListAsync(ct);
+        foreach (var s in stops.Where(s => s.JobId is null && s.Minutes >= UnexplainedMinutes))
+        {
+            if (s.ToUtc <= day.StartUtc.AddMinutes(2)) continue;                                   // before he left
+            if (GeoMath.HaversineKm(s.Lat, s.Lng, rs.OfficeLat, rs.OfficeLng) * 1000 < 400) continue;   // at the base
+            if (places.Any(p => GeoMath.HaversineKm(s.Lat, s.Lng, p.Lat, p.Lng) * 1000 <= Math.Max(p.RadiusM, 150))) continue;
+            if (jobs.Any(j => j.Lat is double la && j.Lng is double lo && GeoMath.HaversineKm(s.Lat, s.Lng, la, lo) * 1000 < ArrivedNearM)) continue;
+            var inside = pts.Where(p => p.Utc >= s.FromUtc && p.Utc <= s.ToUtc).ToList();
+            if (inside.Count >= 2)
+            {
+                var mLat = inside.Select(p => p.Lat).OrderBy(x => x).ElementAt(inside.Count / 2);
+                var mLng = inside.Select(p => p.Lng).OrderBy(x => x).ElementAt(inside.Count / 2);
+                var spread = inside.Count(p => GeoMath.HaversineKm(p.Lat, p.Lng, mLat, mLng) * 1000 > 60);
+                var moving = inside.Count(p => (p.SpeedKmh ?? 0) > 5);
+                if (spread > inside.Count * 0.15 || moving > inside.Count * 0.15) continue;      // creeping in traffic
+                // the longest stretch without moving must itself be 10 min (a jam with short stops in between is not one)
+                double best = 0, run = 0;
+                for (var k = 1; k < inside.Count; k++)
+                {
+                    var still = GeoMath.HaversineKm(inside[k].Lat, inside[k].Lng, inside[k - 1].Lat, inside[k - 1].Lng) * 1000 < 25 && (inside[k].SpeedKmh ?? 0) <= 5;
+                    run = still ? run + (inside[k].Utc - inside[k - 1].Utc).TotalMinutes : 0; best = Math.Max(best, run);
+                }
+                if (inside.Last().Utc < s.ToUtc && (inside.Last().SpeedKmh ?? 0) <= 5) best = Math.Max(best, run + (s.ToUtc - inside.Last().Utc).TotalMinutes);
+                if (best < UnexplainedMinutes) continue;
+            }
+            s.Unexplained = true;
         }
         db.FleetStops.AddRange(stops);
         var total = ((day.EndUtc ?? DateTime.UtcNow) - day.StartUtc).TotalMinutes;
@@ -496,6 +527,13 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var d = await db.FleetDays.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (d is null || (!IsOffice(me) && d.DriverId != me.Id && d.Helper1Id != me.Id && d.Helper2Id != me.Id)) return NotFound();
         if (d.Status == FleetDayStatus.Active) { await SummariseAsync(d, ct); await db.SaveChangesAsync(ct); }   // live figures
+        // v0.13.47: a finished day from before the new stop rule is checked again once (its stops kept the old rule)
+        else if (d.StartUtc > DateTime.UtcNow.AddDays(-90) && !await db.AppSettings.AnyAsync(x => x.Key == "Stops.v0.13.47." + d.Id, ct))
+        {
+            await SummariseAsync(d, ct);
+            db.AppSettings.Add(new AppSetting { Key = "Stops.v0.13.47." + d.Id, Value = "1" });
+            await db.SaveChangesAsync(ct);
+        }
         return Ok(await DayDtoAsync(d, true, ct));
     }
 
@@ -900,7 +938,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             route = pts.Where((_, n) => n % step == 0 || n == pts.Count - 1).ToList();
             stopRows = await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id).OrderBy(s => s.FromUtc).ToListAsync(ct);
             stops = stopRows.Select(s => new { s.FromUtc, s.ToUtc, s.Lat, s.Lng, s.Minutes, s.JobId, donor = jobs.FirstOrDefault(j => j.Id == s.JobId)?.DonorName,
-                unplanned = s.JobId is null });
+                unplanned = s.Unexplained });
         }
         var current = running ? FleetCollectionService.Current(jobs) : null;
         var live = running ? await LiveStatusAsync(d, current, ct) : null;
@@ -931,8 +969,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             plannedDriveMinutes = Math.Round(jobs.Sum(j => j.LegPlannedMinutes ?? 0)),
             driveMinutesAtStops = Math.Round(times.Sum(t => t.DriveMinutes ?? 0)), waitingMinutes = Math.Round(times.Sum(t => t.WaitingMinutes ?? 0)),
             loadingMinutes = Math.Round(times.Sum(t => t.LoadingMinutes ?? 0)), calls = jobs.Sum(j => j.CallCount),
-            unplannedStops = detail ? stopRows.Count(s => s.JobId is null) : (int?)null,
-            unplannedMinutes = detail ? Math.Round(stopRows.Where(s => s.JobId is null).Sum(s => s.Minutes)) : (double?)null,
+            unplannedStops = detail ? stopRows.Count(s => s.Unexplained) : (int?)null,
+            unplannedMinutes = detail ? Math.Round(stopRows.Where(s => s.Unexplained).Sum(s => s.Minutes)) : (double?)null,
             itemsCollected = items.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count),
             itemsRejected = items.Where(i => i.Condition == ItemCondition.Rejected).Sum(i => i.Count),
             valueLowAed = items.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
@@ -953,7 +991,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         double? late = null;
         if (current is { Status: FleetJobStatus.Pending, LegStartUtc: DateTime legStart, LegPlannedMinutes: double planned })
             late = Math.Round((now - legStart.AddMinutes(planned)).TotalMinutes);
-        var stop = await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id && s.JobId == null && s.ToUtc > now.AddMinutes(-4))
+        var stop = await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id && s.Unexplained && s.ToUtc > now.AddMinutes(-4))
             .OrderByDescending(s => s.ToUtc).FirstOrDefaultAsync(ct);
         double? stoppedAway = null;
         if (stop is not null && current?.Status != FleetJobStatus.Arrived && current?.Status != FleetJobStatus.Loading)

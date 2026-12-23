@@ -109,7 +109,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         ["To check"] = "للمراجعة", ["Photo"] = "الصورة", ["Item"] = "المادة", ["Qty"] = "العدد", ["Condition"] = "الحالة", ["Value AED"] = "القيمة (درهم)",
         ["Donor total"] = "إجمالي المتبرع", ["Arrived"] = "الوصول", ["waiting"] = "انتظار", ["loading"] = "تحميل", ["calls"] = "مكالمات",
         ["Driver's note"] = "ملاحظة السائق", ["Other donors"] = "متبرعون آخرون", ["Donor"] = "المتبرع", ["Outcome"] = "النتيجة", ["Note"] = "ملاحظة",
-        ["Stops not at a donor"] = "توقفات خارج مواقع المتبرعين", ["From – to"] = "من – إلى", ["Minutes"] = "الدقائق", ["Place"] = "المكان",
+        ["Unexplained stops (10 min or more, van not moving)"] = "توقفات غير مبررة (10 دقائق أو أكثر دون حركة)", ["From – to"] = "من – إلى", ["Minutes"] = "الدقائق", ["Place"] = "المكان",
         ["New"] = "جديد", ["Excellent"] = "ممتاز", ["Good"] = "جيد", ["Rejected"] = "مرفوض", ["works"] = "يعمل", ["not tested yet"] = "لم يُختبر بعد",
         ["not working"] = "لا يعمل", ["Damaged"] = "تالف", ["TooOld"] = "قديم جداً", ["NotFitToDistribute"] = "غير مناسب للتوزيع", ["Other"] = "سبب آخر",
         ["NotWorking"] = "لا يعمل", ["Collected"] = "تم الجمع", ["NotAvailable"] = "غير متوفر", ["Rescheduled"] = "أُعيدت جدولته", ["Cancelled"] = "ملغى",
@@ -142,7 +142,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == d.Id).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).ToListAsync(ct);
         var jobIds = jobs.Select(j => j.Id).ToList();
         var items = await db.FleetItems.AsNoTracking().Where(i => jobIds.Contains(i.JobId)).OrderBy(i => i.CreatedUtc).ToListAsync(ct);
-        var other = await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id && s.JobId == null).OrderBy(s => s.FromUtc).ToListAsync(ct);
+        var other = await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id && s.Unexplained).OrderBy(s => s.FromUtc).ToListAsync(ct);
 
         var helpers = string.Join(", ", new[] { d.Helper1Id, d.Helper2Id }.Where(h => h is not null).Select(h => names.GetValueOrDefault(h!.Value)));
         var dk = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc);
@@ -178,7 +178,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         if (dk.OdometerOk == false || d.AiStartStatus is "Suspicious" or "Differs" || d.AiEndStatus is "Suspicious" or "Differs")
             checks.Add(ar ? "قراءة العداد تحتاج إلى مراجعة الصورة" : "odometer reading – check the photo");
         if (untested > 0) checks.Add(ar ? $"{untested} جهاز لم يُختبر بعد (قيمته 0 حتى الاختبار)" : $"{untested} electrical item{(untested == 1 ? "" : "s")} not tested yet (value 0 until tested)");
-        if (other.Count > 0) checks.Add(ar ? $"{other.Count} توقف خارج مواقع المتبرعين ({Dur(other.Sum(o => o.Minutes))})" : $"{other.Count} stop{(other.Count == 1 ? "" : "s")} not at a donor ({Dur(other.Sum(o => o.Minutes))})");
+        if (other.Count > 0) checks.Add(ar ? $"{other.Count} توقف غير مبرر ({Dur(other.Sum(o => o.Minutes))})" : $"{other.Count} unexplained stop{(other.Count == 1 ? "" : "s")} ({Dur(other.Sum(o => o.Minutes))})");
 
         var sb = new StringBuilder();
         string Tile(string label, string val, string? sub = null, bool hi = false) =>
@@ -255,7 +255,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         }
         if (other.Count > 0)
         {
-            sb.Append($"<h2 class=\"sec\">{E(L("Stops not at a donor"))}</h2><table class=\"plain\"><thead><tr><th style=\"width:30%\">{E(L("From – to"))}</th><th style=\"width:20%\">{E(L("Minutes"))}</th><th style=\"width:50%\">{E(L("Place"))}</th></tr></thead><tbody>");
+            sb.Append($"<h2 class=\"sec\">{E(L("Unexplained stops (10 min or more, van not moving)"))}</h2><table class=\"plain\"><thead><tr><th style=\"width:30%\">{E(L("From – to"))}</th><th style=\"width:20%\">{E(L("Minutes"))}</th><th style=\"width:50%\">{E(L("Place"))}</th></tr></thead><tbody>");
             foreach (var s in other)
                 sb.Append($"<tr><td><bdi dir=\"ltr\">{Local(s.FromUtc)} – {Local(s.ToUtc)}</bdi></td><td>{E(Dur(s.Minutes))}</td><td><a href=\"https://www.google.com/maps?q={s.Lat.ToString(CultureInfo.InvariantCulture)},{s.Lng.ToString(CultureInfo.InvariantCulture)}\"><bdi dir=\"ltr\">{s.Lat:0.0000}, {s.Lng:0.0000}</bdi></a></td></tr>");
             sb.Append("</tbody></table>");
@@ -350,7 +350,7 @@ document.querySelectorAll('img.ph').forEach(function (im) {
             var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == dayId).ToListAsync(ct);
             var ids = jobs.Select(j => j.Id).ToList();
             var items = await db.FleetItems.AsNoTracking().Where(i => ids.Contains(i.JobId)).ToListAsync(ct);
-            var other = await db.FleetStops.AsNoTracking().Where(x => x.DayId == dayId && x.JobId == null).ToListAsync(ct);
+            var other = await db.FleetStops.AsNoTracking().Where(x => x.DayId == dayId && x.Unexplained).ToListAsync(ct);
             var facts = System.Text.Json.JsonSerializer.Serialize(new
             {
                 hours = Math.Round(((d.EndUtc ?? DateTime.UtcNow) - d.StartUtc).TotalHours, 1),
