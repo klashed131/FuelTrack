@@ -771,4 +771,11 @@ const arDict = <String, String>{
   'Amount': 'المبلغ',
   'Black points': 'النقاط السوداء',
   'Road fine': 'مخالفة مرورية',
+  'from you': 'منك',
+  'No map location for this donor: call to get it.': 'لا يوجد موقع لهذا المتبرع: اتصل به لأخذه.',
+  'Nearest next': 'الأقرب التالي',
+  'To do': 'المتبقي',
+  'Not collected': 'لم يُستلم',
+  'No other donors to visit.': 'لا يوجد متبرعون آخرون للزيارة.',
+  'Nothing here.': 'لا يوجد شيء هنا.',
 };

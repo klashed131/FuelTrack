@@ -127,7 +127,8 @@ class _FleetTodayPageState extends State<FleetTodayPage> {
         onRefresh: _load,
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
           // new assignments from the office
-          for (final n in _news.take(3))
+          // v0.13.44: notices stay in the bell only (they also showed here as cards, so the driver saw them twice)
+          for (final n in _news.take(0))
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Panel(

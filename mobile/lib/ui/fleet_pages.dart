@@ -390,7 +390,38 @@ class _FleetDayPageState extends State<FleetDayPage> {
               child: Text('Other stops today', style: TextStyle(fontWeight: FontWeight.w800, color: Brand.ink2))),
           if (driver && rest.any((j) => j['status'] == 'Pending')) const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 10),
               child: Text('Follow the planned order, or tap "Go here next" on any donor who is ready now.', style: TextStyle(color: Brand.ink2, fontSize: 12.5))),
-          ...statusSections(rest, (j) => _jobCard(jobs.indexOf(j) + 1, j, driver)),
+          // v0.13.44: the nearest donor not visited yet is suggested next (the driver can still pick any other)
+          if (driver) ...(() {
+            final nx = _nearest(jobs, cur);
+            if (nx == null) return <Widget>[];
+            return [Panel(
+              padding: const EdgeInsets.all(14),
+              child: Row(children: [
+                const Icon(Icons.near_me, color: Brand.ok), const SizedBox(width: 10),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(tr('Nearest next'), style: const TextStyle(color: Brand.ok, fontWeight: FontWeight.w800, fontSize: 12.5)),
+                  Text('${nx['donorName']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                  Text('≈ ${_away(nx)}${(nx['address'] ?? '') != '' ? ' · ${nx['address']}' : ''}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+                ])),
+                FilledButton(onPressed: _busy ? null : () => _goNext(nx), child: const Text('Go here next')),
+              ]),
+            ), const SizedBox(height: 12)];
+          })(),
+          // v0.13.44: only what the driver still has to do, unless he chooses to see the closed ones
+          Padding(padding: const EdgeInsets.only(bottom: 6), child: Wrap(spacing: 8, children: [
+            for (final f in const [('todo', 'To do'), ('done', 'Collected'), ('other', 'Not collected')])
+              ChoiceChip(
+                label: Text('${tr(f.$2)} (${rest.where((j) => _bucket(j) == f.$1).length})'),
+                selected: _show == f.$1,
+                onSelected: (_) => setState(() => _show = f.$1),
+              ),
+          ])),
+          ...statusSections(
+            rest.where((j) => _bucket(j) == _show).toList()
+              ..sort((a, b) => _show != 'todo' ? 0 : ((_trip(a)?.$1 ?? 9999).compareTo(_trip(b)?.$1 ?? 9999))),
+            (j) => _jobCard(jobs.indexOf(j) + 1, j, driver)),
+          if (rest.where((j) => _bucket(j) == _show).isEmpty) Padding(padding: const EdgeInsets.all(12),
+              child: Text(tr(_show == 'todo' ? 'No other donors to visit.' : 'Nothing here.'), style: const TextStyle(color: Brand.ink2))),
           const SizedBox(height: 18),
           if (driver)
             OutlinedButton.icon(
@@ -409,11 +440,30 @@ class _FleetDayPageState extends State<FleetDayPage> {
         Text(l, style: const TextStyle(color: Color(0xFFB9C5EA), fontSize: 11.5)),
       ]));
 
-  String? _away(Map<String, dynamic> j) {
+  /// v0.13.44: about how far by road and how long from where the van is now (Dubai city driving; slower in rush hours).
+  /// Navigate opens Google Maps with live traffic for the exact route.
+  (double km, int min)? _trip(Map<String, dynamic> j) {
     final here = FleetService.I.last;
     if (here == null || j['lat'] == null) return null;
     final m = Geolocator.distanceBetween(here.latitude, here.longitude, (j['lat'] as num).toDouble(), (j['lng'] as num).toDouble());
-    return m < 1000 ? '${m.round()} m' : '${(m / 1000).toStringAsFixed(1)} km';
+    final km = m / 1000 * 1.35;
+    final h = DateTime.now().toUtc().add(const Duration(hours: 4)).hour;
+    final speed = (h >= 7 && h < 10) || (h >= 16 && h < 20) ? 28.0 : 38.0;
+    return (km, (km / speed * 60 + 3).round());
+  }
+  String? _away(Map<String, dynamic> j) {
+    final t = _trip(j);
+    if (t == null) return null;
+    final km = t.$1 < 1 ? '${(t.$1 * 1000).round()} m' : '${t.$1.toStringAsFixed(1)} km';
+    return '$km · ${t.$2} ${tr('min')}';
+  }
+  String _show = 'todo';
+  /// the nearest donor not visited yet (suggested as the next stop)
+  Map<String, dynamic>? _nearest(List<Map<String, dynamic>> jobs, Map<String, dynamic>? cur) {
+    final open = jobs.where((j) => j['status'] == 'Pending' && j['id'] != cur?['id'] && _trip(j) != null).toList();
+    if (open.isEmpty) return null;
+    open.sort((a, b) => _trip(a)!.$1.compareTo(_trip(b)!.$1));
+    return open.first;
   }
 
   /// v0.12: the stop the van is driving to or working at, with one big button for the next step.
@@ -511,7 +561,11 @@ class _FleetDayPageState extends State<FleetDayPage> {
                 const Icon(Icons.inventory_2_outlined, size: 18, color: Brand.gold), const SizedBox(width: 6),
                 Expanded(child: Text('${j['items']}')),
               ])),
-          if (away != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('~$away ${tr('away (straight line)')}', style: const TextStyle(color: Brand.ink2, fontSize: 12.5))),
+          if (away != null) Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [
+            const Icon(Icons.route_outlined, size: 17, color: Brand.primary), const SizedBox(width: 6),
+            Text('≈ $away ${tr('from you')}', style: const TextStyle(color: Brand.primary, fontWeight: FontWeight.w700, fontSize: 13)),
+          ])),
+          if (open && j['lat'] == null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(tr('No map location for this donor: call to get it.'), style: const TextStyle(color: Brand.warn, fontSize: 12.5))),
           if (!open) Padding(padding: const EdgeInsets.only(top: 6),
               child: Text([
                 if (j['arrivedUtc'] != null) '${tr('Arrived')} ${_hm(j['arrivedUtc'])} · ${_mins(j['minutesThere'] as num?)}',
@@ -1387,3 +1441,11 @@ class _MyFinesPageState extends State<MyFinesPage> {
     );
   }
 }
+
+
+/// v0.13.44: to do (not visited yet / at the donor), collected, or not collected (cancelled, rejected, not available, rescheduled)
+String _bucket(Map<String, dynamic> j) => switch (j['status']) {
+      'Pending' || 'Arrived' || 'Loading' => 'todo',
+      'Collected' => 'done',
+      _ => 'other',
+    };
