@@ -16,6 +16,7 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
     let channel = FlutterMethodChannel(name: "ft_vision", binaryMessenger: registrar.messenger())
     FtVisionPlugin.channel = channel
     registrar.addMethodCallDelegate(FtVisionPlugin(), channel: channel)
+    DutyWake.shared.resume()   // v0.13.52
   }
 
   private var docDelegate: DocDelegate?
@@ -24,6 +25,11 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
+    case "dutyWake":
+      DutyWake.shared.set(args["on"] as? Bool ?? false)
+      result(DutyWake.shared.permission())
+    case "locationPermission":
+      result(DutyWake.shared.permission())
     case "recognize":
       recognize(args, result)
     case "shrink":

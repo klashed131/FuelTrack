@@ -24,6 +24,12 @@ class OdometerScan {
 class FtVision {
   static const _channel = MethodChannel('ft_vision');
 
+  /// v0.13.52 (iPhone): wake the app again after it was closed, when the phone moves (working-hours recording).
+  /// Returns the location permission: "Always", "WhenInUse", "Denied" or "NotDetermined".
+  static Future<String> dutyWake(bool on) async {
+    try { return await _channel.invokeMethod<String>('dutyWake', {'on': on}) ?? 'NotDetermined'; } catch (_) { return 'NotDetermined'; }
+  }
+
   /// Reads text inside a region of a saved photo. Region values are 0..1 of the (upright) photo.
   static Future<List<VisionText>> recognize(String path, {double x = 0, double y = 0, double w = 1, double h = 1}) async {
     final res = await _channel.invokeMethod<List<dynamic>>('recognize', {'path': path, 'x': x, 'y': y, 'w': w, 'h': h});

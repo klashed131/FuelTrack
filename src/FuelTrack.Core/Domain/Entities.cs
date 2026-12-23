@@ -707,6 +707,19 @@ public class FleetPoint
     public double? AccuracyM { get; set; }
 }
 
+/// <summary>v0.13.52: where a fleet driver was in working hours (07:00-16:00 Dubai) on a day he has donors, outside a
+/// started collection day (before "Left base", after "End the day", or when he never started it).</summary>
+public class FleetDutyPoint
+{
+    public long Id { get; set; }
+    public Guid EmployeeId { get; set; }
+    public DateTime Utc { get; set; }
+    public double Lat { get; set; }
+    public double Lng { get; set; }
+    public double? SpeedKmh { get; set; }
+    public double? AccuracyM { get; set; }
+}
+
 /// <summary>A place where the vehicle stood still (worked out from the route; a donor stop links to its job).</summary>
 public class FleetStop
 {
@@ -761,6 +774,8 @@ public class FleetJob : Entity
     public DateTime? LegStartUtc { get; set; }
     public double? LegPlannedKm { get; set; }
     public double? LegPlannedMinutes { get; set; }
+    /// <summary>v0.13.52: who worked out the planned leg: "Google Maps" (with live traffic) or "OpenStreetMap" (road, no traffic).</summary>
+    public string? LegRouteSource { get; set; }
     public decimal? LegFuelAed { get; set; }
     /// <summary>GPS km actually driven on this leg (worked out when the stop is done).</summary>
     public double? LegActualKm { get; set; }

@@ -17,7 +17,10 @@ class ApiException implements Exception {
 /// Talks to the Tarahum Logistics server. Tries each saved address (office Wi-Fi first, then internet)
 /// and remembers the one that answers. Tokens are kept in the iPhone Keychain.
 class Api {
-  static const _store = FlutterSecureStorage();
+  // v0.13.52: readable after the first unlock, so the app can send the route when iOS wakes it in the background
+  // with the phone locked (working-hours recording). Older phones keep their sign-in: moved over once in load().
+  static const _store = FlutterSecureStorage(iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock));
+  static const _oldStore = FlutterSecureStorage();
   static String? baseUrl;
   static String? _access, _refresh;
   static List<String> addresses = [];
@@ -29,7 +32,21 @@ class Api {
     ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 30));
 
+  static Future<void> _moveOldKeys() async {
+    if (!Platform.isIOS) return;
+    for (final k in const ['access', 'refresh', 'baseUrl', 'addresses']) {
+      try {
+        if (await _store.read(key: k) != null) continue;
+        final v = await _oldStore.read(key: k);
+        if (v == null) continue;
+        await _oldStore.delete(key: k);
+        await _store.write(key: k, value: v);
+      } catch (_) {}
+    }
+  }
+
   static Future<void> load() async {
+    await _moveOldKeys();
     _access = await _store.read(key: 'access');
     _refresh = await _store.read(key: 'refresh');
     baseUrl = await _store.read(key: 'baseUrl');

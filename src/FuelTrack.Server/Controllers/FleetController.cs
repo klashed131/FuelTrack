@@ -51,7 +51,68 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         {
             fleetRole = me.FleetRole.ToString(), office = IsOffice(me),
             activeDay = active is null ? null : await DayDtoAsync(active, false, ct),
+            duty = await DutyAsync(me, ct),
         });
+    }
+
+    // ------------------------------------------------------------------ v0.13.52: working-hours location (fleet drivers)
+    // Agreed with Faraz Moula (23 Dec 2026): fleet drivers only, on days they have donors, 07:00-16:00 Dubai time; after 16:00
+    // only while the collection day is still running (recorded with the day as before). The driver sees a notice in the app.
+    private const int DutyFromHour = 7, DutyToHour = 16;
+
+    private static (DateTime from, DateTime to) DutyWindow(DateOnly d)
+    {
+        var start = d.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc).AddHours(-4);
+        return (start.AddHours(DutyFromHour), start.AddHours(DutyToHour));
+    }
+
+    private async Task<object?> DutyAsync(Employee me, CancellationToken ct)
+    {
+        if (me.FleetRole != FleetRole.Driver) return null;
+        var d = Today();
+        if (!await db.FleetJobs.AsNoTracking().AnyAsync(j => j.Date == d && j.DriverId == me.Id, ct)) return null;
+        var (from, to) = DutyWindow(d);
+        return new { date = d.ToString("yyyy-MM-dd"), fromUtc = from, toUtc = to };
+    }
+
+    /// <summary>Working-hours points from the driver's phone. Points outside the window, or on a day without donors, are dropped.</summary>
+    [HttpPost("duty/points")]
+    public async Task<IActionResult> DutyPoints([FromBody] List<PointDto> points, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (me.FleetRole != FleetRole.Driver || points.Count == 0) return NoContent();
+        var dates = points.Select(p => DateOnly.FromDateTime(p.Utc.AddHours(4))).Distinct().ToList();
+        var ok = (await db.FleetJobs.AsNoTracking().Where(j => j.DriverId == me.Id && dates.Contains(j.Date)).Select(j => j.Date).Distinct().ToListAsync(ct)).ToHashSet();
+        var keep = points.Where(p => ok.Contains(DateOnly.FromDateTime(p.Utc.AddHours(4)))
+            && DutyWindow(DateOnly.FromDateTime(p.Utc.AddHours(4))) is var w && p.Utc >= w.from && p.Utc <= w.to).DistinctBy(p => p.Utc).ToList();
+        if (keep.Count == 0) return NoContent();
+        var lo = keep.Min(p => p.Utc); var hi = keep.Max(p => p.Utc);
+        var have = (await db.FleetDutyPoints.AsNoTracking().Where(p => p.EmployeeId == me.Id && p.Utc >= lo && p.Utc <= hi).Select(p => p.Utc).ToListAsync(ct)).ToHashSet();
+        foreach (var p in keep.Where(p => !have.Contains(p.Utc)))
+            db.FleetDutyPoints.Add(new FleetDutyPoint { EmployeeId = me.Id, Utc = DateTime.SpecifyKind(p.Utc, DateTimeKind.Utc), Lat = p.Lat, Lng = p.Lng, SpeedKmh = p.SpeedKmh, AccuracyM = p.AccuracyM });
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Office: a driver's working-hours movement on one date (outside his collection day).</summary>
+    [HttpGet("duty")]
+    public async Task<IActionResult> Duty([FromQuery] Guid employeeId, [FromQuery] string? date, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var d = ParseDate(date) ?? Today();
+        var (from, to) = DutyWindow(d);
+        var pts = await db.FleetDutyPoints.AsNoTracking().Where(p => p.EmployeeId == employeeId && p.Utc >= from && p.Utc <= to)
+            .OrderBy(p => p.Utc).Select(p => new { p.Utc, p.Lat, p.Lng, p.SpeedKmh }).ToListAsync(ct);
+        double km = 0;
+        for (var i = 1; i < pts.Count; i++)
+        {
+            var step = GeoMath.HaversineKm(pts[i - 1].Lat, pts[i - 1].Lng, pts[i].Lat, pts[i].Lng);
+            var h = (pts[i].Utc - pts[i - 1].Utc).TotalHours;
+            if (h <= 0 || step / h < 160) km += step;
+        }
+        var last = pts.LastOrDefault();
+        return Ok(new { fromUtc = from, toUtc = to, km = Math.Round(km, 1), points = pts, firstUtc = pts.FirstOrDefault()?.Utc, lastUtc = last?.Utc, last });
     }
 
     /// <summary>Donors for one date. Drivers: their own. Helpers: those of the driver they work with that day.
@@ -385,7 +446,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var seq = 1;
         foreach (var j in done.OrderBy(j => j.DoneUtc ?? j.ArrivedUtc ?? DateTime.MaxValue)) j.Sequence = seq++;
         foreach (var jid in order) todo.First(j => j.Id == jid).Sequence = seq++;
-        foreach (var j in todo) { j.LegStartUtc = null; j.LegPlannedKm = null; j.LegPlannedMinutes = null; j.LegFuelAed = null; }
+        foreach (var j in todo) { j.LegStartUtc = null; j.LegPlannedKm = null; j.LegPlannedMinutes = null; j.LegRouteSource = null; j.LegFuelAed = null; }
         await db.SaveChangesAsync(ct);
         if (!busy) { await fleet.StartNextLegAsync(day, day.LastLat, day.LastLng, ct); await db.SaveChangesAsync(ct); }
         return Ok(await DayDtoAsync(day, false, ct));
@@ -422,7 +483,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         foreach (var j in closed) j.Sequence = seq++;
         pick.Sequence = seq++;
         foreach (var j in jobs.Where(j => j.Id != pick.Id && !closed.Contains(j))) j.Sequence = seq++;
-        foreach (var j in jobs.Where(j => j.Status == FleetJobStatus.Pending)) { j.LegStartUtc = null; j.LegPlannedKm = null; j.LegPlannedMinutes = null; j.LegFuelAed = null; }
+        foreach (var j in jobs.Where(j => j.Status == FleetJobStatus.Pending)) { j.LegStartUtc = null; j.LegPlannedKm = null; j.LegPlannedMinutes = null; j.LegRouteSource = null; j.LegFuelAed = null; }
         await db.SaveChangesAsync(ct);
         if (pick.Status == FleetJobStatus.Pending) { await fleet.StartNextLegAsync(day, day.LastLat, day.LastLng, ct); await db.SaveChangesAsync(ct); }
         return Ok(await DayDtoAsync(day, false, ct));
@@ -929,7 +990,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             minutesThere = j.ArrivedUtc is DateTime a ? Math.Round(((j.DoneUtc ?? DateTime.UtcNow) - a).TotalMinutes) : (double?)null,
             // v0.12
             stage, stageSince, stageMinutes = stageSince is DateTime ss && stage != "Done" ? Math.Round((DateTime.UtcNow - ss).TotalMinutes) : (double?)null,
-            j.NearbyUtc, j.LoadingUtc, j.CallCount, j.LegStartUtc, j.LegPlannedKm, j.LegPlannedMinutes, j.LegFuelAed, j.LegActualKm, j.PinCorrected, j.PinApprox, j.ArrivedPressedUtc,
+            j.NearbyUtc, j.LoadingUtc, j.CallCount, j.LegStartUtc, j.LegPlannedKm, j.LegPlannedMinutes, j.LegRouteSource, j.LegFuelAed, j.LegActualKm, j.PinCorrected, j.PinApprox, j.ArrivedPressedUtc,
             rejectReason = j.RejectReason == RejectReason.None ? null : j.RejectReason.ToString(), voiceId = j.OutcomeVoiceId,
             driveMinutes = times.DriveMinutes, waitingMinutes = times.WaitingMinutes, loadingMinutes = times.LoadingMinutes,
             itemsCollected = mine?.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count),

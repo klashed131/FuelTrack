@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart' hide Text;
 import 'package:intl/intl.dart' hide TextDirection;
+import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
 import '../db.dart';
@@ -126,6 +127,28 @@ class _FleetTodayPageState extends State<FleetTodayPage> {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+          // v0.13.52: working-hours notice (fleet drivers on days with donors)
+          if (f.dutyToday)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(12)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    const Icon(Icons.my_location, size: 16, color: Brand.ink2), const SizedBox(width: 8),
+                    const Expanded(child: Text('Your location is recorded today 07:00–16:00 (work days with donors), and while your collection day runs.',
+                        style: TextStyle(fontSize: 12.5, color: Brand.ink2))),
+                  ]),
+                  if (f.locationPermission == 'WhenInUse' || f.locationPermission == 'Denied') ...[
+                    const SizedBox(height: 6),
+                    const Text('Set Location to "Always" for Tarahum Logistics, so recording carries on when the app is closed.',
+                        style: TextStyle(fontSize: 12.5, color: Brand.warn, fontWeight: FontWeight.w600)),
+                    TextButton.icon(onPressed: () => Geolocator.openAppSettings(), icon: const Icon(Icons.settings_outlined, size: 18), label: const Text('Open settings')),
+                  ],
+                ]),
+              ),
+            ),
           // new assignments from the office
           // v0.13.44: notices stay in the bell only (they also showed here as cards, so the driver saw them twice)
           for (final n in _news.take(0))

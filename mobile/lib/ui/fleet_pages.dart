@@ -540,6 +540,11 @@ class _FleetDayPageState extends State<FleetDayPage> {
     );
   }
 
+  static String _hm(Object? utc) {
+    final t = DateTime.tryParse('$utc')?.toLocal();
+    return t == null ? '' : '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  }
+
   static (IconData, Color) _stIcon(String status) => switch (status) {
         'Collected' => (Icons.check_circle_outline, Brand.ok),
         'Rejected' || 'Cancelled' || 'NotAvailable' => (Icons.cancel_outlined, Brand.bad),
@@ -575,6 +580,17 @@ class _FleetDayPageState extends State<FleetDayPage> {
             const Icon(Icons.place_outlined, size: 17, color: Brand.ink2), const SizedBox(width: 6),
             Expanded(child: Text('${j['address']}', style: const TextStyle(color: Brand.ink2))),
           ])),
+          // v0.13.52: the route checked once when he set off to this donor (Google Maps with live traffic, or road distance)
+          if (status == 'Pending' && j['legStartUtc'] != null && j['legPlannedKm'] != null)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [
+              const Icon(Icons.route_outlined, size: 17, color: Brand.primary), const SizedBox(width: 6),
+              Expanded(child: Text(
+                '${tr('Road')}: ${(j['legPlannedKm'] as num).toStringAsFixed(1)} km'
+                '${j['legPlannedMinutes'] != null ? ' · ≈ ${(j['legPlannedMinutes'] as num).round()} min' : ''}'
+                '${j['legRouteSource'] == 'Google Maps' ? ' ${tr('with traffic')}' : ''}'
+                ' (${j['legRouteSource'] ?? tr('estimate')}, ${tr('checked')} ${_hm(j['legStartUtc'])})',
+                style: const TextStyle(color: Brand.primary, fontWeight: FontWeight.w600, fontSize: 12.5))),
+            ])),
           if ((j['items'] ?? '') != '' && open) Padding(padding: const EdgeInsets.only(top: 6),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Icon(Icons.inventory_2_outlined, size: 18, color: Brand.gold), const SizedBox(width: 6),

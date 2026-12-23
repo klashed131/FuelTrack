@@ -28,6 +28,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<FleetVehicle> FleetVehicles => Set<FleetVehicle>();
     public DbSet<FleetDay> FleetDays => Set<FleetDay>();
     public DbSet<FleetPoint> FleetPoints => Set<FleetPoint>();
+    public DbSet<FleetDutyPoint> FleetDutyPoints => Set<FleetDutyPoint>();
     public DbSet<FleetStop> FleetStops => Set<FleetStop>();
     public DbSet<FleetJob> FleetJobs => Set<FleetJob>();
     public DbSet<FleetVehicleRecord> FleetVehicleRecords => Set<FleetVehicleRecord>();
@@ -154,6 +155,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FleetVehicle>(e => { e.Property(x => x.PlateNo).HasMaxLength(30); e.Property(x => x.Name).HasMaxLength(120); e.Property(x => x.Type).HasMaxLength(30); });
         b.Entity<FleetDay>(e => { e.HasIndex(x => new { x.DriverId, x.StartUtc }); e.HasIndex(x => x.Status); e.Property(x => x.FuelCostAed).HasPrecision(10, 2); });
         b.Entity<FleetPoint>(e => e.HasIndex(x => new { x.DayId, x.Utc }));
+        b.Entity<FleetDutyPoint>(e => e.HasIndex(x => new { x.EmployeeId, x.Utc }));
         b.Entity<FleetStop>(e => e.HasIndex(x => x.DayId));
         b.Entity<FleetJob>(e => { e.HasQueryFilter(x => x.ArchivedUtc == null); e.HasIndex(x => new { x.Date, x.DriverId }); e.Property(x => x.DonorName).HasMaxLength(200); });
         // Fleet collections (v0.12)

@@ -24,7 +24,8 @@ Future<void> main() async {
   if (Api.loggedIn) unawaited(FleetService.I.restore());
   // "Remember me" was off: sign in again each time the app is opened (never while a trip is running)
   // v0.13.31: nor while a fleet day is running on this phone
-  if (Api.loggedIn && await LocalDb.get('remember') == false && TripService.I.active == null && await LocalDb.get('fleet_day') == null) {
+  if (Api.loggedIn && await LocalDb.get('remember') == false && TripService.I.active == null && await LocalDb.get('fleet_day') == null
+      && await LocalDb.get('fleet_duty') == null) {   // v0.13.52: nor on a working-hours day (iOS may start the app in the background)
     await Api.logout();
     await FleetService.I.reset();
   }

@@ -79,6 +79,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
                 var leg = await routes.LegAsync(la, lo, tLat, tLng, key, cts.Token);
                 next.LegPlannedKm = leg.Km ?? Math.Round(GeoMath.HaversineKm(la, lo, tLat, tLng) * 1.3, 1);   // road ≈ 1.3 × straight line
                 next.LegPlannedMinutes = leg.Minutes;
+                next.LegRouteSource = leg.Km is null ? null : leg.Source;
             }
             catch { next.LegPlannedKm = Math.Round(GeoMath.HaversineKm(la, lo, tLat, tLng) * 1.3, 1); }
             var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == day.VehicleId, ct);

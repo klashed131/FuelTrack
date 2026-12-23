@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:ft_vision/ft_vision.dart';
 import 'package:geolocator/geolocator.dart';
 import 'api.dart';
 import 'app_state.dart';
@@ -34,6 +35,48 @@ class FleetService extends ChangeNotifier {
   bool get recording => running && _isDriver;
   bool get _isDriver => day != null && day!['driverId'] == AppState.I.me?['id'];
 
+  // ------------------------------------------------------------ v0.13.52 working hours (fleet drivers)
+  /// Today's working-hours window from the server ({date, fromUtc, toUtc}) - only for a fleet driver with donors today.
+  Map<String, dynamic>? duty;
+  /// Location permission as iOS reports it ("Always" is needed to carry on after the app is closed).
+  String locationPermission = '';
+  final List<Map<String, dynamic>> _dutyOut = [];
+  Timer? _dutyStart;
+  bool get dutyToday => duty != null && duty!['date'] == _dubaiDate();
+  bool get dutyNow {
+    if (!dutyToday || recording) return false;
+    final now = DateTime.now().toUtc();
+    final from = DateTime.tryParse('${duty!['fromUtc']}'), to = DateTime.tryParse('${duty!['toUtc']}');
+    return from != null && to != null && now.isAfter(from) && now.isBefore(to);
+  }
+  static String _dubaiDate() => DateTime.now().toUtc().add(const Duration(hours: 4)).toIso8601String().substring(0, 10);
+
+  /// Starts or stops the GPS for the collection day / working hours, and the "wake me after the app is closed" watch.
+  Future<void> _syncGps() async {
+    final need = recording || dutyNow;
+    if (need && _sub == null) await _startStream();
+    if (!need && _sub != null) { await _sendDuty(); await _stopStream(); }
+    if (Platform.isIOS) locationPermission = await FtVision.dutyWake(role == 'Driver' && (dutyToday || recording));
+    _dutyStart?.cancel();
+    if (dutyToday && !need) {
+      final from = DateTime.tryParse('${duty!['fromUtc']}');
+      final wait = from?.difference(DateTime.now().toUtc());
+      if (wait != null && !wait.isNegative && wait.inHours < 12) _dutyStart = Timer(wait + const Duration(seconds: 5), () => unawaited(_syncGps()));
+    }
+  }
+
+  Future<void> _sendDuty() async {
+    if (_dutyOut.isEmpty) return;
+    try {
+      while (_dutyOut.isNotEmpty) {
+        final batch = _dutyOut.take(200).toList();
+        await Api.post('/api/fleet/duty/points', batch);
+        _dutyOut.removeRange(0, batch.length);
+      }
+    } catch (_) {}
+    await LocalDb.put('fleet_duty_out', _dutyOut);
+  }
+
   /// After sign-in / app start: what the server knows, plus anything saved on the phone.
   /// v0.13.31: bumped on sign-out, so pages drop what they kept for the previous person
   static int epoch = 0;
@@ -41,8 +84,9 @@ class FleetService extends ChangeNotifier {
   /// v0.13.31: sign-out - nothing of this person's fleet day stays in memory
   Future<void> reset() async {
     await _stopStream();
-    day = null; role = 'None'; kmToday = 0; last = null;
-    _outbox.clear();
+    day = null; role = 'None'; kmToday = 0; last = null; duty = null;
+    _outbox.clear(); _dutyOut.clear(); _dutyStart?.cancel();
+    if (Platform.isIOS) unawaited(FtVision.dutyWake(false));
     epoch++;
     notifyListeners();
   }
@@ -72,7 +116,11 @@ class FleetService extends ChangeNotifier {
     if (ob is List) _outbox..clear()..addAll(ob.map((e) => Map<String, dynamic>.from(e as Map)));
     final k = await LocalDb.get('fleet_km');
     if (k is num) kmToday = k.toDouble();
-    if (recording) await _startStream();
+    final du = await LocalDb.get('fleet_duty');
+    if (du is Map) duty = Map<String, dynamic>.from(du);
+    final dob = await LocalDb.get('fleet_duty_out');
+    if (dob is List) _dutyOut..clear()..addAll(dob.map((e) => Map<String, dynamic>.from(e as Map)));
+    await _syncGps();
     notifyListeners();
     unawaited(refresh());
   }
@@ -88,8 +136,11 @@ class FleetService extends ChangeNotifier {
       final wasRecording = recording;
       day = a is Map ? Map<String, dynamic>.from(a) : null;
       await LocalDb.put('fleet_day', day);
-      if (recording && !wasRecording) await _startStream();
+      final du = r['duty'];
+      duty = du is Map ? Map<String, dynamic>.from(du) : null;
+      await LocalDb.put('fleet_duty', duty);
       if (!recording && wasRecording) await _stopStream();
+      await _syncGps();
       notifyListeners();
     } catch (_) {}
   }
@@ -105,6 +156,7 @@ class FleetService extends ChangeNotifier {
     await LocalDb.put('fleet_outbox', _outbox);
     await LocalDb.put('fleet_km', 0);
     last = at;
+    unawaited(_sendDuty());
     await _startStream();
     notifyListeners();
   }
@@ -127,6 +179,7 @@ class FleetService extends ChangeNotifier {
     await LocalDb.put('fleet_day', null);
     await LocalDb.put('fleet_outbox', <Map<String, dynamic>>[]);
     _outbox.clear();
+    unawaited(_syncGps());   // v0.13.52: back to working-hours recording until 16:00
     notifyListeners();
     return r;
   }
@@ -257,10 +310,17 @@ class FleetService extends ChangeNotifier {
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 60), (_) async {
       final p = last;
-      if (p != null && DateTime.now().difference(p.timestamp).inSeconds > 55) {
+      if (recording && p != null && DateTime.now().difference(p.timestamp).inSeconds > 55) {
         _outbox.add({'utc': DateTime.now().toUtc().toIso8601String(), 'lat': p.latitude, 'lng': p.longitude, 'speedKmh': 0.0, 'accuracyM': p.accuracy});
       }
       await _send();
+      if (!recording) {
+        if (p != null && dutyNow && DateTime.now().difference(p.timestamp).inSeconds > 55) {
+          _dutyOut.add({'utc': DateTime.now().toUtc().toIso8601String(), 'lat': p.latitude, 'lng': p.longitude, 'speedKmh': 0.0, 'accuracyM': p.accuracy});
+        }
+        await _sendDuty();
+        if (!dutyNow) await _syncGps();   // 16:00: working hours over
+      }
     });
   }
 
@@ -272,7 +332,16 @@ class FleetService extends ChangeNotifier {
   }
 
   Future<void> _onPosition(Position p) async {
-    if (!recording) return;
+    if (!recording) {
+      // v0.13.52: working hours outside the collection day
+      if (!dutyNow || p.accuracy > 80) return;
+      last = p;
+      _dutyOut.add({'utc': p.timestamp.toUtc().toIso8601String(), 'lat': p.latitude, 'lng': p.longitude,
+        'speedKmh': p.speed >= 0 ? p.speed * 3.6 : null, 'accuracyM': p.accuracy});
+      if (_dutyOut.length % 10 == 0) await LocalDb.put('fleet_duty_out', _dutyOut);
+      if (_dutyOut.length >= 30) unawaited(_sendDuty());
+      return;
+    }
     if (p.accuracy > 80) return;
     final prev = last;
     if (prev != null) {

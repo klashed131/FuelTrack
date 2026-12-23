@@ -559,6 +559,20 @@ async function driverDay(el, id) {
   else map.setView(d.last ? [d.last.lat, d.last.lng] : [25.2321, 55.5612], 12);
   d.jobs.filter((j) => j.lat).forEach((j) => L.circleMarker([j.lat, j.lng], { radius: 7, color: '#fff', weight: 2, fillColor: j.status === 'Collected' ? '#16a34a' : j.status === 'Pending' ? '#94a3b8' : '#f59e0b', fillOpacity: 1 }).addTo(map).bindPopup(esc(j.donorName)));
   if (live && d.last) L.circleMarker([d.last.lat, d.last.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#4f46e5', fillOpacity: 1 }).addTo(map);
+  // v0.13.52: working hours (07:00-16:00) outside the collection day: grey dashed line + one line under the timeline
+  if (d.driverId) {
+    const dt = new Date(new Date(d.startUtc).getTime() + 4 * 3600000).toISOString().slice(0, 10);
+    api(`/api/fleet/duty?employeeId=${d.driverId}&date=${dt}`).then((w) => {
+      const out = (w.points || []).filter((p) => p.utc < d.startUtc || (d.endUtc && p.utc > d.endUtc));
+      if (!out.length) return;
+      L.polyline(out.map((p) => [p.lat, p.lng]), { color: '#64748b', weight: 3, opacity: .8, dashArray: '4 7' }).addTo(map);
+      const before = out.filter((p) => p.utc < d.startUtc), after = out.filter((p) => d.endUtc && p.utc > d.endUtc);
+      const span = (a) => a.length ? `${fmtTime(a[0].utc)} – ${fmtTime(a[a.length - 1].utc)}` : '';
+      $('#fxTl', el)?.insertAdjacentHTML('beforeend', `<div class="fx-duty">${fxIc('clock', 13)} <b>${tr('Working hours outside the day')}</b>
+        ${before.length ? `<div>${tr('Before leaving base')}: ${span(before)}</div>` : ''}${after.length ? `<div>${tr('After the end of the day')}: ${span(after)}</div>` : ''}
+        <div class="small muted">${tr('Grey dashed line on the map')} · ${tr('recorded on days with donors, 07:00–16:00')}</div></div>`);
+    }).catch(() => {});
+  }
 }
 
 function stageCell(d) {

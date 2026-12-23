@@ -12,6 +12,12 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.13.52
+  'Working hours outside the day': 'ساعات العمل خارج يوم الجمع',
+  'Before leaving base': 'قبل مغادرة المقر',
+  'After the end of the day': 'بعد نهاية اليوم',
+  'Grey dashed line on the map': 'الخط الرمادي المتقطع على الخريطة',
+  'recorded on days with donors, 07:00–16:00': 'يُسجل في أيام المتبرعين من 07:00 إلى 16:00',
   // v0.13.51
   'New': 'جديد',
   'Phone': 'الهاتف',
