@@ -628,9 +628,23 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (d is null || !IsOffice(me)) return NotFound();
         var pts = await db.FleetPoints.AsNoTracking().Where(p => p.DayId == id).OrderBy(p => p.Utc)
-            .Select(p => new { p.Utc, p.Lat, p.Lng, p.SpeedKmh }).ToListAsync(ct);
-        var step = Math.Max(1, pts.Count / 5000);
-        var list = pts.Where((_, n) => n % step == 0 || n == pts.Count - 1).ToList();
+            .Select(p => new { p.Utc, p.Lat, p.Lng, p.SpeedKmh, p.AccuracyM }).ToListAsync(ct);
+        // v0.14.2: drop poor fixes (over 80 m accuracy) and points that jump faster than a van can drive
+        var good = pts.Where(p => p.AccuracyM is null || p.AccuracyM <= 80).ToList();
+        var clean = new List<(DateTime Utc, double Lat, double Lng, double? V)>();
+        foreach (var p in good)
+        {
+            if (clean.Count > 0)
+            {
+                var l = clean[^1];
+                var km1 = GeoMath.HaversineKm(l.Lat, l.Lng, p.Lat, p.Lng);
+                var h = (p.Utc - l.Utc).TotalHours;
+                if (h > 0 && km1 / h > 160) continue;
+            }
+            clean.Add((p.Utc, p.Lat, p.Lng, p.SpeedKmh));
+        }
+        var step = Math.Max(1, clean.Count / 6000);
+        var list = clean.Where((_, n) => n % step == 0 || n == clean.Count - 1).ToList();
         double km = 0;
         var outp = new List<object>(list.Count);
         for (var i = 0; i < list.Count; i++)
@@ -638,12 +652,20 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             if (i > 0)
             {
                 var step1 = GeoMath.HaversineKm(list[i - 1].Lat, list[i - 1].Lng, list[i].Lat, list[i].Lng);
-                var h = (list[i].Utc - list[i - 1].Utc).TotalHours;
-                if (h <= 0 || step1 / h < 160) km += step1;   // GPS jumps are not counted
+                if (step1 > 0.015 || (list[i].V ?? 0) > 5) km += step1;   // standing still: GPS drift is not distance
             }
-            outp.Add(new { t = list[i].Utc, lat = list[i].Lat, lng = list[i].Lng, v = list[i].SpeedKmh, km = Math.Round(km, 2) });
+            outp.Add(new { t = DateTime.SpecifyKind(list[i].Utc, DateTimeKind.Utc), lat = list[i].Lat, lng = list[i].Lng, v = list[i].V, km = Math.Round(km, 3) });
         }
-        return Ok(new { points = outp });
+        var car = await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(v => v.Id == d.VehicleId, ct);
+        double? l100 = car is null ? null : car.MeasuredLPer100Km ?? car.LearnedLPer100Km ?? FuelCalculator.EffectiveLPer100Km(car);
+        decimal? price = null;
+        if (car is not null)
+        {
+            var month = PriceService.UaeMonth(d.StartUtc);
+            price = await db.FuelPrices.AsNoTracking().Where(p => p.Grade == car.FuelGrade && p.Month <= month)
+                .OrderByDescending(p => p.Month).Select(p => (decimal?)p.PriceAed).FirstOrDefaultAsync(ct);
+        }
+        return Ok(new { points = outp, plate = car?.PlateNumber, lPer100Km = l100, pricePerLitre = price });
     }
 
     [HttpGet("days/{id:guid}")]

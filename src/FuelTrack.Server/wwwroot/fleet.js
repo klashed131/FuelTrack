@@ -97,98 +97,130 @@ const fxIc = (k, size = 14) => `<svg class="fx-ic" viewBox="0 0 24 24" width="${
 const JOB_ICON = { Collected: 'ok', Rejected: 'bad', Cancelled: 'bad', Rescheduled: 'resched', NotAvailable: 'bad', Arrived: 'wait', Loading: 'load', Pending: 'donor' };
 
 /** v0.14.1 "Play the day": the van moves along its route with the day's events on a timeline (like the tracker's playback,
- *  plus what the team was doing: donors, waiting, loading, unexplained stops). from/to: play only one part (a visit). */
+ *  plus what the team was doing: donors, waiting, loading, unexplained stops). from/to: play only one part (a visit).
+ *  v0.14.2: Dubai times, smooth follow camera, donor names on the map, km and fuel per donor and so far. */
 async function openPlayback(d, from, to) {
-  let pts;
-  try { pts = (await api(`/api/fleet/days/${d.id}/playback`)).points || []; } catch (e) { fail(e); return; }
-  const T = (x) => new Date(x).getTime();
-  if (from) pts = pts.filter((p) => T(p.t) >= T(from) - 60000 && (!to || T(p.t) <= T(to) + 60000));
+  let res;
+  try { res = await api(`/api/fleet/days/${d.id}/playback`); } catch (e) { fail(e); return; }
+  const T = (x) => { const v = toDate(x); return v ? v.getTime() : NaN; };   // server times are UTC (no "Z")
+  const iso = (ms) => new Date(ms).toISOString();
+  let pts = (res.points || []).map((p) => ({ ...p, ms: T(p.t) }));
+  if (from) pts = pts.filter((p) => p.ms >= T(from) - 60000 && (!to || p.ms <= T(to) + 60000));
   if (pts.length < 2) { toast(tr('Not enough GPS points to play this.'), 'bad'); return; }
-  const t0 = T(pts[0].t), t1 = T(pts[pts.length - 1].t), km0 = pts[0].km;
+  const l100 = res.lPer100Km || null, price = res.pricePerLitre || null;
+  const t0 = pts[0].ms, t1 = pts[pts.length - 1].ms, km0 = pts[0].km;
+  const idxAt = (t) => { let lo = 0, hi = pts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (pts[mid].ms <= t) lo = mid; else hi = mid - 1; } return lo; };
+  const kmAt = (t) => { const i = idxAt(t), a = pts[i], b = pts[Math.min(i + 1, pts.length - 1)]; const f = b.ms > a.ms ? Math.min(1, Math.max(0, (t - a.ms) / (b.ms - a.ms))) : 0; return a.km + (b.km - a.km) * f - km0; };
+  const litres = (km) => (l100 ? (km * l100) / 100 : null);
+  const fuelTxt = (km) => { const l = litres(km); if (l == null) return '–'; return `${n1(l)} L${price ? ` · ${aed(l * price)} AED` : ''}`; };
+  const inR = (ms) => Number.isFinite(ms) && ms >= t0 && ms <= t1;
+  // donor legs: from the previous job's end (or leaving base) to arriving at this donor
+  const jobs = d.jobs.filter((j) => j.arrivedUtc).map((j) => ({ ...j, aMs: T(j.arrivedUtc), lMs: T(j.loadingUtc), dMs: T(j.doneUtc) })).sort((a, b) => a.aMs - b.aMs);
+  let prevEnd = Number.isFinite(T(d.startUtc)) ? T(d.startUtc) : t0;
+  jobs.forEach((j) => { j.legFrom = Math.max(t0, prevEnd); j.legKm = inR(j.aMs) ? Math.max(0, kmAt(j.aMs) - kmAt(j.legFrom)) : null; prevEnd = Number.isFinite(j.dMs) ? j.dMs : j.aMs; });
   const ev = [];
-  const inR = (x) => x && T(x) >= t0 && T(x) <= t1;
-  if (inR(d.startUtc)) ev.push({ t: T(d.startUtc), k: 'base', txt: tr('Left base') });
-  d.jobs.forEach((j) => {
-    if (inR(j.arrivedUtc)) ev.push({ t: T(j.arrivedUtc), k: 'donor', txt: `${tr('Arrived')} · ${j.donorName}` });
-    if (inR(j.loadingUtc) && T(j.loadingUtc) - T(j.arrivedUtc) > 30000) ev.push({ t: T(j.loadingUtc), k: 'load', txt: `${tr('Loading')} · ${j.donorName}` });
-    if (inR(j.doneUtc)) ev.push({ t: T(j.doneUtc), k: j.status === 'Collected' ? 'ok' : 'bad', txt: `${tr((JOB_STATUS[j.status] || [, j.status])[1])} · ${j.donorName}` });
+  if (inR(T(d.startUtc))) ev.push({ t: T(d.startUtc), k: 'base', txt: tr('Left base') });
+  jobs.forEach((j) => {
+    if (inR(j.aMs)) ev.push({ t: j.aMs, k: 'donor', txt: `${tr('Arrived')} · ${j.donorName}`, sub: j.legKm != null ? `${n1(j.legKm)} km · ${fuelTxt(j.legKm)}` : '' });
+    if (inR(j.lMs) && j.lMs - j.aMs > 30000) ev.push({ t: j.lMs, k: 'load', txt: `${tr('Loading')} · ${j.donorName}`, sub: `${tr('Waited')} ${mins((j.lMs - j.aMs) / 60000)}` });
+    if (inR(j.dMs)) ev.push({ t: j.dMs, k: j.status === 'Collected' ? 'ok' : 'bad', txt: `${tr((JOB_STATUS[j.status] || [, j.status])[1])} · ${j.donorName}`, sub: `${tr('At donor')} ${mins((j.dMs - j.aMs) / 60000)}` });
   });
-  (d.stops || []).filter((s) => s.unplanned && inR(s.fromUtc)).forEach((s) => ev.push({ t: T(s.fromUtc), k: 'stop', txt: `${tr('Unexplained stop')} · ${mins(s.minutes)}` }));
-  if (inR(d.endUtc)) ev.push({ t: T(d.endUtc), k: 'base', txt: tr('Back at base') });
+  (d.stops || []).filter((s) => s.unplanned && inR(T(s.fromUtc))).forEach((s) => ev.push({ t: T(s.fromUtc), k: 'stop', txt: `${tr('Unexplained stop')} · ${mins(s.minutes)}` }));
+  if (inR(T(d.endUtc))) ev.push({ t: T(d.endUtc), k: 'base', txt: tr('Back at base') });
   ev.sort((a, b) => a.t - b.t);
+  const totKm = pts[pts.length - 1].km - km0;
   const pct = (t) => ((t - t0) / (t1 - t0)) * 100;
+  const SPEEDS = [[10, '×10'], [30, '×30'], [60, '×60'], [120, '×120'], [300, '×300']];
   const body = `<div class="pb">
-    <div class="pb-main"><div id="pbMap"></div>
+    <div class="pb-main"><div class="pb-mapwrap"><div id="pbMap"></div>
+        <label class="pb-follow"><input type="checkbox" id="pbFollow" checked> ${tr('Follow the van')}</label></div>
       <div class="pb-ctl">
         <button class="primary sm" id="pbPlay" aria-label="Play">▶</button>
-        <select id="pbSpeed" aria-label="${esc(tr('Speed'))}">${[1, 2, 4, 8, 16, 32].map((x) => `<option value="${x}" ${x === 8 ? 'selected' : ''}>${x}×</option>`).join('')}</select>
+        <select id="pbSpeed" aria-label="${esc(tr('Speed'))}" title="${esc(tr('×60 = one hour of the day in one minute'))}">${SPEEDS.map(([x, l]) => `<option value="${x}" ${x === 60 ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <div class="pb-track"><input type="range" id="pbSlider" min="${t0}" max="${t1}" step="1000" value="${t0}" aria-label="${esc(tr('Time'))}">
-          <div class="pb-marks">${ev.map((e, i) => `<button class="pb-mk ${e.k}" style="left:${pct(e.t)}%" data-i="${i}" title="${esc(fmtTime(new Date(e.t).toISOString()) + ' · ' + e.txt)}"></button>`).join('')}</div></div>
+          <div class="pb-marks">${ev.map((e, i) => `<button class="pb-mk ${e.k}" style="left:${pct(e.t)}%" data-i="${i}" title="${esc(fmtTime(iso(e.t)) + ' · ' + e.txt)}"></button>`).join('')}</div>
+          <div class="pb-ends"><span>${fmtTime(iso(t0))}</span><span>${fmtTime(iso(t1))}</span></div></div>
         <span id="pbClock" class="pb-clock"></span>
       </div></div>
     <div class="pb-side">
-      <div class="pb-now"><div class="small muted">${tr('Now')}</div><b id="pbState">…</b></div>
-      <div class="pb-k"><div><span>${tr('Time')}</span><b id="pbTime">–</b></div><div><span>${tr('Speed')}</span><b id="pbV">–</b></div><div><span>${tr('Driven')}</span><b id="pbKm">–</b></div></div>
+      <div class="pb-now"><div class="small muted">${tr('Now')}</div><b id="pbState">…</b><div class="small" id="pbNext"></div></div>
+      <div class="pb-k"><div><span>${tr('Time')}</span><b id="pbTime">–</b></div><div><span>${tr('Speed')}</span><b id="pbV">–</b></div>
+        <div><span>${tr('Driven')}</span><b id="pbKm">–</b></div><div><span>${tr('Fuel used')}</span><b id="pbL">–</b></div></div>
+      <div class="pb-tot small">${tr('Whole')} ${from ? tr('visit') : tr('day')}: <b>${n1(totKm)} km</b> · <b>${fuelTxt(totKm)}</b>${l100 ? ` <span class="muted">(${n1(l100)} L/100 km${res.plate ? ' · ' + esc(res.plate) : ''})</span>` : ` <span class="muted">${tr('No fuel rate for this car')}</span>`}</div>
       <h4>${tr('Events')}</h4>
-      <div class="pb-ev">${ev.map((e, i) => `<button class="pb-e ${e.k}" data-i="${i}"><time>${fmtTime(new Date(e.t).toISOString())}</time><span>${esc(e.txt)}</span></button>`).join('') || `<div class="muted small">${tr('No events in this part.')}</div>`}</div>
+      <div class="pb-ev">${ev.map((e, i) => `<button class="pb-e ${e.k}" data-i="${i}"><time>${fmtTime(iso(e.t))}</time><span>${esc(e.txt)}${e.sub ? `<small>${esc(e.sub)}</small>` : ''}</span></button>`).join('') || `<div class="muted small">${tr('No events in this part.')}</div>`}</div>
     </div></div>`;
   const m = modal(from ? tr('Play this visit') : `${tr('Play the day')} · ${d.driverName || ''}`, body, [], { wide: true });
   $('.modal', m).classList.add('xwide');
-  const map = L.map($('#pbMap', m), { zoomControl: true });
+  const map = L.map($('#pbMap', m), { zoomControl: true, zoomSnap: 0.25, preferCanvas: true });
   addBaseMap(map);
   const ll = pts.map((p) => [p.lat, p.lng]);
-  const full = L.polyline(ll, { color: '#94a3b8', weight: 4, opacity: .6 }).addTo(map);
+  const full = L.polyline(ll, { color: '#64748b', weight: 4, opacity: .45 }).addTo(map);
   for (let i = 1; i < pts.length; i++) if ((pts[i].v || 0) > 100) L.polyline([ll[i - 1], ll[i]], { color: '#dc2626', weight: 6, opacity: .9 }).addTo(map);
   const done = L.polyline([], { color: '#4f46e5', weight: 5, opacity: .95 }).addTo(map);
-  d.jobs.filter((j) => j.lat).forEach((j) => L.circleMarker([j.lat, j.lng], { radius: 7, color: '#fff', weight: 2, fillColor: j.status === 'Collected' ? '#16a34a' : j.status === 'Pending' ? '#94a3b8' : '#f59e0b', fillOpacity: 1 }).addTo(map).bindTooltip(esc(j.donorName)));
-  const van = L.marker(ll[0], { icon: L.divIcon({ className: 'pb-van', html: `<div>${fxIc('van', 16)}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(map);
-  map.fitBounds(full.getBounds(), { padding: [30, 30] });
-  setTimeout(() => { map.invalidateSize(); map.fitBounds(full.getBounds(), { padding: [30, 30] }); }, 60);
-  // where the van is at a time (between two points)
-  const idxAt = (t) => { let lo = 0, hi = pts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (T(pts[mid].t) <= t) lo = mid; else hi = mid - 1; } return lo; };
+  let no = 0;
+  d.jobs.filter((j) => j.lat).forEach((j) => {
+    const col = j.status === 'Collected' ? '#16a34a' : j.status === 'Pending' || j.status === 'Assigned' ? '#64748b' : '#f59e0b';
+    L.marker([j.lat, j.lng], { icon: L.divIcon({ className: 'pb-pin', html: `<div style="background:${col}">${++no}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }) })
+      .addTo(map).bindTooltip(esc(j.donorName), { permanent: true, direction: 'right', offset: [12, 0], className: 'pb-lbl' });
+  });
+  const van = L.marker(ll[0], { zIndexOffset: 1000, icon: L.divIcon({ className: 'pb-van', html: `<div><i class="pb-arrow"></i>${fxIc('van', 16)}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(map);
+  map.fitBounds(full.getBounds(), { padding: [40, 40] });
+  setTimeout(() => { map.invalidateSize(); map.fitBounds(full.getBounds(), { padding: [40, 40] }); }, 60);
   const stateAt = (t) => {
-    const at = d.jobs.find((j) => j.arrivedUtc && T(j.arrivedUtc) <= t && (!j.doneUtc || T(j.doneUtc) >= t));
-    if (at) return (j => (j.loadingUtc && T(j.loadingUtc) <= t ? `${tr('Loading at')} ${j.donorName}` : `${tr('Waiting at')} ${j.donorName}`))(at);
-    const stop = (d.stops || []).find((s) => s.unplanned && T(s.fromUtc) <= t && T(s.toUtc) >= t);
-    if (stop) return tr('Unexplained stop');
-    if (d.startUtc && t < T(d.startUtc)) return tr('At base');
-    if (d.endUtc && t >= T(d.endUtc)) return tr('Back at base');
-    const next = d.jobs.filter((j) => j.arrivedUtc && T(j.arrivedUtc) > t).sort((a, b) => T(a.arrivedUtc) - T(b.arrivedUtc))[0];
-    return next ? `${tr('Driving to')} ${next.donorName}` : tr('Driving');
+    const at = jobs.find((j) => j.aMs <= t && (!Number.isFinite(j.dMs) || j.dMs >= t));
+    if (at) return Number.isFinite(at.lMs) && at.lMs <= t ? `${tr('Loading at')} ${at.donorName}` : `${tr('Waiting at')} ${at.donorName}`;
+    if ((d.stops || []).some((s) => s.unplanned && T(s.fromUtc) <= t && T(s.toUtc) >= t)) return tr('Unexplained stop');
+    if (Number.isFinite(T(d.startUtc)) && t < T(d.startUtc)) return tr('At base');
+    const next = jobs.find((j) => j.aMs > t);
+    if (next) return `${tr('Driving to')} ${next.donorName}`;
+    if (Number.isFinite(T(d.endUtc)) && t >= T(d.endUtc)) return tr('Back at base');
+    return tr('Driving');
   };
-  let t = t0, playing = false, last = 0, lastDraw = 0;
-  const slider = $('#pbSlider', m), playB = $('#pbPlay', m);
-  const draw = (force) => {
+  let t = t0, playing = false, last = 0, heading = 0;
+  const slider = $('#pbSlider', m), playB = $('#pbPlay', m), follow = $('#pbFollow', m), arrow = () => $('.pb-arrow', m);
+  let userMoved = 0; map.on('dragstart', () => { userMoved = Date.now(); });
+  const draw = (jump) => {
     const i = idxAt(t), a = pts[i], b = pts[Math.min(i + 1, pts.length - 1)];
-    const ta = T(a.t), tb = T(b.t), f = tb > ta ? Math.min(1, (t - ta) / (tb - ta)) : 0;
+    const f = b.ms > a.ms ? Math.min(1, Math.max(0, (t - a.ms) / (b.ms - a.ms))) : 0;
     const pos = [a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f];
     van.setLatLng(pos);
-    const now = performance.now();
-    if (force || now - lastDraw > 200) { done.setLatLngs(ll.slice(0, i + 1).concat([pos])); lastDraw = now; }
-    if (!map.getBounds().pad(-0.15).contains(pos)) map.panTo(pos, { animate: false });
+    done.setLatLngs(ll.slice(0, i + 1).concat([pos]));
+    if (b !== a && (Math.abs(b.lat - a.lat) + Math.abs(b.lng - a.lng)) > 0.00005) heading = (Math.atan2((b.lng - a.lng) * Math.cos(a.lat * Math.PI / 180), b.lat - a.lat) * 180) / Math.PI;
+    const ar = arrow(); if (ar) ar.style.transform = `rotate(${heading}deg)`;
+    if (follow.checked && Date.now() - userMoved > 4000) {
+      if (jump || map.getZoom() < 14) map.setView(pos, Math.max(map.getZoom(), 15), { animate: false });
+      else map.panTo(pos, { animate: false });
+    }
     slider.value = t;
-    const iso = new Date(t).toISOString();
-    $('#pbTime', m).textContent = fmtTime(iso); $('#pbClock', m).textContent = fmtTime(iso);
-    $('#pbV', m).textContent = a.v != null ? `${n0(a.v)} km/h` : '–';
-    $('#pbKm', m).textContent = `${n1(a.km - km0 + (b.km - a.km) * f)} km`;
+    const tt = fmtTime(iso(t)), km = kmAt(t);
+    $('#pbTime', m).textContent = tt; $('#pbClock', m).textContent = tt;
+    const v = a.v != null ? a.v + ((b.v ?? a.v) - a.v) * f : null;
+    $('#pbV', m).textContent = v != null ? `${n0(v)} km/h` : '–';
+    $('#pbKm', m).textContent = `${n1(km)} km`;
+    $('#pbL', m).textContent = fuelTxt(km);
     $('#pbState', m).textContent = stateAt(t);
+    const next = jobs.find((j) => j.aMs > t && inR(j.aMs));
+    $('#pbNext', m).textContent = next && !jobs.some((j) => j.aMs <= t && (!Number.isFinite(j.dMs) || j.dMs >= t))
+      ? `${n1(Math.max(0, kmAt(next.aMs) - km))} km · ${mins((next.aMs - t) / 60000)} ${tr('to go')}` : '';
     $$('.pb-e', m).forEach((e) => e.classList.toggle('past', ev[+e.dataset.i].t <= t));
   };
   const tick = (now) => {
     if (!playing || !m.isConnected) return;
-    const dt = last ? now - last : 0; last = now;
-    t = Math.min(t1, t + dt * 60 * +$('#pbSpeed', m).value);   // 1× = one minute of the day per second
+    const dt = last ? Math.min(100, now - last) : 0; last = now;
+    t = Math.min(t1, t + dt * +$('#pbSpeed', m).value);
     draw(false);
     if (t >= t1) { playing = false; playB.textContent = '▶'; return; }
     requestAnimationFrame(tick);
   };
   playB.onclick = () => {
     playing = !playing; playB.textContent = playing ? '❚❚' : '▶';
-    if (playing) { if (t >= t1) t = t0; last = 0; requestAnimationFrame(tick); }
+    if (playing) { if (t >= t1) t = t0; last = 0; if (follow.checked) { userMoved = 0; draw(true); } requestAnimationFrame(tick); }
   };
+  follow.onchange = () => { userMoved = 0; if (follow.checked) draw(true); else map.fitBounds(full.getBounds(), { padding: [40, 40] }); };
   slider.oninput = () => { t = +slider.value; draw(true); };
-  $$('[data-i]', m).forEach((b) => b.onclick = () => { t = ev[+b.dataset.i].t; draw(true); });
-  draw(true);
+  $$('[data-i]', m).forEach((b) => b.onclick = () => { t = ev[+b.dataset.i].t; userMoved = 0; draw(true); });
+  draw(false);
 }
 
 /** v0.13.49: one donor's visit — drive, wait and load on one bar, items, and earlier visits. */

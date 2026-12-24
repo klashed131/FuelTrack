@@ -12,6 +12,16 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.14.2
+  'Follow the van': 'تتبع المركبة',
+  '×60 = one hour of the day in one minute': '×60 = ساعة من اليوم في دقيقة',
+  'Fuel used': 'الوقود المستهلك',
+  'Whole': 'كامل',
+  'visit': 'الزيارة',
+  'day': 'اليوم',
+  'No fuel rate for this car': 'لا يوجد معدل استهلاك لهذه المركبة',
+  'At donor': 'عند المتبرع',
+  'to go': 'متبقية',
   // v0.14.1
   'Play the day': 'تشغيل اليوم',
   'Play this visit': 'تشغيل هذه الزيارة',
