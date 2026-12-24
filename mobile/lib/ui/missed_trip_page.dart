@@ -9,7 +9,9 @@ import 'theme.dart';
 
 /// A work trip the employee forgot to record. Sent to the direct manager, counts as work only after approval.
 class MissedTripPage extends StatefulWidget {
-  const MissedTripPage({super.key});
+  /// v0.15: opened from a drive the phone noticed - the day and times are filled in
+  final DateTime? from, to;
+  const MissedTripPage({super.key, this.from, this.to});
   @override
   State<MissedTripPage> createState() => _MissedTripPageState();
 }
@@ -27,6 +29,9 @@ class _MissedTripPageState extends State<MissedTripPage> {
     super.initState();
     final cars = AppState.I.vehicles;
     if (cars.isNotEmpty) _car = Map<String, dynamic>.from(cars.first);
+    final f = widget.from?.toLocal(), t = widget.to?.toLocal();
+    if (f != null) { _day = DateTime(f.year, f.month, f.day); _start = TimeOfDay(hour: f.hour, minute: f.minute); }
+    if (t != null) _end = TimeOfDay(hour: t.hour, minute: t.minute);
   }
 
   DateTime _at(TimeOfDay t) => DateTime(_day.year, _day.month, _day.day, t.hour, t.minute);

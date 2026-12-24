@@ -505,6 +505,7 @@ const ICON = {
   cars: '<path d="M4 16V11l2-5h12l2 5v5zM4 16v3M20 16v3M7 13h.01M17 13h.01"/>',
   cards: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
   prices: '<path d="M7 20V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v15M5 20h12M9 9h4M15 10l3 3v4a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
+  problems: '<path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
   cleanup: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
@@ -529,6 +530,7 @@ const NAV = [
   { id: 'prices', label: 'Fuel prices', roles: SETUP },
   { id: 'settings', label: 'Settings', roles: ['Developer'] },
   { id: 'cleanup', label: 'Clean data', roles: ['Developer'] },
+  { id: 'problems', label: 'Problems', roles: ['Admin', 'Developer'] },
 ];
 
 // =====================================================================
@@ -536,7 +538,7 @@ const NAV = [
 // =====================================================================
 const ROUTES = {
   me: pageMe, overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
-  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings, cleanup: pageCleanup,
+  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings, cleanup: pageCleanup, problems: pageProblems,
 };
 
 function parseHash() {
@@ -717,6 +719,7 @@ async function refreshCounters() {
     const mine = all.filter((t) => t.canAct || (t.isMine && ['PendingJustification', 'InfoRequested'].includes(t.status))).length;
     const b = $('#tbadge'); if (b) { b.hidden = !mine; b.textContent = mine; }
   } catch { /* ignore */ }
+  refreshProblemBadge();   // v0.15
 }
 
 async function toggleNotifications() {
@@ -1671,8 +1674,8 @@ async function pageCars(el) {
       <div class="spacer"></div><button class="primary" id="add">+ Add car</button></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Plate</th><th>Car</th><th>Owner / driver</th><th>Fuel</th><th class="num">Tank (L)</th>
       <th class="num">Maker's L/100</th><th class="num">Figure used</th><th class="num">Measured (check)</th><th class="num">Last odometer</th><th>Odometer camera</th><th>Status</th></tr></thead>
-    <tbody>${cars.length ? cars.map((c) => `<tr class="click" data-id="${c.id}"><td><b>${esc(c.plateNumber)}</b></td><td>${esc(c.make)} ${esc(c.model)} ${c.year || ''}</td>
-      <td>${esc(c.owner)}</td><td>${esc(GRADES[c.fuelGrade])}</td><td class="num">${n0(c.tankCapacityLitres)}</td><td class="num">${n1(c.ratedLPer100Km)}</td>
+    <tbody>${cars.length ? cars.map((c) => `<tr class="click" data-id="${c.id}"><td><b>${esc(c.plateNumber)}</b>${carTypeChip(c)}</td><td>${esc(c.make)} ${esc(c.model)} ${c.year || ''}</td>
+      <td>${esc(c.owner)}${c.holder ? `<div class="small muted">${tr('Now with')} ${esc(c.holder)}</div>` : ''}</td><td>${esc(GRADES[c.fuelGrade])}</td><td class="num">${n0(c.tankCapacityLitres)}</td><td class="num">${n1(c.ratedLPer100Km)}</td>
       <td class="num"><b>${n1(c.figureLPer100Km)}</b><div class="small muted">${esc(FIG_SRC[c.startingFigureSource] || c.startingFigureSource || '—')}</div></td>
       <td class="num">${c.measuredLPer100Km ? `${n1(c.measuredLPer100Km)}<div class="small muted">${n0(c.measuredKm)} km</div>` : '<span class="muted">not enough bills yet</span>'}</td><td class="num">${n0(c.lastOdometerKm)}</td>
       <td>${c.hasOdometerProfile ? '<span class="chip ok">Set up</span>' : '<span class="chip info">Not yet</span>'}</td>
@@ -1685,6 +1688,9 @@ async function pageCars(el) {
     c = c || { fuelGrade: 'Special95', tankCapacityLitres: 60, ratedLPer100Km: 8, cityFactor: 1.15, odometerDigitCount: 6, isActive: true };
     modal(isNew ? 'Add car' : 'Edit ' + c.plateNumber, `<div class="form">
       ${field('Owner / driver', `<select name="employeeId"><option value="">— choose —</option>${emps.filter((e) => e.isActive).map((e) => opt(e.id, e.fullName + ' (' + e.employeeNo + ')', c.employeeId)).join('')}</select>`, 'full')}
+      ${field(tr('Car type'), `<select name="ownership">${[['Personal', tr('Personal (the employee’s own car)')], ['TarahumAssigned', tr('Tarahum car with a main user (also shared)')], ['TarahumPool', tr('Tarahum pool car (anyone takes it)')]].map(([k, l]) => opt(k, l, c.ownership || 'Personal')).join('')}</select>`, 'full')}
+      ${c.registeredOwner ? `<div class="full small ${(c.registeredOwner === 'Tarahum') !== ['TarahumAssigned', 'TarahumPool'].includes(c.ownership) ? 'bad' : 'muted'}">${tr('Registration card owner (Tarahum AI)')}: ${tr(c.registeredOwner === 'Tarahum' ? 'Tarahum' : 'not Tarahum')}</div>` : ''}
+      ${!isNew && ['TarahumAssigned', 'TarahumPool'].includes(c.ownership) ? `<div class="full"><button type="button" class="sm" id="carRep">${tr('Who drove it: custody and fuel check')}</button></div>` : ''}
       ${field('Plate number', `<input name="plateNumber" value="${esc(c.plateNumber || '')}" placeholder="DXB A 12345">`)}
       ${field('Fuel grade', `<select name="fuelGrade">${Object.entries(GRADES).map(([k, v]) => opt(k, v, c.fuelGrade)).join('')}</select>`)}
       ${field('Make', `<input name="make" id="carMake" list="carMakes" autocomplete="off" value="${esc(c.make || '')}" placeholder="Type to search, e.g. Toyota"><datalist id="carMakes"></datalist>`)}
@@ -1709,7 +1715,34 @@ async function pageCars(el) {
     } }]);
   };
   $('#add').onclick = () => edit(null);
-  $$('tr[data-id]', el).forEach((tr) => tr.onclick = () => edit(byId[tr.dataset.id]));
+  $$('tr[data-id]', el).forEach((tr) => tr.onclick = () => { edit(byId[tr.dataset.id]); setTimeout(() => { const b = $('#carRep'); if (b) b.onclick = () => carReport(tr.dataset.id); }, 30); });
+}
+
+/** v0.15: Tarahum car / personal car marker */
+function carTypeChip(c) {
+  if (c.ownership === 'TarahumAssigned') return ` <span class="chip info small">${tr('Tarahum · main user')}</span>`;
+  if (c.ownership === 'TarahumPool') return ` <span class="chip info small">${tr('Tarahum · pool')}</span>`;
+  return '';
+}
+
+/** v0.15 (agreed 24 Dec 2026): who had the Tarahum car, their km (work / personal), km nobody held, card fuel against the km */
+async function carReport(id) {
+  let r;
+  try { r = await api(`/api/tarahum-cars/${id}/report`); } catch (e) { fail(e); return; }
+  const rows = r.periods.map((p) => `<tr><td>${esc(p.employee || '—')}${p.assumed ? ` <span class="chip small">${tr('main user (nobody took it)')}</span>` : ''}</td>
+    <td>${fmtDT(p.fromUtc)}</td><td>${p.toUtc ? fmtDT(p.toUtc) : `<b>${tr('now')}</b>`}</td><td class="num">${p.fromKm != null ? n0(p.fromKm) : '—'} → ${p.toKm != null ? n0(p.toKm) : '—'}</td>
+    <td class="num"><b>${n1(p.km)}</b></td><td class="num">${n1(p.workKm)}</td><td class="num">${n1(p.personalKm)}</td></tr>`).join('');
+  const gaps = (r.unassigned || []).map((g) => `<tr class="fx-low"><td><b>${tr('Nobody had the car')}</b></td><td>${fmtDT(g.fromUtc)}</td><td>${fmtDT(g.toUtc)}</td><td></td><td class="num"><b>${n1(g.km)}</b></td><td></td><td></td></tr>`).join('');
+  modal(`${r.car.plate} · ${r.car.make} ${r.car.model}`, `
+    <div class="small muted">${tr('Since')} ${fmtDate(r.fromUtc)} · ${tr(r.car.ownership === 'TarahumPool' ? 'Tarahum pool car' : 'Tarahum car with a main user')}${r.car.mainUser ? ` · ${tr('main user')} ${esc(r.car.mainUser)}` : ''}</div>
+    <div class="tiles" style="margin:12px 0"><div class="tile"><div class="label">${tr('Driven')}</div><div class="value">${n0(r.totalKm)}</div><div class="sub">km</div></div>
+      <div class="tile"><div class="label">${tr('Fuel the km needed')}</div><div class="value">${n1(r.neededLitres)}</div><div class="sub">L · ${n1(r.lPer100Km)} L/100 km</div></div>
+      <div class="tile"><div class="label">${tr('Card fuel')}</div><div class="value">${n1(r.cardLitres)}</div><div class="sub">L · ${aed(r.cardAed)} AED</div></div>
+      <div class="tile ${r.unexplainedLitres > 0 ? 'bad' : ''}"><div class="label">${tr('Not explained')}</div><div class="value">${n1(r.unexplainedLitres)}</div><div class="sub">L ${tr('beyond the km and one tank')}</div></div>
+      ${r.unassignedKm > 0 ? `<div class="tile bad"><div class="label">${tr('Nobody had it')}</div><div class="value">${n0(r.unassignedKm)}</div><div class="sub">km</div></div>` : ''}</div>
+    <div class="table-wrap"><table><thead><tr><th>${tr('Who')}</th><th>${tr('From')}</th><th>${tr('To')}</th><th class="num">${tr('Odometer')}</th><th class="num">km</th><th class="num">${tr('Work')}</th><th class="num">${tr('Personal')}</th></tr></thead>
+    <tbody>${rows}${gaps}${!rows && !gaps ? `<tr><td colspan="7" class="empty">${tr('No one has taken this car yet.')}</td></tr>` : ''}</tbody></table></div>
+    <div class="small muted" style="margin-top:10px">${tr('Home to office counts as personal. Own fuel put in is a credit for that person’s next personal km.')}</div>`, [{ label: tr('Close') }], { wide: true });
 }
 
 const FIG_SRC = { catalog: 'Maker’s figure (car list)', 'engine size': 'Estimate from engine size', manual: 'Set by the office' };
@@ -1955,7 +1988,8 @@ async function pageSettings(el) {
           <dl class="kv small"><dt>Last backup</dt><dd>${bk.lastOkUtc ? fmtDT(bk.lastOkUtc) : '<span class="chip warn">not yet</span>'}</dd>
             <dt>Result</dt><dd>${bk.lastResult ? esc(bk.lastResult) : '—'}</dd><dt>Saved in</dt><dd>${esc(bk.folder)}</dd></dl>
           <div class="form" style="margin-top:10px">
-            ${field('Copy folder (optional)', `<input id="bkFolder" placeholder="e.g. D:\\Backups\\FuelTrack or \\\\server\\share\\FuelTrack" value="${esc(bk.copyFolder || '')}">`, 'full')}
+            ${field('Off-site copy folder (OneDrive or Google Drive folder on this PC)', `<input id="bkFolder" placeholder="e.g. C:\\Users\\Faraz\\OneDrive - Tarahum\\FuelTrack backup" value="${esc(bk.copyFolder || '')}">`, 'full')}
+            <div class="full small muted">${tr('Choose a folder inside OneDrive or Google Drive on the server PC: the drive app then uploads each night\'s copy (database and photos) to the cloud. If the folder is missing, it shows on the Problems page.')}</div>
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button id="bkSave">Save folder</button><button class="primary" id="bkRun">Back up now</button></div></div>
           ${bk.files.length ? `<details style="margin-top:10px"><summary class="small">Backup files (${bk.files.length})</summary><ul class="small">${bk.files.map((f) => `<li>${esc(f.name)} · ${f.sizeMb} MB</li>`).join('')}</ul></details>` : ''}</div>` : ''}
         ${isAdmin() ? `<div class="card"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
@@ -2046,6 +2080,7 @@ async function pageSettings(el) {
     try { const r = await api('/api/admin/demo-data', { method }); S.people = null; toast(r.message, 'ok'); route(); }
     catch (e) { fail(e); btn.disabled = false; }
   };
+  if (isDev()) pushSettingsCard(el);   // v0.15
   if ($('#demoAdd')) $('#demoAdd').onclick = demoAction('POST', $('#demoAdd'));
   if ($('#demoDel')) $('#demoDel').onclick = demoAction('DELETE', $('#demoDel'), 'Remove all sample staff, cars, cards, trips and bills? Your real data is not touched.');
 }

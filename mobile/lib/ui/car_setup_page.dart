@@ -28,6 +28,8 @@ class _CarSetupPageState extends State<CarSetupPage> {
   late String _grade = widget.existing?['fuelGrade'] ?? 'Special95';
   late String _engine = (widget.existing?['engineLitres'] as num?)?.toStringAsFixed(1) ?? '';
   late String _cyl = (widget.existing?['cylinders'] as num?)?.toString() ?? '';
+  // v0.15 (agreed 24 Dec 2026): whose car it is
+  late String _own = const {'TarahumAssigned', 'TarahumPool'}.contains(widget.existing?['ownership']) ? '${widget.existing!['ownership']}' : 'Personal';
   static const _engines = ['1.0', '1.2', '1.3', '1.4', '1.5', '1.6', '1.8', '2.0', '2.2', '2.4', '2.5', '2.7', '2.8', '3.0', '3.3', '3.5', '3.6', '3.8',
     '4.0', '4.5', '4.6', '4.8', '5.0', '5.3', '5.6', '5.7', '6.2'];
   String _display = 'DigitalSegment';
@@ -151,6 +153,7 @@ class _CarSetupPageState extends State<CarSetupPage> {
         'year': int.tryParse(_year.text), 'fuelGrade': _grade,
         'tankCapacityLitres': double.tryParse(_tank.text) ?? 60, 'ratedLPer100Km': double.tryParse(_l100.text) ?? 8, 'cityFactor': null,
         'engineLitres': double.tryParse(_engine), 'cylinders': int.tryParse(_cyl),
+        'ownership': _own,
       };
       if (widget.existing == null) {
         await Api.post('/api/vehicles?id=$id', body);
@@ -181,6 +184,23 @@ class _CarSetupPageState extends State<CarSetupPage> {
       body: ListView(padding: const EdgeInsets.all(16), children: [
         const Text('Do this once. It helps the app read your odometer and calculate fuel correctly.', style: TextStyle(color: Brand.ink2)),
         const SizedBox(height: 16),
+        // v0.15: car type
+        const Text('Whose car is it?', style: TextStyle(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        SegmentedButton<String>(
+          segments: const [
+            ButtonSegment(value: 'Personal', label: Text('My own car'), icon: Icon(Icons.person_outline)),
+            ButtonSegment(value: 'TarahumAssigned', label: Text('Tarahum, mine'), icon: Icon(Icons.badge_outlined)),
+            ButtonSegment(value: 'TarahumPool', label: Text('Tarahum, shared'), icon: Icon(Icons.groups_outlined)),
+          ],
+          selected: {_own},
+          onSelectionChanged: (v) => setState(() => _own = v.first),
+        ),
+        Padding(padding: const EdgeInsets.only(top: 6, bottom: 12), child: Text(
+          _own == 'Personal' ? tr('Your own car: you get the allowance for recorded Tarahum trips.')
+              : _own == 'TarahumAssigned' ? tr('A Tarahum car given to you (others may also use it). No allowance. Home to office counts as personal.')
+              : tr('A Tarahum car anyone can take. Tap Take car with an odometer photo each time. No allowance.'),
+          style: const TextStyle(color: Brand.ink2, fontSize: 12.5))),
         TextField(controller: _plate, textCapitalization: TextCapitalization.characters, decoration: InputDecoration(labelText: tr('Plate number'), hintText: tr('DXB A 12345'))),
         const SizedBox(height: 10),
         Row(children: [

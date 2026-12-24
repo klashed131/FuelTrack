@@ -40,6 +40,27 @@ class FtVision {
 
   /// v0.13.52 (iPhone): wake the app again after it was closed, when the phone moves (working-hours recording).
   /// Returns the location permission: "Always", "WhenInUse", "Denied" or "NotDetermined".
+  /// v0.15: drives (phone in a vehicle) from the motion sensor between two times. iPhone only; empty elsewhere.
+  static Future<List<(DateTime, DateTime)>> motionDrives(DateTime from, DateTime to) async {
+    try {
+      final r = await _channel.invokeMethod<List>('motionDrives', {'fromMs': from.millisecondsSinceEpoch.toDouble(), 'toMs': to.millisecondsSinceEpoch.toDouble()});
+      return (r ?? []).map((e) {
+        final m = Map<String, dynamic>.from(e as Map);
+        return (DateTime.fromMillisecondsSinceEpoch((m['from'] as num).toInt()), DateTime.fromMillisecondsSinceEpoch((m['to'] as num).toInt()));
+      }).toList();
+    } catch (_) { return []; }
+  }
+
+  /// v0.15: this phone's Apple push token, or null (the build has no push entitlement yet, or the user said no)
+  static Future<String?> pushToken() async {
+    try { return await _channel.invokeMethod<String>('pushToken'); } catch (_) { return null; }
+  }
+
+  /// v0.15: iPhone Low Power Mode is on (location after the app is closed is slowed down). False elsewhere.
+  static Future<bool> lowPower() async {
+    try { return await _channel.invokeMethod<bool>('lowPower') ?? false; } catch (_) { return false; }
+  }
+
   static Future<String> dutyWake(bool on) async {
     try { return await _channel.invokeMethod<String>('dutyWake', {'on': on}) ?? 'NotDetermined'; } catch (_) { return 'NotDetermined'; }
   }

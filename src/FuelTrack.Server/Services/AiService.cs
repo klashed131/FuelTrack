@@ -643,15 +643,15 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     }
 
     // ================================================================== v0.13: Tarahum AI checks of photos
-    public record OdometerRead(double? Km, string Status, string? Note);
+    public record OdometerRead(double? Km, string Status, string? Note, bool? ShowsOdometer = null);
 
     /// <summary>Reads the odometer (total distance) from a dashboard photo. Status: Read | Unreadable | Suspicious.
     /// The saved value is NOT given to the AI, so it reads the photo without being led.</summary>
     public async Task<OdometerRead?> ReadOdometerAsync(byte[] jpeg, int? digits, CancellationToken ct = default)
     {
         var schema = Schema("""
-            {"type":"object","required":["odometerKm","readable","realDashboard","note"],"properties":{
-              "odometerKm":{"type":["number","null"]},"readable":{"type":"boolean"},"realDashboard":{"type":"boolean"},
+            {"type":"object","required":["odometerKm","readable","realDashboard","showsOdometer","note"],"properties":{
+              "odometerKm":{"type":["number","null"]},"readable":{"type":"boolean"},"realDashboard":{"type":"boolean"},"showsOdometer":{"type":"boolean"},
               "unit":{"type":["string","null"]},"note":{"type":"string"}}}
             """);
         var json = await AskAsync($"""
@@ -663,6 +663,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             realDashboard: false ONLY if this is clearly a photo of a phone or computer screen, a paper printout or another photo
             (you can see a phone/monitor frame, screen pixels or moiré, paper edges). Many cars have digital LCD / TFT instrument
             clusters: those ARE real dashboards (realDashboard true). Glare, reflections or a blurry photo are not reasons for false.
+            showsOdometer: false when there is no vehicle instrument cluster / odometer in the photo at all (e.g. clothes, a seat,
+            the floor, a wall, a hand) - true when an instrument cluster is visible, even if it is blurry or hard to read.
             unit: "km" or "mi" if shown. note: one short English line (what you read, or why not).
             """, schema, false, ct, [(jpeg, "image/jpeg")]);
         if (json is not JsonElement j) return null;
@@ -671,7 +673,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         double? km = j.TryGetProperty("odometerKm", out var k) && k.ValueKind == JsonValueKind.Number ? k.GetDouble() : null;
         if (Str(j, "unit") == "mi" && km is double mi) km = Math.Round(mi * 1.609344);
         // v0.13.7: a reading is kept even when the photo looks suspicious (the office still gets the warning)
-        return new OdometerRead(readable ? km : null, !real ? "Suspicious" : readable && km is not null ? "Read" : "Unreadable", Str(j, "note"));
+        bool? shows = j.TryGetProperty("showsOdometer", out var so) && so.ValueKind is JsonValueKind.True or JsonValueKind.False ? so.GetBoolean() : null;
+        return new OdometerRead(readable ? km : null, !real ? "Suspicious" : shows == false ? "NoOdometer" : readable && km is not null ? "Read" : "Unreadable", Str(j, "note"), shows);
     }
 
     public record ReceiptRead(bool IsFuelReceipt, string? Station, string? ReceiptNo, string? DateTime, string? Grade, double? Litres,
@@ -702,7 +705,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Str(j, "station"), Str(j, "receiptNo"), Str(j, "dateTime"), Str(j, "grade"), Num("litres"), Dm("pricePerLitre"), Dm("totalAed"), Str(j, "note"));
     }
 
-    public record RegistrationRead(string? PlateNo, string? Emirate, string? Make, string? Model, int? Year, string? Expiry, string? Note);
+    public record RegistrationRead(string? PlateNo, string? Emirate, string? Make, string? Model, int? Year, string? Expiry, string? Note, bool? OwnedByTarahum = null);
 
     /// <summary>Reads a UAE vehicle registration card (Mulkiya): plate, emirate, make, model, year, expiry. Vehicle data only.</summary>
     public async Task<RegistrationRead?> ReadRegistrationAsync(byte[] jpeg, CancellationToken ct = default)
@@ -710,15 +713,18 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var schema = Schema("""
             {"type":"object","required":["note"],"properties":{"plateNo":{"type":["string","null"]},"emirate":{"type":["string","null"]},
               "make":{"type":["string","null"]},"model":{"type":["string","null"]},"year":{"type":["integer","null"]},
-              "expiry":{"type":["string","null"]},"note":{"type":"string"}}}
+              "expiry":{"type":["string","null"]},"ownedByTarahum":{"type":["boolean","null"]},"note":{"type":"string"}}}
             """);
         var json = await AskAsync("""
             This is a UAE vehicle registration card (Mulkiya). Read only the vehicle details: plateNo (plate code and number as printed,
             e.g. "C 40112"), emirate, make, model, year (model year), expiry (YYYY-MM-DD). Do not return names or ID numbers of people.
+            ownedByTarahum: true if the registered owner is Tarahum Charity Foundation (English or Arabic تراحم), false if it is
+            anyone else, null if the owner can't be read (do not return the owner's name).
             Use null for anything you cannot read. note: one short English line.
             """, schema, false, ct, [(jpeg, "image/jpeg")], fast: true);
         if (json is not JsonElement j) return null;
-        return new RegistrationRead(Str(j, "plateNo"), Str(j, "emirate"), Str(j, "make"), Str(j, "model"), Int(j, "year"), Str(j, "expiry"), Str(j, "note"));
+        bool? tarahum = j.TryGetProperty("ownedByTarahum", out var ot) && ot.ValueKind is JsonValueKind.True or JsonValueKind.False ? ot.GetBoolean() : null;
+        return new RegistrationRead(Str(j, "plateNo"), Str(j, "emirate"), Str(j, "make"), Str(j, "model"), Int(j, "year"), Str(j, "expiry"), Str(j, "note"), tarahum);
     }
 
     /// <summary>A short summary of a collection day for its report, in English and Arabic (from the day's figures, no photos).</summary>
@@ -868,9 +874,15 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             var end = text.LastIndexOf('}');
             if (start < 0 || end <= start) return null;
             using var doc = JsonDocument.Parse(text[start..(end + 1)]);
+            ProblemLog.Current?.Resolve("ai-claude");
             return doc.RootElement.Clone();
         }
-        catch (Exception ex) { log.LogWarning(ex, "AI request failed"); return null; }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "AI request failed");
+            ProblemLog.Current?.Report("ai-claude", "AI", "Tarahum AI (Claude) is not answering", ProblemLog.Detail(ex) + " - check the Claude key and credit in Settings.", "#/settings", "Error");   // v0.15
+            return null;
+        }
     }
 
     /// <summary>Why the last Gemini request failed (for messages), or null.</summary>
@@ -1119,6 +1131,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         catch (Exception ex)
         {
             log.LogWarning(ex, "Gemini request failed");
+            ProblemLog.Current?.Report("ai-gemini", "AI", "Gemini is not answering", ProblemLog.Detail(ex), "#/settings", "Error");   // v0.15
             return (false, "", 0, ex.Message);
         }
     }

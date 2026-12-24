@@ -59,6 +59,13 @@ builder.Services.AddScoped<AgreementService>();
 builder.Services.AddScoped<FuelAccountService>();
 builder.Services.AddScoped<FuelStatementService>();   // v0.14.0
 builder.Services.AddScoped<DataCleanupService>();   // v0.14.2
+builder.Services.AddSingleton<ProblemLog>();   // v0.15
+builder.Services.AddScoped<CarCustodyService>();   // v0.15
+builder.Services.AddSingleton<PushService>();   // v0.15
+builder.Services.AddScoped<RoutePlanner>();   // v0.15
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PushService>());
+builder.Services.AddHttpClient("push");
+builder.Services.AddHostedService<HealthMonitor>();   // v0.15
 builder.Services.AddScoped<ReportService>();
 builder.Services.AddScoped<DemoDataService>();
 builder.Services.AddScoped<CardStatusService>();

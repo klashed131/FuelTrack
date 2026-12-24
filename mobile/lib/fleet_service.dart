@@ -7,10 +7,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:ft_vision/ft_vision.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:image/image.dart' as img;
 import 'api.dart';
 import 'app_state.dart';
 import 'db.dart';
 import 'i18n.dart';
+import 'drive_detector.dart';
 
 class FleetService extends ChangeNotifier {
   static final FleetService I = FleetService._();
@@ -38,6 +40,8 @@ class FleetService extends ChangeNotifier {
   // ------------------------------------------------------------ v0.13.52 working hours (fleet drivers)
   /// Today's working-hours window from the server ({date, fromUtc, toUtc}) - only for a fleet driver with donors today.
   Map<String, dynamic>? duty;
+  /// v0.15: the person signed clause 7.1A (drive reminders from the motion sensor)
+  bool driveReminders = false;
   /// Location permission as iOS reports it ("Always" is needed to carry on after the app is closed).
   String locationPermission = '';
   final List<Map<String, dynamic>> _dutyOut = [];
@@ -56,7 +60,9 @@ class FleetService extends ChangeNotifier {
     final need = recording || dutyNow;
     if (need && _sub == null) await _startStream();
     if (!need && _sub != null) { await _sendDuty(); await _stopStream(); }
-    if (Platform.isIOS) locationPermission = await FtVision.dutyWake(role == 'Driver' && (dutyToday || recording));
+    // v0.15: also while the person has a Tarahum car (work hours)
+    // v0.15: also while the person has a Tarahum car (work hours), and to wake the drive reminders (no location is kept for those)
+    if (Platform.isIOS) locationPermission = await FtVision.dutyWake(((role == 'Driver' || duty?['kind'] == 'custody') && (dutyToday || recording)) || DriveDetector.wantWake);
     _dutyStart?.cancel();
     if (dutyToday && !need) {
       final from = DateTime.tryParse('${duty!['fromUtc']}');
@@ -156,6 +162,7 @@ class FleetService extends ChangeNotifier {
     if (ob is List) _outbox..clear()..addAll(ob.map((e) => Map<String, dynamic>.from(e as Map)));
     final k = await LocalDb.get('fleet_km');
     if (k is num) kmToday = k.toDouble();
+    driveReminders = await LocalDb.get('drive_reminders') == true;   // v0.15
     final du = await LocalDb.get('fleet_duty');
     if (du is Map) duty = Map<String, dynamic>.from(du);
     final dob = await LocalDb.get('fleet_duty_out');
@@ -176,6 +183,8 @@ class FleetService extends ChangeNotifier {
       final wasRecording = recording;
       day = a is Map ? Map<String, dynamic>.from(a) : null;
       await LocalDb.put('fleet_day', day);
+      driveReminders = r['driveReminders'] == true;
+      await LocalDb.put('drive_reminders', driveReminders);
       final du = r['duty'];
       duty = du is Map ? Map<String, dynamic>.from(du) : null;
       await LocalDb.put('fleet_duty', duty);
@@ -303,9 +312,16 @@ class FleetService extends ChangeNotifier {
 
   /// One photo of the items: the groups found (or one empty group to fill in when the AI is not set up).
   /// (AI set up, the groups found, why they were not recognised when that happened)
-  Future<(bool, List<Map<String, dynamic>>, String?)> itemPhoto(String jobId, String photoPath, String photoId, {String? focus, String? live}) async {
-    final r = Map<String, dynamic>.from(await Api.multipart('/api/fleet/jobs/$jobId/items/photo',
-        {'photoId': photoId, if (focus != null && focus.isNotEmpty) 'focus': focus, if (live != null && live.isNotEmpty) 'live': live}, photoPath, field: 'photo') as Map);
+  Future<(bool, List<Map<String, dynamic>>, String?)> itemPhoto(String jobId, String photoPath, String photoId,
+      {String? focus, String? live, String? capUtc, double? capLat, double? capLng}) async {
+    // v0.15: a small preview (360 px) goes with the photo, so lists in the portal and the app load fast
+    List<int>? thumb;
+    try { thumb = await compute(makeThumb, await File(photoPath).readAsBytes()); } catch (_) {}
+    final r = Map<String, dynamic>.from(await Api.multipart('/api/fleet/jobs/$jobId/items/photo', {
+      'photoId': photoId, if (focus != null && focus.isNotEmpty) 'focus': focus, if (live != null && live.isNotEmpty) 'live': live,
+      // v0.15: when and where the photo was taken, so it is saved under the donor the team was really at
+      if (capUtc != null) 'capUtc': capUtc, if (capLat != null) 'capLat': '$capLat', if (capLng != null) 'capLng': '$capLng',
+    }, photoPath, field: 'photo', bytes: thumb == null ? null : {'thumb': thumb}) as Map);
     return (r['aiReady'] == true, (r['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList(), r['aiMessage'] as String?);
   }
 
@@ -436,4 +452,12 @@ class FleetService extends ChangeNotifier {
       _sending = false;
     }
   }
+}
+
+/// v0.15: a small JPEG preview of a photo (runs in the background so the screen stays smooth)
+List<int>? makeThumb(List<int> bytes) {
+  final im = img.decodeImage(Uint8List.fromList(bytes));
+  if (im == null) return null;
+  final small = im.width >= im.height ? img.copyResize(im, width: 360) : img.copyResize(im, height: 360);
+  return img.encodeJpg(small, quality: 70);
 }

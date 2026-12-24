@@ -42,6 +42,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<FleetReport> FleetReports => Set<FleetReport>();
     public DbSet<FleetFuelFill> FleetFuelFills => Set<FleetFuelFill>();
     public DbSet<FleetUnload> FleetUnloads => Set<FleetUnload>();
+    public DbSet<SystemProblem> SystemProblems => Set<SystemProblem>();
+    public DbSet<VehicleCustody> VehicleCustodies => Set<VehicleCustody>();
+    public DbSet<PushDevice> PushDevices => Set<PushDevice>();
+    public DbSet<TrackerPoint> TrackerPoints => Set<TrackerPoint>();
+    public DbSet<TrackerImport> TrackerImports => Set<TrackerImport>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -159,6 +164,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FleetPoint>(e => e.HasIndex(x => new { x.DayId, x.Utc }));
         b.Entity<FleetDutyPoint>(e => e.HasIndex(x => new { x.EmployeeId, x.Utc }));
         b.Entity<FleetUnload>(e => { e.HasIndex(x => x.DayId); e.Property(x => x.FuelAed).HasPrecision(12, 2); });
+        b.Entity<TrackerPoint>(e => { e.HasIndex(x => new { x.Plate, x.Utc }).IsUnique(); e.Property(x => x.Plate).HasMaxLength(20); });
+        b.Entity<PushDevice>(e => { e.HasIndex(x => x.Token).IsUnique(); e.Property(x => x.Token).HasMaxLength(200); });
+        b.Entity<VehicleCustody>(e => e.HasIndex(x => new { x.VehicleId, x.TakenUtc }));
+        b.Entity<SystemProblem>(e => { e.HasIndex(x => new { x.Key, x.ResolvedUtc }); e.Property(x => x.Key).HasMaxLength(200); e.Property(x => x.Title).HasMaxLength(300); });
         b.Entity<FuelSettlement>(e => { e.HasIndex(x => new { x.EmployeeId, x.Utc }); e.Property(x => x.Aed).HasPrecision(12, 2); });
         b.Entity<TopUpRequest>(e => e.Property(x => x.OwedAed).HasPrecision(12, 2));
         b.Entity<FleetStop>(e => e.HasIndex(x => x.DayId));

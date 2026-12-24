@@ -68,6 +68,20 @@ Future<OdometerCapture?> _aiCheck(BuildContext context, OdometerCapture cap, int
   } catch (_) {}
   if (skipped || !context.mounted) return cap;
   nav.pop();
+  // v0.15: the photo shows no odometer at all (e.g. a seat or clothes): retake, or keep the typed number for the office to check
+  if (r?['showsOdometer'] == false) {
+    final c = await showDialog<String>(context: context, barrierDismissible: false, builder: (_) => AlertDialog(
+      icon: const Icon(Icons.no_photography_outlined, color: Colors.red, size: 36),
+      title: Text(tr('No odometer in this photo')),
+      content: Text(tr('Tarahum AI cannot see the odometer in this photo. Take the photo of the odometer, so the km can be checked.')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, 'keep'), child: Text(tr('Keep it (the office will check)'))),
+        FilledButton(onPressed: () => Navigator.pop(context, 'retake'), child: Text(tr('Retake'))),
+      ],
+    ));
+    if (c != 'keep') return null;
+    return cap;
+  }
   final ai = (r?['km'] as num?)?.toDouble();
   if (r?['ok'] != true || ai == null || (ai - cap.confirmed).abs() <= 1) return cap;
   final f = NumberFormat('#,##0');

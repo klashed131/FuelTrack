@@ -20,6 +20,21 @@ public class AgreementService(AppDbContext db, FileStorage files, AuditService a
     public const string FormTitleEn = "Own Car, Fuel Card and Location Agreement";
     public const string FormTitleAr = "اتفاقية استخدام السيارة الخاصة وبطاقة الوقود والموقع";
 
+    // v0.15 (agreed with Faraz Moula, 24 Dec 2026): consent for location in work hours with a Tarahum car and drive reminders
+    public const string WorkHoursKey = "Agreement.WorkHoursVersion";
+    public const string Clause71AEn = "7.1A Work hours and Tarahum cars. While the Employee has a Tarahum car (from Take car to Return car), Tarahum also records the Employee's location during working hours (07:00 to 16:00, Monday to Friday) to account for the car and its fuel. On working days the app may use the phone's motion sensor to notice driving without a recorded trip and remind the Employee to record it; this reminder stays on the phone and no location is recorded for it. On days off the app only reminds the Employee, from the motion sensor, to record any trip made for Tarahum; nothing is recorded or sent.";
+    public const string Clause71AAr = "7.1أ ساعات العمل وسيارات تراحم. أثناء وجود سيارة تابعة لتراحم مع الموظف (من «استلام السيارة» إلى «إعادة السيارة»)، تسجّل تراحم أيضاً موقع الموظف خلال ساعات العمل (من 07:00 إلى 16:00، من الاثنين إلى الجمعة) لحساب استخدام السيارة ووقودها. في أيام العمل قد يستخدم التطبيق مستشعر الحركة في الهاتف لملاحظة القيادة دون رحلة مسجّلة وتذكير الموظف بتسجيلها؛ يبقى هذا التذكير على الهاتف ولا يُسجَّل له أي موقع. في أيام الإجازة يكتفي التطبيق بتذكير الموظف، اعتماداً على مستشعر الحركة، بتسجيل أي رحلة قام بها لصالح تراحم؛ ولا يُسجَّل أو يُرسَل شيء.";
+    public const string Statement71AEn = "I consent to Tarahum recording my location in working hours while I have a Tarahum car, and to the app using the phone's motion sensor to remind me to record trips, as clause 7.1A describes.";
+    public const string Statement71AAr = "أوافق على تسجيل تراحم لموقعي خلال ساعات العمل أثناء وجود سيارة تابعة لتراحم معي، وعلى استخدام التطبيق لمستشعر الحركة في الهاتف لتذكيري بتسجيل الرحلات، وفق البند 7.1أ.";
+
+    /// <summary>True when the version with clause 7.1A is published and this person has signed it (or a later one).</summary>
+    public async Task<bool> WorkHoursConsentAsync(Guid employeeId, CancellationToken ct = default)
+    {
+        var row = await db.AppSettings.AsNoTracking().Where(x => x.Key == WorkHoursKey).Select(x => x.Value).FirstOrDefaultAsync(ct);
+        if (!int.TryParse(row, out var v)) return false;
+        return await db.AgreementSignatures.AsNoTracking().AnyAsync(s => s.EmployeeId == employeeId && s.VersionNo >= v, ct);
+    }
+
     /// <summary>Everyone signs except the built-in system (developer) account.</summary>
     public static bool AppliesTo(Employee e) => e.Role != UserRole.Developer;
 

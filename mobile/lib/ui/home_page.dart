@@ -1,3 +1,7 @@
+import 'detected_drives_card.dart';
+import '../drive_detector.dart';
+import 'phone_health_banner.dart';
+import 'tarahum_car_card.dart';
 import 'dart:async';
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
@@ -19,6 +23,8 @@ import '../i18n.dart';
 import 'reimbursement_page.dart';
 import 'allowance_page.dart';
 import 'my_trips_page.dart';
+import 'dart:io';
+import 'package:ft_vision/ft_vision.dart';
 import '../api.dart';
 import '../app_update.dart';
 import 'portal_page.dart';
@@ -66,6 +72,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     TripService.I.addListener(_refresh);
     AppUpdate.I.check(force: true);
+    DriveDetector.I.load().then((_) => DriveDetector.I.check());   // v0.15
+    _registerPush();
     AppState.I.addListener(_refresh);
     _loadRecent();
     _sync(quiet: true);
@@ -80,6 +88,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
+  /// v0.15: push notifications (work once the app is installed from TestFlight with the Apple Developer account)
+  static bool _pushDone = false;
+  Future<void> _registerPush() async {
+    if (_pushDone || !Platform.isIOS) return;
+    _pushDone = true;
+    final t = await FtVision.pushToken();
+    if (t != null && t.isNotEmpty) { try { await Api.post('/api/push/register', {'token': t, 'platform': 'ios'}); } catch (_) {} }
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -92,7 +109,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) { _sync(quiet: true); AppState.I.refreshInbox(); AppUpdate.I.check(); }
+    if (state == AppLifecycleState.resumed) { _sync(quiet: true); AppState.I.refreshInbox(); AppUpdate.I.check(); DriveDetector.I.check(); }
   }
 
   void _refresh() { if (mounted) setState(() {}); }
@@ -232,12 +249,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ]),
           ),
           const UpdateBanner(),
+          const PhoneHealthBanner(),   // v0.15
+          const DetectedDrivesCard(),   // v0.15: drives with no trip recorded
           const FleetHomeCard(),
           if (!t.running) ...[
             MonthUsageCard(month: DateFormat('yyyy-MM').format(DateTime.now()), employeeId: '${s.me?['id'] ?? ''}'),
             const SizedBox(height: 14),
           ],
           const PlaceSuggestCard(),
+          TarahumCarCard(onChanged: _loadExtras),   // v0.15: take / return a Tarahum car
           KeyedSubtree(key: AppTour.keys['start'], child: t.running ? _runningCard(t) : _startCard()),
           const SizedBox(height: 14),
           if (_fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: FuelStatementCard(s: _fuel!)), const SizedBox(height: 14)],

@@ -424,6 +424,8 @@ async function pageAgreements(el) {
     const v = await api('/api/onboarding/agreement');
     modal(`Publish version ${v.versionNo + 1}.0`, `
       <p class="notice warn">Publishing a new version asks every employee to read and sign it again at their next sign-in.</p>
+      ${v.bodyEn.includes('7.1A') ? '' : `<div class="notice" style="margin-bottom:10px"><b>${tr('Location update (v0.15)')}</b>: ${tr('Tarahum cars (location in work hours while someone has the car) and drive reminders from the motion sensor need clause 7.1A and its statement. Add them, read them, then publish. They only start for each person after they sign.')}
+        <div style="margin-top:8px"><button type="button" class="sm" id="add71a">${tr('Add clause 7.1A and its statement')}</button></div></div>`}
       <div class="form">
         ${field('Agreement text (English)', `<textarea name="bodyEn" rows="12" data-noi18n>${esc(v.bodyEn)}</textarea>`, 'full')}
         ${field('Agreement text (Arabic)', `<textarea name="bodyAr" rows="12" dir="rtl" data-noi18n>${esc(v.bodyAr)}</textarea>`, 'full')}
@@ -433,6 +435,18 @@ async function pageAgreements(el) {
         const r = await api('/api/onboarding/agreement', { method: 'POST', body: readForm(m) });
         toast(`Version ${r.versionNo}.0 published`, 'ok'); close(); route();
       } }], { wide: true });
+    const add = $('#add71a');
+    if (add) add.onclick = async () => {
+      const u = await api('/api/onboarding/agreement/location-update');
+      const put = (name, text, after) => { const t = $(`textarea[name=${name}]`); if (!t || t.value.includes(text.slice(0, 20))) return;
+        const i = after ? t.value.indexOf(after) : -1;
+        if (i >= 0) { const end = t.value.indexOf('\n\n', i); t.value = end >= 0 ? t.value.slice(0, end) + '\n\n' + text + t.value.slice(end) : t.value + '\n\n' + text; }
+        else t.value = t.value.trimEnd() + '\n\n' + text; };
+      put('bodyEn', u.clauseEn, '7.1 '); put('bodyAr', u.clauseAr, '7.1 ');
+      const st = (name, text) => { const t = $(`textarea[name=${name}]`); if (t && !t.value.includes(text.slice(0, 20))) t.value = t.value.trimEnd() + '\n' + text; };
+      st('statementsEn', u.statementEn); st('statementsAr', u.statementAr);
+      add.disabled = true; add.textContent = tr('Added - read it, then publish');
+    };
   };
 }
 

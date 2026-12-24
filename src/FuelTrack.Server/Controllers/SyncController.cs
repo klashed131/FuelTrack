@@ -37,7 +37,9 @@ public class SyncController(
     {
         var me = User.UserId();
         var errors = new List<string>();
-        var myVehicles = await db.Vehicles.Where(v => v.EmployeeId == me).Select(v => v.Id).ToListAsync(ct);
+        // v0.15: plus the Tarahum cars this person has had (taken with Take car), so their trips and bills are accepted
+        var myVehicles = await db.Vehicles.Where(v => v.EmployeeId == me).Select(v => v.Id)
+            .Union(db.VehicleCustodies.Where(c => c.EmployeeId == me).Select(c => c.VehicleId)).Distinct().ToListAsync(ct);
         var myCards = await db.FuelCards.Where(c => c.AssignedEmployeeId == me).Select(c => c.Id).ToListAsync(ct);
 
         // 1. Odometer readings first (trips refer to them)
@@ -151,6 +153,8 @@ public class SyncController(
             {   // v0.13.5: the trip is saved; its calculation is retried later instead of blocking the upload
                 errors.Add($"Trip {t.Id}: saved, calculation will be retried ({ex.GetBaseException().Message})");
                 db.ChangeTracker.Clear();
+                await HttpContext.RequestServices.GetRequiredService<ProblemLog>().ReportAsync($"trip-calc:{t.Id}", "Trips",
+                    $"Trip {t.StartUtc.AddHours(4):dd MMM HH:mm} could not be calculated", ProblemLog.Detail(ex), $"#/trips?id={t.Id}", "Error");   // v0.15
                 continue;
             }
             tripResults.Add(new TripResultDto(t.Id, t.FinalDistanceKm, t.DistanceSource, t.EstimatedLitres, t.EstimatedCostAed, t.ReviewStatus,
@@ -211,13 +215,14 @@ public class SyncController(
         var s = await settings.GetAsync();
         var emp = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == me, ct);
 
-        var vehicles = await db.Vehicles.AsNoTracking().Where(v => v.EmployeeId == me && v.IsActive)
+        var vehicles = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.EmployeeId == me
+                || db.VehicleCustodies.Any(c => c.VehicleId == v.Id && c.EmployeeId == me && c.ReturnedUtc == null)))   // v0.15: a Tarahum car taken now
             .Select(v => new VehicleDto(v.Id, v.PlateNumber, v.Make, v.Model, v.Year, v.FuelGrade, v.TankCapacityLitres,
                 v.RatedLPer100Km, v.LearnedLPer100Km, v.LastOdometerKm, v.OdometerDisplayType, v.OdometerDigitCount,
                 v.OdoRegionX, v.OdoRegionY, v.OdoRegionW, v.OdoRegionH, v.OdometerReferencePhoto != null,
                 Math.Round(v.RatedLPer100Km * v.CityFactor, 2),
                 v.FigureSourceNote ?? (v.StartingFigureSource == "catalog" ? "Maker's figure from the car list" : v.StartingFigureSource == "engine size" ? "Estimate from engine size" : null),
-                v.CityFactor))
+                v.CityFactor, v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool" ? v.Ownership : "Personal"))
             .ToListAsync(ct);
 
         var cards = new List<CardDto>();

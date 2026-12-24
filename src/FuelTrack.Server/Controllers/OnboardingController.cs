@@ -190,6 +190,15 @@ public class OnboardingController(AppDbContext db, AgreementService agreements, 
 
     public record PublishRequest(string BodyEn, string BodyAr, string StatementsEn, string StatementsAr);
 
+    /// <summary>v0.15: the wording to add for work-hours location (Tarahum cars) and drive reminders, to review and publish.</summary>
+    [HttpGet("agreement/location-update")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public IActionResult LocationUpdate() => Ok(new
+    {
+        clauseEn = AgreementService.Clause71AEn, clauseAr = AgreementService.Clause71AAr,
+        statementEn = AgreementService.Statement71AEn, statementAr = AgreementService.Statement71AAr,
+    });
+
     [HttpGet("agreement")]
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> Agreement(CancellationToken ct)
@@ -215,6 +224,13 @@ public class OnboardingController(AppDbContext db, AgreementService agreements, 
             PublishedUtc = DateTime.UtcNow, PublishedById = User.UserId(), IsCurrent = true
         };
         db.AgreementVersions.Add(v);
+        // v0.15: a version with clause 7.1A (location in work hours / Tarahum cars, motion-only reminders) turns those on for the people who sign it
+        if (v.BodyEn.Contains("7.1A"))
+        {
+            var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == AgreementService.WorkHoursKey, ct);
+            if (row is null) db.AppSettings.Add(new AppSetting { Key = AgreementService.WorkHoursKey, Value = v.VersionNo.ToString() });
+            else row.Value = v.VersionNo.ToString();
+        }
         audit.Log(User.UserId(), "AgreementPublished", nameof(AgreementVersion), v.Id, $"v{v.VersionNo}");
         audit.Notify(null, UserRole.Employee, "New agreement version",
             $"Version {v.VersionNo}.0 of the staff agreement was published. Please read and sign it when you next open FuelTrack.", "/");
@@ -416,7 +432,9 @@ public class AllowanceController(AppDbContext db, AccessService access, AuditSer
         var trips = await db.Trips.AsNoTracking()
             .Where(t => employeeIds.Contains(t.EmployeeId) && t.StartUtc < endUtc && t.Status != TripStatus.Active)
             .Select(t => new { t.Id, t.EmployeeId, t.StartUtc, t.Status, km = t.FinalDistanceKm ?? 0, t.Purpose, t.IsManual, t.AllowanceMonth,
-                open = db.Flags.Any(f => f.TripId == t.Id && f.Status == FlagStatus.Open && f.Severity != FlagSeverity.Info) })
+                open = db.Flags.Any(f => f.TripId == t.Id && f.Status == FlagStatus.Open && f.Severity != FlagSeverity.Info),
+                // v0.15 (agreed 24 Dec 2026): no allowance for trips in a Tarahum car
+                tarahumCar = db.Vehicles.Any(v => v.Id == t.VehicleId && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")) })
             .OrderBy(t => t.StartUtc).ToListAsync(ct);
         var list = new List<TripCheck>();
         foreach (var day in trips.GroupBy(t => (t.EmployeeId, t.StartUtc.AddHours(4).Date)))
@@ -426,6 +444,7 @@ public class AllowanceController(AppDbContext db, AccessService access, AuditSer
             {
                 string state, reason;
                 if (t.AllowanceMonth is not null) { state = "paid"; reason = $"Approved in {t.AllowanceMonth}"; counted++; }
+                else if (t.tarahumCar) { state = "not_eligible"; reason = "Tarahum car: no allowance"; }
                 else if (t.Status == TripStatus.Cancelled) { state = "not_eligible"; reason = t.IsManual ? "Missed trip not approved by the manager" : "Trip cancelled"; }
                 else if (t.Status == TripStatus.PendingApproval) { state = "waiting"; reason = "Missed trip waiting for manager approval"; }
                 else if (t.km < MinKm) { state = "not_eligible"; reason = $"Shorter than {MinKm:0} km ({t.km:0.0} km)"; }

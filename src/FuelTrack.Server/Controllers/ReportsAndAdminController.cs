@@ -683,7 +683,11 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
             v.RatedLPer100Km, v.CityFactor, v.LearnedLPer100Km, v.LastOdometerKm, v.OdometerDisplayType, v.OdometerDigitCount,
             HasOdometerProfile = v.OdoRegionW > 0, v.IsActive,
             // v0.12: the figure every calculation uses, where it comes from, and the bills' check
-            FigureLPer100Km = Math.Round(v.RatedLPer100Km * v.CityFactor, 2), v.StartingFigureSource, v.FigureSourceNote, v.MeasuredLPer100Km, v.MeasuredKm
+            FigureLPer100Km = Math.Round(v.RatedLPer100Km * v.CityFactor, 2), v.StartingFigureSource, v.FigureSourceNote, v.MeasuredLPer100Km, v.MeasuredKm,
+            // v0.15: car type, the owner on the registration card, who has a Tarahum car now
+            ownership = v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool" ? v.Ownership : "Personal", v.RegisteredOwner,
+            holder = db.VehicleCustodies.Where(c => c.VehicleId == v.Id && c.ReturnedUtc == null).OrderByDescending(c => c.TakenUtc)
+                .Select(c => db.Employees.Where(e => e.Id == c.EmployeeId).Select(e => e.FullName).FirstOrDefault()).FirstOrDefault()
         }).ToListAsync(ct));
 
     /// <summary>Add a car for an employee (the employee can also add their own car from the app).</summary>
@@ -741,6 +745,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         if (figureChanged && !newModel && v.PlateNumber.Length > 0 && string.IsNullOrWhiteSpace(r.FigureSource))
             return "Say where the maker's figure comes from (for example the maker's specification sheet), so the figure can't be questioned.";
         v.EmployeeId = r.EmployeeId;
+        if (r.Ownership is "Personal" or "TarahumAssigned" or "TarahumPool") v.Ownership = r.Ownership;   // v0.15
         v.PlateNumber = r.PlateNumber.Trim().ToUpperInvariant();
         var modelChanged = v.Make != r.Make.Trim() || v.Model != r.Model.Trim();
         v.Make = r.Make.Trim(); v.Model = r.Model.Trim(); v.Year = r.Year; v.FuelGrade = r.FuelGrade;

@@ -52,6 +52,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             fleetRole = me.FleetRole.ToString(), office = IsOffice(me),
             activeDay = active is null ? null : await DayDtoAsync(active, false, ct),
             duty = await DutyAsync(me, ct),
+            // v0.15: drive reminders on the phone (motion sensor) - only after signing clause 7.1A
+            driveReminders = await HttpContext.RequestServices.GetRequiredService<AgreementService>().WorkHoursConsentAsync(me.Id, ct),
         });
     }
 
@@ -85,22 +87,33 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
 
     private async Task<object?> DutyAsync(Employee me, CancellationToken ct)
     {
-        if (me.FleetRole != FleetRole.Driver) return null;
         var d = Today();
-        if (!await db.FleetJobs.AsNoTracking().AnyAsync(j => j.Date == d && j.DriverId == me.Id, ct)) return null;
         var (from, to) = DutyWindow(d);
-        return new { date = d.ToString("yyyy-MM-dd"), fromUtc = from, toUtc = to };
+        if (me.FleetRole == FleetRole.Driver && await db.FleetJobs.AsNoTracking().AnyAsync(j => j.Date == d && j.DriverId == me.Id, ct))
+            return new { date = d.ToString("yyyy-MM-dd"), fromUtc = from, toUtc = to, kind = "fleet" };
+        // v0.15 (agreed 24 Dec 2026): someone who has a Tarahum car: location in work hours (Monday to Friday) while they have it
+        if (WorkDay(d) && await db.VehicleCustodies.AsNoTracking().AnyAsync(c => c.EmployeeId == me.Id && c.ReturnedUtc == null, ct)
+            && await HttpContext.RequestServices.GetRequiredService<AgreementService>().WorkHoursConsentAsync(me.Id, ct))
+            return new { date = d.ToString("yyyy-MM-dd"), fromUtc = from, toUtc = to, kind = "custody" };
+        return null;
     }
+
+    private static bool WorkDay(DateOnly d) => d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
 
     /// <summary>Working-hours points from the driver's phone. Points outside the window, or on a day without donors, are dropped.</summary>
     [HttpPost("duty/points")]
     public async Task<IActionResult> DutyPoints([FromBody] List<PointDto> points, CancellationToken ct)
     {
         var me = await MeAsync(ct);
-        if (me.FleetRole != FleetRole.Driver || points.Count == 0) return NoContent();
+        if (points.Count == 0) return NoContent();
         var dates = points.Select(p => DateOnly.FromDateTime(p.Utc.AddHours(4))).Distinct().ToList();
-        var ok = (await db.FleetJobs.AsNoTracking().Where(j => j.DriverId == me.Id && dates.Contains(j.Date)).Select(j => j.Date).Distinct().ToListAsync(ct)).ToHashSet();
-        var keep = points.Where(p => ok.Contains(DateOnly.FromDateTime(p.Utc.AddHours(4)))
+        var ok = me.FleetRole != FleetRole.Driver ? new HashSet<DateOnly>()
+            : (await db.FleetJobs.AsNoTracking().Where(j => j.DriverId == me.Id && dates.Contains(j.Date)).Select(j => j.Date).Distinct().ToListAsync(ct)).ToHashSet();
+        // v0.15: or while they had a Tarahum car (work days)
+        var consent = await HttpContext.RequestServices.GetRequiredService<AgreementService>().WorkHoursConsentAsync(me.Id, ct);
+        var held = !consent ? new() : await db.VehicleCustodies.AsNoTracking().Where(c => c.EmployeeId == me.Id).Select(c => new { c.TakenUtc, c.ReturnedUtc }).ToListAsync(ct);
+        bool Held(DateTime u) => WorkDay(DateOnly.FromDateTime(u.AddHours(4))) && held.Any(c => c.TakenUtc <= u && (c.ReturnedUtc == null || c.ReturnedUtc >= u));
+        var keep = points.Where(p => (ok.Contains(DateOnly.FromDateTime(p.Utc.AddHours(4))) || Held(p.Utc))
             && DutyWindow(DateOnly.FromDateTime(p.Utc.AddHours(4))) is var w && p.Utc >= w.from && p.Utc <= w.to).DistinctBy(p => p.Utc).ToList();
         if (keep.Count == 0) return NoContent();
         var lo = keep.Min(p => p.Utc); var hi = keep.Max(p => p.Utc);
@@ -461,8 +474,11 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var busy = done.Any(j => j.Status is FleetJobStatus.Arrived or FleetJobStatus.Loading);
         var from = busy ? done.First(j => j.Status is FleetJobStatus.Arrived or FleetJobStatus.Loading) : null;
         double la = from?.Lat ?? day.LastLat ?? s.OfficeLat, lo = from?.Lng ?? day.LastLng ?? s.OfficeLng;
-        var order = FleetCalc.OrderStops(la, lo, todo.Select(j => new StopPoint(j.Id, j.Lat, j.Lng)).ToList(),
-            string.Equals(r.Mode, "farthest", StringComparison.OrdinalIgnoreCase));
+        var order = string.Equals(r.Mode, "best", StringComparison.OrdinalIgnoreCase)   // v0.15: least driving with live traffic, back to the office
+            ? (await HttpContext.RequestServices.GetRequiredService<RoutePlanner>().BestOrderAsync(la, lo, s.OfficeLat, s.OfficeLng,
+                todo.Select(j => new StopPoint(j.Id, j.Lat, j.Lng)).ToList(), ct)).Order
+            : FleetCalc.OrderStops(la, lo, todo.Select(j => new StopPoint(j.Id, j.Lat, j.Lng)).ToList(),
+                string.Equals(r.Mode, "farthest", StringComparison.OrdinalIgnoreCase));
         var seq = 1;
         foreach (var j in done.OrderBy(j => j.DoneUtc ?? j.ArrivedUtc ?? DateTime.MaxValue)) j.Sequence = seq++;
         foreach (var jid in order) todo.First(j => j.Id == jid).Sequence = seq++;
@@ -686,6 +702,37 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         return Ok(await DayDtoAsync(day, false, ct));
     }
 
+    public record BestOrderRequest(string Date, Guid DriverId);
+
+    /// <summary>v0.15 (agreed 24 Dec 2026): the office puts a driver's donors for a date in the best order (least driving with
+    /// live traffic, from the office and back). Donors already visited keep their place.</summary>
+    [HttpPost("plan/best-order")]
+    public async Task<IActionResult> BestOrder([FromBody] BestOrderRequest r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var date = ParseDate(r.Date);
+        if (date is null) return BadRequest(new { message = "Choose a date." });
+        var jobs = await db.FleetJobs.Where(j => j.Date == date && j.DriverId == r.DriverId && j.Status != FleetJobStatus.Cancelled).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).ToListAsync(ct);
+        if (jobs.Count == 0) return BadRequest(new { message = "This driver has no donors that day." });
+        var s = await settings.GetAsync();
+        var done = jobs.Where(j => j.Status != FleetJobStatus.Pending).ToList();
+        var todo = jobs.Where(j => j.Status == FleetJobStatus.Pending).ToList();
+        var day = await db.FleetDays.AsNoTracking().Where(d => d.DriverId == r.DriverId && d.Status == FleetDayStatus.Active).OrderByDescending(d => d.StartUtc).FirstOrDefaultAsync(ct);
+        double la = day?.LastLat ?? s.OfficeLat, lo = day?.LastLng ?? s.OfficeLng;
+        var plan = await HttpContext.RequestServices.GetRequiredService<RoutePlanner>().BestOrderAsync(la, lo, s.OfficeLat, s.OfficeLng,
+            todo.Select(j => new StopPoint(j.Id, j.Lat, j.Lng)).ToList(), ct);
+        var seq = 1;
+        foreach (var j in done.OrderBy(j => j.DoneUtc ?? j.ArrivedUtc ?? DateTime.MaxValue)) j.Sequence = seq++;
+        foreach (var id in plan.Order) todo.First(j => j.Id == id).Sequence = seq++;
+        foreach (var j in todo) { j.LegStartUtc = null; j.LegPlannedKm = null; j.LegPlannedMinutes = null; j.LegRouteSource = null; j.LegFuelAed = null; }
+        audit.Log(me.Id, "FleetBestOrder", nameof(FleetJob), null, $"{r.Date}: {todo.Count} donors, {plan.Source}");
+        await db.SaveChangesAsync(ct);
+        if (day is not null) { var live = await db.FleetDays.FirstAsync(d => d.Id == day.Id, ct); await fleet.StartNextLegAsync(live, live.LastLat, live.LastLng, ct); await db.SaveChangesAsync(ct); }
+        return Ok(new { plan.Km, plan.Minutes, plan.Source, count = todo.Count,
+            order = plan.Order.Select(id => todo.First(j => j.Id == id).DonorName) });
+    }
+
     [HttpGet("days/{id:guid}/playback")]
     public async Task<IActionResult> Playback(Guid id, CancellationToken ct)
     {
@@ -693,7 +740,20 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (d is null || !IsOffice(me)) return NotFound();
         var pts = await db.FleetPoints.AsNoTracking().Where(p => p.DayId == id).OrderBy(p => p.Utc)
-            .Select(p => new { p.Utc, p.Lat, p.Lng, p.SpeedKmh, p.AccuracyM }).ToListAsync(ct);
+            .Select(p => new { p.Utc, p.Lat, p.Lng, p.SpeedKmh, AccuracyM = (double?)p.AccuracyM }).ToListAsync(ct);
+        // v0.15: the phone recorded (almost) nothing - use the van's GPS tracker (Falcon import) for that time, when there is one
+        var source = "phone";
+        if (pts.Count < 10)
+        {
+            var vanPlate = TrackerController.Digits(await db.FleetVehicles.AsNoTracking().Where(v => v.Id == d.VehicleId).Select(v => v.PlateNo).FirstOrDefaultAsync(ct));
+            var end = d.EndUtc ?? DateTime.UtcNow;
+            if (vanPlate is not null)
+            {
+                var tp = await db.TrackerPoints.AsNoTracking().Where(p => p.Plate == vanPlate && p.Utc >= d.StartUtc.AddMinutes(-5) && p.Utc <= end.AddMinutes(5)).OrderBy(p => p.Utc)
+                    .Select(p => new { p.Utc, p.Lat, p.Lng, p.SpeedKmh, AccuracyM = (double?)null }).ToListAsync(ct);
+                if (tp.Count > pts.Count) { pts = tp; source = "tracker"; }
+            }
+        }
         // v0.14.2: drop poor fixes (over 80 m accuracy) and points that jump faster than a van can drive
         var good = pts.Where(p => p.AccuracyM is null || p.AccuracyM <= 80).ToList();
         var clean = new List<(DateTime Utc, double Lat, double Lng, double? V)>();
@@ -722,7 +782,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             outp.Add(new { t = DateTime.SpecifyKind(list[i].Utc, DateTimeKind.Utc), lat = list[i].Lat, lng = list[i].Lng, v = list[i].V, km = Math.Round(km, 3) });
         }
         var (l100, price, plate) = await fleet.FuelRateAsync(d.VehicleId, d.StartUtc, ct);   // v0.14.4: the fleet van's own figure
-        return Ok(new { points = outp, plate, lPer100Km = l100, pricePerLitre = price });
+        return Ok(new { points = outp, plate, lPer100Km = l100, pricePerLitre = price, source });
     }
 
     [HttpGet("days/{id:guid}")]
@@ -757,7 +817,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     }
 
     [HttpGet("photo/{kind}/{id:guid}")]
-    public async Task<IActionResult> Photo(string kind, Guid id, CancellationToken ct)
+    public async Task<IActionResult> Photo(string kind, Guid id, CancellationToken ct, [FromQuery] bool thumb = false)
     {
         var me = await MeAsync(ct);
         string? path = null;
@@ -780,6 +840,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         }
         if (path is null) return NotFound();
         var full = files.FullPath(path);
+        if (thumb && System.IO.File.Exists(full + ".t.jpg")) full += ".t.jpg";   // v0.15: the small preview made on the phone
+        Response.Headers.CacheControl = "private, max-age=86400";
         return System.IO.File.Exists(full) ? PhysicalFile(full, "image/jpeg") : NotFound();
     }
 

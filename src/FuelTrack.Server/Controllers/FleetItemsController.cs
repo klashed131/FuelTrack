@@ -60,6 +60,54 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         try { return json is null ? null : System.Text.Json.JsonSerializer.Deserialize<ItemGroup>(json)?.PriceNote; } catch { return null; }
     }
 
+    /// <summary>v0.15: why a photo can't go under this donor (null = fine). Uses when and where the phone took it, so photos sent
+    /// later (no connection at the time) are judged by the moment they were taken.</summary>
+    private async Task<string?> WrongDonorAsync(FleetJob job, string? capUtc, double? capLat, double? capLng, CancellationToken ct)
+    {
+        if (!DateTime.TryParse(capUtc, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var at)) return null;   // older app: no check
+        if (job.DayId is Guid day)
+        {
+            var other = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == day && j.Id != job.Id && j.ArrivedUtc != null && j.ArrivedUtc <= at
+                    && (j.DoneUtc == null || j.DoneUtc >= at.AddMinutes(-2)) && (j.Status == FleetJobStatus.Arrived || j.Status == FleetJobStatus.Loading || j.DoneUtc != null))
+                .OrderByDescending(j => j.ArrivedUtc).FirstOrDefaultAsync(ct);
+            if (other is not null && (job.ArrivedUtc is null || job.ArrivedUtc > at))
+                return $"This photo was taken at {at.AddHours(4):HH:mm}, while the team was at {other.DonorName}. Open {other.DonorName} to add its items.";
+        }
+        if (capLat is double la && capLng is double lo && job.Lat is double jl && job.Lng is double jg && !job.PinApprox)
+        {
+            var km = GeoMath.HaversineKm(la, lo, jl, jg);
+            if (km > 0.6) return $"This photo was taken {km:0.0} km away from {job.DonorName}. Item photos can only be taken at the donor.";
+        }
+        return null;
+    }
+
+    public record MoveItems(List<Guid> ItemIds, Guid ToJobId);
+
+    /// <summary>v0.15 (agreed 24 Dec 2026): the office moves items saved under the wrong donor to the right one.
+    /// Items on the same photo move together.</summary>
+    [HttpPost("items/move")]
+    public async Task<IActionResult> Move([FromBody] MoveItems r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var to = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == r.ToJobId, ct);
+        if (to is null) return NotFound(new { message = "The donor was not found." });
+        var picked = await db.FleetItems.Where(i => r.ItemIds.Contains(i.Id)).ToListAsync(ct);
+        if (picked.Count == 0) return BadRequest(new { message = "Tick at least one item." });
+        var photos = picked.Where(i => i.PhotoId != Guid.Empty).Select(i => i.PhotoId).Distinct().ToList();
+        var all = await db.FleetItems.Where(i => r.ItemIds.Contains(i.Id) || (photos.Contains(i.PhotoId) && i.PhotoId != Guid.Empty)).ToListAsync(ct);
+        var fromJobs = all.Select(i => i.JobId).Distinct().ToList();
+        foreach (var i in all) { i.JobId = to.Id; i.DayId = to.DayId; i.DupOfId = null; i.DupChecked = false; i.UpdatedUtc = DateTime.UtcNow; }
+        if (to.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived) { to.Status = FleetJobStatus.Loading; to.ArrivedUtc ??= DateTime.UtcNow; to.LoadingUtc ??= DateTime.UtcNow; }
+        audit.Log(me.Id, "FleetItemsMoved", nameof(FleetJob), to.Id, $"{all.Count} item(s) moved to {to.DonorName}");
+        await db.SaveChangesAsync(ct);
+        foreach (var j in fromJobs.Append(to.Id).Distinct()) await fleet.FlagDuplicatesAsync(j, ct);
+        await AfterChangeAsync(to.DayId, ct);
+        foreach (var d in await db.FleetJobs.AsNoTracking().Where(j => fromJobs.Contains(j.Id) && j.DayId != to.DayId).Select(j => j.DayId).Distinct().ToListAsync(ct))
+            await AfterChangeAsync(d, ct);
+        return Ok(new { moved = all.Count, to = to.DonorName });
+    }
+
     public static object ItemDto(FleetItem i) => new
     {
         i.Id, i.JobId, i.PhotoId, hasPhoto = i.PhotoPath != null, i.Category, i.CategoryAr, i.Description, i.DescriptionAr, i.Brand, i.Size,
@@ -89,16 +137,28 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
     /// </summary>
     [HttpPost("jobs/{id:guid}/items/photo")]
     [RequestSizeLimit(25_000_000)]
-    public async Task<IActionResult> Photo(Guid id, [FromForm] Guid photoId, IFormFile photo, CancellationToken ct, [FromForm] string? focus = null, [FromForm] string? live = null)
+    public async Task<IActionResult> Photo(Guid id, [FromForm] Guid photoId, IFormFile photo, CancellationToken ct, [FromForm] string? focus = null, [FromForm] string? live = null,
+        IFormFile? thumb = null, [FromForm] string? capUtc = null, [FromForm] double? capLat = null, [FromForm] double? capLng = null)
     {
         var me = await MeAsync(ct);
         var job = await db.FleetJobs.FirstOrDefaultAsync(j => j.Id == id, ct);
         if (job is null || !await MayWorkOnAsync(me, job, ct)) return NotFound();
+        // v0.15 (agreed 24 Dec 2026): item photos are saved only under the donor the team was really at when the photo was taken
+        if (!IsOffice(me) && await WrongDonorAsync(job, capUtc, capLat, capLng, ct) is string why)
+        {
+            await HttpContext.RequestServices.GetRequiredService<ProblemLog>().ReportAsync($"items-wrong:{job.Id}", "Fleet",
+                $"Item photo refused for {job.DonorName}", $"{me.FullName}: {why}", job.DayId is Guid dd ? $"#/fleet?t=drivers&day={dd}" : null);
+            return StatusCode(409, new { message = why });
+        }
         using var ms = new MemoryStream();
         await photo.CopyToAsync(ms, ct);
         if (job.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived)
         { job.ArrivedUtc ??= DateTime.UtcNow; job.LoadingUtc ??= DateTime.UtcNow; job.Status = FleetJobStatus.Loading; }   // photos mean loading has started
-        var items = await fleet.AnalysePhotoAsync(job, photoId == Guid.Empty ? Guid.NewGuid() : photoId, ms.ToArray(), me.Id, ct, focus, live);
+        var pid = photoId == Guid.Empty ? Guid.NewGuid() : photoId;
+        var items = await fleet.AnalysePhotoAsync(job, pid, ms.ToArray(), me.Id, ct, focus, live);
+        // v0.15: the small preview made on the phone, kept next to the photo (lists load it instead of the full photo)
+        if (thumb is { Length: > 0 and < 400_000 } && items.FirstOrDefault()?.PhotoPath is string pp)
+            try { await using var f = System.IO.File.Create(files.FullPath(pp) + ".t.jpg"); await thumb.CopyToAsync(f, ct); } catch { }
         await db.SaveChangesAsync(ct);
         await fleet.FlagDuplicatesAsync(job.Id, ct);
         await AfterChangeAsync(job.DayId, ct);

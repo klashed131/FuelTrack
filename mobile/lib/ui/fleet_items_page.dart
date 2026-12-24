@@ -61,7 +61,7 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
   Future<void> _savePending() async {
     try {
       final f = await _store();
-      final keep = _pending.map((p) => {'path': p.path, 'photoId': p.photoId, 'focus': p.focus, 'live': p.live}).toList();
+      final keep = _pending.map((p) => {'path': p.path, 'photoId': p.photoId, 'focus': p.focus, 'live': p.live, 'capUtc': p.capUtc, 'capLat': p.capLat, 'capLng': p.capLng}).toList();
       if (keep.isEmpty) { if (await f.exists()) await f.delete(); } else { await f.writeAsString(jsonEncode(keep)); }
     } catch (_) {}
   }
@@ -72,7 +72,8 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
       for (final m in (jsonDecode(await f.readAsString()) as List).cast<Map>()) {
         final path = '${m['path']}';
         if (!File(path).existsSync() || _pending.any((p) => p.photoId == m['photoId'])) continue;
-        _pending.add(_Pending(path, '${m['photoId']}', focus: m['focus'] as String?, live: m['live'] as String?));
+        _pending.add(_Pending(path, '${m['photoId']}', focus: m['focus'] as String?, live: m['live'] as String?,
+            capUtc: m['capUtc'] as String?, capLat: (m['capLat'] as num?)?.toDouble(), capLng: (m['capLng'] as num?)?.toDouble()));
       }
       if (mounted) setState(() {});
       _pump();
@@ -102,7 +103,9 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     final id = const Uuid().v4();
     final kept = await _keep(path, id);
     if (!mounted) return;
-    setState(() => _pending.add(_Pending(kept, id, focus: focus, live: (live ?? '').isEmpty ? null : live)));
+    final here = FleetService.I.last;
+    setState(() => _pending.add(_Pending(kept, id, focus: focus, live: (live ?? '').isEmpty ? null : live,
+        capUtc: DateTime.now().toUtc().toIso8601String(), capLat: here?.latitude, capLng: here?.longitude)));
     unawaited(_savePending());
     _pump();
   }
@@ -163,10 +166,23 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     try {
       (bool, List<Map<String, dynamic>>, String?) r;
       try {
-        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId, focus: p.focus, live: p.live);
+        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId, focus: p.focus, live: p.live, capUtc: p.capUtc, capLat: p.capLat, capLng: p.capLng);
+      } on ApiException catch (e) {
+        if (e.status != 409) rethrow;
+        // v0.15: taken at another donor (or far from this one): not saved here - the team is told why
+        if (mounted) setState(() => _pending.remove(p));
+        unawaited(_savePending()); unawaited(_forget(p));
+        if (mounted) {
+          await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+            icon: const Icon(Icons.location_off_outlined, color: Brand.bad, size: 36),
+            title: const Text('Photo not saved for this donor'),
+            content: Text(e.message),
+            actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))]));
+        }
+        return;
       } catch (_) {
         await Future.delayed(const Duration(seconds: 2));
-        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId, focus: p.focus, live: p.live);   // same photo id: stored once
+        r = await FleetService.I.itemPhoto(_jobId, p.path, p.photoId, focus: p.focus, live: p.live, capUtc: p.capUtc, capLat: p.capLat, capLng: p.capLng);   // same photo id: stored once
       }
       _aiReady = r.$1;
       if (!mounted) return;
@@ -180,6 +196,12 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
       _watchWaiting();
       if (r.$3 != null) snack(context, tr(r.$3!), error: r.$2.isEmpty);
     } catch (e) {
+      if (e is ApiException && e.status == 409) {   // v0.15: refused on the retry too: not kept
+        if (mounted) setState(() => _pending.remove(p));
+        unawaited(_savePending()); unawaited(_forget(p));
+        if (mounted) snack(context, e.message, error: true);
+        return;
+      }
       // v0.13.29: no connection - the photo stays on the phone and is sent again by itself
       if (mounted) setState(() { p.state = 'failed'; p.error = e.toString(); });
       _retryLater();
@@ -500,5 +522,6 @@ class _Pending {
   String? error;
   final String? focus;   // v0.13.15: the item tapped in the live camera
   final String? live;    // v0.13.31: the live camera's reading of it (same name and value are kept)
-  _Pending(this.path, this.photoId, {this.focus, this.live});
+  final String? capUtc; final double? capLat, capLng;   // v0.15: when and where it was taken
+  _Pending(this.path, this.photoId, {this.focus, this.live, this.capUtc, this.capLat, this.capLng});
 }

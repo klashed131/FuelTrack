@@ -66,7 +66,7 @@ public class AiController(AiService ai) : ControllerBase
         await using var ms = new MemoryStream();
         await photo.CopyToAsync(ms, ct);
         var r = await ai.ReadOdometerAsync(ms.ToArray(), digits, ct);
-        return Ok(new { ok = r?.Km is not null, km = r?.Km, status = r?.Status, note = r?.Note });
+        return Ok(new { ok = r?.Km is not null, km = r?.Km, status = r?.Status, note = r?.Note, showsOdometer = r?.ShowsOdometer });   // v0.15
     }
 
     /// <summary>Reads a fuel bill photo before it is saved, so the app can correct what the phone's own reading got wrong.</summary>

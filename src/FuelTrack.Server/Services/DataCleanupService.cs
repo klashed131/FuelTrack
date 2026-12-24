@@ -223,6 +223,11 @@ public class DataCleanupService(AppDbContext db, FileStorage files, AuditService
             await db.Trips.ExecuteDeleteAsync(ct);
             await db.TopUpRequests.ExecuteDeleteAsync(ct);
             await db.AllowanceApprovals.ExecuteDeleteAsync(ct);
+            // v0.15
+            await db.VehicleCustodies.ExecuteDeleteAsync(ct);
+            await db.TrackerPoints.ExecuteDeleteAsync(ct);
+            await db.TrackerImports.ExecuteDeleteAsync(ct);
+            await db.SystemProblems.ExecuteDeleteAsync(ct);
             // the fuel statement starts again from the next odometer reading
             var start = await db.AppSettings.FirstOrDefaultAsync(s => s.Key == "FuelRules.v2.StartUtc", ct);
             if (start is null) db.AppSettings.Add(new AppSetting { Key = "FuelRules.v2.StartUtc", Value = DateTime.UtcNow.ToString("o") });

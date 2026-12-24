@@ -1181,3 +1181,16 @@ img.ph-loading { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f
 .gal-strip img { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; display: block; background: #1e293b; }
 @media (max-width: 700px) { .gal-nav { width: 40px; height: 60px; font-size: 34px; background: rgba(255,255,255,.08); } .gal-stage { padding: 0 4px; gap: 4px; } }
 [dir=rtl] .gal-nav.prev { transform: scaleX(-1); } [dir=rtl] .gal-nav.next { transform: scaleX(-1); }
+
+/* v0.15 */
+.prob-banner { display: block; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; font-weight: 700; text-decoration: none; }
+.nav .badge.bad { background: #dc2626; }
+.fx-tabs.sub button { font-size: 13px; }
+.db-bars { display: flex; gap: 14px; align-items: flex-end; height: 190px; padding: 10px 4px; }
+.db-m { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; }
+.db-col { flex: 1; width: 100%; display: flex; gap: 4px; align-items: flex-end; justify-content: center; }
+.db-b { width: 38%; max-width: 30px; border-radius: 6px 6px 0 0; min-height: 2px; }
+.db-b.c, .db-k.c { background: #4f46e5; } .db-b.v, .db-k.v { background: #16a34a; }
+.db-k { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 4px 0 10px; vertical-align: middle; }
+.mv-list { display: grid; gap: 6px; max-height: 320px; overflow: auto; padding: 4px; }
+.mv-list .check input { width: auto; }

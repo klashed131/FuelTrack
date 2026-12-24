@@ -57,8 +57,13 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         string? calcError = null;
         if (pending is not null && await access.CanViewAsync(User, pending.EmployeeId))
         {
-            try { await processor.ProcessAsync(pending, ct); await db.SaveChangesAsync(ct); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { calcError = ex.GetBaseException().Message; db.ChangeTracker.Clear(); }
+            var pl = HttpContext.RequestServices.GetRequiredService<ProblemLog>();
+            try { await processor.ProcessAsync(pending, ct); await db.SaveChangesAsync(ct); await pl.ResolveAsync($"trip-calc:{id}"); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                calcError = ex.GetBaseException().Message; db.ChangeTracker.Clear();
+                await pl.ReportAsync($"trip-calc:{id}", "Trips", "A trip could not be calculated", ProblemLog.Detail(ex), $"#/trips?id={id}", "Error");
+            }
         }
         var t = await db.Trips.AsNoTracking().Include(x => x.Stops).Include(x => x.Vehicle).Include(x => x.Employee)
             .FirstOrDefaultAsync(x => x.Id == id, ct);

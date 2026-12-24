@@ -50,6 +50,11 @@ public class Employee : Entity
 
 public class Vehicle : Entity
 {
+    /// <summary>v0.15 (agreed 24 Dec 2026): Personal (the employee's own car) | TarahumAssigned (a Tarahum car with a main user,
+    /// e.g. a VIP car, also shared) | TarahumPool (a Tarahum car anyone takes). For Tarahum cars EmployeeId is the main user.</summary>
+    public string Ownership { get; set; } = "Personal";
+    /// <summary>v0.15: what Tarahum AI read on the registration card: "Tarahum" (owned by Tarahum), "Other" or null (not read yet).</summary>
+    public string? RegisteredOwner { get; set; }
     public Guid EmployeeId { get; set; }
     public Employee? Employee { get; set; }
     public string PlateNumber { get; set; } = "";
@@ -457,6 +462,18 @@ public class Notification : Entity
     public string Body { get; set; } = "";
     public string? Link { get; set; }
     public bool IsRead { get; set; }
+    /// <summary>v0.15: sent to the person's phone as a push notification (null = not yet / push not set up).</summary>
+    public DateTime? PushedUtc { get; set; }
+}
+
+/// <summary>v0.15: a phone that can receive push notifications (Apple push token).</summary>
+public class PushDevice : Entity
+{
+    public Guid EmployeeId { get; set; }
+    public string Token { get; set; } = "";
+    public string Platform { get; set; } = "ios";
+    public DateTime LastSeenUtc { get; set; }
+    public string? LastError { get; set; }
 }
 
 public class DeviceSync
@@ -635,6 +652,21 @@ public class VoiceNote : Entity
 /// <summary>v0.12: a group of items collected (or rejected) at a stop, from one photo. Counts are confirmed by the driver.</summary>
 public class FleetItem : Entity
 {
+    // v0.15 (agreed 24 Dec 2026): warehouse receiving and the donated stock
+    /// <summary>Received | Missing | Damaged (null = not checked in yet)</summary>
+    public string? ReceiveStatus { get; set; }
+    public int? ReceivedCount { get; set; }
+    public DateTime? ReceivedUtc { get; set; }
+    public Guid? ReceivedById { get; set; }
+    public string? ReceiveNote { get; set; }
+    /// <summary>InStock | Distributed | Disposed (null = not received yet)</summary>
+    public string? StockStatus { get; set; }
+    public string? StockLocation { get; set; }
+    public DateTime? StockOutUtc { get; set; }
+    public string? StockOutTo { get; set; }
+    public string? StockOutNote { get; set; }
+    public Guid? StockOutById { get; set; }
+
     public Guid JobId { get; set; }
     public Guid? DayId { get; set; }
     /// <summary>Photo the group was identified from (several groups can share one photo).</summary>
@@ -747,6 +779,65 @@ public class FleetDutyPoint
     public double Lng { get; set; }
     public double? SpeedKmh { get; set; }
     public double? AccuracyM { get; set; }
+}
+
+/// <summary>v0.15 (agreed 24 Dec 2026): a point from the vans' GPS tracker (Falcon), imported from its exported report.
+/// Used by Play the day when the phone's GPS is missing, and to compare the tracker with the phone.</summary>
+public class TrackerPoint
+{
+    public long Id { get; set; }
+    public string Plate { get; set; } = "";      // digits of the plate, e.g. "44291"
+    public DateTime Utc { get; set; }
+    public double Lat { get; set; }
+    public double Lng { get; set; }
+    public double? SpeedKmh { get; set; }
+    public double? OdometerKm { get; set; }
+    public Guid ImportId { get; set; }
+}
+
+public class TrackerImport : Entity
+{
+    public string FileName { get; set; } = "";
+    public Guid ById { get; set; }
+    public int Points { get; set; }
+    public string? Plates { get; set; }
+    public DateTime? FromUtc { get; set; }
+    public DateTime? ToUtc { get; set; }
+}
+
+/// <summary>v0.15 (agreed 24 Dec 2026): who had a Tarahum car and when - taken and returned with an odometer photo.
+/// The person who takes it starts a new period (the last one ends at the taker's reading; the main user is told).</summary>
+public class VehicleCustody : Entity
+{
+    public Guid VehicleId { get; set; }
+    public Guid EmployeeId { get; set; }
+    public DateTime TakenUtc { get; set; }
+    public double TakenKm { get; set; }
+    public Guid? TakenReadingId { get; set; }
+    public DateTime? ReturnedUtc { get; set; }
+    public double? ReturnedKm { get; set; }
+    public Guid? ReturnedReadingId { get; set; }
+    public bool ClosedByNextTaker { get; set; }
+    public string? Note { get; set; }
+}
+
+/// <summary>v0.15 (agreed 24 Dec 2026): something that failed or needs attention (a trip that could not be calculated,
+/// a backup that failed, low disk space...). Shown on the portal's Problems page and as a banner in the app and portal.
+/// The same problem is counted again instead of being added twice.</summary>
+public class SystemProblem : Entity
+{
+    public string Key { get; set; } = "";          // e.g. "trip-calc:{id}" - one open problem per key
+    public string Area { get; set; } = "";         // Trips, Backup, Server, AI, Fleet, App
+    public string Severity { get; set; } = "Warning";   // Warning | Error
+    public string Title { get; set; } = "";
+    public string? Detail { get; set; }
+    public string? Link { get; set; }              // where to look in the portal, e.g. #/trips?id=...
+    public DateTime FirstUtc { get; set; }
+    public DateTime LastUtc { get; set; }
+    public int Count { get; set; } = 1;
+    public DateTime? ResolvedUtc { get; set; }
+    public Guid? ResolvedById { get; set; }
+    public bool AutoResolved { get; set; }
 }
 
 /// <summary>v0.14.4 (agreed 24 Dec 2026): the van went back to the office to unload because it was full, then out again to

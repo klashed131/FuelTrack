@@ -15,11 +15,23 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "ft_vision", binaryMessenger: registrar.messenger())
     FtVisionPlugin.channel = channel
-    registrar.addMethodCallDelegate(FtVisionPlugin(), channel: channel)
+    let instance = FtVisionPlugin()
+    registrar.addMethodCallDelegate(instance, channel: channel)
+    registrar.addApplicationDelegate(instance)   // v0.15: push token
     DutyWake.shared.resume()   // v0.13.52
   }
 
   private var docDelegate: DocDelegate?
+  static var pushResult: FlutterResult?
+
+  // v0.15: Apple gives the push token (or says no, e.g. a build without the push entitlement)
+  public func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+    if let r = FtVisionPlugin.pushResult { FtVisionPlugin.pushResult = nil; r(hex) }
+  }
+  public func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    if let r = FtVisionPlugin.pushResult { FtVisionPlugin.pushResult = nil; r(nil) }
+  }
   static var channel: FlutterMethodChannel?
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -33,6 +45,17 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       result(DutyWake.shared.permission())
     case "locationPermission":
       result(DutyWake.shared.permission())
+    case "motionDrives":   // v0.15: drives from the motion sensor (no location)
+      MotionDrives.query(from: Date(timeIntervalSince1970: (args["fromMs"] as? Double ?? 0) / 1000),
+                         to: Date(timeIntervalSince1970: (args["toMs"] as? Double ?? Date().timeIntervalSince1970 * 1000) / 1000), result: result)
+    case "pushToken":   // v0.15: ask Apple for this phone's push token (only works in a build signed for push, e.g. TestFlight)
+      FtVisionPlugin.pushResult = result
+      DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+        if let r = FtVisionPlugin.pushResult { FtVisionPlugin.pushResult = nil; r(nil) }
+      }
+    case "lowPower":   // v0.15: Low Power Mode slows background location
+      result(ProcessInfo.processInfo.isLowPowerModeEnabled)
     case "recognize":
       recognize(args, result)
     case "shrink":

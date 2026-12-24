@@ -6,15 +6,16 @@ pb() { /usr/libexec/PlistBuddy -c "$1" "$PL"; }
 del() { /usr/libexec/PlistBuddy -c "Delete :$1" "$PL" 2>/dev/null || true; }
 
 for k in CFBundleDisplayName NSCameraUsageDescription NSLocationWhenInUseUsageDescription \
-         NSLocationAlwaysAndWhenInUseUsageDescription NSLocationAlwaysUsageDescription UIBackgroundModes NSAppTransportSecurity NSLocalNetworkUsageDescription NSPhotoLibraryUsageDescription NSMicrophoneUsageDescription; do del "$k"; done
+         NSLocationAlwaysAndWhenInUseUsageDescription NSLocationAlwaysUsageDescription UIBackgroundModes NSAppTransportSecurity NSLocalNetworkUsageDescription NSPhotoLibraryUsageDescription NSMicrophoneUsageDescription NSMotionUsageDescription; do del "$k"; done
 
 pb "Add :CFBundleDisplayName string Tarahum Logistics"
 pb "Add :NSCameraUsageDescription string 'Tarahum Logistics uses the camera to read your odometer and fuel receipts.'"
 pb "Add :NSMicrophoneUsageDescription string 'Hold the talk button to record a short voice note about a donor or an item, instead of typing.'"
 pb "Add :NSPhotoLibraryUsageDescription string 'Tarahum Logistics lets you choose a photo of a fuel invoice or your car registration card.'"
 pb "Add :NSLocationWhenInUseUsageDescription string 'Tarahum Logistics records the route of your work trips to calculate distance and fuel.'"
-pb "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Allow Always so Tarahum Logistics can keep recording your work trip while the phone is locked. Location is recorded only while a trip is running.'"
-pb "Add :NSLocationAlwaysUsageDescription string 'Tarahum Logistics records your route only while a work trip is running.'"
+pb "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Allow Always so Tarahum Logistics keeps recording while the phone is locked: during work trips, a collection day, or working hours while you have a Tarahum car (as your staff agreement says).'"
+pb "Add :NSLocationAlwaysUsageDescription string 'Tarahum Logistics records your route during work trips, collection days, and working hours while you have a Tarahum car.'"
+pb "Add :NSMotionUsageDescription string 'Tarahum Logistics uses motion (driving or not, no location) to remind you to record a Tarahum trip you forgot. It stays on your phone.'"
 pb "Add :UIBackgroundModes array"
 pb "Add :UIBackgroundModes:0 string location"
 pb "Add :UIBackgroundModes:1 string fetch"

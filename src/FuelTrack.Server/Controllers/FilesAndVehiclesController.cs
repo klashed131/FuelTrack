@@ -110,6 +110,7 @@ public class VehiclesController(AppDbContext db, AuditService audit, Consumption
         if (office && !modelChanged && Math.Abs(vehicle.RatedLPer100Km - v.RatedLPer100Km) > 0.05 && string.IsNullOrWhiteSpace(v.FigureSource))
             return BadRequest(new { message = "Say where the maker's figure comes from (for example the maker's specification sheet), so the figure can't be questioned." });
         Apply(vehicle, v, manualFigure: office);
+        if (v.MainUserId is Guid mu && User.SeesEveryone() && await db.Employees.AnyAsync(e => e.Id == mu, ct)) vehicle.EmployeeId = mu;   // v0.15: main user of a Tarahum car
         if (modelChanged && vehicle.StartingFigureSource != "manual") vehicle.StartingFigureSource = null;   // pick the figure for the new model
         await consumption.RefreshAsync(vehicle, ct);
         audit.Log(User.UserId(), "VehicleUpdated", nameof(Vehicle), id);
@@ -176,6 +177,8 @@ public class VehiclesController(AppDbContext db, AuditService audit, Consumption
             vehicle.StartingFigureSource = "manual";
             vehicle.FigureSourceNote = $"Maker's figure set by the office: {v.FigureSource?.Trim()}";
         }
+        // v0.15 (agreed 24 Dec 2026): Personal | TarahumAssigned | TarahumPool
+        if (v.Ownership is "Personal" or "TarahumAssigned" or "TarahumPool") vehicle.Ownership = v.Ownership;
         vehicle.UpdatedUtc = DateTime.UtcNow;
     }
 }

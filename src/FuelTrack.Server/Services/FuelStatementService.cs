@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FuelTrack.Server.Services;
 
-public class FuelStatementService(AppDbContext db, PriceService prices)
+public class FuelStatementService(AppDbContext db, PriceService prices, IServiceProvider sp)
 {
     private const string StartKey = "FuelRules.v2.StartUtc";
 
@@ -31,8 +31,10 @@ public class FuelStatementService(AppDbContext db, PriceService prices)
     public async Task<Statement> ForEmployeeAsync(Guid employeeId, CancellationToken ct = default)
     {
         var start = await RulesStartAsync(ct);
-        var car = await db.Vehicles.AsNoTracking().Where(v => v.EmployeeId == employeeId && v.IsActive)
+        // v0.15: the employee's own car; Tarahum cars (assigned / pool) are counted by who had them (CarCustodyService)
+        var car = await db.Vehicles.AsNoTracking().Where(v => v.EmployeeId == employeeId && v.IsActive && v.Ownership != "TarahumAssigned" && v.Ownership != "TarahumPool")
             .OrderByDescending(v => v.UpdatedUtc).FirstOrDefaultAsync(ct);
+        if (car is null && await sp.GetRequiredService<CarCustodyService>().StatementAsync(employeeId, ct) is Statement tarahum) return tarahum;
         if (car is null)
             return new Statement(FuelStatement.Compute(new FuelStatementInput(start, null, null, null, 0, 9, "provisional", 0, 0, 0, 60, 0)),
                 null, null, start, null, null, null, null, new() { "No car is registered for you yet." });

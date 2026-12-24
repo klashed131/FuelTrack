@@ -22,6 +22,8 @@ class Api {
   static const _store = FlutterSecureStorage(iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock));
   static const _oldStore = FlutterSecureStorage();
   static String? baseUrl;
+  /// v0.15: when the server last answered, and when it last could not be reached (for the "server can't be reached" banner)
+  static DateTime? lastOkUtc, lastNetFailUtc;
   static String? _access, _refresh;
   static List<String> addresses = [];
 
@@ -211,9 +213,11 @@ class Api {
           throw ApiException('The server took too long to answer. Your data is saved and will be sent later.');
         }
       } else {
+        lastNetFailUtc = DateTime.now().toUtc();
         throw ApiException('Server not reachable. Your data is saved on the phone and will be sent later.');
       }
     }
+    lastOkUtc = DateTime.now().toUtc();
     if ((r.statusCode == 401 || r.statusCode == 403) && await _tryRefresh()) r = await go();
     if (r.statusCode == 401) throw ApiException('Please log in again.', 401);
     if (r.statusCode >= 400) throw ApiException(_message(r) ?? 'Server error (${r.statusCode})', r.statusCode);
@@ -270,13 +274,14 @@ class Api {
   }
 
   /// Multipart post with plain fields and one file (item photos, voice notes). Returns the JSON answer.
-  static Future<dynamic> multipart(String path, Map<String, String?> fields, String filePath, {required String field}) async {
+  static Future<dynamic> multipart(String path, Map<String, String?> fields, String? filePath, {required String field, Map<String, List<int>>? bytes}) async {
     if (baseUrl == null && !await findServer()) throw ApiException('Server not reachable. Connect to office Wi-Fi or the internet.');
     Future<http.StreamedResponse> go() async {
       final req = http.MultipartRequest('POST', Uri.parse('$baseUrl$path'));
       req.headers.addAll(_headers..remove('Content-Type'));
       fields.forEach((k, v) { if (v != null) req.fields[k] = v; });
-      req.files.add(await http.MultipartFile.fromPath(field, filePath));
+      if (filePath != null) req.files.add(await http.MultipartFile.fromPath(field, filePath));
+      bytes?.forEach((k, v) => req.files.add(http.MultipartFile.fromBytes(k, v, filename: '$k.jpg')));   // v0.15: e.g. the small preview
       return _http.send(req).timeout(const Duration(seconds: 120));
     }
     http.StreamedResponse r;

@@ -123,13 +123,15 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             if (res is null) { await db.SaveChangesAsync(ct); return; }   // limit reached / AI not answering: later
             r.AiValueKm = res.Km; r.AiNote = res.Note;
             r.AiStatus = res.Status == "Read" ? (Math.Abs(res.Km!.Value - r.ConfirmedValueKm) <= 1 ? "Match" : "Differs") : res.Status;
-            if (r.AiStatus is "Differs" or "Suspicious")
+            if (r.AiStatus is "Differs" or "Suspicious" or "NoOdometer")
                 db.Flags.Add(new Flag
                 {
                     EmployeeId = r.EmployeeId, TripId = r.TripId,
                     Code = r.AiStatus == "Differs" ? FlagCode.AiOdometerDiffers : FlagCode.AiPhotoSuspicious, Severity = FlagSeverity.Warning,
                     Message = r.AiStatus == "Differs"
                         ? $"Tarahum AI reads {res.Km:N0} km on the odometer photo ({r.Kind}); {r.ConfirmedValueKm:N0} km was saved. Check the photo."
+                        : r.AiStatus == "NoOdometer"
+                        ? $"Tarahum AI: the odometer photo ({r.Kind}) does not show an odometer; {r.ConfirmedValueKm:N0} km was typed by hand. {res.Note}"   // v0.15
                         : $"Tarahum AI: the odometer photo ({r.Kind}) looks like a photo of a screen or printout, not a real dashboard. {res.Note}",
                 });
             await db.SaveChangesAsync(ct);
@@ -218,6 +220,19 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
                     Message = $"Tarahum AI reads plate {res.PlateNo} ({res.Make} {res.Model} {res.Year}) on the registration card; the car is saved as {car.PlateNumber}.",
                 });
             if (car.Year is null && res.Year is int y && y > 1980 && y <= DateTime.UtcNow.Year + 1) car.Year = y;
+            // v0.15 (agreed 24 Dec 2026): the owner on the Mulkiya against the car type chosen
+            if (res.OwnedByTarahum is bool ownT)
+            {
+                car.RegisteredOwner = ownT ? "Tarahum" : "Other";
+                var saysT = CarCustodyService.IsTarahum(car);
+                if (ownT != saysT)
+                    db.Flags.Add(new Flag
+                    {
+                        EmployeeId = car.EmployeeId, Code = FlagCode.AiRegistrationDiffers, Severity = FlagSeverity.Warning,
+                        Message = ownT ? $"Tarahum AI: the registration card of {car.PlateNumber} shows Tarahum as the owner, but the car is saved as a personal car."
+                                       : $"Tarahum AI: {car.PlateNumber} is saved as a Tarahum car, but the registration card shows another owner.",
+                    });
+            }
             db.AppSettings.Add(new AppSetting { Key = key, Value = JsonSerializer.Serialize(res) });
             await db.SaveChangesAsync(ct);
         }
@@ -294,10 +309,13 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
                 var t = await db.Trips.FirstAsync(x => x.Id == id, ct);
                 await proc.ProcessAsync(t, ct);
                 await db.SaveChangesAsync(ct);
+                await sp.GetRequiredService<ProblemLog>().ResolveAsync($"trip-calc:{id}");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 log.LogWarning(ex, "Trip {Id}: calculation failed again", id);
+                await sp.GetRequiredService<ProblemLog>().ReportAsync($"trip-calc:{id}", "Trips", "A trip could not be calculated (retried every 10 minutes)",
+                    ProblemLog.Detail(ex), $"#/trips?id={id}", "Error");
                 db.ChangeTracker.Clear();
             }
         }

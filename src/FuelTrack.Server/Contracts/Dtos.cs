@@ -56,7 +56,7 @@ public record VehicleDto(Guid Id, string PlateNumber, string Make, string Model,
     double TankCapacityLitres, double RatedLPer100Km, double? LearnedLPer100Km, double? LastOdometerKm,
     OdometerDisplayType OdometerDisplayType, int OdometerDigitCount,
     double OdoRegionX, double OdoRegionY, double OdoRegionW, double OdoRegionH, bool HasReferencePhoto,
-    double? FigureLPer100Km = null, string? FigureSource = null, double? UaeFactor = null);
+    double? FigureLPer100Km = null, string? FigureSource = null, double? UaeFactor = null, string? Ownership = null);
 
 public record CardDto(Guid Id, string Provider, string CardLast4, string? Label, decimal StandardTopUpAed, decimal EstimatedBalanceAed);
 
@@ -72,7 +72,7 @@ public record SyncPull(DateTime ServerUtc, MeDto Me, List<VehicleDto> Vehicles, 
 // ---------- Phone-side setup ----------
 public record VehicleUpsert(string PlateNumber, string Make, string Model, int? Year, FuelGrade FuelGrade,
     double TankCapacityLitres, double RatedLPer100Km, double? CityFactor, double? EngineLitres = null, int? Cylinders = null,
-    string? FigureSource = null, string? FigureFrom = null);
+    string? FigureSource = null, string? FigureFrom = null, string? Ownership = null, Guid? MainUserId = null);   // v0.15: car type
 
 public record OdometerProfileUpdate(OdometerDisplayType DisplayType, int DigitCount, double X, double Y, double W, double H);
 
@@ -109,4 +109,4 @@ public record PriceSet(int Year, int Month, FuelGrade Grade, decimal PriceAed);
 
 public record AdminVehicleUpsert(Guid EmployeeId, string PlateNumber, string Make, string Model, int? Year, FuelGrade FuelGrade,
     double TankCapacityLitres, double RatedLPer100Km, double? CityFactor, int? OdometerDigitCount, bool IsActive,
-    string? FigureSource = null, string? FigureFrom = null);
+    string? FigureSource = null, string? FigureFrom = null, string? Ownership = null);
