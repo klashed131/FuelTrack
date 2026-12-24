@@ -12,6 +12,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
 import '../fleet_service.dart';
+import '../i18n.dart';
 import 't.dart';
 import 'theme.dart';
 
