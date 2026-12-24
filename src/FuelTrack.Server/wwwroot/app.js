@@ -186,15 +186,83 @@ function readForm(el) {
 const field = (label, input, cls = '') => `<label class="field ${cls}"><span>${esc(label)}</span>${input}</label>`;
 const opt = (value, label, sel) => `<option value="${esc(value)}" ${String(sel) === String(value) ? 'selected' : ''}>${esc(label)}</option>`;
 
-/** Loads protected photos (needs the login token, so a plain <img src> can't be used). */
+/** Loads protected photos (needs the login token, so a plain <img src> can't be used).
+ *  v0.14.6: each photo is fetched once and kept (several items share one photo), at most 4 at a time, with one retry,
+ *  so long lists also load inside the phone app. */
+const PHOTO_CACHE = new Map();
+let photoBusy = 0; const photoWait = [];
+function photoUrl(src) {
+  if (PHOTO_CACHE.has(src)) return PHOTO_CACHE.get(src);
+  const p = new Promise((resolve, reject) => {
+    const run = async () => {
+      photoBusy++;
+      try {
+        let r;
+        try { r = await api(src, { raw: true }); } catch { await new Promise((w) => setTimeout(w, 800)); r = await api(src, { raw: true }); }
+        resolve(URL.createObjectURL(await r.blob()));
+      } catch (e) { PHOTO_CACHE.delete(src); reject(e); }
+      finally { photoBusy--; const nx = photoWait.shift(); if (nx) nx(); }
+    };
+    if (photoBusy < 4) run(); else photoWait.push(run);
+  });
+  PHOTO_CACHE.set(src, p);
+  return p;
+}
 function loadPhotos(root = document) {
   $$('img[data-src]', root).forEach(async (img) => {
-    const src = img.dataset.src; img.removeAttribute('data-src');
-    try {
-      const r = await api(src, { raw: true });
-      img.src = URL.createObjectURL(await r.blob());
-    } catch { img.alt = 'No photo yet'; img.title = 'Photo not uploaded yet'; }
+    const src = img.dataset.src; img.removeAttribute('data-src'); img.dataset.full = src;
+    img.classList.add('ph-loading');
+    try { img.src = await photoUrl(src); }
+    catch { img.alt = 'No photo yet'; img.title = 'Photo not uploaded yet'; img.classList.add('ph-none'); }
+    finally { img.classList.remove('ph-loading'); }
   });
+}
+
+/** v0.14.6: full-screen photo viewer with previous / next (buttons, swipe, arrow keys) and a caption per photo.
+ *  list: [{ src, cap, sub }] */
+function openGallery(list, start = 0) {
+  if (!list.length) return;
+  let i = Math.max(0, Math.min(start, list.length - 1));
+  const g = document.createElement('div');
+  g.className = 'gal';
+  g.innerHTML = `<div class="gal-top"><span class="gal-n"></span><button class="gal-x" aria-label="Close">✕</button></div>
+    <div class="gal-stage"><button class="gal-nav prev" aria-label="Previous">‹</button><div class="gal-img"><img alt=""><span class="spin"></span></div><button class="gal-nav next" aria-label="Next">›</button></div>
+    <div class="gal-cap"><b></b><div></div></div>
+    <div class="gal-strip">${list.map((x, k) => `<button data-k="${k}"><img data-src="${esc(x.src)}" alt=""></button>`).join('')}</div>`;
+  document.body.appendChild(g);
+  const img = $('.gal-img img', g), spin = $('.gal-img .spin', g);
+  loadPhotos($('.gal-strip', g));
+  const show = async () => {
+    const x = list[i];
+    $('.gal-n', g).textContent = `${i + 1} / ${list.length}`;
+    $('.gal-cap b', g).textContent = x.cap || ''; $('.gal-cap div', g).textContent = x.sub || '';
+    $('.prev', g).disabled = i === 0; $('.next', g).disabled = i === list.length - 1;
+    $$('.gal-strip button', g).forEach((b) => b.classList.toggle('on', +b.dataset.k === i));
+    $(`.gal-strip button[data-k="${i}"]`, g)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    spin.style.display = ''; img.style.opacity = .25;
+    const want = i;
+    try { const u = await photoUrl(x.src); if (want === i) { img.src = u; img.style.opacity = 1; } } catch { if (want === i) img.alt = tr('No photo yet'); }
+    finally { if (want === i) spin.style.display = 'none'; }
+    [i - 1, i + 1].filter((k) => k >= 0 && k < list.length).forEach((k) => photoUrl(list[k].src).catch(() => {}));   // next ones ready
+  };
+  const go = (d) => { const n = i + d; if (n >= 0 && n < list.length) { i = n; show(); } };
+  const close = () => { g.remove(); document.removeEventListener('keydown', key); };
+  const key = (e) => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowRight') go(document.dir === 'rtl' ? -1 : 1); else if (e.key === 'ArrowLeft') go(document.dir === 'rtl' ? 1 : -1); };
+  document.addEventListener('keydown', key);
+  $('.gal-x', g).onclick = close;
+  $('.prev', g).onclick = () => go(-1); $('.next', g).onclick = () => go(1);
+  $$('.gal-strip button', g).forEach((b) => b.onclick = () => { i = +b.dataset.k; show(); });
+  g.addEventListener('click', (e) => { if (e.target === g || e.target.classList.contains('gal-stage')) close(); });
+  let x0 = null, y0 = null;
+  const st = $('.gal-stage', g);
+  st.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  st.addEventListener('touchend', (e) => {
+    if (x0 == null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) go((dx < 0 ? 1 : -1) * (document.dir === 'rtl' ? -1 : 1));
+    else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) close();
+  });
+  show();
 }
 
 async function download(path, filename) {

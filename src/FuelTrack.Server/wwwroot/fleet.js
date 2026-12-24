@@ -263,14 +263,14 @@ async function openVisit(d, jobId) {
       <div>${fxIc('items')}<span>${tr('Items')}</span><b>${n0(j.itemsCollected || 0)}${j.itemsRejected ? ` <small class="bad">+${j.itemsRejected} ${tr('rejected')}</small>` : ''}</b></div>
       <div>${fxIc('money')}<span>${tr('Value')}</span><b>${n0(j.valueLowAed || 0)} AED</b></div></div>
     ${its.length ? `<h4>${tr('Items donated')}</h4><div class="vp-it">${its.map((i) => { const first = i.hasPhoto && !shown.has(i.photoId) && (shown.add(i.photoId), true);
-      return `<div class="vp-i${i.suggestReject && i.condition !== 'Rejected' ? ' fx-low' : ''}">${i.hasPhoto ? `<img class="${first ? '' : 'dim'}" data-src="/api/fleet/photo/item/${i.id}" data-big="${i.id}" alt="">` : `<span class="vp-np">${fxIc('items', 20)}</span>`}
+      return `<div class="vp-i${i.suggestReject && i.condition !== 'Rejected' ? ' fx-low' : ''}">${i.hasPhoto ? `<img class="${first ? '' : 'dim'}" data-src="/api/fleet/photo/item/${i.id}" data-big="${i.id}" data-ph="${i.photoId || i.id}" data-cap="${esc(itemCap(i))}" alt="">` : `<span class="vp-np">${fxIc('items', 20)}</span>`}
         <div><b>${n0(i.count)} × ${esc(LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category)}</b><div class="small muted">${esc((LANG === 'ar' && i.descriptionAr ? i.descriptionAr : i.description || '').replace(/^Closest match:\s*/i, ''))}</div>
         <div class="small">${i.suggestReject && i.condition !== 'Rejected' ? `<span class="fx-low-c">${fxIc('warn', 12)} ${tr('Condition')} ${n0(i.aiScore)}% – ${tr('check')}</span> ` : ''}${i.condition === 'Rejected' ? fxChip('bad', tr('Rejected')) : `${tr(i.condition)} · ${n0(i.valueLowAed)} AED`}${i.dupOfId ? ' ' + fxChip('warn', tr('Possible duplicate')) : ''}</div></div></div>`; }).join('')}</div>` : ''}
     ${noteOf(j) ? `<div class="fx-quote">“${esc(noteOf(j))}”</div>` : ''}
     <h4>${tr('Earlier visits')}</h4><div id="vpHist" class="small muted">…</div></div>`;
   const m = modal(j.donorName, body, [], { wide: true });
   loadPhotos(m);
-  $$('[data-big]', m).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
+  wireGallery(m);   // v0.14.6
   $$('a[href^="#/"]', m).forEach((a) => a.addEventListener('click', () => m.remove()));
   const vp = $('#vpPlay', m); if (vp) vp.onclick = () => { m.remove(); openPlayback(d, legFrom, j.doneUtc || null); };
   try {
@@ -320,10 +320,17 @@ async function donorPhotos(el, j, st) {
   const pick = items.filter((i) => i.hasPhoto && (st === 'rejected' ? i.condition === 'Rejected' : i.condition !== 'Rejected'));
   const seen = new Set(); const shots = [];
   if (j.hasPhoto) shots.push({ src: `/api/fleet/photo/job/${j.id}`, cap: tr("Driver's photo") });
-  for (const i of pick) { if (seen.has(i.photoId || i.id)) continue; seen.add(i.photoId || i.id); shots.push({ src: `/api/fleet/photo/item/${i.id}`, cap: `${n0(i.count)} × ${i.category}` }); }
+  for (const i of pick) {
+    const k = i.photoId || i.id;
+    if (seen.has(k)) { const sh = shots.find((x) => x.k === k); if (sh) sh.more.push(itemCap(i)); continue; }
+    seen.add(k); shots.push({ k, src: `/api/fleet/photo/item/${i.id}`, cap: `${n0(i.count)} × ${i.category}`, full: itemCap(i), more: [] });
+  }
   if (!shots.length) return;
-  box.innerHTML = `<div class="fx-pt">${tr(st === 'rejected' ? 'Rejected items' : 'Items')}</div><div class="fx-pimgs">${shots.slice(0, 6).map((s) => `<figure><img data-src="${s.src}" alt=""><figcaption>${esc(s.cap)}</figcaption></figure>`).join('')}</div>`;
+  // v0.14.6: tap any photo to open them all with previous / next
+  box.innerHTML = `<div class="fx-pt">${tr(st === 'rejected' ? 'Rejected items' : 'Items')} (${shots.length})</div><div class="fx-pimgs">${shots.slice(0, 6).map((s, k) => `<figure data-g="${k}" style="cursor:zoom-in"><img data-src="${s.src}" alt=""><figcaption>${esc(s.cap)}${k === 5 && shots.length > 6 ? ` · +${shots.length - 6}` : ''}</figcaption></figure>`).join('')}</div>`;
   loadPhotos(box);
+  const list = shots.map((x) => ({ src: x.src, cap: x.full || x.cap, sub: (x.more || []).join('\n') }));
+  $$('[data-g]', box).forEach((f) => f.onclick = () => openGallery(list, +f.dataset.g));
 }
 
 const localDay = (utc) => new Date(toDate(utc).getTime() + 4 * 3600000).toISOString().slice(0, 10);
@@ -683,7 +690,7 @@ async function driverDay(el, id) {
       ${items.map((i) => { const first = i.hasPhoto && !shownPhoto.has(i.photoId) && (shownPhoto.add(i.photoId), true); const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
         const low = i.suggestReject && i.condition !== 'Rejected';
         const cond = (low ? `<span class="fx-low-c">${fxIc('warn', 12)} ${tr('Condition')} ${n0(i.aiScore)}% – ${tr('check')}</span> ` : '') + (i.condition === 'Rejected' ? fxChip('bad', tr('Rejected')) : fxChip(i.isElectrical && i.workingStatus !== 'Works' ? 'warn' : 'ok', tr(i.condition) + (i.isElectrical ? ' · ' + (i.workingStatus === 'Works' ? tr('works') : i.workingStatus === 'NotWorking' ? tr('not working') : tr('not tested')) : '')));
-        return `<tr class="${low ? 'fx-low' : ''}"><td>${first ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}" data-big="${i.id}" alt="">` : i.hasPhoto ? `<span class="fx-th2" title="${esc(tr('Also on the photo above'))}"><img class="fx-th dim" data-src="/api/fleet/photo/item/${i.id}" data-big="${i.id}" alt=""><em>${tr('same photo')} ↑</em></span>` : ''}</td>
+        return `<tr class="${low ? 'fx-low' : ''}"><td>${first ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}" data-big="${i.id}" data-ph="${i.photoId || i.id}" data-cap="${esc(itemCap(i))}" alt="">` : i.hasPhoto ? `<span class="fx-th2" title="${esc(tr('Also on the photo above'))}"><img class="fx-th dim" data-src="/api/fleet/photo/item/${i.id}" data-big="${i.id}" data-ph="${i.photoId || i.id}" data-cap="${esc(itemCap(i))}" alt=""><em>${tr('same photo')} ↑</em></span>` : ''}</td>
         <td><b>${i.category === 'Item' && i.aiScore == null ? (i.aiGaveUp ? tr('Could not be recognised') : tr('Waiting for Tarahum AI')) : esc(cat)}</b>${i.brand && i.brand !== 'Unknown' ? ` <span class="fx-brand">${esc(i.brand)}</span>` : ''}<div class="small muted">${esc((LANG === 'ar' && i.descriptionAr ? i.descriptionAr : i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
         <td>${esc(d.jobs.find((j) => j.id === i.jobId)?.donorName || '')}${i.dupOfId ? `<div class="fx-dup">${fxIc('warn', 12)} ${tr('Looks like the same item as')} ${esc((items.find((o) => o.id === i.dupOfId) || {}).category || tr('another photo'))}
           <div><button class="fx-b" data-dup="${i.id}" data-same="1">${tr('Same item – remove this')}</button><button class="fx-b" data-dup="${i.id}" data-same="0">${tr('Different – keep both')}</button></div></div>` : ''}</td><td class="num">${n0(i.count)}</td><td>${cond}</td><td class="num">${i.condition === 'Rejected' ? '—' : n0(i.valueLowAed)}</td></tr>`; }).join('')}
@@ -691,7 +698,7 @@ async function driverDay(el, id) {
   loadPhotos(el);
   wireReportButtons(el);
   $$('[data-scroll]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); const t = document.getElementById(a.dataset.scroll); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.classList.remove('fx-flash'); void t.offsetWidth; t.classList.add('fx-flash'); } });
-  $$('[data-big]', el).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
+  wireGallery(el);   // v0.14.6
   $$('[data-visit]', el).forEach((b) => b.onclick = () => openVisit(d, b.dataset.visit));
   const pbBtn = $('#fxPlay', el); if (pbBtn) pbBtn.onclick = () => openPlayback(d);
   $$('[data-dup]', el).forEach((b) => b.onclick = async () => { b.disabled = true; try { await api(`/api/fleet/items/${b.dataset.dup}/duplicate`, { method: 'POST', body: { same: b.dataset.same === '1' } }); toast(tr('Saved')); route(); } catch (e) { fail(e); b.disabled = false; } });
@@ -890,7 +897,7 @@ async function jobRecord(j) {
       ...(d && d.status !== 'Active' ? [{ label: tr('View report'), cls: 'primary', onClick: async () => openReport(j.dayId, undefined, `${fmtDate(d.startUtc)} ${d.vehicle?.plateNo || ''} ${d.driverName || ''}`) }] : [])] : []),
       { label: tr('Close') }], { wide: true });
   loadPhotos(back);
-  $$('[data-big]', back).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
+  wireGallery(back);   // v0.14.6
   $$('[data-ph]', back).forEach((a) => a.onclick = (e) => { e.preventDefault(); fleetPhoto('job', a.dataset.ph); });
 }
 
@@ -985,6 +992,34 @@ function closeJobModal(j, cancel, done) {
 }
 
 
+/** v0.14.6: one line about an item, for the photo viewer */
+function itemCap(i) {
+  const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
+  const desc = (LANG === 'ar' && i.descriptionAr ? i.descriptionAr : i.description || '').replace(/^Closest match:\s*/i, '');
+  return `${n0(i.count)} × ${cat}${desc ? ' – ' + desc : ''} · ${i.condition === 'Rejected' ? tr('Rejected') : `${tr(i.condition)} · ${n0(i.valueLowAed)} AED`}`;
+}
+
+/** v0.14.6: every item photo in this part of the page opens in one viewer with previous / next.
+ *  Items on the same photo are shown together under that photo. */
+function wireGallery(root) {
+  const els = $$('[data-big]', root);
+  if (!els.length) return;
+  const photos = [], at = new Map();
+  els.forEach((el) => {
+    const key = el.dataset.ph || el.dataset.big;
+    if (!at.has(key)) { at.set(key, photos.length); photos.push({ src: `/api/fleet/photo/item/${el.dataset.big}`, caps: [] }); }
+    const cap = el.dataset.cap; const p = photos[at.get(key)];
+    if (cap && !p.caps.includes(cap)) p.caps.push(cap);
+  });
+  const list = photos.map((p) => ({ src: p.src, cap: p.caps[0] || '', sub: p.caps.slice(1).join('\n') }));
+  els.forEach((el) => {
+    el.style.cursor = 'zoom-in';
+    const open = (e) => { e.preventDefault(); e.stopPropagation(); openGallery(list, at.get(el.dataset.ph || el.dataset.big)); };
+    el.onclick = open;
+    const box = el.closest('.vp-i, .fx-th2'); if (box) { box.style.cursor = 'zoom-in'; box.onclick = open; }
+  });
+}
+
 async function fleetPhoto(kind, id) {
   const m = modal('Photo', '<img data-src="/api/fleet/photo/' + kind + '/' + id + '" style="width:100%;border-radius:10px">', [{ label: 'Close' }]);
   loadPhotos(m);
@@ -1065,7 +1100,7 @@ async function pageFleetDay(el, id) {
         : `<tr><td colspan="4" class="empty">${d.status === 'Active' ? 'Stops are worked out when the day ends.' : 'No stops.'}</td></tr>`}</tbody></table></div></div>`;
   loadPhotos(el);
   $$('[data-ph]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); fleetPhoto('job', a.dataset.ph); });
-  $$('[data-big]', el).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
+  wireGallery(el);   // v0.14.6
   $$('[data-voice]', el).forEach((a) => a.onclick = async (e) => { e.preventDefault(); try { const r = await api(`/api/fleet/voice/${a.dataset.voice}/audio`, { raw: true }); new Audio(URL.createObjectURL(await r.blob())).play(); } catch (err) { fail(err); } });
   $$('[data-rep]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); openReport(id, a.dataset.lang || undefined, `${fmtDate(d.startUtc)} ${d.vehicle?.plateNo || ''} ${d.driverName || ''}`); });
   const repName = `${fmtDate(d.startUtc)} ${d.vehicle?.plateNo || ''} ${d.driverName || ''}`;
@@ -1165,7 +1200,7 @@ async function fleetReports(box, q) {
       <div class="card"><h2>All rejected items</h2><div class="table-wrap"><table><thead><tr><th>Date</th><th>Donor</th><th>Item</th><th class="num">Count</th><th>Reason</th><th>Note</th></tr></thead>
         <tbody>${r.rows.map((x) => `<tr><td>${esc(x.date)}</td><td>${esc(x.donor)}</td><td>${esc(catName(x))}<div class="small muted">${esc(x.description || '')}</div></td><td class="num">${n0(x.count)}</td>
           <td>${esc(REJECT[x.reason] || x.reason)}</td><td class="small">${esc(LANG === 'ar' && x.rejectNoteAr ? x.rejectNoteAr : x.rejectNote || '')}${x.hasPhoto ? ` <a href="#" data-big="${x.id}">Photo</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No rejected items in this period.</td></tr>'}</tbody></table></div></div>`;
-    $$('[data-big]', body).forEach((a) => a.onclick = (e) => { e.preventDefault(); fleetPhoto('item', a.dataset.big); });
+    wireGallery(body);   // v0.14.6
     return;
   }
   const maxType = Math.max(1, ...r.byType.map((x) => x.count));
