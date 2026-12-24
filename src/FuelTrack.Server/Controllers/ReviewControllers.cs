@@ -50,6 +50,16 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
+        // v0.14.5: a finished trip whose calculation failed at upload is worked out now, when it is opened
+        var pending = await db.Trips.FirstOrDefaultAsync(x => x.Id == id && (x.Status == TripStatus.Completed || x.Status == TripStatus.AutoEnded)
+            && x.ReviewStatus != ReviewStatus.Reviewed && x.StartOdometerReadingId != null && x.EndOdometerReadingId != null
+            && (x.StartOdometerKm == null || x.EndOdometerKm == null), ct);
+        string? calcError = null;
+        if (pending is not null && await access.CanViewAsync(User, pending.EmployeeId))
+        {
+            try { await processor.ProcessAsync(pending, ct); await db.SaveChangesAsync(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { calcError = ex.GetBaseException().Message; db.ChangeTracker.Clear(); }
+        }
         var t = await db.Trips.AsNoTracking().Include(x => x.Stops).Include(x => x.Vehicle).Include(x => x.Employee)
             .FirstOrDefaultAsync(x => x.Id == id, ct);
         if (t is null || !await access.CanViewAsync(User, t.EmployeeId)) return NotFound();
@@ -81,7 +91,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
                 t.OfficialCostAed, t.PersonalCostAed, t.TrafficFactor, t.SplitNote,
                 Stops = t.Stops.OrderBy(s => s.ArrivedUtc).Select(s => new { s.Lat, s.Lng, s.PlaceName, s.ArrivedUtc, s.LeftUtc, s.Note })
             },
-            track, readings,
+            track, readings, calcError,
             flags = flags.Select(f => new FlagDto(f.Id, f.Code, f.Severity, f.Message, f.Status, f.TripId, f.ReceiptId, f.CreatedUtc))
         });
     }

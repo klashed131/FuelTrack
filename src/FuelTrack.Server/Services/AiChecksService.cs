@@ -42,6 +42,12 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             await db.SaveChangesAsync(ct);
         }
         await RecalcFleetKmOnceAsync(sp, db, ct);
+        // v0.14.5: trips whose calculation failed at upload (e.g. a lookup was down) are worked out again, every 10 minutes
+        if (DateTime.UtcNow - lastTripRetry > TimeSpan.FromMinutes(10))
+        {
+            lastTripRetry = DateTime.UtcNow;
+            await RetryTripsAsync(sp, db, ct);
+        }
         if (!await db.AppSettings.AnyAsync(x => x.Key == "Maint.OdoAi.v0.13.7", ct))
         {
             foreach (var d in await db.FleetDays.Where(d => d.AiStartStatus == "Suspicious" || d.AiEndStatus == "Suspicious" || d.AiStartStatus == "Unreadable" || d.AiEndStatus == "Unreadable").ToListAsync(ct))
@@ -268,6 +274,35 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
 
     /// <summary>Once after upgrading to 0.13.6: km and fuel of every finished working day worked out again from that day's own
     /// readings only (impossible odometer readings fall back to Tarahum AI's photo reading or the GPS km); reports refreshed.</summary>
+    private DateTime lastTripRetry = DateTime.MinValue;
+
+    /// <summary>A finished trip with odometer readings but no odometer figures was never calculated: calculate it now.</summary>
+    private async Task RetryTripsAsync(IServiceProvider sp, AppDbContext db, CancellationToken ct)
+    {
+        var since = DateTime.UtcNow.AddDays(-60);
+        var ids = await db.Trips.AsNoTracking()
+            .Where(t => (t.Status == TripStatus.Completed || t.Status == TripStatus.AutoEnded) && t.StartUtc > since
+                && t.ReviewStatus != ReviewStatus.Reviewed && t.StartOdometerReadingId != null && t.EndOdometerReadingId != null
+                && (t.StartOdometerKm == null || t.EndOdometerKm == null))
+            .OrderByDescending(t => t.StartUtc).Select(t => t.Id).Take(40).ToListAsync(ct);
+        if (ids.Count == 0) return;
+        var proc = sp.GetRequiredService<TripProcessor>();
+        foreach (var id in ids)
+        {
+            try
+            {
+                var t = await db.Trips.FirstAsync(x => x.Id == id, ct);
+                await proc.ProcessAsync(t, ct);
+                await db.SaveChangesAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogWarning(ex, "Trip {Id}: calculation failed again", id);
+                db.ChangeTracker.Clear();
+            }
+        }
+    }
+
     private static async Task RecalcFleetKmOnceAsync(IServiceProvider sp, AppDbContext db, CancellationToken ct)
     {
         const string key = "Maint.FleetKm.v0.13.6";

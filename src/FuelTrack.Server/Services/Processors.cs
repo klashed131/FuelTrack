@@ -38,8 +38,13 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
 
         // place names (named places, or "Home" when the person saved one)
         var emp = await db.Employees.AsNoTracking().Where(e => e.Id == trip.EmployeeId).Select(e => new { e.HomeLat, e.HomeLng }).FirstAsync(ct);
-        trip.StartPlace = await places.NameAsync(trip.StartLat, trip.StartLng, emp.HomeLat, emp.HomeLng, ct) ?? (trip.StartPlace is "Home" ? null : trip.StartPlace);
-        trip.EndPlace = await places.NameAsync(trip.EndLat, trip.EndLng, emp.HomeLat, emp.HomeLng, ct) ?? (trip.EndPlace is "Home" ? null : trip.EndPlace);
+        // v0.14.5: a place-name lookup that fails never stops the fuel calculation
+        try
+        {
+            trip.StartPlace = await places.NameAsync(trip.StartLat, trip.StartLng, emp.HomeLat, emp.HomeLng, ct) ?? (trip.StartPlace is "Home" ? null : trip.StartPlace);
+            trip.EndPlace = await places.NameAsync(trip.EndLat, trip.EndLng, emp.HomeLat, emp.HomeLng, ct) ?? (trip.EndPlace is "Home" ? null : trip.EndPlace);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _ = ex; }
         // a saved home makes "from home" / "to home" automatic (Tarahum never pays the commute)
         if (!trip.IsPersonal && !trip.IsManual)
         {
@@ -64,8 +69,8 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         // 3. Expected road route (if a routing server is configured)
         if (trip.ExpectedRouteKm is null && trip.EndLat is double eLat && trip.EndLng is double eLng)
         {
-            var firstLeg = await routes.DrivingKmAsync(trip.StartLat, trip.StartLng, eLat, eLng, ct);
-            trip.ExpectedRouteKm = firstLeg;
+            try { trip.ExpectedRouteKm = await routes.DrivingKmAsync(trip.StartLat, trip.StartLng, eLat, eLng, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _ = ex; }   // v0.14.5: route service down: carry on
         }
 
         // 4. Distance + fuel + cost
