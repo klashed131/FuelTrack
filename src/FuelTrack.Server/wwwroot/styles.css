@@ -1156,3 +1156,7 @@ tr.fx-low .fx-th { outline: 2px solid #ef4444; outline-offset: 1px; }
 .cl-danger { border: 1px solid #fecaca; }
 .cl-counts { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 8px 0 12px; }
 .cl-counts div { background: #fef2f2; border-radius: 10px; padding: 8px 10px; } .cl-counts b { display: block; font-size: 20px; color: #b91c1c; } .cl-counts span { font-size: 12px; color: #64748b; }
+
+/* v0.14.4 unload trips */
+.fx-tl-i.unl i { background: #fef3c7; color: #b45309; }
+.pb-mk.unl { background: #d97706; } .pb-e.unl { border-color: #d97706; }

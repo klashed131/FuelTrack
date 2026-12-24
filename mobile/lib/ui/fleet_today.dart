@@ -13,6 +13,7 @@ import '../i18n.dart';
 import '../trip_service.dart';
 import 'fleet_items_page.dart';
 import 'fleet_map.dart';
+import 'nav_map_page.dart';
 import 'fleet_pages.dart';
 import 'notifications_page.dart';
 import 't.dart';
@@ -97,14 +98,7 @@ class _FleetTodayPageState extends State<FleetTodayPage> {
     await launchUrl(Uri.parse('tel:$phone'));
   }
 
-  Future<void> _navigate(Map j) async {
-    final Uri u = j['lat'] != null
-        ? Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${j['lat']},${j['lng']}&travelmode=driving')
-        : (j['mapLink'] ?? '') != ''
-            ? Uri.parse(j['mapLink'] as String)
-            : Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${Uri.encodeComponent('${j['address'] ?? ''}')}&travelmode=driving');
-    await launchUrl(u, mode: LaunchMode.externalApplication);
-  }
+  Future<void> _navigate(Map j) => openNavigation(context, j);   // v0.14.4: TomTom map in the app
 
   Future<void> _openDay() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const FleetDayPage()));
@@ -169,6 +163,28 @@ class _FleetTodayPageState extends State<FleetTodayPage> {
             ),
           const FleetHomeCard(),
           if (running) ...[
+            // v0.14.4: going back to the office to unload
+            if (d['unload'] is Map)
+              Panel(
+                padding: const EdgeInsets.all(14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    const Icon(Icons.warehouse_outlined, color: Brand.warn), const SizedBox(width: 8),
+                    Expanded(child: Text(d['unload']['stage'] == 'Driving' ? tr('Going to the office to unload') : tr('Unloading at the office'),
+                        style: const TextStyle(color: Brand.warn, fontWeight: FontWeight.w800))),
+                  ]),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    if (d['unload']['stage'] == 'Driving') ...[
+                      Expanded(child: OutlinedButton.icon(
+                          onPressed: () => openNavigation(context, {'lat': d['unload']['lat'], 'lng': d['unload']['lng']}, title: tr('Tarahum office')),
+                          icon: const Icon(Icons.navigation_outlined), label: const Text('Navigate'))),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(child: FilledButton(onPressed: _openDay, child: const Text('Open'))),
+                  ]),
+                ]),
+              ),
             // next donor
             if (next != null)
               Panel(

@@ -273,6 +273,21 @@ class FleetService extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ------------------------------------------------------------ v0.14.4: back to the office to unload (van full)
+  /// The trip back to the office that is running now (Driving / Unloading), or null.
+  Map<String, dynamic>? get unload => day?['unload'] is Map ? Map<String, dynamic>.from(day!['unload'] as Map) : null;
+
+  Future<void> _unload(String what, [Object? body]) async {
+    final r = await Api.post('/api/fleet/day/${day!['id']}/unload$what', body ?? {});
+    if (r is Map) day = Map<String, dynamic>.from(r);
+    await LocalDb.put('fleet_day', day);
+    notifyListeners();
+  }
+  Future<void> startUnload({String reason = 'Button', String? afterJobId}) => _unload('', {'reason': reason, 'afterJobId': afterJobId});
+  Future<void> unloadArrived() => _unload('/arrived');
+  Future<void> unloadDone() => _unload('/done');
+  Future<void> unloadCancel() => _unload('/cancel');
+
   /// v0.13.31: a closed donor of the running day is opened again (to go back, add items or change the outcome)
   Future<void> reopen(String jobId) async {
     await Api.post('/api/fleet/jobs/$jobId/reopen', {});

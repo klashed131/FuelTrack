@@ -36,6 +36,70 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         return FleetCalc.FleetLPer100Km(v?.MeasuredLPer100Km, v?.OfficialLPer100Km, s.UaeDrivingFactor, v?.LPer100Km, v?.Type);
     }
 
+    /// <summary>v0.14.4: L/100 km and fuel price for a fleet van (for Play the day and unload trips).</summary>
+    public async Task<(double lPer100, decimal? price, string? plate)> FuelRateAsync(Guid vehicleId, DateTime utc, CancellationToken ct = default)
+    {
+        var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == vehicleId, ct);
+        return (await FigureAsync(v, ct), await prices.GetAsync(utc, GradeOf(v)), v?.PlateNo);
+    }
+
+    // ------------------------------------------------------------------ v0.14.4: back to the office to unload (van full)
+    public static FleetUnload? OpenUnload(IEnumerable<FleetUnload> u) => u.Where(x => x.DoneUtc == null && x.CancelledUtc == null).OrderByDescending(x => x.StartUtc).FirstOrDefault();
+
+    public async Task<FleetUnload?> OpenUnloadAsync(Guid dayId, CancellationToken ct = default) =>
+        await db.FleetUnloads.Where(x => x.DayId == dayId && x.DoneUtc == null && x.CancelledUtc == null).OrderByDescending(x => x.StartUtc).FirstOrDefaultAsync(ct);
+
+    /// <summary>Starts the drive back to the office: road km and minutes with traffic, and the donor legs are paused.</summary>
+    public async Task<FleetUnload> StartUnloadAsync(FleetDay day, string reason, Guid? afterJobId, CancellationToken ct = default)
+    {
+        var u = new FleetUnload { DayId = day.Id, Reason = reason == "VehicleFull" ? "VehicleFull" : "Button", AfterJobId = afterJobId,
+            StartUtc = DateTime.UtcNow, StartLat = day.LastLat, StartLng = day.LastLng };
+        var s = await settings.GetAsync();
+        if (day.LastLat is double la && day.LastLng is double lo)
+        {
+            var k = await ai.GetSettingsAsync(ct);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(10));
+            try
+            {
+                var leg = await routes.LegAsync(la, lo, s.OfficeLat, s.OfficeLng, k.GoogleMapsApiKey, cts.Token, tomTomKey: k.TomTomApiKey);
+                u.PlannedKm = leg.Km ?? Math.Round(GeoMath.HaversineKm(la, lo, s.OfficeLat, s.OfficeLng) * 1.3, 1);
+                u.PlannedMinutes = leg.Minutes; u.RouteSource = leg.Km is null ? null : leg.Source;
+            }
+            catch { u.PlannedKm = Math.Round(GeoMath.HaversineKm(la, lo, s.OfficeLat, s.OfficeLng) * 1.3, 1); }
+        }
+        db.FleetUnloads.Add(u);
+        foreach (var j in await db.FleetJobs.Where(j => j.DayId == day.Id && j.Status == FleetJobStatus.Pending).ToListAsync(ct))
+        { j.LegStartUtc = null; j.LegPlannedKm = null; j.LegPlannedMinutes = null; j.LegRouteSource = null; j.LegFuelAed = null; j.EtaUtc = null; }
+        return u;
+    }
+
+    /// <summary>Unloaded: km actually driven to the office and its fuel; the next donor's drive starts from the office.</summary>
+    public async Task FinishUnloadAsync(FleetDay day, FleetUnload u, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        u.ArrivedUtc ??= now; u.DoneUtc = now; u.UpdatedUtc = now;
+        u.ActualKm = await GpsKmAsync(day.Id, u.StartUtc, u.ArrivedUtc.Value, ct);
+        var (l100, price, _) = await FuelRateAsync(day.VehicleId, u.StartUtc, ct);
+        var km = u.ActualKm > 0 ? u.ActualKm.Value : u.PlannedKm ?? 0;
+        if (price is decimal p) u.FuelAed = FleetCalc.LegFuel(km, l100, p).CostAed;
+        await db.SaveChangesAsync(ct);
+        var s = await settings.GetAsync();
+        await StartNextLegAsync(day, s.OfficeLat, s.OfficeLng, ct);
+    }
+
+    /// <summary>The van reached the office (within 300 m): marked Arrived without a tap.</summary>
+    public async Task CheckUnloadArrivedAsync(FleetDay day, IEnumerable<(DateTime utc, double lat, double lng)> pts, CancellationToken ct = default)
+    {
+        var u = await OpenUnloadAsync(day.Id, ct);
+        if (u is null || u.ArrivedUtc != null) return;
+        var s = await settings.GetAsync();
+        var hit = pts.Where(p => p.utc > u.StartUtc.AddMinutes(1) && GeoMath.HaversineKm(p.lat, p.lng, s.OfficeLat, s.OfficeLng) * 1000 <= 300)
+            .OrderBy(p => p.utc).FirstOrDefault();
+        if (hit == default) return;
+        u.ArrivedUtc = DateTime.SpecifyKind(hit.utc, DateTimeKind.Utc); u.ArrivedAuto = true; u.UpdatedUtc = DateTime.UtcNow;
+    }
+
     /// <summary>v0.12 fix: fleet days of a month are re-priced when that month's fuel price is saved (staff trips already were).</summary>
     public async Task<int> RecalcMonthAsync(DateOnly month, CancellationToken ct = default)
     {
@@ -63,6 +127,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
     /// <summary>Starts the next leg from (lat, lng): distance, drive time and fuel cost to the next stop (point 6).</summary>
     public async Task StartNextLegAsync(FleetDay day, double? fromLat, double? fromLng, CancellationToken ct = default)
     {
+        if (await OpenUnloadAsync(day.Id, ct) is not null) return;   // v0.14.4: driving back to unload first
         var jobs = await db.FleetJobs.Where(j => j.DayId == day.Id).ToListAsync(ct);
         var next = Current(jobs);
         if (next is null || next.Status != FleetJobStatus.Pending) return;

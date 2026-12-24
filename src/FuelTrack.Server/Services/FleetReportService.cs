@@ -154,6 +154,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         var notDone = jobs.Where(j => j.Status != FleetJobStatus.Collected).ToList();
         var total = ((d.EndUtc ?? DateTime.UtcNow) - d.StartUtc).TotalMinutes;
         var untested = good.Where(i => i.IsElectrical && i.WorkingStatus is null or "NotTested").Sum(i => i.Count);
+        var unloads = await db.FleetUnloads.AsNoTracking().Where(u => u.DayId == d.Id && u.CancelledUtc == null && u.DoneUtc != null).OrderBy(u => u.StartUtc).ToListAsync(ct);   // v0.14.4
 
         // a plain, short summary written from the figures (always right, never wordy)
         var sum = new StringBuilder();
@@ -163,6 +164,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
                .Append($"وجُمعت {collected} مادة بقيمة تقديرية {Aed(value)} درهم.");
             var resch = notDone.Count(j => j.Status == FleetJobStatus.Rescheduled); var rej = notDone.Count(j => j.Status == FleetJobStatus.Rejected);
             if (resch + rej > 0) sum.Append($" {(resch > 0 ? $"أُعيدت جدولة {resch}" : "")}{(resch > 0 && rej > 0 ? " و" : "")}{(rej > 0 ? $"رُفض {rej}" : "")}.");
+            if (unloads.Count > 0) sum.Append($" عادت المركبة إلى المكتب للتفريغ {unloads.Count} مرة ({Num(unloads.Sum(u => u.ActualKm ?? u.PlannedKm ?? 0), "0.#")} كم، {Dur(unloads.Sum(u => (u.DoneUtc!.Value - u.StartUtc).TotalMinutes))}).");
         }
         else
         {
@@ -173,6 +175,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
             if (resch > 0) parts.Add($"{resch} rescheduled"); if (rej > 0) parts.Add($"{rej} rejected");
             var na = notDone.Count(j => j.Status is FleetJobStatus.NotAvailable or FleetJobStatus.Cancelled); if (na > 0) parts.Add($"{na} not available or cancelled");
             if (parts.Count > 0) sum.Append(" Other visits: ").Append(string.Join(", ", parts)).Append('.');
+            if (unloads.Count > 0) sum.Append($" Went back to the office to unload {unloads.Count} time{(unloads.Count == 1 ? "" : "s")} ({Num(unloads.Sum(u => u.ActualKm ?? u.PlannedKm ?? 0), "0.#")} km, {Dur(unloads.Sum(u => (u.DoneUtc!.Value - u.StartUtc).TotalMinutes))}).");
         }
         var checks = new List<string>();
         if (dk.OdometerOk == false || d.AiStartStatus is "Suspicious" or "Differs" || d.AiEndStatus is "Suspicious" or "Differs")

@@ -749,6 +749,27 @@ public class FleetDutyPoint
     public double? AccuracyM { get; set; }
 }
 
+/// <summary>v0.14.4 (agreed 24 Dec 2026): the van went back to the office to unload because it was full, then out again to
+/// the remaining donors. Its own trip: km, minutes and fuel; the next donor's drive starts from the office.</summary>
+public class FleetUnload : Entity
+{
+    public Guid DayId { get; set; }
+    public string Reason { get; set; } = "Button";          // VehicleFull | Button
+    public Guid? AfterJobId { get; set; }
+    public DateTime StartUtc { get; set; }
+    public double? StartLat { get; set; }
+    public double? StartLng { get; set; }
+    public DateTime? ArrivedUtc { get; set; }
+    public bool ArrivedAuto { get; set; }
+    public DateTime? DoneUtc { get; set; }
+    public DateTime? CancelledUtc { get; set; }
+    public double? PlannedKm { get; set; }
+    public double? PlannedMinutes { get; set; }
+    public string? RouteSource { get; set; }
+    public double? ActualKm { get; set; }
+    public decimal? FuelAed { get; set; }
+}
+
 /// <summary>A place where the vehicle stood still (worked out from the route; a donor stop links to its job).</summary>
 public class FleetStop
 {

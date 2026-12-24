@@ -41,6 +41,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<FleetHelperRating> FleetHelperRatings => Set<FleetHelperRating>();
     public DbSet<FleetReport> FleetReports => Set<FleetReport>();
     public DbSet<FleetFuelFill> FleetFuelFills => Set<FleetFuelFill>();
+    public DbSet<FleetUnload> FleetUnloads => Set<FleetUnload>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -157,6 +158,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FleetDay>(e => { e.HasIndex(x => new { x.DriverId, x.StartUtc }); e.HasIndex(x => x.Status); e.Property(x => x.FuelCostAed).HasPrecision(10, 2); });
         b.Entity<FleetPoint>(e => e.HasIndex(x => new { x.DayId, x.Utc }));
         b.Entity<FleetDutyPoint>(e => e.HasIndex(x => new { x.EmployeeId, x.Utc }));
+        b.Entity<FleetUnload>(e => { e.HasIndex(x => x.DayId); e.Property(x => x.FuelAed).HasPrecision(12, 2); });
         b.Entity<FuelSettlement>(e => { e.HasIndex(x => new { x.EmployeeId, x.Utc }); e.Property(x => x.Aed).HasPrecision(12, 2); });
         b.Entity<TopUpRequest>(e => e.Property(x => x.OwedAed).HasPrecision(12, 2));
         b.Entity<FleetStop>(e => e.HasIndex(x => x.DayId));

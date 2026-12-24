@@ -19,6 +19,7 @@ import '../trip_service.dart';
 import 'fleet_items_page.dart';
 import 'fleet_map.dart';
 import 'hold_to_talk.dart';
+import 'nav_map_page.dart';
 import 'odometer_capture.dart';
 import 'portal_page.dart';
 import 't.dart';
@@ -358,7 +359,8 @@ class _FleetDayPageState extends State<FleetDayPage> {
     final jobs = (d['jobs'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
     final driver = f.recording;
     final helpers = (d['helpers'] as List).map((h) => h['name']).join(', ');
-    final cur = f.current;
+    final un = f.unload;   // v0.14.4
+    final cur = un != null ? null : f.current;
     final rest = jobs.where((j) => j['id'] != cur?['id']).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('Today\'s donors'), actions: [
@@ -390,13 +392,14 @@ class _FleetDayPageState extends State<FleetDayPage> {
           ])),
           const SizedBox(height: 14),
           if (jobs.isEmpty) const Panel(child: Text('No donors planned for you today. The supervisor adds them in the portal.', style: TextStyle(color: Brand.ink2))),
-          if (cur != null) _currentCard(cur, driver),
+          if (un != null) _unloadCard(un, driver)
+          else if (cur != null) _currentCard(cur, driver),
           if (cur != null && rest.isNotEmpty) const Padding(padding: EdgeInsets.fromLTRB(4, 6, 4, 8),
               child: Text('Other stops today', style: TextStyle(fontWeight: FontWeight.w800, color: Brand.ink2))),
           if (driver && rest.any((j) => j['status'] == 'Pending')) const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 10),
               child: Text('Follow the planned order, or tap "Go here next" on any donor who is ready now.', style: TextStyle(color: Brand.ink2, fontSize: 12.5))),
           // v0.13.44: the nearest donor not visited yet is suggested next (the driver can still pick any other)
-          if (driver) ...(() {
+          if (driver && un == null) ...(() {
             final nx = _nearest(jobs, cur);
             if (nx == null) return <Widget>[];
             return [Panel(
@@ -428,6 +431,16 @@ class _FleetDayPageState extends State<FleetDayPage> {
           if (rest.where((j) => _bucket(j) == _show).isEmpty) Padding(padding: const EdgeInsets.all(12),
               child: Text(tr(_show == 'todo' ? 'No other donors to visit.' : 'Nothing here.'), style: const TextStyle(color: Brand.ink2))),
           const SizedBox(height: 18),
+          // v0.14.4: van full - back to the office to unload, then out again
+          if (driver && un == null && jobs.any((j) => j['status'] == 'Pending')) ...[
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), foregroundColor: Brand.warn),
+              onPressed: _busy ? null : _askUnload,
+              icon: const Icon(Icons.warehouse_outlined),
+              label: const Text('Van full: go to the office to unload', style: TextStyle(fontSize: 15.5)),
+            ),
+            const SizedBox(height: 10),
+          ],
           if (driver)
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56), foregroundColor: f.canEnd ? Brand.bad : Brand.ink2),
@@ -658,6 +671,91 @@ class _FleetDayPageState extends State<FleetDayPage> {
     );
   }
 
+  // ------------------------------------------------------------ v0.14.4: back to the office to unload
+  Future<void> _askUnload() async {
+    final cur = FleetService.I.current;
+    final busy = cur != null && cur['status'] != 'Pending';
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.warehouse_outlined, color: Brand.warn, size: 36),
+      title: const Text('Go to the office to unload?'),
+      content: Text(busy
+          ? '${cur!['donorName']}: ${tr('finish this donor first if you loaded items. If not, the donor goes back to your list.')}'
+          : tr('The drive back and the unloading are saved as their own trip. The office is told you are coming.')),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Go to unload'))]));
+    if (ok == true) await _run(() => FleetService.I.startUnload());
+  }
+
+  Widget _unloadCard(Map<String, dynamic> u, bool driver) {
+    final stage = '${u['stage']}';
+    final driving = stage == 'Driving';
+    final color = driving ? Brand.warn : Brand.primary;
+    final office = {'lat': u['lat'], 'lng': u['lng'], 'donorName': tr('Tarahum office')};
+    // km and minutes from where the phone is now (road ≈ straight line × 1.35, Dubai city speeds)
+    String? away;
+    final here = FleetService.I.last;
+    if (driving && here != null && u['lat'] != null) {
+      final km = Geolocator.distanceBetween(here.latitude, here.longitude, (u['lat'] as num).toDouble(), (u['lng'] as num).toDouble()) / 1000 * 1.35;
+      final h = DateTime.now().toUtc().add(const Duration(hours: 4)).hour;
+      final min = km < 0.3 ? 0 : (km / ((h >= 7 && h < 10) || (h >= 16 && h < 20) ? 28.0 : 38.0) * 60 + 2).round();
+      away = '${km < 1 ? '${(km * 1000).round()} m' : '${km.toStringAsFixed(1)} km'} · $min ${tr('min')}';
+    }
+    Widget big(String text, IconData ic, VoidCallback? on, {Color? bg}) => FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(58), backgroundColor: bg),
+          onPressed: _busy ? null : on, icon: Icon(ic), label: Text(text, style: const TextStyle(fontSize: 16.5)));
+    return Panel(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(color: color.withOpacity(.1), borderRadius: BorderRadius.circular(12)),
+          child: Row(children: [
+            Icon(driving ? Icons.local_shipping_outlined : Icons.warehouse_outlined, color: color), const SizedBox(width: 8),
+            Expanded(child: Text(driving ? 'Going to the office to unload' : 'Unloading at the office',
+                style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 15.5))),
+            Text(_mins((driving ? u['driveMinutes'] : u['unloadMinutes']) as num?), style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        Text(tr('Tarahum office'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19)),
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text([
+          if (u['reason'] == 'VehicleFull') tr('Van full'),
+          '${tr('left at')} ${_hm(u['startUtc'])}',
+          if (u['arrivedUtc'] != null) '${tr('arrived')} ${_hm(u['arrivedUtc'])}',
+          if (driving && u['plannedKm'] != null) '${tr('About')} ${km1(u['plannedKm'] as num?)} km',
+          if (away != null) '${tr('now')} $away ${tr('away')}',
+        ].join(' · '), style: const TextStyle(color: Brand.ink2, fontSize: 13))),
+        const SizedBox(height: 4),
+        const Text('Saved as its own trip. The next donor\'s drive starts from the office.', style: TextStyle(color: Brand.ink2, fontSize: 12.5)),
+        const SizedBox(height: 12),
+        if (driving) SizedBox(width: double.infinity, child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            onPressed: () => openNavigation(context, office, title: tr('Tarahum office')),
+            icon: const Icon(Icons.navigation_outlined, size: 18), label: const Text('Navigate'))),
+        if (driver) ...[
+          const SizedBox(height: 10),
+          if (driving) ...[
+            big('At the office', Icons.place, () => _run(() => FleetService.I.unloadArrived())),
+            const SizedBox(height: 8),
+          ],
+          big('Unloaded: continue to donors', Icons.check_circle_outline, () async {
+            await _run(() => FleetService.I.unloadDone());
+            if (mounted) snack(context, 'Unloading saved. Choose your next donor.');
+          }, bg: Brand.ok),
+          const SizedBox(height: 6),
+          Center(child: TextButton(onPressed: _busy ? null : () async {
+            final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+              title: const Text('Cancel the unload?'),
+              content: const Text('Use this only if you tapped it by mistake. The trip back is not saved.'),
+              actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep it')),
+                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Cancel unload'))]));
+            if (ok == true) await _run(() => FleetService.I.unloadCancel());
+          }, child: const Text('Cancel unload (tapped by mistake)'))),
+        ],
+      ]),
+    );
+  }
+
   Future<void> _goNext(Map<String, dynamic> j) async {
     final cur = FleetService.I.current;
     if (cur != null && cur['id'] != j['id'] && cur['status'] != 'Pending') {
@@ -690,22 +788,24 @@ class _FleetDayPageState extends State<FleetDayPage> {
     await FleetService.I.refresh();
   }
 
-  Future<void> _navigate(Map<String, dynamic> j) async {
-    final Uri u;
-    if (j['lat'] != null) {
-      u = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${j['lat']},${j['lng']}&travelmode=driving');
-    } else if ((j['mapLink'] ?? '') != '') {
-      u = Uri.parse(j['mapLink']);
-    } else {
-      u = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${Uri.encodeComponent(j['address'])}&travelmode=driving');
-    }
-    await launchUrl(u, mode: LaunchMode.externalApplication);
-  }
+  /// v0.14.4: the TomTom map inside the app (Google / Apple Maps one tap away there)
+  Future<void> _navigate(Map<String, dynamic> j) => openNavigation(context, j);
 
   Future<void> _outcome(Map<String, dynamic> j) async {
-    final r = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, useSafeArea: true,
+    final r = await showModalBottomSheet<Object>(context: context, isScrollControlled: true, useSafeArea: true,
         builder: (_) => _OutcomeSheet(job: j, onItems: () => _items(j)));
-    if (r == true && mounted) snack(context, 'Saved');
+    if ((r == true || r == 'full') && mounted) snack(context, 'Saved');
+    // v0.14.4: van full - offer to go back to the office to unload (counted as its own trip)
+    if (r == 'full' && mounted && FleetService.I.recording && FleetService.I.unload == null &&
+        (FleetService.I.day?['jobs'] as List? ?? const []).any((x) => x is Map && x['status'] == 'Pending')) {
+      final go = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.warehouse_outlined, color: Brand.warn, size: 36),
+        title: const Text('Van full: go to the office to unload?'),
+        content: const Text('The drive back and the unloading are saved as their own trip. The office is told you are coming. After unloading, you continue to the remaining donors.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Go to unload'))]));
+      if (go == true) await _run(() => FleetService.I.startUnload(reason: 'VehicleFull', afterJobId: '${j['id']}'));
+    }
   }
 }
 
@@ -752,7 +852,7 @@ class _OutcomeSheetState extends State<_OutcomeSheet> {
       await FleetService.I.outcome(widget.job['id'], status: _status, note: null,
           rescheduleDate: _newDate == null ? null : _ymd(_newDate!), vehicleFull: _status == 'Collected' ? _full : null, photoPath: _photo,
           rejectReason: _status == 'Rejected' ? _reason : null, voiceId: _voice?.id);
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, _status == 'Collected' && _full == true ? 'full' : true);
     } catch (e) {
       if (mounted) snack(context, e.toString(), error: true);
     } finally {

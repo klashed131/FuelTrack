@@ -178,6 +178,8 @@ class Api {
         if (_access != null) 'Authorization': 'Bearer $_access',
       };
 
+  /// v0.14.4: the sign-in header, for map pictures loaded from the Tarahum server
+  static Map<String, String> get authHeaders => {if (_access != null) 'Authorization': 'Bearer $_access'};
   static Future<dynamic> get(String path) => _send('GET', path);
   static Future<dynamic> post(String path, [Object? body]) => _send('POST', path, body);
   static Future<dynamic> put(String path, [Object? body]) => _send('PUT', path, body);

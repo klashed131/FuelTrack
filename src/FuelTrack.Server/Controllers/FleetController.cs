@@ -253,6 +253,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         { day.LastLat = last.Lat; day.LastLng = last.Lng; day.LastSpeedKmh = last.SpeedKmh; day.LastSeenUtc = DateTime.SpecifyKind(last.Utc, DateTimeKind.Utc); }
         if (day.Status == FleetDayStatus.Active)
             foreach (var p in points.Where(p => p.AccuracyM is null or <= 80).TakeLast(20)) await fleet.CheckNearbyAsync(day, p.Lat, p.Lng, ct);
+        if (day.Status == FleetDayStatus.Active)   // v0.14.4: reached the office to unload
+            await fleet.CheckUnloadArrivedAsync(day, points.Where(p => p.AccuracyM is null or <= 80).Select(p => (p.Utc, p.Lat, p.Lng)), ct);
         await db.SaveChangesAsync(ct);
         // v0.12.1: km, stops and stopped time update while the day runs (not only when it ends)
         await SummariseAsync(day, ct);
@@ -274,6 +276,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             (j.Status == FleetJobStatus.Pending || j.Status == FleetJobStatus.Arrived || j.Status == FleetJobStatus.Loading)).Select(j => j.DonorName).ToListAsync(ct);
         if (open.Count > 0)
             return BadRequest(new { message = $"Finish every stop first: {string.Join(", ", open)}. Mark each one collected, not available, rescheduled, cancelled or rejected.", openStops = open });
+        if (await fleet.OpenUnloadAsync(day.Id, ct) is { } ou) await fleet.FinishUnloadAsync(day, ou, ct);   // v0.14.4
         var r = System.Text.Json.JsonSerializer.Deserialize<EndDayRequest>(data, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         day.EndUtc = DateTime.UtcNow; day.EndOdometerKm = r.OdometerKm; day.EndLat = r.Lat; day.EndLng = r.Lng;
         day.Status = FleetDayStatus.Completed;
@@ -484,6 +487,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var jobs = await db.FleetJobs.Where(j => j.DayId == id).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).ToListAsync(ct);
         var pick = jobs.FirstOrDefault(j => j.Id == r.JobId);
         if (pick is null) return NotFound();
+        if (await fleet.OpenUnloadAsync(id, ct) is not null)
+            return BadRequest(new { message = "You are going back to the office to unload. Tap Unloaded when done (or cancel the unload) first." });
         if (pick.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading))
             return BadRequest(new { message = "This donor is closed. Reopen it first." });
         foreach (var busy in jobs.Where(j => j.Id != pick.Id && j.Status is FleetJobStatus.Arrived or FleetJobStatus.Loading))
@@ -621,6 +626,66 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     }
 
     /// <summary>v0.14.1 "Play the day": every GPS point of the day (thinned to ~5000) with time and speed, for the replay.</summary>
+    // ------------------------------------------------------------------ v0.14.4: back to the office to unload (van full)
+    public record UnloadRequest(string? Reason, Guid? AfterJobId);
+
+    [HttpPost("day/{id:guid}/unload")]
+    public async Task<IActionResult> StartUnload(Guid id, [FromBody] UnloadRequest r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == id && d.DriverId == me.Id && d.Status == FleetDayStatus.Active, ct);
+        if (day is null) return NotFound();
+        if (await fleet.OpenUnloadAsync(id, ct) is null)
+        {
+            var busy = await db.FleetJobs.FirstOrDefaultAsync(j => j.DayId == id && (j.Status == FleetJobStatus.Arrived || j.Status == FleetJobStatus.Loading), ct);
+            if (busy is not null && await db.FleetItems.AnyAsync(i => i.JobId == busy.Id, ct))
+                return BadRequest(new { message = $"Finish {busy.DonorName} first (Done here), then go to unload." });
+            if (busy is not null) { busy.Status = FleetJobStatus.Pending; busy.ArrivedUtc = null; busy.LoadingUtc = null; busy.NearbyUtc = null; busy.UpdatedUtc = DateTime.UtcNow; }
+            var u = await fleet.StartUnloadAsync(day, r.Reason ?? "Button", r.AfterJobId, ct);
+            var sups = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => e.Id).ToListAsync(ct);
+            var plate = await db.FleetVehicles.AsNoTracking().Where(v => v.Id == day.VehicleId).Select(v => v.PlateNo).FirstOrDefaultAsync(ct);
+            var eta = u.PlannedMinutes is double pm ? $" About {Math.Round(pm)} min away." : "";
+            foreach (var sid in sups)
+                audit.Notify(sid, null, "Van coming back to unload", $"{me.FullName} ({plate}) is coming back to the office to unload{(u.Reason == "VehicleFull" ? " - the van is full" : "")}.{eta} Please have the team ready.", $"fleet:day:{day.Id}");
+            audit.Log(me.Id, "FleetUnloadStarted", nameof(FleetDay), day.Id, u.Reason);
+            await db.SaveChangesAsync(ct);
+        }
+        return Ok(await DayDtoAsync(day, false, ct));
+    }
+
+    [HttpPost("day/{id:guid}/unload/arrived")]
+    public async Task<IActionResult> UnloadArrived(Guid id, CancellationToken ct)
+    {
+        var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == id && d.DriverId == User.UserId(), ct);
+        if (day is null) return NotFound();
+        if (await fleet.OpenUnloadAsync(id, ct) is { } u && u.ArrivedUtc is null) { u.ArrivedUtc = DateTime.UtcNow; u.UpdatedUtc = DateTime.UtcNow; await db.SaveChangesAsync(ct); }
+        return Ok(await DayDtoAsync(day, false, ct));
+    }
+
+    [HttpPost("day/{id:guid}/unload/done")]
+    public async Task<IActionResult> UnloadDone(Guid id, CancellationToken ct)
+    {
+        var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == id && d.DriverId == User.UserId(), ct);
+        if (day is null) return NotFound();
+        if (await fleet.OpenUnloadAsync(id, ct) is { } u) { await fleet.FinishUnloadAsync(day, u, ct); await db.SaveChangesAsync(ct); }
+        return Ok(await DayDtoAsync(day, false, ct));
+    }
+
+    [HttpPost("day/{id:guid}/unload/cancel")]
+    public async Task<IActionResult> UnloadCancel(Guid id, CancellationToken ct)
+    {
+        var day = await db.FleetDays.FirstOrDefaultAsync(d => d.Id == id && d.DriverId == User.UserId(), ct);
+        if (day is null) return NotFound();
+        if (await fleet.OpenUnloadAsync(id, ct) is { } u)
+        {
+            u.CancelledUtc = DateTime.UtcNow; u.UpdatedUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+            await fleet.StartNextLegAsync(day, day.LastLat, day.LastLng, ct);
+            await db.SaveChangesAsync(ct);
+        }
+        return Ok(await DayDtoAsync(day, false, ct));
+    }
+
     [HttpGet("days/{id:guid}/playback")]
     public async Task<IActionResult> Playback(Guid id, CancellationToken ct)
     {
@@ -656,16 +721,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             }
             outp.Add(new { t = DateTime.SpecifyKind(list[i].Utc, DateTimeKind.Utc), lat = list[i].Lat, lng = list[i].Lng, v = list[i].V, km = Math.Round(km, 3) });
         }
-        var car = await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(v => v.Id == d.VehicleId, ct);
-        double? l100 = car is null ? null : car.MeasuredLPer100Km ?? car.LearnedLPer100Km ?? FuelCalculator.EffectiveLPer100Km(car);
-        decimal? price = null;
-        if (car is not null)
-        {
-            var month = PriceService.UaeMonth(d.StartUtc);
-            price = await db.FuelPrices.AsNoTracking().Where(p => p.Grade == car.FuelGrade && p.Month <= month)
-                .OrderByDescending(p => p.Month).Select(p => (decimal?)p.PriceAed).FirstOrDefaultAsync(ct);
-        }
-        return Ok(new { points = outp, plate = car?.PlateNumber, lPer100Km = l100, pricePerLitre = price });
+        var (l100, price, plate) = await fleet.FuelRateAsync(d.VehicleId, d.StartUtc, ct);   // v0.14.4: the fleet van's own figure
+        return Ok(new { points = outp, plate, lPer100Km = l100, pricePerLitre = price });
     }
 
     [HttpGet("days/{id:guid}")]
@@ -1065,6 +1122,29 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         };
     }
 
+    private static (double? km, double? min) UnloadLeft(FleetUnload u, FleetDay d, double oLat, double oLng)
+    {
+        if (u.DoneUtc is not null || u.ArrivedUtc is not null || d.LastLat is not double la || d.LastLng is not double lo) return (null, null);
+        var km = Math.Round(GeoMath.HaversineKm(la, lo, oLat, oLng) * 1.35, 1);
+        var h = DateTime.UtcNow.AddHours(4).Hour;
+        return (km, km < 0.3 ? 0 : Math.Round(km / (h is >= 7 and < 10 or >= 16 and < 20 ? 28 : 38) * 60 + 2));
+    }
+
+    private static object UnloadDto(FleetUnload u, FleetDay d, double oLat, double oLng)
+    {
+        var now = DateTime.UtcNow;
+        var stage = u.DoneUtc is not null ? "Done" : u.ArrivedUtc is not null ? "Unloading" : "Driving";
+        var (kmLeft, minLeft) = UnloadLeft(u, d, oLat, oLng);
+        return new
+        {
+            u.Id, u.Reason, u.AfterJobId, u.StartUtc, u.ArrivedUtc, u.ArrivedAuto, u.DoneUtc, stage, u.PlannedKm, u.PlannedMinutes, u.RouteSource,
+            km = u.ActualKm, u.FuelAed, kmLeft, minutesLeft = minLeft, lat = oLat, lng = oLng,
+            driveMinutes = u.ArrivedUtc is DateTime a ? Math.Round((a - u.StartUtc).TotalMinutes) : Math.Round((now - u.StartUtc).TotalMinutes),
+            unloadMinutes = u.ArrivedUtc is DateTime a2 ? Math.Round(((u.DoneUtc ?? now) - a2).TotalMinutes) : (double?)null,
+            totalMinutes = Math.Round(((u.DoneUtc ?? now) - u.StartUtc).TotalMinutes),
+        };
+    }
+
     private async Task<object> DayDtoAsync(FleetDay d, bool detail, CancellationToken ct)
     {
         var names = await NamesAsync(new[] { d.DriverId, d.Helper1Id ?? Guid.Empty, d.Helper2Id ?? Guid.Empty }.Where(x => x != Guid.Empty), ct);
@@ -1090,9 +1170,12 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             stops = stopRows.Select(s => new { s.FromUtc, s.ToUtc, s.Lat, s.Lng, s.Minutes, s.JobId, donor = jobs.FirstOrDefault(j => j.Id == s.JobId)?.DonorName,
                 unplanned = s.Unexplained });
         }
-        var current = running ? FleetCollectionService.Current(jobs) : null;
+        var unloads = await db.FleetUnloads.AsNoTracking().Where(u => u.DayId == d.Id && u.CancelledUtc == null).OrderBy(u => u.StartUtc).ToListAsync(ct);
+        var openUnload = running ? FleetCollectionService.OpenUnload(unloads) : null;
+        var current = running && openUnload is null ? FleetCollectionService.Current(jobs) : null;
         if (running && current is not null) { try { await fleet.ServerEtaAsync(d, current, ct); } catch { } }   // v0.13.54
-        var live = running ? await LiveStatusAsync(d, current, ct) : null;
+        var office = await settings.GetAsync();
+        var live = running ? await LiveStatusAsync(d, current, ct, openUnload, office.OfficeLat, office.OfficeLng) : null;
         var attention = detail || running ? Attention(d, jobs, items, current) : null;
         var times = jobs.Select(j => FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc)).ToList();
         var dk = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc);
@@ -1127,6 +1210,13 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             valueLowAed = items.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
             reports = detail ? (await db.FleetReports.AsNoTracking().Where(r => r.DayId == d.Id).OrderByDescending(r => r.CreatedUtc)
                 .Select(r => new { r.Id, r.Language, r.IsPdf, r.CreatedUtc }).ToListAsync(ct)) : null,
+            // v0.14.4: trips back to the office to unload
+            unload = openUnload is null ? null : UnloadDto(openUnload, d, office.OfficeLat, office.OfficeLng),
+            unloads = unloads.Select(u => UnloadDto(u, d, office.OfficeLat, office.OfficeLng)),
+            unloadTrips = unloads.Count, unloadKm = Math.Round(unloads.Sum(u => u.ActualKm ?? u.PlannedKm ?? 0), 1),
+            unloadMinutes = Math.Round(unloads.Sum(u => ((u.DoneUtc ?? DateTime.UtcNow) - u.StartUtc).TotalMinutes)),
+            unloadFuelAed = unloads.Sum(u => u.FuelAed ?? 0),
+            officeLat = office.OfficeLat, officeLng = office.OfficeLng,
             jobs = jobs.Select(j => JobDto(j, names, items)), route, stops,
             items = detail ? items.OrderBy(i => i.CreatedUtc).Select(FleetItemsController.ItemDto) : null,
         };
@@ -1135,7 +1225,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     // ------------------------------------------------------------------ v0.13.4: live status and attention list
     /// <summary>Green / yellow / red for the live map (agreed 20 Dec 2026, looser limits): yellow from 20 minutes behind the plan or
     /// stopped 20+ min away from a donor; red from 45 minutes, or no signal for 10+ minutes. Also the heading and the next stop.</summary>
-    private async Task<object> LiveStatusAsync(FleetDay d, FleetJob? current, CancellationToken ct)
+    private async Task<object> LiveStatusAsync(FleetDay d, FleetJob? current, CancellationToken ct, FleetUnload? unload = null, double oLat = 0, double oLng = 0)
     {
         var now = DateTime.UtcNow;
         var silent = d.LastSeenUtc is DateTime ls ? (now - ls).TotalMinutes : (now - d.StartUtc).TotalMinutes;
@@ -1189,6 +1279,17 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         }
         double? etaMin = current is { Status: FleetJobStatus.Pending, LegStartUtc: DateTime l2, LegPlannedMinutes: double p2 }
             ? Math.Max(0, Math.Round((l2.AddMinutes(p2) - now).TotalMinutes)) : null;
+        if (unload is not null)   // v0.14.4: going back to the office to unload
+        {
+            var (uKm, uMin) = UnloadLeft(unload, d, oLat, oLng);
+            return new
+            {
+                color, reasons, lateMinutes = (double?)null, stoppedAwayMinutes = stoppedAway, silentMinutes = Math.Round(silent), heading, unloading = true,
+                next = new { id = unload.Id, donorName = unload.ArrivedUtc is null ? "Tarahum office (unload)" : "Unloading at the office", address = (string?)null,
+                    lat = (double?)oLat, lng = (double?)oLng, status = unload.ArrivedUtc is null ? "Unload" : "Unloading", etaMinutes = (double?)null,
+                    kmLeft = uKm, minutesLeft = uMin, arriveUtc = uMin is double m ? now.AddMinutes(m) : (DateTime?)null, traffic = false },
+            };
+        }
         return new
         {
             color, reasons, lateMinutes = late, stoppedAwayMinutes = stoppedAway, silentMinutes = Math.Round(silent), heading,

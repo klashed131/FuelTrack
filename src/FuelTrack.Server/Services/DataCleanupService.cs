@@ -207,6 +207,7 @@ public class DataCleanupService(AppDbContext db, FileStorage files, AuditService
             await db.FleetDutyPoints.ExecuteDeleteAsync(ct);
             await db.FleetFines.ExecuteDeleteAsync(ct);
             await db.FleetJobs.ExecuteDeleteAsync(ct);
+            await db.FleetUnloads.ExecuteDeleteAsync(ct);
             await db.FleetDays.ExecuteDeleteAsync(ct);
             await db.FleetDonorPins.ExecuteDeleteAsync(ct);
             await db.FleetFuelFills.ExecuteDeleteAsync(ct);

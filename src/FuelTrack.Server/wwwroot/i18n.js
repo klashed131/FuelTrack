@@ -12,6 +12,19 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.14.4
+  'Back to the office to unload': 'العودة إلى المكتب للتفريغ',
+  'Van full': 'المركبة ممتلئة',
+  'Unloading': 'تفريغ',
+  'Left': 'غادر',
+  'at the office': 'في المكتب',
+  'unloaded': 'تم التفريغ',
+  'unloading': 'التفريغ',
+  'Going to the office to unload': 'في الطريق إلى المكتب للتفريغ',
+  'Unloading at the office': 'التفريغ في المكتب',
+  'Unload trips': 'رحلات التفريغ',
+  'At the office: unloading': 'في المكتب: تفريغ',
+  'Unloaded: out again': 'تم التفريغ: خرج مجددًا',
   // v0.14.2
   'Clean data': 'تنظيف البيانات',
   'Remove test donors, set card balances, and start fresh when the system goes live': 'حذف المتبرعين التجريبيين، وضبط أرصدة البطاقات، والبدء من جديد عند التشغيل الفعلي',
