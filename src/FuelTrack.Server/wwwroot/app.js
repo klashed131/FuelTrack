@@ -1128,6 +1128,38 @@ function claimSection(t) {
     </div>`;
 }
 
+// v0.14.0: odometer-based statement at the time of the request + Tarahum AI's recommendation
+function statementBlock(t) {
+  const st = t.statement, r = st.result || {};
+  if (!r.started) return `<h3 class="sec">Fuel statement</h3><div class="muted small">Not started yet (no odometer reading since the new fuel rules began).</div>`;
+  const tile = (label, value, sub, cls = '') => `<div class="mini ${cls}"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+  const owes = (r.owedLitres || 0) > 0.5;
+  return `<h3 class="sec">Fuel statement <span class="muted small">(odometer ${n0(st.startOdometerKm)} → ${n0(st.latestOdometerKm)}${st.plate ? ' · ' + esc(st.plate) : ''})</span></h3>
+    <div class="minis">
+      ${tile('Driven', n0(r.drivenKm) + ' <small>km</small>', `work ${n0(r.workKm)} · personal ${n0(r.personalKm)} km`)}
+      ${tile('Personal fuel', n1(r.personalLitres) + ' <small>L</small>', `${n0(r.personalKm)} km × ${n1(r.lPer100Km)} L/100 km${r.rateSource === 'provisional' ? ' (provisional)' : ''}`)}
+      ${tile('Covered', n1((r.ownLitres || 0) + (r.settledLitres || 0)) + ' <small>L</small>', `own bills ${n1(r.ownLitres)} · paid back ${n1(r.settledLitres)}`)}
+      ${tile(owes ? 'Owes Tarahum' : 'Personal fuel', owes ? aed(r.owedAed) + ' <small>AED</small>' : 'Settled', owes ? `${n1(r.owedLitres)} L · ${t.owed?.method === 'OwnFuel' ? 'will fill own fuel' : 'taken off this top-up'}` : '', owes ? 'warn' : 'ok')}
+      ${tile('To load', aed(t.loadAed) + ' <small>AED</small>', owes && t.owed?.method === 'ReduceTopUp' ? `requested ${aed(t.requestedAmountAed)} − ${aed(r.owedAed)}` : 'as requested')}
+      ${tile('Fuel not explained by km', n1(r.unexplainedLitres) + ' <small>L</small>', `tolerance ${n1(r.toleranceLitres)} L`, r.needsReview ? 'bad' : 'ok')}
+    </div>`;
+}
+
+function aiBlock(t) {
+  const needs = t.statement && ((t.statement.result || {}).needsReview || t.requiresJustification);
+  if (!t.ai && !needs) return '';
+  const rec = t.ai ? { Approve: ['ok', 'Recommends approve'], Reject: ['bad', 'Recommends reject'], AskMore: ['warn', 'Recommends asking for more'] }[t.ai.recommendation] || ['warn', t.ai.recommendation] : null;
+  return `<h3 class="sec">Tarahum AI review <span class="muted small">(a recommendation – you decide)</span></h3>
+    <div class="ai-rev ${rec ? rec[0] : ''}">
+      ${t.ai ? `<div><span class="chip ${rec[0]}">${rec[1]}</span> <span class="chip">${esc(t.ai.confidence || '')} confidence</span></div>
+        <ul>${(t.ai.reasons || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+        ${t.ai.askFor ? `<div class="small"><b>Ask for:</b> ${esc(t.ai.askFor)}</div>` : ''}
+        <div class="small muted">Checked ${fmtDT(t.ai.utc)}</div>`
+      : '<div class="small muted">Not reviewed yet – it runs when the employee writes an explanation or adds a document.</div>'}
+      <button class="sm" data-aireview="${t.id}" style="margin-top:8px">${t.ai ? 'Review again' : 'Review now'}</button>
+    </div>`;
+}
+
 function topUpCard(t) {
   const f = t.figures;
   const over = f.variancePct != null && t.reasons.some((r) => r.kind === 'overspend');
@@ -1161,6 +1193,7 @@ function topUpCard(t) {
     ${waiting ? `<div class="notice warn" style="margin-top:12px">⏳ ${waiting}.</div>` : ''}
     ${t.rejected ? `<div class="notice bad" style="margin-top:12px"><b>Rejected by ${esc(t.rejected.by || '')}</b> · ${fmtDT(t.rejected.utc)}${t.rejected.note ? `<br>${esc(t.rejected.note)}` : ''}</div>` : ''}
     ${t.claim ? claimSection(t) : ''}
+    ${t.statement ? statementBlock(t) : ''}
     <h3 class="sec">Since the last top-up${t.periodStartUtc ? ` <span class="muted small">(${fmtDate(t.periodStartUtc)} → ${fmtDate(t.periodEndUtc)})</span>` : ''}</h3>
     <div class="minis">
       ${tile('Last top-up', aed(f.lastTopUpAed) + ' <small>AED</small>')}
@@ -1183,6 +1216,7 @@ function topUpCard(t) {
       </div>
       <div>
         ${t.infoRequest ? `<h3 class="sec">Question from ${esc(t.infoRequest.by || '')}</h3><div class="quote ask">${esc(t.infoRequest.note || '')}<div class="small muted">${fmtDT(t.infoRequest.utc)}</div></div>` : ''}
+        ${aiBlock(t)}
         <h3 class="sec">Employee’s explanation</h3>
         ${t.justification ? `<div class="quote">${esc(t.justification)}</div>` : `<div class="muted small">${t.requiresJustification ? 'Not written yet.' : 'Not needed — within limits.'}</div>`}
         <h3 class="sec">Supporting documents</h3>
@@ -1198,6 +1232,10 @@ function wireTopUpCards(el, all) {
   const byId = Object.fromEntries(all.map((t) => [t.id, t]));
   $$('[data-act]', el).forEach((b) => b.onclick = () => decideTopUp(byId[b.dataset.id], b.dataset.act));
   $$('[data-load]', el).forEach((b) => b.onclick = () => markLoaded(byId[b.dataset.load]));
+  $$('[data-aireview]', el).forEach((b) => b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Tarahum AI is reading…';
+    try { await api(`/api/topups/${b.dataset.aireview}/ai-review`, { method: 'POST' }); route(); } catch (e) { toast(e.message, 'bad'); b.disabled = false; }
+  });
   $$('[data-reimb]', el).forEach((b) => b.onclick = () => modal('Mark processed for payment', `
       <p class="muted">The claim goes to finance to be paid with the employee's next salary.</p>${field('Note (optional)', '<textarea name="note"></textarea>', 'full')}`,
     [{ label: 'Cancel' }, { label: 'Mark processed', cls: 'success', onClick: async (m, close) => {
@@ -1245,9 +1283,10 @@ function decideTopUp(t, action) {
 
 function markLoaded(t) {
   modal('Mark as processed (card loaded)', `
-    <p class="muted">Load <b>${aed(t.requestedAmountAed)} AED</b> on ENOC card ••${esc(t.cardLast4 || '')} for ${esc(t.employee)}, then record it here. This adds the amount to the card balance and closes the request.</p>
+    <p class="muted">Load <b>${aed(t.loadAed ?? t.requestedAmountAed)} AED</b> on ENOC card ••${esc(t.cardLast4 || '')} for ${esc(t.employee)}, then record it here. This adds the amount to the card balance and closes the request.</p>
+    ${t.owed && t.owed.method === 'ReduceTopUp' ? `<div class="notice warn" style="margin-bottom:10px">Requested ${aed(t.requestedAmountAed)} AED − ${aed(t.owed.aed)} AED of Tarahum fuel used for personal km = <b>${aed(t.loadAed)} AED</b>.</div>` : ''}
     <div class="form">
-      ${field('Amount loaded (AED)', `<input name="amountAed" data-type="number" type="number" step="1" value="${Number(t.requestedAmountAed)}">`)}
+      ${field('Amount loaded (AED)', `<input name="amountAed" data-type="number" type="number" step="1" value="${Number(t.loadAed ?? t.requestedAmountAed)}">`)}
       ${field('Reference (ENOC transaction / PO no.)', '<input name="reference" data-type="nullable">')}
       ${field('Note (optional)', '<textarea name="note" data-type="nullable"></textarea>', 'full')}
     </div>`,

@@ -89,7 +89,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
     public record ManualTripRequest(Guid VehicleId, DateTime StartUtc, DateTime EndUtc, string? StartPlace, string? EndPlace,
         string? Purpose, double? Km, double? StartOdometerKm, double? EndOdometerKm, string? Reason);
 
-    public const int ManualTripMaxDays = 7;
+    public const int ManualTripMaxDays = 3;   // v0.14.0 (agreed 24 Dec 2026): forgotten work trips within 3 days, manager approves
 
     /// <summary>
     /// A work trip the employee forgot to record. No GPS, so it is marked "added later" and only counts as work

@@ -4,6 +4,8 @@ import '../i18n.dart';
 import 'package:intl/intl.dart';
 import '../api.dart';
 import 'theme.dart';
+import 'fuel_statement.dart';
+import 'onboarding_page.dart' show scanPaper;
 
 const _statusText = {
   'PendingJustification': ('Explanation needed', Brand.warn),
@@ -46,6 +48,8 @@ class _RequestsPageState extends State<RequestsPage> {
     }
   }
 
+  /// v0.14.0: the request shows the fuel statement first; what is owed for personal km is taken off the top-up or covered
+  /// by own fuel; fuel the km can't explain needs an explanation, with evidence that Tarahum AI reads for the approvers.
   Future<void> _request(Map card) async {
     Map<String, dynamic> p;
     try {
@@ -55,37 +59,67 @@ class _RequestsPageState extends State<RequestsPage> {
       return;
     }
     if (!mounted) return;
-    final j = p['justification'], x = p['input'];
-    final needs = j['requiresJustification'] == true;
-    final reasons = (j['reasons'] as List).cast<String>();
+    final st = p['statement'] is Map ? Map<String, dynamic>.from(p['statement'] as Map) : null;
+    final r = st == null ? <String, dynamic>{} : Map<String, dynamic>.from(st['result'] as Map);
+    final needs = p['needsExplanation'] == true;
+    final owed = (r['owedAed'] as num?)?.toDouble() ?? 0;
     final amount = TextEditingController(text: (card['standardTopUpAed'] as num).toStringAsFixed(0));
     final text = TextEditingController();
-    final ok = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (ctx) => Padding(
-      padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 20),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('Request a top-up', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Text('Since your last top-up: fuel bills ${aed(x['receiptsSinceAed'])} AED · your trips need ${aed(x['expectedCostAed'])} AED '
-            '(${x['tripsSinceCount']} trips, ${(x['tripsSinceKm'] as num).toStringAsFixed(0)} km).', style: const TextStyle(color: Brand.ink2)),
-        const SizedBox(height: 12),
-        if (needs)
-          Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(12)),
-              child: Text('Please explain:\n• ${reasons.join('\n• ')}', style: const TextStyle(color: Color(0xFF78350F))))
-        else
-          Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(12)),
-              child: const Text('✅ Everything is within limits.', style: TextStyle(color: Color(0xFF065F46)))),
-        const SizedBox(height: 12),
-        TextField(controller: amount, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('Amount (AED)'))),
-        const SizedBox(height: 10),
-        TextField(controller: text, maxLines: 3, decoration: InputDecoration(labelText: needs ? 'Your explanation (required)' : 'Note (optional)')),
-        const SizedBox(height: 16),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)), child: const Text('Submit request')),
-      ]),
-    ));
+    var settle = 'ReduceTopUp';
+    final docs = <String>[];
+    final ok = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, useSafeArea: true, builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+      final asked = double.tryParse(amount.text) ?? 0;
+      final load = settle == 'ReduceTopUp' ? (asked - owed).clamp(0, double.infinity) : asked;
+      return Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+        child: ListView(shrinkWrap: true, children: [
+          const Text('Request a top-up', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 4),
+          const Text('Your fuel statement first:', style: TextStyle(color: Brand.ink2)),
+          const SizedBox(height: 10),
+          if (st != null) ...StatementSteps.build(st, compact: true),
+          if (owed > 0.5) ...[
+            const SizedBox(height: 4),
+            const Text('How do you pay back the personal fuel?', style: TextStyle(fontWeight: FontWeight.w800)),
+            RadioListTile<String>(contentPadding: EdgeInsets.zero, value: 'ReduceTopUp', groupValue: settle, onChanged: (v) => set(() => settle = v!),
+                title: Text('${tr('Take it off this top-up')} (− ${aed(owed)} AED)')),
+            RadioListTile<String>(contentPadding: EdgeInsets.zero, value: 'OwnFuel', groupValue: settle, onChanged: (v) => set(() => settle = v!),
+                title: const Text('I will fill with my own fuel'), subtitle: const Text('Upload that bill as paid from your own pocket.')),
+          ],
+          const SizedBox(height: 8),
+          TextField(controller: amount, keyboardType: TextInputType.number, onChanged: (_) => set(() {}), decoration: InputDecoration(labelText: tr('Amount (AED)'))),
+          if (owed > 0.5 && settle == 'ReduceTopUp')
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('${tr('To be loaded on your card')}: ${aed(load)} AED', style: const TextStyle(fontWeight: FontWeight.w700, color: Brand.primary))),
+          const SizedBox(height: 10),
+          if (needs)
+            Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(12)),
+                child: const Text('Some fuel can\'t be explained by your km. Please explain what happened and attach evidence if you have it (receipts, messages, invoices). Tarahum AI checks it for your manager.',
+                    style: TextStyle(color: Color(0xFF7F1D1D)))),
+          const SizedBox(height: 10),
+          TextField(controller: text, maxLines: 3, decoration: InputDecoration(labelText: needs ? tr('Your explanation (required)') : tr('Note (optional)'))),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            OutlinedButton.icon(
+              onPressed: () async {
+                final r = await scanPaper(ctx, 'Evidence');
+                if (r != null) set(() => docs.add(r.$1));
+              },
+              icon: const Icon(Icons.attach_file), label: const Text('Attach evidence')),
+            if (docs.isNotEmpty) Text('${docs.length} ${tr('attached')}', style: const TextStyle(color: Brand.ok, fontWeight: FontWeight.w700)),
+          ]),
+          const SizedBox(height: 16),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)), child: const Text('Submit request')),
+        ]),
+      );
+    }));
     if (ok != true) return;
     if (needs && text.text.trim().length < 10) { if (mounted) snack(context, 'Please write a short explanation.', error: true); return; }
     try {
-      await Api.post('/api/topups', {'fuelCardId': card['id'], 'amount': double.tryParse(amount.text) ?? card['standardTopUpAed'], 'justification': text.text.trim().isEmpty ? null : text.text.trim()});
+      final res = await Api.post('/api/topups', {'fuelCardId': card['id'], 'amount': double.tryParse(amount.text) ?? card['standardTopUpAed'],
+        'justification': text.text.trim().isEmpty ? null : text.text.trim(), 'settleMethod': owed > 0.5 ? settle : null});
+      for (final d in docs) {
+        try { await Api.multipart('/api/topups/${res['id']}/documents', {}, d, field: 'file'); } catch (_) {}
+      }
       if (mounted) snack(context, 'Request sent to your manager.');
       _load();
     } catch (e) {
@@ -102,7 +136,11 @@ class _RequestsPageState extends State<RequestsPage> {
         const SizedBox(height: 10),
         TextField(controller: text, maxLines: 4, decoration: InputDecoration(labelText: tr('Your explanation'))),
         const SizedBox(height: 6),
-        const Text('To upload documents, use the web portal (Settings → Open web portal).', style: TextStyle(fontSize: 12, color: Brand.ink2)),
+        TextButton.icon(onPressed: () async {
+          final d = await scanPaper(ctx, 'Evidence');
+          if (d == null) return;
+          try { await Api.multipart('/api/topups/${r['id']}/documents', {}, d.$1, field: 'file'); if (ctx.mounted) snack(ctx, 'Evidence attached.'); } catch (e) { if (ctx.mounted) snack(ctx, e.toString(), error: true); }
+        }, icon: const Icon(Icons.attach_file), label: const Text('Attach evidence')),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Send'))],
     ));

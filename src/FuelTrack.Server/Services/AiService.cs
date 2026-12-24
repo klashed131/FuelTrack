@@ -516,6 +516,91 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Int(f, "blackPoints"), Str(f, "plateNo"), Str(f, "source"))).ToList();
     }
 
+    // ================================================================== v0.14.0: fuel explanation review
+    private static readonly Dictionary<string, JsonElement> FuelReviewSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["recommendation","confidence","reasons","askFor"],
+         "properties":{"recommendation":{"type":"string","enum":["Approve","Reject","AskMore"]},
+          "confidence":{"type":"string","enum":["High","Medium","Low"]},
+          "reasons":{"type":"array","items":{"type":"string"}},
+          "askFor":{"type":["string","null"]}}}
+        """);
+
+    public record FuelReview(string Recommendation, string Confidence, List<string> Reasons, string? AskFor);
+
+    /// <summary>
+    /// Tarahum AI reads a staff member's explanation and attached documents for a top-up whose fuel is not explained by km,
+    /// compares them with the records, and RECOMMENDS approve / reject / ask for more. It never decides.
+    /// </summary>
+    public async Task<FuelReview?> ReviewFuelExplanationAsync(string facts, string explanation, List<(byte[] Data, string Mime, string Name)> docs, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            You help the manager of a UAE charity (Tarahum) review a staff member's fuel top-up request.
+            Rules of Tarahum: work driving must be recorded in the app as a work trip. Any km on the odometer that is not a
+            recorded work trip is personal, and Tarahum fuel used for it must be paid back (taken off the top-up or covered by
+            own fuel). A forgotten work trip can only be accepted with evidence and the manager's approval. Fuel bought that the
+            km cannot explain (more than the driving needed plus one full tank) must be explained.
+
+            THE RECORDS (from the system, reliable):
+            {facts}
+
+            THE STAFF MEMBER'S EXPLANATION:
+            {(string.IsNullOrWhiteSpace(explanation) ? "(none written)" : explanation)}
+
+            ATTACHED DOCUMENTS: {(docs.Count == 0 ? "none" : string.Join(", ", docs.Select(d => d.Name)))} (shown to you).
+
+            Check whether the explanation and documents are consistent with the records: dates, places, litres, plates, amounts,
+            km. Look for documents that do not belong (another car, another date, edited or unclear photos). Then RECOMMEND:
+            - Approve: the explanation is supported by the documents and fits the records.
+            - Reject: the documents or records contradict the explanation.
+            - AskMore: plausible but not proven; say exactly what is missing in askFor (one short sentence the staff member can act on).
+            confidence: High / Medium / Low. reasons: 2-4 short plain-English sentences a manager understands, citing what you
+            compared. Never invent facts that are not in the records or documents. Return only the JSON.
+            """;
+        var blocks = docs.Select(d => d.Mime == "application/pdf"
+            ? (BetaContentBlockParam)new BetaRequestDocumentBlock { Source = new BetaBase64PdfSource { Data = Convert.ToBase64String(d.Data) } }
+            : Image(d.Data, d.Mime)).ToArray();
+        var json = await AskAsync(prompt, FuelReviewSchema, webSearch: false, ct, docs.Select(d => (d.Data, d.Mime)).ToArray(), blocks);
+        if (json is not JsonElement j) return null;
+        var rec = Str(j, "recommendation") ?? "AskMore";
+        var reasons = j.TryGetProperty("reasons", out var r) && r.ValueKind == JsonValueKind.Array ? r.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : new List<string>();
+        return new FuelReview(rec, Str(j, "confidence") ?? "Low", reasons, Str(j, "askFor"));
+    }
+
+    // ================================================================== v0.14.0: staff help assistant
+    private static readonly Dictionary<string, JsonElement> HelpSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["answer","followUps"],
+         "properties":{"answer":{"type":"string"},"followUps":{"type":"array","items":{"type":"string"}}}}
+        """);
+
+    /// <summary>Answers a staff member's question about the app and the fuel rules, using their own statement.</summary>
+    public async Task<(string Answer, List<string> FollowUps)?> HelpAsync(string guide, string myFacts, string question, string history, bool arabic, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            You are Tarahum AI, the help assistant inside the Tarahum Logistics app of Tarahum Charity Foundation (UAE).
+            Answer the staff member's question using ONLY the guide and their own figures below. Be friendly, short and clear
+            (at most 6 short sentences or a few bullet points), like explaining to a colleague. Use their numbers when it helps.
+            If the guide does not cover it, say so and suggest asking their manager. Never promise money, approvals or changes
+            to the rules. Answer in {(arabic ? "Arabic (simple UAE-friendly Modern Standard Arabic)" : "English")}.
+            followUps: 2-3 short next questions they may want to ask (same language).
+
+            GUIDE:
+            {guide}
+
+            THIS STAFF MEMBER'S FIGURES (live from the system):
+            {myFacts}
+
+            CONVERSATION SO FAR:
+            {(string.IsNullOrWhiteSpace(history) ? "(none)" : history)}
+
+            QUESTION: {question}
+            Return only the JSON.
+            """;
+        var json = await AskAsync(prompt, HelpSchema, webSearch: false, ct, []);
+        if (json is not JsonElement j) return null;
+        var f = j.TryGetProperty("followUps", out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).Take(3).ToList() : new List<string>();
+        return (Str(j, "answer") ?? "", f);
+    }
+
     // ================================================================== vehicle market value
     private static readonly Dictionary<string, JsonElement> ValueSchema = Schema("""
         {"type":"object","additionalProperties":false,"required":["lowAed","highAed","note"],

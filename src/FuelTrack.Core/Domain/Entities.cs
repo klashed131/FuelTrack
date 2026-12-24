@@ -346,6 +346,20 @@ public class TopUpRequest : Entity
     public decimal? ClaimPricePerLitre { get; set; }
     public string? ClaimFuelGrade { get; set; }
     public string? ClaimPlate { get; set; }
+    // ----- v0.14.0: odometer-based fuel statement at the time of the request -----
+    /// <summary>What the employee owed for personal km (Tarahum fuel) when asking, and how it is settled.</summary>
+    public double? OwedLitres { get; set; }
+    public decimal? OwedAed { get; set; }
+    /// <summary>ReduceTopUp (taken off this top-up) or OwnFuel (the employee fills own fuel next).</summary>
+    public string? SettleMethod { get; set; }
+    public double? UnexplainedLitres { get; set; }
+    public string? StatementJson { get; set; }
+    // Tarahum AI review of the explanation and documents (a recommendation, never a decision)
+    public string? AiRecommendation { get; set; }   // Approve | Reject | AskMore
+    public string? AiConfidence { get; set; }       // High | Medium | Low
+    public string? AiReasons { get; set; }
+    public string? AiAskFor { get; set; }
+    public DateTime? AiReviewedUtc { get; set; }
     public bool ClaimPlateMatches { get; set; }
     public string? ClaimOcrText { get; set; }
     public string? ClaimReason { get; set; }
@@ -464,6 +478,21 @@ public class AuditLog
     public string? EntityId { get; set; }
     public string? Details { get; set; }
     public DateTime Utc { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>v0.14.0: Tarahum fuel used for personal km that the employee paid back (taken off a top-up).</summary>
+public class FuelSettlement : Entity
+{
+    public Guid EmployeeId { get; set; }
+    public Guid VehicleId { get; set; }
+    public DateTime Utc { get; set; } = DateTime.UtcNow;
+    public double Litres { get; set; }
+    public decimal Aed { get; set; }
+    /// <summary>ReduceTopUp (taken off a card top-up) or Manual (office).</summary>
+    public string Method { get; set; } = "ReduceTopUp";
+    public Guid? TopUpRequestId { get; set; }
+    public Guid? ById { get; set; }
+    public string? Note { get; set; }
 }
 
 public class AppSetting

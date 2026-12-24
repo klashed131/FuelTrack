@@ -166,6 +166,17 @@ class ApprovalDetailPage extends StatelessWidget {
           _title('Question from ${t['infoRequest']['by'] ?? ''}'),
           _box('${t['infoRequest']['note'] ?? ''}', const Color(0xFFFFFBEB), const Color(0xFF78350F)),
         ],
+        // v0.14.0: Tarahum AI's recommendation (the approver decides)
+        if (t['ai'] is Map) ...[
+          _title('Tarahum AI review'),
+          _box('${{'Approve': 'Recommends approve', 'Reject': 'Recommends reject', 'AskMore': 'Recommends asking for more'}[t['ai']['recommendation']] ?? t['ai']['recommendation']}'
+              ' (${t['ai']['confidence'] ?? ''})\n• ${((t['ai']['reasons'] as List?) ?? const []).join('\n• ')}'
+              '${t['ai']['askFor'] != null ? '\n${t['ai']['askFor']}' : ''}',
+              t['ai']['recommendation'] == 'Approve' ? const Color(0xFFECFDF5) : t['ai']['recommendation'] == 'Reject' ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB),
+              t['ai']['recommendation'] == 'Approve' ? const Color(0xFF065F46) : t['ai']['recommendation'] == 'Reject' ? const Color(0xFF7F1D1D) : const Color(0xFF78350F)),
+        ],
+        if (t['owed'] is Map && t['owed']['method'] == 'ReduceTopUp')
+          Padding(padding: const EdgeInsets.only(top: 8), child: _box('${tr('To be loaded on the card')}: ${aed(t['loadAed'])} AED', Brand.soft, Brand.primary)),
         _title('Employee’s explanation'),
         Text(t['justification'] ?? (t['requiresJustification'] == true ? 'Not written yet.' : 'Not needed — within limits.'),
             style: const TextStyle(height: 1.45)),

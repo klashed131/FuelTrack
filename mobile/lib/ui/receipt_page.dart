@@ -11,6 +11,7 @@ import '../app_state.dart';
 import '../db.dart';
 import '../trip_service.dart';
 import 'camera_page.dart';
+import 'odometer_capture.dart';
 import 'onboarding_page.dart';
 import 'theme.dart';
 
@@ -285,6 +286,16 @@ class _ReceiptPageState extends State<ReceiptPage> {
 
   double? _d(TextEditingController c) => double.tryParse(c.text.replaceAll(',', '.'));
 
+  // v0.14.0 (agreed 24 Dec 2026): an odometer photo at every fill - it is what makes the fuel statement correct
+  OdometerCapture? _odoCap;
+  Future<void> _takeOdometer() async {
+    final v = _vehicle ?? AppState.I.vehicles.firstOrNull;
+    if (v == null) return;
+    final cap = await captureOdometer(context, title: 'Fuel bill: odometer', vehicle: Map<String, dynamic>.from(v));
+    if (cap == null || !mounted) return;
+    setState(() { _odoCap = cap; _odo.text = cap.confirmed.toStringAsFixed(0); });
+  }
+
   /// "Left on your card after this bill" — updates as the total is typed.
   Widget _balanceAfter() {
     final status = AppState.I.cardStatus.isEmpty ? null : AppState.I.cardStatus.first;
@@ -317,13 +328,26 @@ class _ReceiptPageState extends State<ReceiptPage> {
       snack(context, 'Enter at least the litres and the total amount.', error: true);
       return;
     }
+    if (_odoCap == null && (_d(_odo) ?? 0) <= 0) {
+      snack(context, 'Take a photo of the odometer first. It is needed for your fuel statement.', error: true);
+      return;
+    }
     setState(() => _saving = true);
     final v = _vehicle ?? AppState.I.vehicles.firstOrNull;
     final card = _own ? null : AppState.I.cards.firstOrNull;
     final pos = await TripService.currentPosition();
     final p = _parsed;
     final edited = p == null || p.litres != litres || p.total != total || (p.price != null && p.price != price);
-    await (await LocalDb.db).insert('receipts', {
+    final dbx = await LocalDb.db;
+    if (_odoCap != null && v != null) {
+      final c = _odoCap!;
+      await dbx.insert('readings', {
+        'id': uuid.v4(), 'vehicle_id': v['id'], 'kind': 'FuelFill', 'captured_utc': DateTime.now().toUtc().toIso8601String(),
+        'lat': pos?.latitude, 'lng': pos?.longitude, 'ocr_value': c.ocrValue, 'ocr_conf': c.confidenceName, 'ocr_texts': c.textsJson,
+        'expected': c.expected, 'confirmed': c.confirmed, 'photo_path': c.photoPath, 'synced': 0, 'photo_synced': 0,
+      });
+    }
+    await dbx.insert('receipts', {
       'id': uuid.v4(), 'vehicle_id': v?['id'], 'card_id': card?['id'], 'receipt_no': _no.text.trim().isEmpty ? null : _no.text.trim(),
       'station': _station.text.trim().isEmpty ? null : _station.text.trim(), 'receipt_utc': _when.toUtc().toIso8601String(), 'grade': _grade,
       'litres': litres, 'price': price ?? (total / litres), 'total': total, 'full_tank': _full ? 1 : 0, 'personal': _own ? 1 : 0, 'odometer': _d(_odo),
@@ -392,7 +416,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
                   style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700), decoration: InputDecoration(labelText: tr('Total (AED)'))),
               SwitchListTile(contentPadding: EdgeInsets.zero, value: _own, onChanged: (v) => setState(() => _own = v),
                   title: const Text('Paid from my own pocket'),
-                  subtitle: const Text('First pays back Tarahum fuel used for personal driving. The rest is your own fuel, used first when you drive for yourself.')),
+                  subtitle: const Text('Counts as your own fuel: it covers your personal km on your fuel statement.')),
               if (!_own) _balanceAfter(),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(value: _grade, decoration: InputDecoration(labelText: tr('Fuel')),
@@ -403,8 +427,21 @@ class _ReceiptPageState extends State<ReceiptPage> {
               const SizedBox(height: 10),
               TextField(controller: _no, decoration: InputDecoration(labelText: tr('Receipt number'))),
               const SizedBox(height: 10),
-              TextField(controller: _odo, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: InputDecoration(labelText: tr('Odometer now (optional, helps learn your car’s real consumption)'))),
+              // v0.14.0: odometer photo (required)
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: _odoCap == null ? const Color(0xFFFFFBEB) : const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: _odoCap == null ? const Color(0xFFFDE68A) : const Color(0xFFA7F3D0))),
+                child: Row(children: [
+                  Icon(_odoCap == null ? Icons.speed : Icons.check_circle, color: _odoCap == null ? Brand.warn : Brand.ok),
+                  const SizedBox(width: 10),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(_odoCap == null ? 'Odometer photo (required)' : 'Odometer: ${_odo.text} km', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const Text('Needed for your fuel statement: km driven since your last reading.', style: TextStyle(color: Brand.ink2, fontSize: 12)),
+                  ])),
+                  TextButton(onPressed: _takeOdometer, child: Text(_odoCap == null ? 'Take photo' : 'Retake')),
+                ]),
+              ),
               const SizedBox(height: 6),
               SwitchListTile(contentPadding: EdgeInsets.zero, value: _full, onChanged: (v) => setState(() => _full = v), title: const Text('Filled to a full tank')),
               ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.schedule), title: Text(DateFormat('d MMM yyyy, HH:mm').format(_when)),

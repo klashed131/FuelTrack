@@ -11,7 +11,7 @@ namespace FuelTrack.Server.Services;
 /// Any stage can send the request back to the employee for more explanation / documents; when the employee
 /// answers, it returns to the same stage. Anyone in the chain can reject. Nobody can act on their own request.
 /// </summary>
-public class TopUpService(AppDbContext db, SettingsService settings, AuditService audit, FuelAccountService fuel)
+public class TopUpService(AppDbContext db, SettingsService settings, AuditService audit, FuelAccountService fuel, FuelStatementService statements, AiService ai, FileStorage files, ILogger<TopUpService> log)
 {
     public enum Action { Approve, Reject, RequestInfo }
 
@@ -54,9 +54,10 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
         return (TopUpJustifier.Build(input, s), input, since);
     }
 
-    public async Task<TopUpRequest> SubmitAsync(Guid employeeId, FuelCard card, decimal amount, string? justification, Guid? clientId, CancellationToken ct = default)
+    public async Task<TopUpRequest> SubmitAsync(Guid employeeId, FuelCard card, decimal amount, string? justification, Guid? clientId, CancellationToken ct = default, string? settleMethod = null)
     {
         var (j, x, since) = await BuildAsync(employeeId, card, ct);
+        var st = await statements.ForEmployeeAsync(employeeId, ct);   // v0.14.0
         var hasText = !string.IsNullOrWhiteSpace(justification);
         var req = new TopUpRequest
         {
@@ -71,15 +72,38 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
             FuelInCarLitres = x.Account?.InCarLitres, WorkKmLeft = x.Account?.WorkKmLeft, NonWorkLitres = x.Account?.NonWorkLitres, NonWorkAed = x.Account?.NonWorkAed,
             Justification = justification?.Trim(), JustifiedUtc = hasText ? DateTime.UtcNow : null, SummaryText = j.SummaryText,
         };
+        // v0.14.0: odometer-based statement replaces the old "fuel in the car" estimate for the decision
+        var r0 = st.Result;
+        req.StatementJson = System.Text.Json.JsonSerializer.Serialize(new { result = r0, lines = st.Lines, st.FromUtc, st.StartOdometerKm, st.LatestOdometerKm, st.Plate });
+        req.UnexplainedLitres = r0.NeedsReview ? r0.UnexplainedLitres : 0;
+        if (r0.OwedLitres > 0.5)
+        {
+            req.OwedLitres = r0.OwedLitres; req.OwedAed = r0.OwedAed;
+            req.SettleMethod = settleMethod == "OwnFuel" ? "OwnFuel" : "ReduceTopUp";
+        }
+        // once the odometer statement has started it decides alone (the old 'fuel in the car' estimate is no longer used)
+        var needsText = r0.Started ? r0.NeedsReview : j.RequiresJustification;
+        req.RequiresJustification = needsText;
+        if (r0.NeedsReview)
+            db.Flags.Add(new Flag { EmployeeId = employeeId, TopUpRequestId = req.Id, Code = FlagCode.FuelNotExplainedByKm, Severity = FlagSeverity.Critical,
+                Message = $"{r0.UnexplainedLitres:0.#} L of fuel bought is more than the km driven and one full tank can explain." });
+        if (r0.OwedLitres > 0.5)
+            db.Flags.Add(new Flag { EmployeeId = employeeId, TopUpRequestId = req.Id, Code = FlagCode.PersonalFuelOwed, Severity = FlagSeverity.Info,
+                Message = $"{r0.OwedLitres:0.#} L ({r0.OwedAed:0.00} AED) of Tarahum fuel used for {r0.PersonalKm:0} personal km - " +
+                          (req.SettleMethod == "OwnFuel" ? "will be covered by own fuel." : "taken off this top-up.") });
         db.TopUpRequests.Add(req);
 
-        if (j.RequiresJustification && !hasText)
+        if (needsText && !hasText)
         {
             req.Status = TopUpStatus.PendingJustification;
             Note(req, employeeId, null, "Explanation needed",
                 "Your top-up request is above the limits. Please add an explanation (and documents if you have them) so it can go to your manager.", $"/topups/{req.Id}");
         }
-        else await SendToFirstStageAsync(req, ct);
+        else
+        {
+            if (hasText && r0.NeedsReview) await ReviewAsync(req, ct);
+            await SendToFirstStageAsync(req, ct);
+        }
 
         audit.Log(employeeId, "TopUpRequested", nameof(TopUpRequest), req.Id, $"{req.RequestedAmountAed} AED, variance {req.VariancePct}%");
         return req;
@@ -88,6 +112,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
     /// <summary>Employee answers (first explanation, or a request for more information).</summary>
     public async Task AddJustificationAsync(TopUpRequest req, string text, CancellationToken ct = default)
     {
+        try { await ReviewAsync(req, ct, text); } catch { }
         var stamp = $"[{DateTime.UtcNow.AddHours(4):dd MMM HH:mm}] ";
         req.Justification = string.IsNullOrWhiteSpace(req.Justification) ? text.Trim() : req.Justification + "\n\n" + stamp + text.Trim();
         req.JustifiedUtc = DateTime.UtcNow;
@@ -103,6 +128,43 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
 
         req.InfoReturnStatus = null;
         audit.Log(req.EmployeeId, "TopUpJustified", nameof(TopUpRequest), req.Id);
+    }
+
+    /// <summary>v0.14.0: what procurement should load = requested amount minus Tarahum fuel used for personal km (if taken off).</summary>
+    public static decimal LoadAed(TopUpRequest r) => Math.Max(0, r.RequestedAmountAed - (r.SettleMethod == "ReduceTopUp" ? r.OwedAed ?? 0 : 0));
+
+    /// <summary>v0.14.0: Tarahum AI reads the explanation and the documents and writes a recommendation for the approvers.</summary>
+    public async Task ReviewAsync(TopUpRequest req, CancellationToken ct = default, string? textOverride = null)
+    {
+        if ((req.UnexplainedLitres ?? 0) <= 0 && (req.OwedLitres ?? 0) <= 0 && !req.RequiresJustification) return;
+        var docs = new List<(byte[], string, string)>();
+        foreach (var f in files.DocFiles(req.Id).TakeLast(6))
+        {
+            var ext = Path.GetExtension(f).ToLowerInvariant();
+            var mime = ext switch { ".pdf" => "application/pdf", ".png" => "image/png", ".webp" => "image/webp", ".heic" => "image/heic", _ => "image/jpeg" };
+            var bytes = await File.ReadAllBytesAsync(f, ct);
+            if (bytes.Length < 12_000_000) docs.Add((bytes, mime, Path.GetFileName(f)));
+        }
+        var emp = await db.Employees.AsNoTracking().Where(e => e.Id == req.EmployeeId).Select(e => e.FullName).FirstAsync(ct);
+        var receipts = await db.FuelReceipts.AsNoTracking().Where(r => r.EmployeeId == req.EmployeeId && r.ReceiptUtc >= req.PeriodStartUtc && r.Status != ReceiptStatus.Rejected)
+            .OrderBy(r => r.ReceiptUtc).Select(r => new { r.ReceiptUtc, r.Litres, r.TotalAed, r.StationName, r.IsPersonal, r.OdometerKm }).ToListAsync(ct);
+        var trips = await db.Trips.AsNoTracking().Where(t => t.EmployeeId == req.EmployeeId && t.StartUtc >= req.PeriodStartUtc)
+            .OrderBy(t => t.StartUtc).Select(t => new { t.StartUtc, t.FinalDistanceKm, t.IsPersonal, t.Purpose, t.StartPlace, t.EndPlace }).Take(60).ToListAsync(ct);
+        var facts = $"""
+            Staff member: {emp}. Request: {req.RequestedAmountAed:0} AED top-up, made {req.CreatedUtc.AddHours(4):dd MMM yyyy HH:mm} (Dubai).
+            Statement: {req.StatementJson}
+            Fuel bills since {req.PeriodStartUtc.AddHours(4):dd MMM}: {string.Join("; ", receipts.Select(r => $"{r.ReceiptUtc.AddHours(4):dd MMM HH:mm} {r.Litres:0.#} L {r.TotalAed:0} AED {(r.IsPersonal ? "own" : "card")} {r.StationName} odo {r.OdometerKm}"))}
+            Trips since then: {string.Join("; ", trips.Select(t => $"{t.StartUtc.AddHours(4):dd MMM HH:mm} {t.FinalDistanceKm:0.#} km {(t.IsPersonal ? "personal" : "work")} {t.Purpose} {t.StartPlace} -> {t.EndPlace}"))}
+            """;
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(TimeSpan.FromSeconds(45));
+            var r = await ai.ReviewFuelExplanationAsync(facts, textOverride ?? req.Justification ?? "", docs, cts.Token);
+            if (r is null) return;
+            req.AiRecommendation = r.Recommendation; req.AiConfidence = r.Confidence;
+            req.AiReasons = string.Join("\n", r.Reasons); req.AiAskFor = r.AskFor; req.AiReviewedUtc = DateTime.UtcNow;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { log.LogWarning(ex, "Tarahum AI review of top-up {Id} failed", req.Id); }
     }
 
     /// <summary>Which stage is waiting, and can this user act on it?</summary>
@@ -177,6 +239,17 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
             Note(req, null, UserRole.Procurement, "Top-up ready to process",
                 $"{emp.FullName}: {req.RequestedAmountAed:0} AED fully approved. Please load the card and mark it as processed.", $"/topups/{req.Id}");
         }
+        else if (stage == TopUpStatus.PendingApproval && LoadAed(req) <= 100)
+        {
+            // v0.14.0 (agreed 24 Dec 2026): up to 100 AED the direct manager's approval is final
+            req.ManagerById = userId; req.ManagerUtc = DateTime.UtcNow; req.ManagerNote = note;
+            req.ProcurementManagerNote = "100 AED or less - the direct manager's approval is final.";
+            req.Status = TopUpStatus.Approved;
+            req.DecidedById = userId; req.DecidedUtc = DateTime.UtcNow; req.DecisionNote = note;
+            Note(req, req.EmployeeId, null, "Top-up approved", $"Your top-up of {LoadAed(req):0} AED is approved. Procurement will load your card.", $"/topups/{req.Id}");
+            Note(req, null, UserRole.Procurement, "Top-up ready to process",
+                $"{emp.FullName}: load {LoadAed(req):0} AED (approved by {actor}). Please load the card and mark it as processed.", $"/topups/{req.Id}");
+        }
         else if (stage == TopUpStatus.PendingApproval)
         {
             req.ManagerById = userId; req.ManagerUtc = DateTime.UtcNow; req.ManagerNote = note;
@@ -208,6 +281,13 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
         });
         req.Status = TopUpStatus.ToppedUp;
         req.UpdatedUtc = DateTime.UtcNow;
+        // v0.14.0: Tarahum fuel used for personal km, taken off this top-up, is now paid back
+        if (req.SettleMethod == "ReduceTopUp" && req.OwedLitres is double owedL && owedL > 0)
+        {
+            var car = await db.Vehicles.AsNoTracking().Where(v => v.EmployeeId == req.EmployeeId && v.IsActive).OrderByDescending(v => v.UpdatedUtc).Select(v => v.Id).FirstOrDefaultAsync(ct);
+            db.FuelSettlements.Add(new FuelSettlement { EmployeeId = req.EmployeeId, VehicleId = car, Litres = owedL, Aed = req.OwedAed ?? 0,
+                Method = "ReduceTopUp", TopUpRequestId = req.Id, ById = userId, Note = $"Taken off the top-up (requested {req.RequestedAmountAed:0} AED)" });
+        }
         var emp = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == req.EmployeeId, ct);
         audit.Notify(req.EmployeeId, null, "Card loaded", $"{amount:0} AED has been loaded on your fuel card.", $"/topups/{req.Id}");
         if (emp.ManagerId is Guid m) audit.Notify(m, null, "Card loaded", $"{emp.FullName}'s card was loaded with {amount:0} AED.", $"/topups/{req.Id}");

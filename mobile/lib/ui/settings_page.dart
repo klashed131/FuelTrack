@@ -16,6 +16,7 @@ import 'login_page.dart';
 import 'onboarding_page.dart';
 import 'theme.dart';
 import 'places.dart';
+import 'fuel_statement.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -82,6 +83,9 @@ class _SettingsPageState extends State<SettingsPage> {
           ]),
         ),
         const SizedBox(height: 16),
+        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.help_outline), title: const Text('Help'),   // v0.14.0
+            subtitle: const Text('FAQs and Ask Tarahum AI'), trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpPage()))),
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tour_outlined), title: const Text('Show the app tour again'),
             onTap: () { Navigator.pop(context); Future.delayed(const Duration(milliseconds: 400), () { if (homeContext?.mounted == true) AppTour.start(homeContext!); }); }),
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.description_outlined), title: const Text('My signed agreement'),

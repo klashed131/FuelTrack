@@ -80,7 +80,7 @@ public record OdometerCheckRequest(Guid VehicleId, List<OcrText> Texts, double? 
 
 // ---------- Top-ups ----------
 public record TopUpPreviewRequest(Guid FuelCardId);
-public record TopUpSubmit(Guid? Id, Guid FuelCardId, decimal Amount, string? Justification);
+public record TopUpSubmit(Guid? Id, Guid FuelCardId, decimal Amount, string? Justification, string? SettleMethod = null);
 public record TopUpJustify(string Justification);
 public record TopUpActionRequest(string Action, string? Note, decimal? Amount);
 public record TopUpLoaded(decimal? AmountAed, string? Reference, string? Note);

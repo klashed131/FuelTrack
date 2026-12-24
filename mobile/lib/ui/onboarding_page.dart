@@ -600,7 +600,7 @@ class AppTour {
   static const steps = <(String, String, String)>[
     ('', 'Welcome to Tarahum Logistics', 'This short tour shows where everything is. Tap Next, or Skip at any time.'),
     ('start', 'Start a trip', 'Before you drive for work, tap Start trip and scan the odometer. Tap Stop when you arrive. Only work trips, never personal driving.'),
-    ('fuel', 'Tarahum fuel in your car', 'An estimate of the Tarahum fuel left in your car and how many work kilometres it covers, based on your car model and your trips.'),
+    ('fuel', 'My fuel', 'Your fuel statement: odometer km minus recorded work km are personal km. It shows whether you owe Tarahum fuel for them. Tap Help to ask Tarahum AI.'),
     ('card', 'Card and top-ups', 'Your fuel card balance. Request a top-up here before it runs low. It is your responsibility to request on time.'),
     ('bill', 'Fuel bills', 'After every fill with the card, photograph the ENOC bill within 3 days. The app reads it for you.'),
     ('claim', 'Fuel reimbursement', 'Only if you paid fuel with your own money: claim it here within 30 days with the original tax invoice.'),

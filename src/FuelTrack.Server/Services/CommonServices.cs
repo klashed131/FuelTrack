@@ -121,6 +121,9 @@ public class FileStorage(IConfiguration config)
         await content.CopyToAsync(fs);
     }
 
+    /// <summary>v0.14.0: full paths of a request's documents (for Tarahum AI's review).</summary>
+    public List<string> DocFiles(Guid id) => Directory.Exists(DocDir(id)) ? Directory.GetFiles(DocDir(id)).OrderBy(File.GetCreationTimeUtc).ToList() : new();
+
     /// <summary>Full path of a document, or null (also blocks any attempt to leave the folder).</summary>
     public string? DocPath(Guid id, string name)
     {

@@ -24,6 +24,7 @@ import '../app_update.dart';
 import 'portal_page.dart';
 import 'trip_start_sheet.dart';
 import 'fleet_pages.dart';
+import 'fuel_statement.dart';
 import 'places.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
@@ -48,11 +49,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _loadExtras() async {
     try {
-      final f = await Api.get('/api/fuel-account');
+      // v0.14.0: the odometer-based fuel statement replaces "Tarahum fuel in your car"
+      final f = await Api.get('/api/fuel/statement');
       final a = await Api.get('/api/allowance/mine').catchError((_) => null);
       if (!mounted) return;
       setState(() {
-        _fuel = f is Map && f['hasCar'] == true ? Map<String, dynamic>.from(f['account'] as Map) : null;
+        _fuel = f is Map && f['vehicleId'] != null ? Map<String, dynamic>.from(f) : null;
         _allow = a is Map ? Map<String, dynamic>.from(a) : null;
       });
     } catch (_) {}
@@ -211,6 +213,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             IconButton(icon: _syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
                 onPressed: () => _sync()),
             KeyedSubtree(key: AppTour.keys['bell'], child: const NotificationBell()),
+            IconButton(icon: const Icon(Icons.help_outline), tooltip: tr('Help'),   // v0.14.0: FAQs + Ask Tarahum AI
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpPage()))),
             const Spacer(),
             Padding(padding: const EdgeInsets.only(right: 10), child: Image.asset('assets/brand/logo.png', height: 36)),
           ]),
@@ -236,7 +240,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const PlaceSuggestCard(),
           KeyedSubtree(key: AppTour.keys['start'], child: t.running ? _runningCard(t) : _startCard()),
           const SizedBox(height: 14),
-          if (_fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: _fuelCard(_fuel!)), const SizedBox(height: 14)],
+          if (_fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: FuelStatementCard(s: _fuel!)), const SizedBox(height: 14)],
           if (status != null) ...[_usageCard(s, status), const SizedBox(height: 14)],
           Row(children: [
             Expanded(child: KeyedSubtree(key: AppTour.keys['card'], child: _tile(Icons.credit_card, 'Card & top-ups', card == null ? '—' : '${aed(s.balance(status) ?? (card['estimatedBalanceAed'] as num?))} AED',
@@ -336,38 +340,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ]),
       ),
     );
-  }
-
-  /// Estimated Tarahum fuel in the car and the work kilometres it still covers.
-  Widget _fuelCard(Map<String, dynamic> a) {
-    double n(String k) => (a[k] as num?)?.toDouble() ?? 0;
-    final tank = n('tankLitres'), inCar = n('inCarLitres');
-    final pct = tank <= 0 ? 0.0 : (inCar / tank).clamp(0.0, 1.0);
-    final color = pct < .15 ? Brand.bad : pct < .35 ? Brand.warn : Brand.ok;
-    return Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        const Icon(Icons.local_gas_station_outlined, color: Brand.primary),
-        const SizedBox(width: 8),
-        const Expanded(child: Text('Tarahum fuel in your car', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
-        Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(color: const Color(0xFFEEF2F7), borderRadius: BorderRadius.circular(99)),
-            child: const Text('estimate', style: TextStyle(fontSize: 11, color: Brand.ink2))),
-      ]),
-      const SizedBox(height: 12),
-      Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Text('${inCar.toStringAsFixed(0)} L', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
-        const SizedBox(width: 10),
-        Expanded(child: Padding(padding: const EdgeInsets.only(bottom: 5),
-            child: Text('≈ ${n('workKmLeft').toStringAsFixed(0)} ${tr('km of work driving left')}', style: const TextStyle(color: Brand.ink2)))),
-      ]),
-      const SizedBox(height: 8),
-      ClipRRect(borderRadius: BorderRadius.circular(99),
-          child: LinearProgressIndicator(value: pct, minHeight: 10, color: color, backgroundColor: const Color(0xFFE2E8F0))),
-      const SizedBox(height: 8),
-      Text('${tr('A full')} ${tank.toStringAsFixed(0)} L ${tr('tank covers about')} ${n('fullTankRangeKm').toStringAsFixed(0)} km '
-          '(${n('lPer100Km').toStringAsFixed(1)} L/100 km). ${tr('Your actual driving may differ.')}',
-          style: const TextStyle(color: Brand.ink2, fontSize: 12.5)),
-    ]));
   }
 
   String _greeting() {

@@ -458,7 +458,7 @@ class _MonthUsageCardState extends State<MonthUsageCard> {
               col('Personal', personalColor, n('personalKm'), n('personalLitres'), n('personalAed'),
                   unlogged > 0 ? '${tr('incl.')} ${km1(unlogged)} km ${tr('without a trip')}' : null),
             ]),
-            if (r['ownFuel'] is Map) ...[const SizedBox(height: 10), _OwnFuelBox(Map<String, dynamic>.from(r['ownFuel'] as Map))],
+            // v0.14.0: own fuel is now part of the fuel statement (My fuel); the old credit box is not shown
             const SizedBox(height: 8),
             w.Text(
               '${tr('Fuel bills')}: ${km1(n('billsLitres'))} L · ${aed(n('billsAed'))} ${tr('AED')}   ·   '

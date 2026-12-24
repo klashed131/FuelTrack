@@ -74,7 +74,10 @@ public enum FlagCode
     AiPhotoSuspicious,
     AiReceiptDiffers,
     AiNotFuelReceipt,
-    AiRegistrationDiffers
+    AiRegistrationDiffers,
+    // added v0.14.0: odometer-based fuel statement (kept at the end)
+    FuelNotExplainedByKm,
+    PersonalFuelOwed
 }
 
 // ---------- Fleet (vans / pickups, v0.10) ----------

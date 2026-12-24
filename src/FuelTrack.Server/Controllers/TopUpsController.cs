@@ -16,7 +16,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/topups")]
-public class TopUpsController(AppDbContext db, TopUpService topUps, AccessService access, SettingsService settings, FileStorage files) : ControllerBase
+public class TopUpsController(AppDbContext db, TopUpService topUps, AccessService access, SettingsService settings, FileStorage files, FuelStatementService statements) : ControllerBase
 {
     private static readonly TopUpStatus[] OpenStatuses =
         { TopUpStatus.PendingJustification, TopUpStatus.PendingApproval, TopUpStatus.InfoRequested, TopUpStatus.ManagerApproved, TopUpStatus.Approved };
@@ -45,7 +45,9 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
         var card = await MyCardAsync(req.FuelCardId, ct);
         if (card is null) return NotFound(new { message = "This card is not assigned to you." });
         var (j, input, since) = await topUps.BuildAsync(User.UserId(), card, ct);
-        return Ok(new { justification = j, input, periodStartUtc = since });
+        var st = await statements.ForEmployeeAsync(User.UserId(), ct);   // v0.14.0
+        return Ok(new { justification = j, input, periodStartUtc = since, statement = new { st.Result, st.Lines, st.Plate, st.FromUtc, st.StartOdometerKm, st.LatestOdometerKm },
+            needsExplanation = st.Result.Started ? st.Result.NeedsReview : j.RequiresJustification });
     }
 
     [HttpPost]
@@ -60,9 +62,9 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
         if (await db.TopUpRequests.AnyAsync(t => t.FuelCardId == card.Id && OpenStatuses.Contains(t.Status), ct))
             return Conflict(new { message = "There is already an open top-up request for this card." });
 
-        var r = await topUps.SubmitAsync(User.UserId(), card, req.Amount, req.Justification, req.Id, ct);
+        var r = await topUps.SubmitAsync(User.UserId(), card, req.Amount, req.Justification, req.Id, ct, req.SettleMethod);
         await db.SaveChangesAsync(ct);
-        return Ok(new { r.Id, r.Status, r.RequiresJustification });
+        return Ok(new { r.Id, r.Status, r.RequiresJustification, r.OwedAed, r.SettleMethod, loadAed = TopUpService.LoadAed(r) });
     }
 
     [HttpPost("{id:guid}/justify")]
@@ -115,17 +117,21 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
 
         return Ok(items.Select(t =>
         {
-            var account = t.FuelInCarLitres != null;
+            var account = t.FuelInCarLitres != null && t.StatementJson == null;
             var extra = account ? t.NonWorkAed ?? 0 : t.ReceiptsTotalAed - t.ExpectedCostAed;
             var reasons = new List<object>();
             if (account && extra > s.MinVarianceAed)
                 reasons.Add(new { kind = "overspend", text = $"About {t.NonWorkLitres:0.#} L of card fuel (≈ {extra:0} AED) since the last top-up seems to have been used for non-work driving (estimate)." });
-            else if (!account && t.VariancePct > s.SpendVarianceThresholdPct && extra > s.MinVarianceAed)
+            else if (!account && t.StatementJson == null && t.VariancePct > s.SpendVarianceThresholdPct && extra > s.MinVarianceAed)
                 reasons.Add(new { kind = "overspend", text = $"Fuel bought is {extra:0} AED ({t.VariancePct:0}%) more than the logged trips need. The limit is {s.SpendVarianceThresholdPct:0}%." });
-            if (!account && t.TripsCount == 0 && t.ReceiptsTotalAed > s.MinVarianceAed)
+            if (!account && t.StatementJson == null && t.TripsCount == 0 && t.ReceiptsTotalAed > s.MinVarianceAed)
                 reasons.Add(new { kind = "notrips", text = $"{t.ReceiptsTotalAed:0} AED of fuel was bought but no trips were logged." });
             if (t.LastTopUpAed > 0 && t.EstimatedCardBalanceAed > t.LastTopUpAed * (decimal)(s.EarlyTopUpRemainingPct / 100) && t.EstimatedCardBalanceAed > s.MinVarianceAed)
                 reasons.Add(new { kind = "early", text = $"The card should still have about {t.EstimatedCardBalanceAed:0} AED from the last top-up." });
+            if ((t.UnexplainedLitres ?? 0) > 0)
+                reasons.Add(new { kind = "unexplained", text = $"{t.UnexplainedLitres:0.#} L of fuel bought is more than the km driven and one full tank can explain." });
+            if ((t.OwedLitres ?? 0) > 0)
+                reasons.Add(new { kind = "personal", text = $"{t.OwedLitres:0.#} L ({t.OwedAed:0.00} AED) of Tarahum fuel was used for personal km – " + (t.SettleMethod == "OwnFuel" ? "the staff member will cover it with own fuel." : $"taken off this top-up: load {TopUpService.LoadAed(t):0} AED.") });
             if (t.OpenFlagsCount > 0)
                 reasons.Add(new { kind = "findings", text = $"{t.OpenFlagsCount} finding{(t.OpenFlagsCount == 1 ? "" : "s")} on trips or bills still need an explanation." });
             var load = loads.FirstOrDefault(l => l.TopUpRequestId == t.Id);
@@ -160,6 +166,11 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
                     t.FuelInCarLitres, t.WorkKmLeft, t.NonWorkLitres, t.NonWorkAed
                 },
                 t.RequiresJustification, reasons, t.Justification,
+                statement = t.StatementJson == null ? (System.Text.Json.JsonElement?)null : System.Text.Json.JsonDocument.Parse(t.StatementJson).RootElement,
+                owed = t.OwedLitres == null ? null : new { litres = t.OwedLitres, aed = t.OwedAed, method = t.SettleMethod },
+                loadAed = TopUpService.LoadAed(t),
+                ai = t.AiReviewedUtc == null ? null : new { recommendation = t.AiRecommendation, confidence = t.AiConfidence,
+                    reasons = (t.AiReasons ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries), askFor = t.AiAskFor, utc = t.AiReviewedUtc },
                 findings = flags.Where(f => f.EmployeeId == t.EmployeeId).Take(6)
                     .Select(f => new { f.Id, f.Code, f.Severity, f.Message, f.TripId, f.ReceiptId, f.CreatedUtc }),
                 stages = new object[]
@@ -242,7 +253,25 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
         if (!DocTypes.Contains(ext)) return BadRequest(new { message = "Upload a photo (JPG, PNG, HEIC) or a PDF." });
         if (file.Length == 0 || file.Length > 15_000_000) return BadRequest(new { message = "File must be under 15 MB." });
         await files.SaveDocAsync(id, file.FileName, file.OpenReadStream());
+        // v0.14.0: Tarahum AI reads the new document with the explanation
+        if (r.StatementJson != null && (r.RequiresJustification || (r.UnexplainedLitres ?? 0) > 0))
+        {
+            var t = await db.TopUpRequests.FirstAsync(x => x.Id == id, ct);
+            try { await topUps.ReviewAsync(t, ct); await db.SaveChangesAsync(ct); } catch { }
+        }
         return NoContent();
+    }
+
+    /// <summary>v0.14.0: ask Tarahum AI to review the explanation and documents again (approvers).</summary>
+    [HttpPost("{id:guid}/ai-review")]
+    public async Task<IActionResult> AiReview(Guid id, CancellationToken ct)
+    {
+        var t = await db.TopUpRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (t is null) return NotFound();
+        if (!await access.CanViewAsync(User, t.EmployeeId)) return Forbid();
+        await topUps.ReviewAsync(t, ct);
+        await db.SaveChangesAsync(ct);
+        return Ok(new { recommendation = t.AiRecommendation, confidence = t.AiConfidence, reasons = (t.AiReasons ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries), askFor = t.AiAskFor });
     }
 
     [HttpGet("{id:guid}/documents/{name}")]
