@@ -620,6 +620,32 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         return Ok(list);
     }
 
+    /// <summary>v0.14.1 "Play the day": every GPS point of the day (thinned to ~5000) with time and speed, for the replay.</summary>
+    [HttpGet("days/{id:guid}/playback")]
+    public async Task<IActionResult> Playback(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (d is null || !IsOffice(me)) return NotFound();
+        var pts = await db.FleetPoints.AsNoTracking().Where(p => p.DayId == id).OrderBy(p => p.Utc)
+            .Select(p => new { p.Utc, p.Lat, p.Lng, p.SpeedKmh }).ToListAsync(ct);
+        var step = Math.Max(1, pts.Count / 5000);
+        var list = pts.Where((_, n) => n % step == 0 || n == pts.Count - 1).ToList();
+        double km = 0;
+        var outp = new List<object>(list.Count);
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (i > 0)
+            {
+                var step1 = GeoMath.HaversineKm(list[i - 1].Lat, list[i - 1].Lng, list[i].Lat, list[i].Lng);
+                var h = (list[i].Utc - list[i - 1].Utc).TotalHours;
+                if (h <= 0 || step1 / h < 160) km += step1;   // GPS jumps are not counted
+            }
+            outp.Add(new { t = list[i].Utc, lat = list[i].Lat, lng = list[i].Lng, v = list[i].SpeedKmh, km = Math.Round(km, 2) });
+        }
+        return Ok(new { points = outp });
+    }
+
     [HttpGet("days/{id:guid}")]
     public async Task<IActionResult> Day(Guid id, CancellationToken ct)
     {

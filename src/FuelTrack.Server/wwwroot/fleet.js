@@ -96,6 +96,101 @@ const FX_IC = {
 const fxIc = (k, size = 14) => `<svg class="fx-ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FX_IC[k] || ''}</svg>`;
 const JOB_ICON = { Collected: 'ok', Rejected: 'bad', Cancelled: 'bad', Rescheduled: 'resched', NotAvailable: 'bad', Arrived: 'wait', Loading: 'load', Pending: 'donor' };
 
+/** v0.14.1 "Play the day": the van moves along its route with the day's events on a timeline (like the tracker's playback,
+ *  plus what the team was doing: donors, waiting, loading, unexplained stops). from/to: play only one part (a visit). */
+async function openPlayback(d, from, to) {
+  let pts;
+  try { pts = (await api(`/api/fleet/days/${d.id}/playback`)).points || []; } catch (e) { fail(e); return; }
+  const T = (x) => new Date(x).getTime();
+  if (from) pts = pts.filter((p) => T(p.t) >= T(from) - 60000 && (!to || T(p.t) <= T(to) + 60000));
+  if (pts.length < 2) { toast(tr('Not enough GPS points to play this.'), 'bad'); return; }
+  const t0 = T(pts[0].t), t1 = T(pts[pts.length - 1].t), km0 = pts[0].km;
+  const ev = [];
+  const inR = (x) => x && T(x) >= t0 && T(x) <= t1;
+  if (inR(d.startUtc)) ev.push({ t: T(d.startUtc), k: 'base', txt: tr('Left base') });
+  d.jobs.forEach((j) => {
+    if (inR(j.arrivedUtc)) ev.push({ t: T(j.arrivedUtc), k: 'donor', txt: `${tr('Arrived')} · ${j.donorName}` });
+    if (inR(j.loadingUtc) && T(j.loadingUtc) - T(j.arrivedUtc) > 30000) ev.push({ t: T(j.loadingUtc), k: 'load', txt: `${tr('Loading')} · ${j.donorName}` });
+    if (inR(j.doneUtc)) ev.push({ t: T(j.doneUtc), k: j.status === 'Collected' ? 'ok' : 'bad', txt: `${tr((JOB_STATUS[j.status] || [, j.status])[1])} · ${j.donorName}` });
+  });
+  (d.stops || []).filter((s) => s.unplanned && inR(s.fromUtc)).forEach((s) => ev.push({ t: T(s.fromUtc), k: 'stop', txt: `${tr('Unexplained stop')} · ${mins(s.minutes)}` }));
+  if (inR(d.endUtc)) ev.push({ t: T(d.endUtc), k: 'base', txt: tr('Back at base') });
+  ev.sort((a, b) => a.t - b.t);
+  const pct = (t) => ((t - t0) / (t1 - t0)) * 100;
+  const body = `<div class="pb">
+    <div class="pb-main"><div id="pbMap"></div>
+      <div class="pb-ctl">
+        <button class="primary sm" id="pbPlay" aria-label="Play">▶</button>
+        <select id="pbSpeed" aria-label="${esc(tr('Speed'))}">${[1, 2, 4, 8, 16, 32].map((x) => `<option value="${x}" ${x === 8 ? 'selected' : ''}>${x}×</option>`).join('')}</select>
+        <div class="pb-track"><input type="range" id="pbSlider" min="${t0}" max="${t1}" step="1000" value="${t0}" aria-label="${esc(tr('Time'))}">
+          <div class="pb-marks">${ev.map((e, i) => `<button class="pb-mk ${e.k}" style="left:${pct(e.t)}%" data-i="${i}" title="${esc(fmtTime(new Date(e.t).toISOString()) + ' · ' + e.txt)}"></button>`).join('')}</div></div>
+        <span id="pbClock" class="pb-clock"></span>
+      </div></div>
+    <div class="pb-side">
+      <div class="pb-now"><div class="small muted">${tr('Now')}</div><b id="pbState">…</b></div>
+      <div class="pb-k"><div><span>${tr('Time')}</span><b id="pbTime">–</b></div><div><span>${tr('Speed')}</span><b id="pbV">–</b></div><div><span>${tr('Driven')}</span><b id="pbKm">–</b></div></div>
+      <h4>${tr('Events')}</h4>
+      <div class="pb-ev">${ev.map((e, i) => `<button class="pb-e ${e.k}" data-i="${i}"><time>${fmtTime(new Date(e.t).toISOString())}</time><span>${esc(e.txt)}</span></button>`).join('') || `<div class="muted small">${tr('No events in this part.')}</div>`}</div>
+    </div></div>`;
+  const m = modal(from ? tr('Play this visit') : `${tr('Play the day')} · ${d.driverName || ''}`, body, [], { wide: true });
+  $('.modal', m).classList.add('xwide');
+  const map = L.map($('#pbMap', m), { zoomControl: true });
+  addBaseMap(map);
+  const ll = pts.map((p) => [p.lat, p.lng]);
+  const full = L.polyline(ll, { color: '#94a3b8', weight: 4, opacity: .6 }).addTo(map);
+  for (let i = 1; i < pts.length; i++) if ((pts[i].v || 0) > 100) L.polyline([ll[i - 1], ll[i]], { color: '#dc2626', weight: 6, opacity: .9 }).addTo(map);
+  const done = L.polyline([], { color: '#4f46e5', weight: 5, opacity: .95 }).addTo(map);
+  d.jobs.filter((j) => j.lat).forEach((j) => L.circleMarker([j.lat, j.lng], { radius: 7, color: '#fff', weight: 2, fillColor: j.status === 'Collected' ? '#16a34a' : j.status === 'Pending' ? '#94a3b8' : '#f59e0b', fillOpacity: 1 }).addTo(map).bindTooltip(esc(j.donorName)));
+  const van = L.marker(ll[0], { icon: L.divIcon({ className: 'pb-van', html: `<div>${fxIc('van', 16)}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(map);
+  map.fitBounds(full.getBounds(), { padding: [30, 30] });
+  setTimeout(() => { map.invalidateSize(); map.fitBounds(full.getBounds(), { padding: [30, 30] }); }, 60);
+  // where the van is at a time (between two points)
+  const idxAt = (t) => { let lo = 0, hi = pts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (T(pts[mid].t) <= t) lo = mid; else hi = mid - 1; } return lo; };
+  const stateAt = (t) => {
+    const at = d.jobs.find((j) => j.arrivedUtc && T(j.arrivedUtc) <= t && (!j.doneUtc || T(j.doneUtc) >= t));
+    if (at) return (j => (j.loadingUtc && T(j.loadingUtc) <= t ? `${tr('Loading at')} ${j.donorName}` : `${tr('Waiting at')} ${j.donorName}`))(at);
+    const stop = (d.stops || []).find((s) => s.unplanned && T(s.fromUtc) <= t && T(s.toUtc) >= t);
+    if (stop) return tr('Unexplained stop');
+    if (d.startUtc && t < T(d.startUtc)) return tr('At base');
+    if (d.endUtc && t >= T(d.endUtc)) return tr('Back at base');
+    const next = d.jobs.filter((j) => j.arrivedUtc && T(j.arrivedUtc) > t).sort((a, b) => T(a.arrivedUtc) - T(b.arrivedUtc))[0];
+    return next ? `${tr('Driving to')} ${next.donorName}` : tr('Driving');
+  };
+  let t = t0, playing = false, last = 0, lastDraw = 0;
+  const slider = $('#pbSlider', m), playB = $('#pbPlay', m);
+  const draw = (force) => {
+    const i = idxAt(t), a = pts[i], b = pts[Math.min(i + 1, pts.length - 1)];
+    const ta = T(a.t), tb = T(b.t), f = tb > ta ? Math.min(1, (t - ta) / (tb - ta)) : 0;
+    const pos = [a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f];
+    van.setLatLng(pos);
+    const now = performance.now();
+    if (force || now - lastDraw > 200) { done.setLatLngs(ll.slice(0, i + 1).concat([pos])); lastDraw = now; }
+    if (!map.getBounds().pad(-0.15).contains(pos)) map.panTo(pos, { animate: false });
+    slider.value = t;
+    const iso = new Date(t).toISOString();
+    $('#pbTime', m).textContent = fmtTime(iso); $('#pbClock', m).textContent = fmtTime(iso);
+    $('#pbV', m).textContent = a.v != null ? `${n0(a.v)} km/h` : '–';
+    $('#pbKm', m).textContent = `${n1(a.km - km0 + (b.km - a.km) * f)} km`;
+    $('#pbState', m).textContent = stateAt(t);
+    $$('.pb-e', m).forEach((e) => e.classList.toggle('past', ev[+e.dataset.i].t <= t));
+  };
+  const tick = (now) => {
+    if (!playing || !m.isConnected) return;
+    const dt = last ? now - last : 0; last = now;
+    t = Math.min(t1, t + dt * 60 * +$('#pbSpeed', m).value);   // 1× = one minute of the day per second
+    draw(false);
+    if (t >= t1) { playing = false; playB.textContent = '▶'; return; }
+    requestAnimationFrame(tick);
+  };
+  playB.onclick = () => {
+    playing = !playing; playB.textContent = playing ? '❚❚' : '▶';
+    if (playing) { if (t >= t1) t = t0; last = 0; requestAnimationFrame(tick); }
+  };
+  slider.oninput = () => { t = +slider.value; draw(true); };
+  $$('[data-i]', m).forEach((b) => b.onclick = () => { t = ev[+b.dataset.i].t; draw(true); });
+  draw(true);
+}
+
 /** v0.13.49: one donor's visit — drive, wait and load on one bar, items, and earlier visits. */
 async function openVisit(d, jobId) {
   const j = d.jobs.find((x) => x.id === jobId); if (!j) return;
@@ -115,6 +210,7 @@ async function openVisit(d, jobId) {
     <div class="vp-h"><div class="vp-av ${col}">${fxIc('donor', 20)}</div><div style="flex:1"><b class="vp-n">${esc(j.donorName)}</b> ${fxChip(col, tr((JOB_STATUS[st] || [, st])[1]))}
       <div class="small muted">${fxIc('pin', 12)} ${esc(j.address || '—')}${j.donorPhone ? ` · ${fxIc('phone', 12)} <bdi dir="ltr">${esc(j.donorPhone)}</bdi>` : ''}</div></div>
       <a class="fx-b" href="#/fleet?t=schedule&g=${grp}&from=${j.date}&to=${j.date}&id=${j.id}">${tr('Donor profile')} →</a></div>
+    ${tA ? `<div style="margin-top:10px"><button class="sm" id="vpPlay">▶ ${tr('Play this visit')}</button></div>` : ''}
     ${tA ? `<div class="small muted" style="margin-top:14px">${tr('This visit')} · ${fmtTime(legFrom)} → ${j.doneUtc ? fmtTime(j.doneUtc) : '…'} · ${mins(total)}</div>
     <div class="vb">${seg('van', drive || 0, 'drv', tr('Driving'))}${seg('wait', wait, 'wt', tr('Waiting'))}${seg('load', load, 'ld', tr('Loading'))}</div>
     <div class="vb-t"><span>${fmtTime(legFrom)} ${done ? tr('left') + ' ' + esc(done.donorName) : tr('left base')}</span><span>${fmtTime(j.arrivedUtc)} ${tr('arrived')}</span>${j.loadingUtc && tL - tA > 30000 ? `<span>${fmtTime(j.loadingUtc)} ${tr('loading')}</span>` : ''}<span>${j.doneUtc ? fmtTime(j.doneUtc) + ' ' + tr('done') : tD ? tr('now') : ''}</span></div>
@@ -135,6 +231,7 @@ async function openVisit(d, jobId) {
   loadPhotos(m);
   $$('[data-big]', m).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
   $$('a[href^="#/"]', m).forEach((a) => a.addEventListener('click', () => m.remove()));
+  const vp = $('#vpPlay', m); if (vp) vp.onclick = () => { m.remove(); openPlayback(d, legFrom, j.doneUtc || null); };
   try {
     const h = await api(`/api/fleet/requests/${j.id}/history`);
     const rows = (h.items || []).filter((x) => x.id !== j.id);
@@ -531,7 +628,7 @@ async function driverDay(el, id) {
         <div><b>${esc(j.donorName)}</b> ${fxChip(j.status === 'Rescheduled' || j.status === 'NotAvailable' ? 'warn' : 'bad', tr((JOB_STATUS[j.status] || [, j.status])[1]))}${j.address ? ` <span class="small muted">${esc(j.address)}</span>` : ''}</div>
         <div class="small muted">${j.doneUtc ? fmtTime(j.doneUtc) : ''}${j.rescheduleDate ? ` · ${tr('New date')}: ${esc(j.rescheduleDate)}` : ''}</div>
         ${noteOf(j) ? `<div class="fx-quote">“${esc(noteOf(j))}”</div>` : ''}</div>`).join('')}</div>` : ''}</div>
-      <div class="fx-side"><div id="fxMap"></div>
+      <div class="fx-side"><div class="fx-maphead"><button class="primary sm" id="fxPlay">▶ ${tr('Play the day')}</button></div><div id="fxMap"></div>
         <div class="fx-odo" id="fxOdo"><h3>${tr('Odometer photos')}</h3><div>${d.hasStartPhoto ? `<img data-src="/api/fleet/photo/start/${d.id}" data-odo="start" alt="${esc(tr('Odometer out'))}">` : `<span>${tr('Out')} – ${tr('no photo')}</span>`}${d.hasEndPhoto ? `<img data-src="/api/fleet/photo/end/${d.id}" data-odo="end" alt="${esc(tr('Odometer in'))}">` : `<span>${tr('In')} – ${tr(live ? 'not yet' : 'no photo')}</span>`}</div></div>
         ${checks.length ? `<div class="fx-check"><b>${tr('To check')}</b>${checks.map((c) => `<div>${esc(c)}</div>`).join('')}</div>` : `<div class="fx-ok">✓ ${tr('Nothing to check')}</div>`}</div></div>
     <h3 id="fxItems">${tr('Items collected')}${live ? ' ' + tr('so far') : ''}</h3>
@@ -549,6 +646,7 @@ async function driverDay(el, id) {
   $$('[data-scroll]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); const t = document.getElementById(a.dataset.scroll); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.classList.remove('fx-flash'); void t.offsetWidth; t.classList.add('fx-flash'); } });
   $$('[data-big]', el).forEach((img) => img.onclick = () => fleetPhoto('item', img.dataset.big));
   $$('[data-visit]', el).forEach((b) => b.onclick = () => openVisit(d, b.dataset.visit));
+  const pbBtn = $('#fxPlay', el); if (pbBtn) pbBtn.onclick = () => openPlayback(d);
   $$('[data-dup]', el).forEach((b) => b.onclick = async () => { b.disabled = true; try { await api(`/api/fleet/items/${b.dataset.dup}/duplicate`, { method: 'POST', body: { same: b.dataset.same === '1' } }); toast(tr('Saved')); route(); } catch (e) { fail(e); b.disabled = false; } });
   $$('[data-odo]', el).forEach((img) => img.onclick = () => fleetPhoto(img.dataset.odo, d.id));
   if (typeof L === 'undefined') return;
