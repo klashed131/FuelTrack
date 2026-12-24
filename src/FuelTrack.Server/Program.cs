@@ -58,6 +58,7 @@ builder.Services.AddScoped<TopUpService>();
 builder.Services.AddScoped<AgreementService>();
 builder.Services.AddScoped<FuelAccountService>();
 builder.Services.AddScoped<FuelStatementService>();   // v0.14.0
+builder.Services.AddScoped<DataCleanupService>();   // v0.14.2
 builder.Services.AddScoped<ReportService>();
 builder.Services.AddScoped<DemoDataService>();
 builder.Services.AddScoped<CardStatusService>();

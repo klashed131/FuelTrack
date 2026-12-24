@@ -437,6 +437,7 @@ const ICON = {
   cars: '<path d="M4 16V11l2-5h12l2 5v5zM4 16v3M20 16v3M7 13h.01M17 13h.01"/>',
   cards: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
   prices: '<path d="M7 20V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v15M5 20h12M9 9h4M15 10l3 3v4a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
+  cleanup: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
 };
@@ -459,6 +460,7 @@ const NAV = [
   { id: 'cards', label: 'Fuel cards', roles: SETUP },
   { id: 'prices', label: 'Fuel prices', roles: SETUP },
   { id: 'settings', label: 'Settings', roles: ['Developer'] },
+  { id: 'cleanup', label: 'Clean data', roles: ['Developer'] },
 ];
 
 // =====================================================================
@@ -466,7 +468,7 @@ const NAV = [
 // =====================================================================
 const ROUTES = {
   me: pageMe, overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
-  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings,
+  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings, cleanup: pageCleanup,
 };
 
 function parseHash() {
@@ -1768,6 +1770,75 @@ async function pagePrices(el) {
     const prices = Object.fromEntries(Object.entries(vals).filter(([, v]) => v));
     try { await api('/api/admin/prices/confirm/' + b.dataset.confirm, { method: 'POST', body: prices }); toast('Prices confirmed and trips re-calculated', 'ok'); route(); } catch (e) { fail(e); }
   });
+}
+
+// =====================================================================
+// v0.14.2 Clean data (developer only): test donors, card balances, fresh start
+// =====================================================================
+async function pageCleanup(el) {
+  const [donors, cards, counts] = await Promise.all([api('/api/admin/cleanup/donors'), api('/api/admin/cleanup/cards'), api('/api/admin/cleanup/counts')]);
+  const picked = new Set(donors.filter((d) => d.looksTest).map((d) => d.key));
+  el.innerHTML = `
+    <div class="page-head"><div><h1>${tr('Clean data')}</h1><div class="muted">${tr('Remove test donors, set card balances, and start fresh when the system goes live')}</div></div></div>
+    <div class="card"><h2>1 · ${tr('Test donors')}</h2>
+      <div class="muted small">${tr('Donors with “test” in the name are ticked for you. Tick any other test donors yourself. Deleting removes the donor with all visits, pictures, items and voice notes.')}</div>
+      <div class="cl-bar"><input id="clQ" placeholder="${esc(tr('Search name or phone'))}">
+        <button class="sm" id="clAll">${tr('Tick shown')}</button><button class="sm" id="clNone">${tr('Untick all')}</button>
+        <span class="grow"></span><button class="danger" id="clDel"></button></div>
+      <div class="table-wrap"><table class="table cl-t"><thead><tr><th></th><th>${tr('Donor')}</th><th>${tr('Phone')}</th><th>${tr('Visits')}</th><th>${tr('Items')}</th><th>${tr('Pictures')}</th><th>${tr('Last visit')}</th></tr></thead>
+        <tbody id="clRows"></tbody></table></div></div>
+    <div class="card"><h2>2 · ${tr('Fuel card balances')}</h2>
+      <div class="muted small">${tr('Type the real balance on each card (from ENOC). The app adds one “balance set” entry for the difference.')}</div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>${tr('Card')}</th><th>${tr('Holder')}</th><th>${tr('In the app now')}</th><th>${tr('Real balance (AED)')}</th></tr></thead><tbody>
+      ${cards.map((c) => `<tr><td>${esc(c.provider)} ••${esc(c.cardLast4)}${c.label ? ` <span class="muted">${esc(c.label)}</span>` : ''}</td><td>${esc(c.holder || '—')}</td><td>${aed(c.balanceAed)}</td>
+        <td><input type="number" step="0.01" min="0" class="cl-bal" data-card="${c.id}" placeholder="${aed(c.balanceAed)}" style="max-width:140px"></td></tr>`).join('') || `<tr><td colspan="4" class="muted">${tr('No active cards.')}</td></tr>`}
+      </tbody></table></div>
+      <div style="margin-top:10px"><button class="primary" id="clCards">${tr('Save balances')}</button></div></div>
+    <div class="card cl-danger"><h2>3 · ${tr('Fresh start (go-live)')}</h2>
+      <p>${tr('Deletes all collections and fuel history so you can start with real data:')}</p>
+      <div class="cl-counts">${[['visits', 'Donor visits'], ['items', 'Items'], ['days', 'Collection days'], ['trips', 'Trips'], ['bills', 'Fuel bills'], ['topUps', 'Top-up requests'], ['readings', 'Odometer readings'], ['fines', 'Fines']]
+        .map(([k, l]) => `<div><b>${n0(counts[k])}</b><span>${tr(l)}</span></div>`).join('')}</div>
+      <p class="small">${tr('Also deleted: pictures, voice notes, GPS, stops, findings, notifications, card top-ups and saved collection reports.')}<br>
+      <b>${tr('Kept:')}</b> ${tr('staff accounts and passwords, cars and their fuel rates, fuel cards, places, fuel prices, settings and keys (AI, TomTom).')}</p>
+      <div class="notice">${tr('First a full backup is saved on the server (database and pictures). If the backup fails, nothing is deleted. Ask everyone to open the app and sync before you do this.')}</div>
+      <div class="cl-bar"><input id="clConfirm" placeholder="${esc(tr('Type DELETE to confirm'))}" style="max-width:240px"><button class="danger" id="clFresh" disabled>${tr('Back up and start fresh')}</button></div>
+      <div id="clOut"></div></div>`;
+  const rows = $('#clRows', el), delB = $('#clDel', el);
+  const shown = () => { const q = $('#clQ', el).value.trim().toLowerCase(); return donors.filter((d) => !q || (d.name || '').toLowerCase().includes(q) || (d.phone || '').includes(q)); };
+  const paint = () => {
+    rows.innerHTML = shown().map((d) => `<tr class="${picked.has(d.key) ? 'cl-on' : ''}"><td><input type="checkbox" data-k="${esc(d.key)}" ${picked.has(d.key) ? 'checked' : ''}></td>
+      <td>${esc(d.name)}${d.looksTest ? ` <span class="badge warn">${tr('test')}</span>` : ''}<div class="small muted">${esc(d.address || '')}</div></td>
+      <td>${esc(d.phone || '—')}</td><td>${d.visits}</td><td>${d.items}</td><td>${d.photos}</td><td>${fmtDate(d.last)}</td></tr>`).join('') || `<tr><td colspan="7" class="muted">${tr('No donors.')}</td></tr>`;
+    $$('input[data-k]', rows).forEach((c) => c.onchange = () => { c.checked ? picked.add(c.dataset.k) : picked.delete(c.dataset.k); paint(); });
+    delB.textContent = `${tr('Delete ticked donors')} (${picked.size})`; delB.disabled = picked.size === 0;
+  };
+  paint();
+  $('#clQ', el).oninput = paint;
+  $('#clAll', el).onclick = () => { shown().forEach((d) => picked.add(d.key)); paint(); };
+  $('#clNone', el).onclick = () => { picked.clear(); paint(); };
+  delB.onclick = async () => {
+    const names = donors.filter((d) => picked.has(d.key)).map((d) => d.name);
+    if (!confirm(`${tr('Delete these donors and everything about them? This cannot be undone.')}\n\n${names.slice(0, 15).join('\n')}${names.length > 15 ? `\n+ ${names.length - 15}` : ''}`)) return;
+    delB.disabled = true; delB.innerHTML = '<span class="spin"></span>';
+    try { const r = await api('/api/admin/cleanup/donors/delete', { method: 'POST', body: { keys: [...picked] } }); toast(r.message, 'ok'); route(); } catch (e) { fail(e); paint(); }
+  };
+  $('#clCards', el).onclick = async () => {
+    const body = $$('.cl-bal', el).filter((i) => i.value !== '').map((i) => ({ cardId: i.dataset.card, balanceAed: +i.value }));
+    if (!body.length) { toast(tr('Type at least one balance.'), 'bad'); return; }
+    try { const r = await api('/api/admin/cleanup/cards', { method: 'POST', body }); toast(r.message, 'ok'); route(); } catch (e) { fail(e); }
+  };
+  const conf = $('#clConfirm', el), fresh = $('#clFresh', el);
+  conf.oninput = () => { fresh.disabled = conf.value.trim() !== 'DELETE'; };
+  fresh.onclick = async () => {
+    if (!confirm(tr('Last check: delete ALL collections and fuel history after the backup?'))) return;
+    fresh.disabled = true; fresh.innerHTML = `<span class="spin"></span> ${tr('Backing up and deleting… (a few minutes)')}`;
+    try {
+      const r = await api('/api/admin/cleanup/fresh-start', { method: 'POST', body: { confirm: conf.value.trim() } });
+      $('#clOut', el).innerHTML = `<div class="notice ok" style="margin-top:10px">${esc(r.message)}</div>`;
+      toast(tr('Fresh start done'), 'ok');
+      setTimeout(() => route(), 2500);
+    } catch (e) { fail(e); fresh.disabled = false; fresh.textContent = tr('Back up and start fresh'); }
+  };
 }
 
 // =====================================================================

@@ -1147,3 +1147,12 @@ tr.fx-low .fx-th { outline: 2px solid #ef4444; outline-offset: 1px; }
 .pb-van div { width: 34px; height: 34px; position: relative; }
 .pb-arrow { position: absolute; inset: -9px; display: block; transition: transform .15s linear; }
 .pb-arrow::before { content: ""; position: absolute; left: 50%; top: 0; transform: translateX(-50%); border: 7px solid transparent; border-bottom: 10px solid #4f46e5; border-top: 0; }
+
+/* v0.14.2 Clean data */
+.cl-bar { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+.cl-bar input { max-width: 280px; } .cl-bar .grow { flex: 1; }
+.cl-t td:first-child { width: 32px; } .cl-t input[type=checkbox] { width: auto; }
+.cl-t tr.cl-on td { background: #fef2f2; }
+.cl-danger { border: 1px solid #fecaca; }
+.cl-counts { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 8px 0 12px; }
+.cl-counts div { background: #fef2f2; border-radius: 10px; padding: 8px 10px; } .cl-counts b { display: block; font-size: 20px; color: #b91c1c; } .cl-counts span { font-size: 12px; color: #64748b; }
