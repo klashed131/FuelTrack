@@ -843,8 +843,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         // v0.15.1: the small preview ("?thumb=1" or "?thumb=true"); made here for older photos that came without one
         var thumb = thumbArg is "1" or "true" or "True";
         // v0.15.2: an item on a shared photo shows its own part of it everywhere ("?whole=1" = the whole photo)
-        if (crop is not null && whole is not ("1" or "true")) full = Thumbnails.ItemImage(full, crop, thumb);
-        else if (thumb && System.IO.File.Exists(full) && Thumbnails.Ensure(full)) full = Thumbnails.PathFor(full);
+        if (System.IO.File.Exists(full) && (thumb || crop is not null))
+            full = await Thumbnails.ItemImageAsync(full, whole is "1" or "true" ? null : crop, thumb);
         // item pictures can change (cut out later): the browser checks again (a quick "not changed" answer when the same)
         Response.Headers.CacheControl = kind == "item" ? "private, no-cache" : "private, max-age=86400";
         return System.IO.File.Exists(full) ? PhysicalFile(full, "image/jpeg", System.IO.File.GetLastWriteTimeUtc(full), new Microsoft.Net.Http.Headers.EntityTagHeaderValue($"\"{System.IO.File.GetLastWriteTimeUtc(full).Ticks:x}-{Path.GetFileName(full).GetHashCode():x}\"")) : NotFound();

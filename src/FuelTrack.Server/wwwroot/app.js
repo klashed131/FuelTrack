@@ -204,7 +204,7 @@ function photoUrl(src, first = false) {
       } catch (e) { PHOTO_CACHE.delete(src); reject(e); }
       finally { photoBusy--; const nx = photoWait.shift(); if (nx) nx(); }
     };
-    if (photoBusy < 6) run(); else if (first) photoWait.unshift(run); else photoWait.push(run);
+    if (photoBusy < 4) run();   // v0.15.5: 4, so buttons and pages always have a free connection else if (first) photoWait.unshift(run); else photoWait.push(run);
   });
   PHOTO_CACHE.set(src, p);
   return p;

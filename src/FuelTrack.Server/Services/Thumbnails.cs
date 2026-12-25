@@ -17,7 +17,61 @@ public static class Thumbnails
     public static string PathFor(string full) => full + ".t.jpg";
 
     /// <summary>Makes the preview if it is missing. True when the preview exists afterwards.</summary>
-    public static bool Ensure(string full) => File.Exists(PathFor(full)) || Render(full, PathFor(full), null, Side);
+    public static bool Ensure(string full) => File.Exists(PathFor(full)) || MakeAsync(full, PathFor(full), null, Side).GetAwaiter().GetResult();
+
+    // v0.15.5: pictures are made by ONE background worker at low priority, never on the threads that answer the portal and
+    // the app (making them there slowed every screen and button when many photos were opened at once)
+    private static readonly System.Collections.Concurrent.BlockingCollection<(string full, string target, int[]? box, int side, TaskCompletionSource<bool> done)> Work = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<bool>> Queued = new();
+    private static readonly Thread Worker = StartWorker();
+    private static Thread StartWorker()
+    {
+        var t = new Thread(() =>
+        {
+            foreach (var w in Work.GetConsumingEnumerable())
+            {
+                bool ok;
+                try { ok = File.Exists(w.target) || RenderNow(w.full, w.target, w.box, w.side); } catch { ok = false; }
+                Queued.TryRemove(w.target, out _);
+                w.done.TrySetResult(ok);
+            }
+        }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "Photo previews" };
+        t.Start();
+        return t;
+    }
+
+    /// <summary>Asks the worker for a picture (the same picture asked twice is made once).</summary>
+    public static Task<bool> MakeAsync(string full, string target, int[]? box, int side)
+    {
+        if (File.Exists(target)) return Task.FromResult(true);
+        if (_failed || !OperatingSystem.IsWindows() || !File.Exists(full)) return Task.FromResult(false);
+        _ = Worker;
+        return Queued.GetOrAdd(target, _ =>
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Work.Add((full, target, box, side, tcs));
+            return tcs.Task;
+        });
+    }
+
+    /// <summary>For the photo request: waits a moment for the picture; if it isn't ready yet the whole photo (or the phone's
+    /// preview) is sent now and the picture is ready next time.</summary>
+    public static async Task<string> ItemImageAsync(string full, string? cropBox, bool thumb)
+    {
+        var (target, box, side) = Want(full, cropBox, thumb);
+        if (target is null) return full;
+        if (File.Exists(target)) return target;
+        var job = MakeAsync(full, target, box, side);
+        if (await Task.WhenAny(job, Task.Delay(2500)) == job && job.Result) return target;
+        return thumb && File.Exists(PathFor(full)) ? PathFor(full) : full;
+    }
+
+    private static (string? target, int[]? box, int side) Want(string full, string? cropBox, bool thumb)
+    {
+        if (ParseBox(cropBox) is int[] b && File.Exists(full))
+            return ($"{full}.c{b[0]}-{b[1]}-{b[2]}-{b[3]}{(thumb ? ".t" : "")}.jpg", b, thumb ? Side : 1000);
+        return thumb ? (PathFor(full), null, Side) : (null, null, 0);
+    }
 
     /// <summary>v0.15.2: parses "ymin,xmin,ymax,xmax" (0-1000).</summary>
     public static int[]? ParseBox(string? box)
@@ -34,24 +88,13 @@ public static class Thumbnails
     /// photo. thumb = the small version for lists. Falls back to the whole photo when the part can't be made.</summary>
     public static string ItemImage(string full, string? cropBox, bool thumb)
     {
-        if (ParseBox(cropBox) is int[] b && File.Exists(full))
-        {
-            var key = $"{b[0]}-{b[1]}-{b[2]}-{b[3]}";
-            var c = $"{full}.c{key}{(thumb ? ".t" : "")}.jpg";
-            if (File.Exists(c) || Render(full, c, b, thumb ? Side : 1000)) return c;
-        }
-        return thumb && Ensure(full) ? PathFor(full) : full;
+        var (target, box, side) = Want(full, cropBox, thumb);
+        if (target is null) return full;
+        if (File.Exists(target) || MakeAsync(full, target, box, side).GetAwaiter().GetResult()) return target;
+        return thumb && File.Exists(PathFor(full)) ? PathFor(full) : full;
     }
 
     /// <summary>Draws the photo (or the boxed part of it, with a small margin) into a JPEG whose long side is at most maxSide.</summary>
-    private static readonly SemaphoreSlim Busy = new(2);   // at most 2 pictures made at once, so the server stays quick
-    private static bool Render(string full, string target, int[]? box, int maxSide)
-    {
-        if (_failed || !OperatingSystem.IsWindows() || !File.Exists(full)) return false;
-        Busy.Wait();
-        try { return RenderNow(full, target, box, maxSide); } finally { Busy.Release(); }
-    }
-
     private static bool RenderNow(string full, string target, int[]? box, int maxSide)
     {
         try
@@ -146,7 +189,7 @@ public class ThumbnailBackfill(IServiceScopeFactory scopes, ILogger<ThumbnailBac
                     {
                         if (stop.IsCancellationRequested || made >= 60) break;
                         if (f.EndsWith(".t.jpg", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(f).Contains(".c") || File.Exists(Thumbnails.PathFor(f))) continue;
-                        if (Thumbnails.Ensure(f)) { made++; await Task.Delay(150, stop); }   // gently, in between the team's own requests
+                        if (await Thumbnails.MakeAsync(f, Thumbnails.PathFor(f), null, Thumbnails.Side)) { made++; await Task.Delay(300, stop); }   // gently, in between the team's own requests
                     }
                 }
             }
