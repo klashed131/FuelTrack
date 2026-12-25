@@ -317,14 +317,14 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         };
     }
 
-    private static (DateOnly from, DateOnly to) Period(string? from, string? to)
+    internal static (DateOnly from, DateOnly to) Period(string? from, string? to)
     {
         var t = DateOnly.TryParse(to, out var td) ? td : Today();
         var f = DateOnly.TryParse(from, out var fd) ? fd : new DateOnly(t.Year, t.Month, 1);
         return (f, t);
     }
 
-    private async Task<List<Perf>> AllAsync(DateOnly f, DateOnly t, CancellationToken ct)
+    internal async Task<List<Perf>> AllAsync(DateOnly f, DateOnly t, CancellationToken ct)
     {
         var drivers = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Driver).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
         var data = await LoadAsync(drivers.Select(d => d.Id).ToList(), f, t, ct);
@@ -333,7 +333,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         return drivers.Select(d => { var x = data[d.Id]; return Compute(d.Id, d.FullName, x.days, x.facts, x.jobs, x.items, x.fines, fleetKmL); }).ToList();
     }
 
-    private static object FleetAverage(List<Perf> all)
+    internal static object FleetAverage(List<Perf> all)
     {
         var w = all.Where(p => p.Km > 5).ToList();
         double Avg(Func<Perf, double> f) => w.Count > 0 ? Math.Round(w.Average(f), 2) : 0;
@@ -360,6 +360,12 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
     public async Task<IActionResult> Driver(Guid id, [FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
     {
         if (!IsOffice(await MeAsync(ct))) return Forbid();
+        return await DriverReportAsync(id, from, to, ct);
+    }
+
+    /// <summary>v0.16: also used for "My performance" (the driver himself) and Tarahum AI.</summary>
+    internal async Task<IActionResult> DriverReportAsync(Guid id, string? from, string? to, CancellationToken ct)
+    {
         var (f, t) = Period(from, to);
         var all = await AllAsync(f, t, ct);
         var me = all.FirstOrDefault(p => p.Id == id);
@@ -414,7 +420,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         .Select(g => g.OrderByDescending(d => jobs.Count(j => j.DayId == d.Id && j.Status == FleetJobStatus.Collected))
             .ThenByDescending(d => jobs.Count(j => j.DayId == d.Id)).ThenBy(d => d.StartUtc).First()).ToList();
 
-    private async Task<List<HelperPerf>> HelpersAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    internal async Task<List<HelperPerf>> HelpersAsync(DateOnly from, DateOnly to, CancellationToken ct)
     {
         var helpers = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Helper).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
         var fu = from.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = to.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
@@ -495,6 +501,12 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
     public async Task<IActionResult> Helper(Guid id, [FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
     {
         if (!IsOffice(await MeAsync(ct))) return Forbid();
+        return await HelperReportAsync(id, from, to, ct);
+    }
+
+    /// <summary>v0.16: also used for "My performance" (the helper himself) and Tarahum AI.</summary>
+    internal async Task<IActionResult> HelperReportAsync(Guid id, string? from, string? to, CancellationToken ct)
+    {
         var (f, t) = Period(from, to);
         var all = await HelpersAsync(f, t, ct);
         var me = all.FirstOrDefault(p => p.Id == id);
@@ -567,7 +579,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
     }
 
     /// <summary>Short appraisal notes from the numbers, in plain words (v0.15.7: no rates per 100 km).</summary>
-    private static List<string> Summary(Perf p, List<Perf> all, List<int?> trend)
+    internal static List<string> Summary(Perf p, List<Perf> all, List<int?> trend)
     {
         var s = new List<string>();
         if (p.Days == 0) { s.Add("No working days in this period."); return s; }

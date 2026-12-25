@@ -7,6 +7,12 @@ import 't.dart';
 import '../api.dart';
 import '../i18n.dart';
 import 'theme.dart';
+import 'my_performance_page.dart';
+import 'my_trips_page.dart';
+import 'allowance_page.dart';
+import 'requests_page.dart';
+import 'notifications_page.dart';
+import 'settings_page.dart';
 
 double _n(Map? m, String k) => (m?[k] as num?)?.toDouble() ?? 0;
 String _l(double v) => v.toStringAsFixed(v >= 100 ? 0 : 1);
@@ -305,7 +311,8 @@ class AskAiPage extends StatefulWidget {
 }
 
 class _AskAiPageState extends State<AskAiPage> {
-  final _msgs = <(bool me, String text)>[];
+  // v0.16: Tarahum AI chat for everyone (like a normal AI; knows the app, Tarahum and the person's own figures)
+  final _msgs = <(bool me, String text, List<String> screens)>[];
   List<String> _follow = [];
   final _box = TextEditingController();
   final _scroll = ScrollController();
@@ -317,21 +324,33 @@ class _AskAiPageState extends State<AskAiPage> {
     if (widget.first != null) WidgetsBinding.instance.addPostFrameCallback((_) => _ask(widget.first!));
   }
 
+  static const _screens = <String, (String, IconData)>{
+    'my-performance': ('My performance', Icons.emoji_events_outlined), 'leaderboard': ('Top of the month', Icons.leaderboard_outlined),
+    'trips': ('My trips', Icons.route_outlined), 'allowance': ('Vehicle allowance', Icons.payments_outlined), 'topups': ('Top-up requests', Icons.local_gas_station_outlined),
+    'statement': ('My fuel statement', Icons.account_balance_wallet_outlined), 'help': ('Help', Icons.help_outline),
+    'notifications': ('Notifications', Icons.notifications_outlined), 'settings': ('Settings', Icons.settings_outlined),
+  };
+  Widget? _page(String k) => switch (k) {
+        'my-performance' => const MyPerformancePage(), 'leaderboard' => const MyPerformancePage(top: true), 'trips' => const MyTripsPage(),
+        'allowance' => const AllowancePage(), 'topups' => const RequestsPage(), 'statement' => const FuelStatementPage(), 'help' => const HelpPage(),
+        'notifications' => const NotificationsPage(), 'settings' => const SettingsPage(), _ => null,
+      };
+
   Future<void> _ask(String q) async {
     q = q.trim();
     if (q.isEmpty || _busy) return;
-    final history = _msgs.map((m) => '${m.$1 ? 'Staff' : 'Tarahum AI'}: ${m.$2}').join('\n');
-    setState(() { _msgs.add((true, q)); _busy = true; _follow = []; _box.clear(); });
+    final history = [for (final m in _msgs) {'role': m.$1 ? 'me' : 'ai', 'text': m.$2}];
+    setState(() { _msgs.add((true, q, const <String>[])); _busy = true; _follow = []; _box.clear(); });
     _down();
     try {
-      final r = await Api.post('/api/help/ask', {'question': q, 'history': history, 'lang': AppLang.isAr ? 'ar' : 'en'});
+      final r = await Api.post('/api/assistant/chat', {'question': q, 'history': history, 'lang': AppLang.isAr ? 'ar' : 'en'});
       if (!mounted) return;
       setState(() {
-        _msgs.add((false, '${r['answer']}'));
+        _msgs.add((false, '${r['answer']}'.replaceAll('**', ''), ((r['screens'] as List?) ?? const []).map((e) => '$e').where(_screens.containsKey).toList()));
         _follow = ((r['followUps'] as List?) ?? const []).map((e) => '$e').toList();
       });
     } catch (e) {
-      if (mounted) setState(() => _msgs.add((false, '${tr('Tarahum AI could not answer right now.')} $e')));
+      if (mounted) setState(() => _msgs.add((false, '${tr('Tarahum AI could not answer right now.')} $e', const <String>[])));
     } finally {
       if (mounted) setState(() => _busy = false);
       _down();
@@ -345,12 +364,20 @@ class _AskAiPageState extends State<AskAiPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const BrandTitle('Ask Tarahum AI')),
+      appBar: AppBar(title: const BrandTitle('Tarahum AI'), actions: [
+        IconButton(tooltip: tr('New chat'), icon: const Icon(Icons.refresh), onPressed: () => setState(() { _msgs.clear(); _follow = []; })),
+      ]),
       body: Column(children: [
         Expanded(child: ListView(controller: _scroll, padding: const EdgeInsets.all(16), children: [
-          if (_msgs.isEmpty)
-            const Panel(child: Text('Ask about trips, fuel bills, top-ups, paying back or your statement. Tarahum AI only explains; your manager decides on requests.',
+          if (_msgs.isEmpty) ...[
+            const Panel(child: Text('Ask anything – about your work, your performance, the app or Tarahum. Tarahum AI explains and shows you the right screen; your manager decides on requests.',
                 style: TextStyle(color: Brand.ink2))),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final q in ['How am I doing this month?', 'How do I improve my score?', 'How do I claim fuel?', 'What is Tarahum Charity Foundation?'])
+                ActionChip(label: Text(q), onPressed: () => _ask(tr(q))),
+            ]),
+          ],
           for (final m in _msgs)
             Align(
               alignment: m.$1 ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
@@ -363,7 +390,20 @@ class _AskAiPageState extends State<AskAiPage> {
                   borderRadius: BorderRadius.circular(16),
                   border: m.$1 ? null : Border.all(color: Brand.line),
                 ),
-                child: Text(m.$2, style: TextStyle(color: m.$1 ? Colors.white : Brand.ink, height: 1.4)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  SelectableText(m.$2, style: TextStyle(color: m.$1 ? Colors.white : Brand.ink, height: 1.4)),
+                  if (m.$3.isNotEmpty) Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final k in m.$3)
+                        ActionChip(
+                          avatar: Icon(_screens[k]!.$2, size: 16, color: Brand.ok),
+                          label: Text('${tr(_screens[k]!.$1)} →'),
+                          onPressed: () { final p = _page(k); if (p != null) Navigator.push(context, MaterialPageRoute(builder: (_) => p)); },
+                        ),
+                    ]),
+                  ),
+                ]),
               ),
             ),
           if (_busy) const Row(children: [

@@ -473,7 +473,7 @@ public class NotificationsController(AppDbContext db) : ControllerBase
     [HttpPost("read-all")]
     public async Task<IActionResult> ReadAll(CancellationToken ct)
     {
-        foreach (var n in await (await MineAsync(ct)).Where(n => !n.IsRead).ToListAsync(ct)) n.IsRead = true;
+        foreach (var n in await (await MineAsync(ct)).Where(n => !n.IsRead).ToListAsync(ct)) { n.IsRead = true; n.ReadUtc = DateTime.UtcNow; }
         await db.SaveChangesAsync(ct);
         return NoContent();
     }
@@ -496,6 +496,7 @@ public class NotificationsController(AppDbContext db) : ControllerBase
     {
         var n = await db.Notifications.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (n is null) return NotFound();
+        if (!n.IsRead) n.ReadUtc = DateTime.UtcNow;   // v0.16
         n.IsRead = true;
         await db.SaveChangesAsync(ct);
         return NoContent();

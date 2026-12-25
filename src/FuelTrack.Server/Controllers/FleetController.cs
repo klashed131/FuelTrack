@@ -610,7 +610,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             // a new collection on the new date, same driver unless the supervisor changes it
             db.FleetJobs.Add(new FleetJob
             {
-                Date = nd.Value, DriverId = job.DriverId, DonorName = job.DonorName, DonorPhone = job.DonorPhone, Address = job.Address,
+                Date = nd.Value, DriverId = job.DriverId, AssignedUtc = job.DriverId is null ? null : DateTime.UtcNow, DonorName = job.DonorName, DonorPhone = job.DonorPhone, Address = job.Address,
                 MapLink = job.MapLink, Lat = job.Lat, Lng = job.Lng, Items = job.Items,
                 Notes = $"Rescheduled from {job.Date:dd MMM}" + (job.OutcomeNote is null ? "" : $": {job.OutcomeNote}"), Sequence = job.Sequence,
             });
@@ -915,6 +915,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             var newDrv = r.SetDriver ? r.DriverId : j.DriverId; var newDate = date ?? j.Date;
             if (newDrv == oldDrv && newDate == oldDate) continue;
             j.DriverId = newDrv; j.Date = newDate; j.DayId = null; j.Sequence = 0; j.UpdatedUtc = DateTime.UtcNow;
+            if (newDrv is not null) j.AssignedUtc = DateTime.UtcNow;   // v0.16
             await LinkToRunningDayAsync(j, ct);
             if (oldDrv is Guid o && o != newDrv) (lost.TryGetValue(o, out var l) ? l : lost[o] = new()).Add(j);
             if (newDrv is Guid n) (gained.TryGetValue(n, out var g) ? g : gained[n] = new()).Add(j);
@@ -1126,6 +1127,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     private static void Apply(FleetJob job, JobUpsert r, DateOnly d)
     {
         var placeChanged = (job.MapLink ?? "") != (r.MapLink?.Trim() ?? "") || (job.Address ?? "") != (r.Address?.Trim() ?? "");
+        if (r.DriverId is not null && (job.DriverId != r.DriverId || job.Date != d)) job.AssignedUtc = DateTime.UtcNow;   // v0.16
         job.Date = d; job.DriverId = r.DriverId; job.DonorName = r.DonorName.Trim(); job.DonorPhone = r.DonorPhone?.Trim();
         job.Address = r.Address?.Trim(); job.MapLink = r.MapLink?.Trim(); job.Items = r.Items?.Trim(); job.Notes = r.Notes?.Trim();
         job.Sequence = r.Sequence ?? job.Sequence;

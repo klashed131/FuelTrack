@@ -1786,7 +1786,7 @@ async function fleetPerformance(box, q) {
       <select id="pPer">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === per ? 'selected' : ''}>${esc(tr(v[2]))}</option>`).join('')}<option value="custom" ${per === 'custom' ? 'selected' : ''}>${tr('Choose dates…')}</option></select>
       <label class="small muted">${tr('From')} <input type="date" id="pFrom" value="${from}"></label><label class="small muted">${tr('To')} <input type="date" id="pTo" value="${to}"></label>
       <div class="spacer"></div><span class="small muted">${tr('Over-speeding: above')} 100 km/h · ${tr('late: not reached by')} ${LATE_AT}</span></div></div>
-    <div class="pf"><div class="card pf-list"><div class="seg pf-role"><button data-r="drivers">${tr('Drivers')}</button><button data-r="helpers">${tr('Helpers')}</button></div><input id="pQ" type="search" placeholder="${esc(tr('Search'))}"><div id="pRows"></div></div><div class="card pf-det" id="pDet"></div></div>`;
+    <div class="pf"><div class="card pf-list"><div class="seg pf-role"><button data-r="drivers">${tr('Drivers')}</button><button data-r="helpers">${tr('Helpers')}</button><button data-r="supervisors">${tr('Supervisors')}</button></div><input id="pQ" type="search" placeholder="${esc(tr('Search'))}"><div id="pRows"></div></div><div class="card pf-det" id="pDet"></div></div>`;
   const keep = () => history.replaceState(null, '', `#/fleet?t=drivers&v=perf&r=${role}&p=${per}&from=${from}&to=${to}${pick ? '&id=' + pick : ''}`);
   const scoreCol = (s) => s == null ? '#94a3b8' : s >= 85 ? '#16a34a' : s >= 75 ? '#d97706' : '#dc2626';
   const ini = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
@@ -1794,8 +1794,8 @@ async function fleetPerformance(box, q) {
   const loadList = async () => {
     $('#pRows', box).innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     $$('[data-r]', box).forEach((b) => b.classList.toggle('on', b.dataset.r === role));
-    const r = await api(role === 'helpers' ? `/api/fleet/helpers-performance?from=${from}&to=${to}` : `/api/fleet/performance?from=${from}&to=${to}`);
-    list = role === 'helpers' ? r.helpers : r.drivers;
+    const r = await api(role === 'helpers' ? `/api/fleet/helpers-performance?from=${from}&to=${to}` : role === 'supervisors' ? `/api/fleet/supervisors-performance?from=${from}&to=${to}` : `/api/fleet/performance?from=${from}&to=${to}`);
+    list = (role === 'helpers' ? r.helpers : role === 'supervisors' ? r.supervisors : r.drivers).map((x) => ({ days: 0, collected: 0, ...x }));
     if (!pick || !list.some((d) => d.id === pick)) pick = list[0]?.id || null;
     drawList(); detail();
   };
@@ -1811,6 +1811,7 @@ async function fleetPerformance(box, q) {
     const d = $('#pDet', box);
     if (!pick) { d.innerHTML = `<div class="empty">${tr('No drivers')}</div>`; return; }
     if (role === 'helpers') return helperDetail(d, pick, from, to, scoreCol, ini);
+    if (role === 'supervisors') { d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>'; const pp = await api(`/api/performance/person/${pick}?from=${from}&to=${to}`); d.innerHTML = myPerfHtml(pp, true); wireMyPerf(d, pp); return; }
     d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     const r = await api(`/api/fleet/performance/${pick}?from=${from}&to=${to}`);
     const p = r.driver, f = r.fleet;

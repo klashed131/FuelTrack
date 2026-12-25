@@ -21,6 +21,8 @@ import 'settings_page.dart';
 import 't.dart';
 import 'team_page.dart';
 import 'theme.dart';
+import 'my_performance_page.dart';
+import 'fuel_statement.dart' show AskAiPage;
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -95,6 +97,8 @@ class MorePage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const BrandTitle('More')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+        item(Icons.auto_awesome, 'Tarahum AI', 'Ask anything: your work, the app, Tarahum', const AskAiPage()),   // v0.16
+        item(Icons.emoji_events_outlined, 'My performance', 'Your score, tips and Top of the month', const MyPerformancePage()),
         item(Icons.receipt_long, 'Fuel bill', 'Photo of a fuel receipt', const ReceiptPage()),
         item(Icons.request_quote_outlined, 'Fuel reimbursement', 'Fuel you paid yourself', const ReimbursementPage()),
         item(Icons.edit_calendar_outlined, 'Forgot to record a trip?', 'Add it later for approval', const MissedTripPage()),
@@ -150,6 +154,8 @@ class _FleetShellState extends State<FleetShell> {
           appBar: AppBar(title: const BrandTitle('More')),
           body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
             for (final (icon, title, sub, Widget p) in <(IconData, String, String, Widget)>[
+              (Icons.auto_awesome, 'Tarahum AI', 'Ask anything: your work, the app, Tarahum', const AskAiPage()),   // v0.16
+              (Icons.emoji_events_outlined, 'My performance', 'Your score, tips and Top of the month', const MyPerformancePage()),
               (Icons.notifications_outlined, 'Notifications', 'Updates and alerts', const NotificationsPage()),
               (Icons.settings_outlined, 'Settings', 'Language, password, app version', const SettingsPage()),
             ])

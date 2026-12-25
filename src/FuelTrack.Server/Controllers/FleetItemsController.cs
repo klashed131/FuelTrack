@@ -229,6 +229,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         if (r.WorkingStatus is "Works" or "NotWorking" or "NotTested")
         {
             item.IsElectrical = true;
+            if (r.WorkingStatus != "NotTested" && item.WorkingStatus != r.WorkingStatus) item.TestedUtc = DateTime.UtcNow;   // v0.16
             item.WorkingStatus = r.WorkingStatus;
             if (r.WorkingStatus == "NotWorking")
             {

@@ -462,6 +462,8 @@ public class Notification : Entity
     public string Body { get; set; } = "";
     public string? Link { get; set; }
     public bool IsRead { get; set; }
+    /// <summary>v0.16: when it was first read (a supervisor's response time).</summary>
+    public DateTime? ReadUtc { get; set; }
     /// <summary>v0.15: sent to the person's phone as a push notification (null = not yet / push not set up).</summary>
     public DateTime? PushedUtc { get; set; }
 }
@@ -652,6 +654,8 @@ public class VoiceNote : Entity
 /// <summary>v0.12: a group of items collected (or rejected) at a stop, from one photo. Counts are confirmed by the driver.</summary>
 public class FleetItem : Entity
 {
+    /// <summary>v0.16: when "Does it work?" was answered (follow-up in the supervisor's score).</summary>
+    public DateTime? TestedUtc { get; set; }
     // v0.15.8 (agreed 25 Dec 2026): Tarahum AI's estimate of the work to load one piece, for the helpers' appraisal
     public double? WeightKg { get; set; }
     public string? SizeClass { get; set; }          // small | medium | large | very large
@@ -893,6 +897,8 @@ public class FleetStop
 /// <summary>A donor collection planned for a day (uploaded by the supervisor) and what happened there.</summary>
 public class FleetJob : Entity
 {
+    /// <summary>v0.16: when a driver was (last) given this donor - planning ahead is part of the supervisor's score.</summary>
+    public DateTime? AssignedUtc { get; set; }
     // v0.15.8 (agreed 25 Dec 2026): where the team loaded, read by Tarahum AI from the photos, and the loading time it expects
     public string? SiteKind { get; set; }           // villa / open area | building | corridor | basement / storage | stairs | cluttered
     public double? SiteExtraMin { get; set; }       // extra minutes for the place (stairs, long corridors, clearing space)

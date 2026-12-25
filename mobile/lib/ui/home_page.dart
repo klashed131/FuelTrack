@@ -230,6 +230,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             IconButton(icon: _syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
                 onPressed: () => _sync()),
             KeyedSubtree(key: AppTour.keys['bell'], child: const NotificationBell()),
+            IconButton(icon: const Icon(Icons.auto_awesome), tooltip: tr('Tarahum AI'),   // v0.16: the chat
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AskAiPage()))),
             IconButton(icon: const Icon(Icons.help_outline), tooltip: tr('Help'),   // v0.14.0: FAQs + Ask Tarahum AI
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpPage()))),
             const Spacer(),

@@ -1,0 +1,102 @@
+// v0.16 (agreed with Faraz Moula, 25 Dec 2026): Tarahum AI chat for every staff member, in the app and the portal. It
+// answers like a normal AI, knows how the software works, answers about Tarahum only from the admin's About Tarahum page,
+// and knows the person's own figures (supervisors: their drivers and helpers; admins and managers: everyone). It explains
+// and opens screens; it does not act by itself. (c) 2026 Faraz Moula. All rights reserved.
+using System.Text;
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Auth;
+using FuelTrack.Server.Data;
+using FuelTrack.Server.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Controllers;
+
+[ApiController]
+[Authorize]
+[Route("api/assistant")]
+public class AssistantController(AppDbContext db, AiService ai, FuelStatementService statements, IServiceProvider sp) : ControllerBase
+{
+    /// <summary>Screens Tarahum AI can point to. The app and the portal open them.</summary>
+    public static readonly string[] Screens =
+    {
+        "home: start page", "trips: my trips", "fuel-bills: fuel bills", "topups: fuel card top-up requests", "allowance: vehicle allowance",
+        "statement: my fuel statement (what I owe or have unused)", "my-performance: my performance and tips", "leaderboard: top drivers, helpers and supervisors of the month",
+        "fleet: fleet today (supervisors)", "fleet-donors: donors and planning (supervisors)", "fleet-drivers: drivers and helpers performance (supervisors)",
+        "warehouse: warehouse receiving and stock", "car: my car / Tarahum car custody", "help: help and FAQs", "settings: settings",
+        "problems: problems page (admins)", "notifications: notifications",
+    };
+
+    public record Turn(string Role, string Text);
+    public record Ask(string Question, List<Turn>? History, string? Lang);
+
+    [HttpPost("chat")]
+    public async Task<IActionResult> Chat(Ask r, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(r.Question) || r.Question.Length > 2000) return BadRequest(new { message = "Type a question (up to 2000 characters)." });
+        var ar = r.Lang == "ar";
+        var me = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
+        var perf = ActivatorUtilities.CreateInstance<PerformanceController>(sp);
+        perf.ControllerContext = ControllerContext;
+        var sb = new StringBuilder();
+        sb.AppendLine($"TODAY: {DateTime.UtcNow.AddHours(4):dddd d MMMM yyyy, HH:mm} (Dubai time).");
+        sb.AppendLine($"STAFF MEMBER: {me.FullName}, employee no {me.EmployeeNo}, role {User.Role()}{(me.FleetRole != FleetRole.None ? ", fleet role " + me.FleetRole : "")}{(string.IsNullOrWhiteSpace(me.Department) ? "" : ", department " + me.Department)}.");
+        // About Tarahum (admin's text)
+        var about = await db.AppSettings.AsNoTracking().Where(x => x.Key == PerformanceController.AboutEnKey || x.Key == PerformanceController.AboutArKey).ToDictionaryAsync(x => x.Key, x => x.Value, ct);
+        var aboutText = (ar ? about.GetValueOrDefault(PerformanceController.AboutArKey) : null) ?? about.GetValueOrDefault(PerformanceController.AboutEnKey) ?? about.GetValueOrDefault(PerformanceController.AboutArKey);
+        sb.AppendLine("ABOUT TARAHUM (written by the admin; the only source for facts about the foundation):");
+        sb.AppendLine(string.IsNullOrWhiteSpace(aboutText) ? "(not written yet)" : aboutText);
+        sb.AppendLine("GUIDE (how the software works):");
+        sb.AppendLine(HelpGuide.Text);
+        // the person's own figures
+        try
+        {
+            var mine = await perf.ForAsync(me, null, null, ct);
+            sb.AppendLine($"MY PERFORMANCE THIS MONTH ({mine.Role}): {Line(mine)}");
+            var last = DateTime.UtcNow.AddHours(4).AddMonths(-1);
+            var prev = await perf.ForAsync(me, new DateOnly(last.Year, last.Month, 1).ToString("yyyy-MM-dd"), new DateOnly(last.Year, last.Month, 1).AddMonths(1).AddDays(-1).ToString("yyyy-MM-dd"), ct);
+            sb.AppendLine($"MY PERFORMANCE LAST MONTH: {Line(prev)}");
+        }
+        catch (Exception) { sb.AppendLine("MY PERFORMANCE: not available right now."); }
+        try
+        {
+            var st = await statements.ForEmployeeAsync(me.Id, ct);
+            var res = st.Result;
+            if (res.Started)
+                sb.AppendLine($"MY FUEL STATEMENT: car {st.Plate}; driven {res.DrivenKm:0} km (work {res.WorkKm:0}, personal {res.PersonalKm:0}); owes Tarahum {res.OwedLitres:0.#} L ({res.OwedAed:0.00} AED); unused own fuel {res.CreditLitres:0.#} L; status {res.Status}.");
+        }
+        catch (Exception) { }
+        // supervisors: their drivers and helpers; admins and managers: everyone
+        var office = me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
+        if (office)
+        {
+            try
+            {
+                var ins = ActivatorUtilities.CreateInstance<FleetInsightsController>(sp);
+                var (f, t) = FleetInsightsController.Period(null, null);
+                var drivers = await ins.AllAsync(f, t, ct);
+                var helpers = await ins.HelpersAsync(f, t, ct);
+                sb.AppendLine("TEAM THIS MONTH (the asker may see these):");
+                foreach (var d in drivers.Where(d => d.Days > 0).OrderByDescending(d => d.Score))
+                    sb.AppendLine($"- Driver {d.Name}: score {d.Score}, days {d.Days}, on time {d.OnTime}/{d.Timed}, collected {d.Collected}/{d.Assigned}, km {d.Km:0}, speeding {d.OverLimitMin:0.#} min, top {d.TopKmh:0} km/h, fines {d.Fines}");
+                foreach (var h in helpers.Where(h => h.Days > 0).OrderByDescending(h => h.Score))
+                    sb.AppendLine($"- Helper {h.Name}: score {h.Score}, days {h.Days}/{h.WorkingDays}, loading {(h.SpeedPct is null ? "being estimated" : $"{h.ActualMin:0} min for {h.ExpectedMin:0} expected")}, {h.Kg:0} kg, taken apart {h.TakenApart}");
+                if (User.IsAdmin() || User.Role() == UserRole.Manager)
+                    foreach (var s in await perf.SupervisorsAsync(f, t, ct))
+                        sb.AppendLine($"- Supervisor {s.Name}: score {s.Score}; " + string.Join(", ", s.Parts.Select(p => $"{p.Label} {p.Points?.ToString() ?? "-"}")));
+            }
+            catch (Exception) { }
+        }
+        var history = (r.History ?? new()).Where(x => !string.IsNullOrWhiteSpace(x.Text)).Select(x => new AiService.ChatTurn(x.Role, x.Text)).ToList();
+        var a = await ai.ChatAsync(sb.ToString(), history, r.Question.Trim(), ar, Screens, ct);
+        if (a is null) return Ok(new { answer = ar ? "تراحم AI غير متاح الآن. حاول بعد قليل." : "Tarahum AI is not available right now. Please try again in a moment.", followUps = Array.Empty<string>(), screens = Array.Empty<string>() });
+        return Ok(new { answer = a.Answer, followUps = a.FollowUps, screens = a.Screens });
+    }
+
+    private static string Line(PerformanceController.MyPerf p) =>
+        $"score {(p.Score?.ToString() ?? "none")} ({p.Rating}){(p.Rank is int rk ? $", rank {rk} of {p.Of}" : "")}. Parts: " +
+        string.Join("; ", p.Parts.Select(x => $"{x.Label} {x.Points?.ToString() ?? "no data"}/100 (weight {x.Weight}%, {x.Meaning})")) +
+        ". Indicators: " + string.Join("; ", p.Indicators.Select(i => $"{i.Label} {i.Value}{(i.Team is null ? "" : $" ({i.Team})")}")) +
+        ". Summary: " + string.Join(" ", p.Summary) + " Tips: " + string.Join(" ", p.Tips);
+}
