@@ -55,7 +55,7 @@ async function pageCareBody(el, id, q) {
 // v0.16.6: the real 3D model's state under the viewer, with Make / Remake
 function model3dLine(el, i, m3, done) {
   const box = $('#c3dReal', el); if (!box || !m3) return;
-  const btn = (label) => `<button class="sm" id="c3dMake">${tr(label)}</button>`;
+  const btn = (label) => m3.canRemake ? `<button class="sm" id="c3dMake">${tr(label)}</button>` : '';   // super users only
   box.innerHTML = !m3.hasKey ? `<div class="notice info small">✦ ${tr('A real 3D model of this vehicle is made by Tarahum AI from its photos once a Tripo3D key is added (Settings > AI services). The drawn model is shown until then.')}</div>`
     : m3.state === 'ready' ? `<div class="small muted">✦ ${tr('Real 3D model made by Tarahum AI from this vehicle\'s photos')}${m3.made ? ' · ' + fmtDate(m3.made) : ''} ${btn('Remake')}</div>`
     : m3.state === 'making' || m3.state === 'queued' ? `<div class="notice info small"><span class="spin"></span> ${tr('Tarahum AI is making the real 3D model from the photos (a few minutes).')}${m3.progress ? ` ${m3.progress}%` : ''} ${tr('The drawn model is shown until it is ready.')}</div>`

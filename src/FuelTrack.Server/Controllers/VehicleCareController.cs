@@ -731,7 +731,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         var st = await Vehicle3D.GetAsync(db, id, ct);
         var ready = st?.State == "ready" && System.IO.File.Exists(Vehicle3D.FilePath(files, id));
         var photos = ready ? null : await Vehicle3D.PhotosAsync(db, files, id, null, ct);
-        return Ok(new { hasKey, state = ready ? "ready" : st?.State == "ready" ? "none" : st?.State ?? "none", st?.Message, st?.Progress, made = st?.Utc, office = IsOffice(me),
+        return Ok(new { hasKey, state = ready ? "ready" : st?.State == "ready" ? "none" : st?.State ?? "none", st?.Message, st?.Progress, made = st?.Utc, office = IsOffice(me), canRemake = me.IsSuperUser || User.IsInRole(nameof(UserRole.Developer)),
             canMake = photos is not null, url = ready ? $"/api/care/vehicles/{id}/model3d?v={st!.Utc?.Ticks}" : null });
     }
 
@@ -751,7 +751,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
     public async Task<IActionResult> Model3DRemake(Guid id, Remake r, CancellationToken ct)
     {
         var me = await MeAsync(ct);
-        if (!CanCare(me)) return Forbid();
+        if (!(me.IsSuperUser || User.IsInRole(nameof(UserRole.Developer)))) return BadRequest(new { message = "Only a super user can make or remake a vehicle's 3D model." });   // agreed 25 Dec 2026
         if (string.IsNullOrWhiteSpace((await ai.GetSettingsAsync(ct)).Tripo3dApiKey)) return BadRequest(new { message = "Add the Tripo3D key first: Settings > AI services." });
         var st = await Vehicle3D.GetAsync(db, id, ct);
         if (st?.State == "making") return BadRequest(new { message = "The 3D model is already being made." });
