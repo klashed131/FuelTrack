@@ -675,6 +675,11 @@ public class FleetItem : Entity
     /// <summary>v0.13.29: how many times Tarahum AI tried to recognise this photo by itself; after 3 failed tries it gives up for good.</summary>
     public int AiTries { get; set; }
     public bool AiGaveUp { get; set; }
+    /// <summary>v0.15.2: where this item is on a photo shared with other items: "ymin,xmin,ymax,xmax" on a 0-1000 scale.
+    /// Every view (portal, app, report) shows this part of the photo. Null = the whole photo.</summary>
+    public string? CropBox { get; set; }
+    /// <summary>v0.15.2: how many times Tarahum AI was asked to place the items of an older shared photo (gives up after 2).</summary>
+    public int CropTries { get; set; }
     public string Category { get; set; } = "";          // e.g. Sofa, Cupboard, TV, Toys, Plates
     public string? CategoryAr { get; set; }
     public string? Description { get; set; }            // e.g. "5-seater sofa set", "TV, 55 inch"

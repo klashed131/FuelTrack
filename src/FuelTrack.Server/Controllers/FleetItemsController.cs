@@ -110,7 +110,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
 
     public static object ItemDto(FleetItem i) => new
     {
-        i.Id, i.JobId, i.PhotoId, hasPhoto = i.PhotoPath != null, i.Category, i.CategoryAr, i.Description, i.DescriptionAr, i.Brand, i.Size,
+        i.Id, i.JobId, i.PhotoId, i.CropBox, hasPhoto = i.PhotoPath != null, i.Category, i.CategoryAr, i.Description, i.DescriptionAr, i.Brand, i.Size,
         i.Count, i.AiCount, condition = i.Condition.ToString(), i.AiScore, suggestReject = i.AiScore is int s && s < FleetCalc.MinCollectScore,
         rejectReason = i.RejectReason == RejectReason.None ? null : i.RejectReason.ToString(), i.RejectNote, i.RejectNoteAr,
         i.UnitValueLowAed, i.UnitValueHighAed, valueLowAed = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed),

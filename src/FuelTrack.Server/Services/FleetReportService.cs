@@ -217,10 +217,14 @@ td.n, th.n { text-align: end; white-space: nowrap; }
                 {
                     string img;
                     // the photo appears once: later items cut from the same photo say so (only when the photo really was shown)
-                    if (i.PhotoPath is string pp && !shown.Contains(i.PhotoId) && File.Exists(files.FullPath(pp)))
+                    // v0.15.2: an item cut out of a shared photo gets its own picture
+                    if (i.PhotoPath is string pp && Thumbnails.ParseBox(i.CropBox) is not null && File.Exists(files.FullPath(pp))
+                        && Thumbnails.ItemImage(files.FullPath(pp), i.CropBox, false) is var cp && cp != files.FullPath(pp))
+                        img = $"<img class=\"ph\" src=\"data:image/jpeg;base64,{Convert.ToBase64String(await File.ReadAllBytesAsync(cp, ct))}\" alt=\"\">";
+                    else if (i.PhotoPath is string pp2 && !shown.Contains(i.PhotoId) && File.Exists(files.FullPath(pp2)))
                     {
                         shown.Add(i.PhotoId);
-                        img = $"<img class=\"ph\" src=\"data:image/jpeg;base64,{Convert.ToBase64String(await File.ReadAllBytesAsync(files.FullPath(pp), ct))}\" alt=\"\">";
+                        img = $"<img class=\"ph\" src=\"data:image/jpeg;base64,{Convert.ToBase64String(await File.ReadAllBytesAsync(files.FullPath(pp2), ct))}\" alt=\"\">";
                     }
                     else img = i.PhotoPath is not null && shown.Contains(i.PhotoId) ? $"<span class=\"same\">{E(L("same photo"))}</span>" : "";
                     var name = Pick(i.Category, i.CategoryAr);
@@ -484,7 +488,7 @@ document.querySelectorAll('img.ph').forEach(function (im) {
             rows = rej.OrderByDescending(i => jobOf[i.JobId].Date).Take(500).Select(i => new
             {
                 i.Id, date = jobOf[i.JobId].Date.ToString("yyyy-MM-dd"), donor = jobOf[i.JobId].DonorName, i.Category, i.CategoryAr, i.Description, i.Count,
-                reason = i.RejectReason.ToString(), i.RejectNote, i.RejectNoteAr, hasPhoto = i.PhotoPath != null, i.AiScore,
+                reason = i.RejectReason.ToString(), i.RejectNote, i.RejectNoteAr, hasPhoto = i.PhotoPath != null, i.CropBox, i.AiScore,
             }),
         };
     }

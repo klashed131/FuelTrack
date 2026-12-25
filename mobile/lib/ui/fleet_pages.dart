@@ -1391,7 +1391,7 @@ class _FleetDayReviewPageState extends State<FleetDayReviewPage> {
                                 Container(
                                   width: 112, margin: const EdgeInsetsDirectional.only(end: 8),
                                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    i['hasPhoto'] == true ? _NetPhoto('/api/fleet/photo/item/${i['id']}', height: 70)
+                                    i['hasPhoto'] == true ? _NetPhoto('/api/fleet/photo/item/${i['id']}?thumb=1${i['cropBox'] != null ? '&c=${i['cropBox']}' : ''}', height: 70)
                                         : Container(height: 70, decoration: BoxDecoration(color: Brand.line, borderRadius: BorderRadius.circular(10))),
                                     Text('${i['count']} × ${AppLang.isAr ? (i['categoryAr'] ?? i['category']) : i['category']}', maxLines: 1, overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),

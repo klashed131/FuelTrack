@@ -62,7 +62,7 @@ async function whReceive(body, date) {
       <div class="spacer"></div><span class="small muted">${n0(r.received)} / ${n0(r.total)} ${tr('received')} · ${n0(r.open)} ${tr('not checked')}${r.missing ? ` · <b class="bad">${n0(r.missing)} ${tr('missing')}</b>` : ''}</span></div></div>
     ${r.groups.map((g) => `<div class="card"><div class="fx-card-h"><h2>${esc(g.donor)}</h2><span class="small muted">${esc(g.driver || '')} · ${g.doneUtc ? fmtTime(g.doneUtc) : ''}</span>
         <div class="spacer"></div><button class="sm primary" data-all="${g.jobId}">${tr('All received')}</button></div>
-      <div class="table-wrap"><table><tbody>${g.items.map((i) => `<tr><td style="width:84px">${i.hasPhoto ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${i.photoId || i.id}" data-cap="${esc(itemCap(i))}" alt="">` : ''}</td>
+      <div class="table-wrap"><table><tbody>${g.items.map((i) => `<tr><td style="width:84px">${i.hasPhoto ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}" data-cap="${esc(itemCap(i))}" alt="">` : ''}</td>
         <td><b>${n0(i.count)} × ${esc(LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category)}</b><div class="small muted">${esc((i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
         <td>${st(i)}${i.receiveNote ? `<div class="small muted">${esc(i.receiveNote)}</div>` : ''}</td>
         <td class="num" style="white-space:nowrap"><button class="sm" data-rc="${i.id}" data-s="Received">✓</button> <button class="sm" data-rc="${i.id}" data-s="Missing" data-n="${i.count}">${tr('Missing')}</button>
@@ -95,7 +95,7 @@ async function whStock(body, status, q) {
     const qq = ($('#whQ', body).value || '').toLowerCase();
     rowsEl.innerHTML = r.rows.filter((i) => !qq || `${i.category} ${i.description} ${i.donor} ${i.stockLocation || ''}`.toLowerCase().includes(qq)).map((i) => `<tr>
       ${status === 'InStock' ? `<td><input type="checkbox" data-pk="${i.id}" ${pick.has(i.id) ? 'checked' : ''} style="width:auto"></td>` : ''}
-      <td style="width:84px">${i.hasPhoto ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${i.photoId || i.id}" data-cap="${esc(itemCap(i))}" alt="">` : ''}</td>
+      <td style="width:84px">${i.hasPhoto ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}" data-cap="${esc(itemCap(i))}" alt="">` : ''}</td>
       <td><b>${n0(i.receivedCount ?? i.count)} × ${esc(i.category)}</b><div class="small muted">${esc((i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
       <td>${tr(i.condition)} · ${n0(i.valueLowAed)} AED</td><td>${esc(i.donor)}<div class="small muted">${esc(i.date)}</div></td><td class="small">${fmtDT(i.receivedUtc)}</td>
       <td class="small">${status === 'InStock' ? esc(i.stockLocation || '—') : `${esc(i.stockOutTo || '')} ${i.stockStatus === 'Disposed' ? `<span class="chip">${tr('Disposed')}</span>` : ''}<div class="muted">${i.stockOutUtc ? fmtDate(i.stockOutUtc) : ''} ${esc(i.stockOutNote || '')}</div>`}</td></tr>`).join('')

@@ -235,7 +235,8 @@ function openGallery(list, start = 0) {
   let i = Math.max(0, Math.min(start, list.length - 1));
   const g = document.createElement('div');
   g.className = 'gal';
-  g.innerHTML = `<div class="gal-top"><span class="gal-n"></span><button class="gal-x" aria-label="Close">✕</button></div>
+  let whole = false;   // v0.15.2: an item cut out of a shared photo can show the whole photo for context
+  g.innerHTML = `<div class="gal-top"><span class="gal-n"></span><span style="flex:1"></span><button class="gal-whole sm">${tr('Whole photo')}</button><button class="gal-x" aria-label="Close">✕</button></div>
     <div class="gal-stage"><button class="gal-nav prev" aria-label="Previous">‹</button><div class="gal-img"><img alt=""><span class="spin"></span></div><button class="gal-nav next" aria-label="Next">›</button></div>
     <div class="gal-cap"><b></b><div></div></div>
     <div class="gal-strip">${list.map((x, k) => `<button data-k="${k}"><img data-src="${esc(x.src)}${x.src.includes('/photo/item/') ? '?thumb=1' : ''}" alt=""></button>`).join('')}</div>`;
@@ -244,6 +245,8 @@ function openGallery(list, start = 0) {
   loadPhotos($('.gal-strip', g));
   const show = async () => {
     const x = list[i];
+    const wb = $('.gal-whole', g); wb.style.display = x.crop ? '' : 'none'; wb.textContent = tr(whole ? 'This item' : 'Whole photo');
+    const src = x.crop && whole ? x.src + '?whole=1' : x.src;
     $('.gal-n', g).textContent = `${i + 1} / ${list.length}`;
     $('.gal-cap b', g).textContent = x.cap || ''; $('.gal-cap div', g).textContent = x.sub || '';
     $('.prev', g).disabled = i === 0; $('.next', g).disabled = i === list.length - 1;
@@ -251,7 +254,7 @@ function openGallery(list, start = 0) {
     $(`.gal-strip button[data-k="${i}"]`, g)?.scrollIntoView({ block: 'nearest', inline: 'center' });
     spin.style.display = ''; img.style.opacity = .25;
     const want = i;
-    try { const u = await photoUrl(x.src, true); if (want === i) { img.src = u; img.style.opacity = 1; } } catch { if (want === i) img.alt = tr('No photo yet'); }
+    try { const u = await photoUrl(src, true); if (want === i) { img.src = u; img.style.opacity = 1; } } catch { if (want === i) img.alt = tr('No photo yet'); }
     finally { if (want === i) spin.style.display = 'none'; }
     [i - 1, i + 1].filter((k) => k >= 0 && k < list.length).forEach((k) => photoUrl(list[k].src).catch(() => {}));   // next ones ready
   };
@@ -260,6 +263,7 @@ function openGallery(list, start = 0) {
   const key = (e) => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowRight') go(document.dir === 'rtl' ? -1 : 1); else if (e.key === 'ArrowLeft') go(document.dir === 'rtl' ? 1 : -1); };
   document.addEventListener('keydown', key);
   $('.gal-x', g).onclick = close;
+  $('.gal-whole', g).onclick = () => { whole = !whole; show(); };
   $('.prev', g).onclick = () => go(-1); $('.next', g).onclick = () => go(1);
   $$('.gal-strip button', g).forEach((b) => b.onclick = () => { i = +b.dataset.k; show(); });
   g.addEventListener('click', (e) => { if (e.target === g || e.target.classList.contains('gal-stage')) close(); });

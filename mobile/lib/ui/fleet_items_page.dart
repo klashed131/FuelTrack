@@ -389,7 +389,10 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
       return Container(width: 64, height: 64, decoration: BoxDecoration(color: Brand.line, borderRadius: BorderRadius.circular(10)),
           child: const Icon(Icons.inventory_2_outlined, color: Brand.ink2));
     }
-    final f = _thumbs.putIfAbsent(i['photoId'] as String? ?? i['id'] as String, () => Api.bytes('/api/fleet/photo/item/${i['id']}'));
+    // v0.15.2: an item on a shared photo shows its own part of the photo (cut out on the server)
+    final crop = i['cropBox'] as String?;
+    final key = crop != null ? '${i['id']}|$crop' : (i['photoId'] as String? ?? i['id'] as String);
+    final f = _thumbs.putIfAbsent(key, () => Api.bytes('/api/fleet/photo/item/${i['id']}?thumb=1${crop != null ? '&c=$crop' : ''}'));
     return ClipRRect(borderRadius: BorderRadius.circular(10), child: SizedBox(width: 64, height: 64, child: FutureBuilder<List<int>>(
       future: f,
       builder: (_, snap) => snap.hasData ? Image.memory(Uint8List.fromList(snap.data!), fit: BoxFit.cover)

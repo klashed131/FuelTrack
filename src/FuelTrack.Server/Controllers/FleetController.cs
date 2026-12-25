@@ -817,10 +817,10 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     }
 
     [HttpGet("photo/{kind}/{id:guid}")]
-    public async Task<IActionResult> Photo(string kind, Guid id, CancellationToken ct, [FromQuery(Name = "thumb")] string? thumbArg = null)
+    public async Task<IActionResult> Photo(string kind, Guid id, CancellationToken ct, [FromQuery(Name = "thumb")] string? thumbArg = null, [FromQuery] string? whole = null)
     {
         var me = await MeAsync(ct);
-        string? path = null;
+        string? path = null, crop = null;
         if (kind is "start" or "end")
         {
             var d = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -836,15 +836,18 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         {
             var i = await db.FleetItems.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
             var j = i is null ? null : await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == i.JobId, ct);
-            if (j is not null && (IsOffice(me) || j.DriverId == me.Id || await HelperOfAsync(me.Id, j, ct))) path = i!.PhotoPath;
+            if (j is not null && (IsOffice(me) || j.DriverId == me.Id || await HelperOfAsync(me.Id, j, ct))) { path = i!.PhotoPath; crop = i.CropBox; }
         }
         if (path is null) return NotFound();
         var full = files.FullPath(path);
         // v0.15.1: the small preview ("?thumb=1" or "?thumb=true"); made here for older photos that came without one
         var thumb = thumbArg is "1" or "true" or "True";
-        if (thumb && System.IO.File.Exists(full) && Thumbnails.Ensure(full)) full = Thumbnails.PathFor(full);
-        Response.Headers.CacheControl = "private, max-age=86400";
-        return System.IO.File.Exists(full) ? PhysicalFile(full, "image/jpeg") : NotFound();
+        // v0.15.2: an item on a shared photo shows its own part of it everywhere ("?whole=1" = the whole photo)
+        if (crop is not null && whole is not ("1" or "true")) full = Thumbnails.ItemImage(full, crop, thumb);
+        else if (thumb && System.IO.File.Exists(full) && Thumbnails.Ensure(full)) full = Thumbnails.PathFor(full);
+        // item pictures can change (cut out later): the browser checks again (a quick "not changed" answer when the same)
+        Response.Headers.CacheControl = kind == "item" ? "private, no-cache" : "private, max-age=86400";
+        return System.IO.File.Exists(full) ? PhysicalFile(full, "image/jpeg", System.IO.File.GetLastWriteTimeUtc(full), new Microsoft.Net.Http.Headers.EntityTagHeaderValue($"\"{System.IO.File.GetLastWriteTimeUtc(full).Ticks:x}-{Path.GetFileName(full).GetHashCode():x}\"")) : NotFound();
     }
 
     // ------------------------------------------------------------------ planning (supervisor, manager, admin)

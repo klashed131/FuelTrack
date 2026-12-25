@@ -12,6 +12,9 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.15.2
+  'Whole photo': 'الصورة كاملة',
+  'This item': 'هذا الغرض',
   // v0.15
   'Problems': 'المشكلات',
   'Problem': 'المشكلة',

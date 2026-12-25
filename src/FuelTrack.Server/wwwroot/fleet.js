@@ -265,8 +265,8 @@ async function openVisit(d, jobId) {
       <div>${fxIc('phone')}<span>${tr('Calls')}</span><b>${n0(j.callCount || 0)}</b></div>
       <div>${fxIc('items')}<span>${tr('Items')}</span><b>${n0(j.itemsCollected || 0)}${j.itemsRejected ? ` <small class="bad">+${j.itemsRejected} ${tr('rejected')}</small>` : ''}</b></div>
       <div>${fxIc('money')}<span>${tr('Value')}</span><b>${n0(j.valueLowAed || 0)} AED</b></div></div>
-    ${its.length ? `<h4 style="display:flex;align-items:center;gap:8px">${tr('Items donated')}${IS_OFFICE_UI() ? `<span style="flex:1"></span><button class="sm" id="vpMove">${tr('Move to another donor')}</button>` : ''}</h4><div class="vp-it">${its.map((i) => { const first = i.hasPhoto && !shown.has(i.photoId) && (shown.add(i.photoId), true);
-      return `<div class="vp-i${i.suggestReject && i.condition !== 'Rejected' ? ' fx-low' : ''}">${i.hasPhoto ? `<img class="${first ? '' : 'dim'}" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${i.photoId || i.id}" data-cap="${esc(itemCap(i))}" alt="">` : `<span class="vp-np">${fxIc('items', 20)}</span>`}
+    ${its.length ? `<h4 style="display:flex;align-items:center;gap:8px">${tr('Items donated')}${IS_OFFICE_UI() ? `<span style="flex:1"></span><button class="sm" id="vpMove">${tr('Move to another donor')}</button>` : ''}</h4><div class="vp-it">${its.map((i) => { const first = i.hasPhoto && !shown.has(phKey(i)) && (shown.add(phKey(i)), true);
+      return `<div class="vp-i${i.suggestReject && i.condition !== 'Rejected' ? ' fx-low' : ''}">${i.hasPhoto ? `<img class="${first ? '' : 'dim'}" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}" data-cap="${esc(itemCap(i))}" alt="">` : `<span class="vp-np">${fxIc('items', 20)}</span>`}
         <div><b>${n0(i.count)} × ${esc(LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category)}</b><div class="small muted">${esc((LANG === 'ar' && i.descriptionAr ? i.descriptionAr : i.description || '').replace(/^Closest match:\s*/i, ''))}</div>
         <div class="small">${i.suggestReject && i.condition !== 'Rejected' ? `<span class="fx-low-c">${fxIc('warn', 12)} ${tr('Condition')} ${n0(i.aiScore)}% – ${tr('check')}</span> ` : ''}${i.condition === 'Rejected' ? fxChip('bad', tr('Rejected')) : `${tr(i.condition)} · ${n0(i.valueLowAed)} AED`}${i.dupOfId ? ' ' + fxChip('warn', tr('Possible duplicate')) : ''}</div></div></div>`; }).join('')}</div>` : ''}
     ${noteOf(j) ? `<div class="fx-quote">“${esc(noteOf(j))}”</div>` : ''}
@@ -325,15 +325,15 @@ async function donorPhotos(el, j, st) {
   const seen = new Set(); const shots = [];
   if (j.hasPhoto) shots.push({ src: `/api/fleet/photo/job/${j.id}`, cap: tr("Driver's photo") });
   for (const i of pick) {
-    const k = i.photoId || i.id;
+    const k = phKey(i);
     if (seen.has(k)) { const sh = shots.find((x) => x.k === k); if (sh) sh.more.push(itemCap(i)); continue; }
-    seen.add(k); shots.push({ k, src: `/api/fleet/photo/item/${i.id}`, cap: `${n0(i.count)} × ${i.category}`, full: itemCap(i), more: [] });
+    seen.add(k); shots.push({ k, crop: !!i.cropBox, src: `/api/fleet/photo/item/${i.id}`, cap: `${n0(i.count)} × ${i.category}`, full: itemCap(i), more: [] });
   }
   if (!shots.length) return;
   // v0.14.6: tap any photo to open them all with previous / next
   box.innerHTML = `<div class="fx-pt">${tr(st === 'rejected' ? 'Rejected items' : 'Items')} (${shots.length})</div><div class="fx-pimgs">${shots.slice(0, 6).map((s, k) => `<figure data-g="${k}" style="cursor:zoom-in"><img data-src="${s.src}${s.src.includes('/item/') ? '?thumb=1' : ''}" alt=""><figcaption>${esc(s.cap)}${k === 5 && shots.length > 6 ? ` · +${shots.length - 6}` : ''}</figcaption></figure>`).join('')}</div>`;
   loadPhotos(box);
-  const list = shots.map((x) => ({ src: x.src, cap: x.full || x.cap, sub: (x.more || []).join('\n') }));
+  const list = shots.map((x) => ({ src: x.src, cap: x.full || x.cap, sub: (x.more || []).join('\n'), crop: x.crop }));
   $$('[data-g]', box).forEach((f) => f.onclick = () => openGallery(list, +f.dataset.g));
 }
 
@@ -691,10 +691,10 @@ async function driverDay(el, id) {
         ${checks.length ? `<div class="fx-check"><b>${tr('To check')}</b>${checks.map((c) => `<div>${esc(c)}</div>`).join('')}</div>` : `<div class="fx-ok">✓ ${tr('Nothing to check')}</div>`}</div></div>
     <h3 id="fxItems">${tr('Items collected')}${live ? ' ' + tr('so far') : ''}</h3>
     ${items.length ? `<div class="table-wrap"><table class="fx-t"><thead><tr><th style="width:70px">${tr('Photo')}</th><th>${tr('Item')}</th><th>${tr('Donor')}</th><th class="num">${tr('Qty')}</th><th>${tr('Condition')}</th><th class="num">${tr('Value AED')}</th></tr></thead><tbody>
-      ${items.map((i) => { const first = i.hasPhoto && !shownPhoto.has(i.photoId) && (shownPhoto.add(i.photoId), true); const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
+      ${items.map((i) => { const first = i.hasPhoto && !shownPhoto.has(phKey(i)) && (shownPhoto.add(phKey(i)), true); const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
         const low = i.suggestReject && i.condition !== 'Rejected';
         const cond = (low ? `<span class="fx-low-c">${fxIc('warn', 12)} ${tr('Condition')} ${n0(i.aiScore)}% – ${tr('check')}</span> ` : '') + (i.condition === 'Rejected' ? fxChip('bad', tr('Rejected')) : fxChip(i.isElectrical && i.workingStatus !== 'Works' ? 'warn' : 'ok', tr(i.condition) + (i.isElectrical ? ' · ' + (i.workingStatus === 'Works' ? tr('works') : i.workingStatus === 'NotWorking' ? tr('not working') : tr('not tested')) : '')));
-        return `<tr class="${low ? 'fx-low' : ''}"><td>${first ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${i.photoId || i.id}" data-cap="${esc(itemCap(i))}" alt="">` : i.hasPhoto ? `<span class="fx-th2" title="${esc(tr('Also on the photo above'))}"><img class="fx-th dim" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${i.photoId || i.id}" data-cap="${esc(itemCap(i))}" alt=""><em>${tr('same photo')} ↑</em></span>` : ''}</td>
+        return `<tr class="${low ? 'fx-low' : ''}"><td>${first ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}" data-cap="${esc(itemCap(i))}" alt="">` : i.hasPhoto ? `<span class="fx-th2" title="${esc(tr('Also on the photo above'))}"><img class="fx-th dim" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}" data-cap="${esc(itemCap(i))}" alt=""><em>${tr('same photo')} ↑</em></span>` : ''}</td>
         <td><b>${i.category === 'Item' && i.aiScore == null ? (i.aiGaveUp ? tr('Could not be recognised') : tr('Waiting for Tarahum AI')) : esc(cat)}</b>${i.brand && i.brand !== 'Unknown' ? ` <span class="fx-brand">${esc(i.brand)}</span>` : ''}<div class="small muted">${esc((LANG === 'ar' && i.descriptionAr ? i.descriptionAr : i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
         <td>${esc(d.jobs.find((j) => j.id === i.jobId)?.donorName || '')}${i.dupOfId ? `<div class="fx-dup">${fxIc('warn', 12)} ${tr('Looks like the same item as')} ${esc((items.find((o) => o.id === i.dupOfId) || {}).category || tr('another photo'))}
           <div><button class="fx-b" data-dup="${i.id}" data-same="1">${tr('Same item – remove this')}</button><button class="fx-b" data-dup="${i.id}" data-same="0">${tr('Different – keep both')}</button></div></div>` : ''}</td><td class="num">${n0(i.count)}</td><td>${cond}</td><td class="num">${i.condition === 'Rejected' ? '—' : n0(i.valueLowAed)}</td></tr>`; }).join('')}
@@ -876,7 +876,7 @@ async function jobRecord(j) {
   const row = (k, v) => v ? `<tr><th style="width:34%">${tr(k)}</th><td>${v}</td></tr>` : '';
   const itemRows = items.map((i) => {
     const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
-    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}?thumb=1" class="thumb" data-big="${i.id}">` : ''}</td>
+    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}?thumb=1" class="thumb" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}">` : ''}</td>
       <td><b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? '<span class="ai-chip">✦ Tarahum AI</span>' : ''}<div class="small muted">${esc(i.description || '')}</div></td>
       <td>${i.condition === 'Rejected' ? `<span class="chip bad">${tr('Rejected')}</span><div class="small">${esc(REJECT[i.rejectReason] || '')}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}</td>
       <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}</td></tr>`;
@@ -997,6 +997,8 @@ function closeJobModal(j, cancel, done) {
 
 
 /** v0.14.6: one line about an item, for the photo viewer */
+/** v0.15.2: an item cut out of a shared photo is its own picture (not "same photo") */
+function phKey(i) { return i.cropBox ? i.id : (i.photoId || i.id); }
 function itemCap(i) {
   const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
   const desc = (LANG === 'ar' && i.descriptionAr ? i.descriptionAr : i.description || '').replace(/^Closest match:\s*/i, '');
@@ -1011,11 +1013,11 @@ function wireGallery(root) {
   const photos = [], at = new Map();
   els.forEach((el) => {
     const key = el.dataset.ph || el.dataset.big;
-    if (!at.has(key)) { at.set(key, photos.length); photos.push({ src: `/api/fleet/photo/item/${el.dataset.big}`, caps: [] }); }
+    if (!at.has(key)) { at.set(key, photos.length); photos.push({ src: `/api/fleet/photo/item/${el.dataset.big}`, caps: [], crop: el.dataset.crop === '1' }); }
     const cap = el.dataset.cap; const p = photos[at.get(key)];
     if (cap && !p.caps.includes(cap)) p.caps.push(cap);
   });
-  const list = photos.map((p) => ({ src: p.src, cap: p.caps[0] || '', sub: p.caps.slice(1).join('\n') }));
+  const list = photos.map((p) => ({ src: p.src, cap: p.caps[0] || '', sub: p.caps.slice(1).join('\n'), crop: p.crop }));
   els.forEach((el) => {
     el.style.cursor = 'zoom-in';
     const open = (e) => { e.preventDefault(); e.stopPropagation(); openGallery(list, at.get(el.dataset.ph || el.dataset.big)); };
@@ -1066,7 +1068,7 @@ async function pageFleetDay(el, id) {
   const itemRows = items.map((i) => {
     const job = d.jobs.find((j) => j.id === i.jobId);
     const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
-    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}?thumb=1" class="thumb" data-big="${i.id}">` : ''}</td><td>${i.category === 'Item' && i.aiScore == null ? `<b>${n0(i.count)} ×</b> <span class="chip ${i.aiGaveUp ? 'bad' : 'warn'}">${i.aiGaveUp ? tr('Could not be recognised') : `✦ ${tr('Waiting for Tarahum AI')}${i.aiTries ? ` (${i.aiTries}/3)` : ''}`}</span>` : `<b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? `<span class="ai-chip" title="${esc(tr('Recognised by Tarahum AI'))}${i.aiModel ? ' · ' + esc(i.aiModel) : ''}">✦ Tarahum AI</span>` : ''}`}${i.size ? `<div class="small muted">${esc(i.size)}</div>` : ''}${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
+    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}?thumb=1" class="thumb" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}">` : ''}</td><td>${i.category === 'Item' && i.aiScore == null ? `<b>${n0(i.count)} ×</b> <span class="chip ${i.aiGaveUp ? 'bad' : 'warn'}">${i.aiGaveUp ? tr('Could not be recognised') : `✦ ${tr('Waiting for Tarahum AI')}${i.aiTries ? ` (${i.aiTries}/3)` : ''}`}</span>` : `<b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? `<span class="ai-chip" title="${esc(tr('Recognised by Tarahum AI'))}${i.aiModel ? ' · ' + esc(i.aiModel) : ''}">✦ Tarahum AI</span>` : ''}`}${i.size ? `<div class="small muted">${esc(i.size)}</div>` : ''}${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
       <td>${esc(job?.donorName || '')}</td>
       <td>${i.condition === 'Rejected' ? `<span class="chip bad">Rejected</span><div class="small">${esc(REJECT[i.rejectReason] || '')}${i.rejectNote ? ' – ' + esc(LANG === 'ar' && i.rejectNoteAr ? i.rejectNoteAr : i.rejectNote) : ''}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}${i.aiScore != null ? `<div class="small muted">score ${i.aiScore}/100</div>` : ''}${workCell(i, d.status !== 'Active')}</td>
       <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}<div class="small muted">${i.unitValueLowAed != null && i.condition !== 'Rejected' ? `${aed(i.unitValueLowAed)}–${aed(i.unitValueHighAed)} each` : ''}</div>${i.newPriceAed ? `<div class="small muted">${tr('New price')} ~${aed(i.newPriceAed)}</div>` : ''}${i.priceChecked ? `<div><span class="ai-chip" title="${esc(i.priceNote || '')}">✦ ${tr('Price checked online')}</span></div>` : ''}</td></tr>`;

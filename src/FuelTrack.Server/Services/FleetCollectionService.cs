@@ -286,8 +286,25 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
                 items.Add(item);
             }
         }
+        SetCrops(items);
         db.FleetItems.AddRange(items);
         return items;
+    }
+
+    /// <summary>v0.15.2: items that share one photo each get the part of the photo they are in (from Tarahum AI's box).</summary>
+    public static void SetCrops(List<FleetItem> items)
+    {
+        if (items.Count < 2) { foreach (var i in items) i.CropBox = null; return; }
+        foreach (var i in items)
+        {
+            if (i.AiJson is null) continue;
+            try
+            {
+                var g = System.Text.Json.JsonSerializer.Deserialize<ItemGroup>(i.AiJson);
+                i.CropBox = g?.Box is { Length: 4 } b ? string.Join(",", b) : null;
+            }
+            catch { }
+        }
     }
 
     /// <summary>Reads again the day's photos: those not recognised, or (all = true) every photo whose items nobody has
@@ -410,6 +427,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
             // the team typed how many there are on an unread photo: that count is kept when Tarahum AI sees one group
             var teamCount = list.All(i => i.AiJson == null) && list.Count == 1 && list[0].Count != 1 ? list[0].Count : (int?)null;
             db.FleetItems.RemoveRange(list);
+            var made = new List<FleetItem>();
             foreach (var g in groups)
             {
                 var cond = FleetCalc.SuggestCondition(g.Score);
@@ -425,7 +443,9 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
                 SetElectrical(item, g.Electrical);
                 SetValue(item);
                 db.FleetItems.Add(item);
+                made.Add(item);
             }
+            SetCrops(made);
         }
     }
 

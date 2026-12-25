@@ -44,7 +44,7 @@ public record AiSettings
 public record ItemGroup(string Category, string? CategoryAr, string? Description, string? DescriptionAr, string? Brand, string? Size,
     int Count, int? Score, string? ConditionNote, decimal? TypicalLowAed, decimal? TypicalHighAed, string? PriceNote, string? Model = null,
     bool? Electrical = null, decimal? NewPriceAed = null, decimal? ValueAed = null, decimal? ValueHighAed = null,
-    bool? PriceChecked = null, string? ValueCondition = null, decimal? UsedLowAed = null, decimal? UsedHighAed = null);
+    bool? PriceChecked = null, string? ValueCondition = null, decimal? UsedLowAed = null, decimal? UsedHighAed = null, int[]? Box = null);
 
 /// <summary>v0.13.10: today's UAE prices for one item, looked up online by Tarahum AI.</summary>
 public record PriceCheck(decimal? NewPriceAed, decimal? UsedLowAed, decimal? UsedHighAed, decimal? ValueAed, decimal? ValueHighAed,
@@ -136,6 +136,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
           false for anything behind or beside them (furniture in the background, things cut off at the edge, things only
           partly visible). Example: plants photographed in a room with an armchair in the corner: the plants are inFront true,
           the armchair inFront false. When unsure, false
+        - box: where this group is in the photo, [ymin, xmin, ymax, xmax] on a 0-1000 scale, tight around ALL pieces of this
+          group and nothing else (used to cut the item's own picture out of the photo)
         """ + "\n" + SetRule + "\n" + BrandRule + "\n" + SmallThingsRule + "\n" + UsedValueRule + "\n" + """
         Return only the JSON.
         """;
@@ -143,11 +145,11 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     private static readonly Dictionary<string, JsonElement> ItemSchema = Schema("""
         {"type":"object","additionalProperties":false,"required":["groups"],"properties":{"groups":{"type":"array","items":{
           "type":"object","additionalProperties":false,
-          "required":["category","categoryAr","description","descriptionAr","brand","size","count","score","conditionNote","newPriceAed","valueAed","valueHighAed","typicalLowAed","typicalHighAed","priceNote","electrical","inFront"],
+          "required":["category","categoryAr","description","descriptionAr","brand","size","count","score","conditionNote","newPriceAed","valueAed","valueHighAed","typicalLowAed","typicalHighAed","priceNote","electrical","inFront","box"],
           "properties":{"category":{"type":"string"},"categoryAr":{"type":"string"},"description":{"type":"string"},"descriptionAr":{"type":"string"},
             "brand":{"type":"string"},"size":{"type":["string","null"]},"count":{"type":"integer"},"score":{"type":"integer"},
             "conditionNote":{"type":"string"},"newPriceAed":{"type":["number","null"]},"valueAed":{"type":["number","null"]},"valueHighAed":{"type":["number","null"]},"typicalLowAed":{"type":["number","null"]},"typicalHighAed":{"type":["number","null"]},
-            "priceNote":{"type":["string","null"]},"electrical":{"type":"boolean"},"inFront":{"type":"boolean"}}}}}}
+            "priceNote":{"type":["string","null"]},"electrical":{"type":"boolean"},"inFront":{"type":"boolean"},"box":{"type":"array","items":{"type":"integer"}}}}}}}
         """);
 
     /// <summary>What is in the photo, counted per category, with condition and a typical price. Null when the AI is not set up or fails.</summary>
@@ -197,7 +199,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 Str(g, "brand") ?? "Unknown", Str(g, "size"), count, Int(g, "score") is int sc ? Math.Clamp(sc, 0, 100) : null,
                 Str(g, "conditionNote"), Dec(g, "typicalLowAed"), Dec(g, "typicalHighAed"), Str(g, "priceNote"), model,
                 g.TryGetProperty("electrical", out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False ? el.GetBoolean() : null,
-                Dec(g, "newPriceAed"), Dec(g, "valueAed"), Dec(g, "valueHighAed")));
+                Dec(g, "newPriceAed"), Dec(g, "valueAed"), Dec(g, "valueHighAed"), Box: BoxOf(g)));
         }
         // the value stays inside what the live camera showed (one item or one set)
         if (seen is { lo: decimal slo } sv2 && list.Count == 1 && list[0].ValueAed is decimal va)
@@ -207,6 +209,37 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             list[0] = list[0] with { ValueAed = clamped, ValueHighAed = Math.Max(clamped, Math.Min(list[0].ValueHighAed ?? shi, shi)) };
         }
         return list;
+    }
+
+    /// <summary>v0.15.2: a [ymin, xmin, ymax, xmax] 0-1000 box from the AI, or null when it is missing or makes no sense.</summary>
+    private static int[]? BoxOf(JsonElement g)
+    {
+        if (!g.TryGetProperty("box", out var b) || b.ValueKind != JsonValueKind.Array) return null;
+        var v = b.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => Math.Clamp((int)x.GetDouble(), 0, 1000)).ToArray();
+        return v.Length == 4 && v[2] - v[0] >= 20 && v[3] - v[1] >= 20 ? v : null;
+    }
+
+    private static readonly Dictionary<string, JsonElement> LocateSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["items"],"properties":{"items":{"type":"array","items":{
+          "type":"object","additionalProperties":false,"required":["n","box"],
+          "properties":{"n":{"type":"integer"},"box":{"type":"array","items":{"type":"integer"}}}}}}}
+        """);
+
+    /// <summary>v0.15.2: for an older photo holding several items, where each listed item is. Null when the AI can't be reached.</summary>
+    public async Task<Dictionary<int, int[]>?> LocateItemsAsync(byte[] jpeg, IReadOnlyList<string> names, CancellationToken ct = default)
+    {
+        var prompt = """
+            This photo of donated household items holds several items that were already listed. For each numbered item below give
+            where it is in the photo: box = [ymin, xmin, ymax, xmax] on a 0-1000 scale, tight around ALL pieces of that item or
+            group and nothing else. n = the item's number. Leave out an item you cannot find. Return only the JSON.
+
+            """ + string.Join("\n", names.Select((x, k) => $"{k + 1}. {x.Replace("\"", "'")}"));
+        var json = await AskAsync(prompt, LocateSchema, webSearch: false, ct, [(jpeg, "image/jpeg")], fast: true, Image(jpeg, "image/jpeg"));
+        if (json is not JsonElement j || !j.TryGetProperty("items", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+        var d = new Dictionary<int, int[]>();
+        foreach (var x in arr.EnumerateArray())
+            if (Int(x, "n") is int n && n >= 1 && n <= names.Count && BoxOf(x) is int[] b) d[n - 1] = b;
+        return d;
     }
 
     // ================================================================== v0.13.13: live item camera
