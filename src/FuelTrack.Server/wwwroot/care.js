@@ -203,7 +203,7 @@ async function careInspection(el, id) {
   const bySide = (s) => i.photos.filter((p) => p.side === s);
   const dmg = (p) => (p.damages || []).map((d, k) => `<label class="dmg ${d.isNew ? 'new' : ''}"><input type="checkbox" data-d="${p.id}|${k}" ${d.confirmed !== false ? 'checked' : ''} ${done ? 'disabled' : ''}>
       <b>${esc(tr(d.type))}</b> – ${esc(d.where)} <span class="muted">(${esc(tr(d.severity))})</span>${d.isNew ? ` <span class="chip bad">${tr('NEW')}</span>` : ''}</label>`).join('') || `<div class="small muted">${tr('No damage found.')}</div>`;
-  el.innerHTML = `<div class="page-head"><div><a href="#/care/${i.vehicleId}" class="small">‹ ${esc(i.plate)}</a><h1>${tr('Vehicle inspection')} · ${esc(i.plate)}</h1><div class="muted">${done ? tr('Finished') : tr('Take a photo of each side and the AC. Tarahum AI marks the damage; untick anything that is not damage.')}</div></div></div>
+  el.innerHTML = `<div class="page-head"><div><a href="#/care/${i.vehicleId}" class="small">‹ ${esc(i.plate)}</a><h1>${tr('Vehicle inspection')} · ${esc(i.plate)}</h1><div class="muted">${done ? tr('Finished') : tr('Take a photo of each side. Tarahum AI marks the damage; untick anything that is not damage.')}</div></div></div>
     <div class="card"><div class="form-grid">
       <label>${tr('Inspection date')}<input type="date" id="iDate" value="${i.date}" ${done ? 'disabled' : ''}></label>
       <label>${tr('Next inspection')}<input type="date" id="iNext" value="${i.next || ''}" ${done ? 'disabled' : ''}></label>
