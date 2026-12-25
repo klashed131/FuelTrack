@@ -266,6 +266,19 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         { day.LastLat = last.Lat; day.LastLng = last.Lng; day.LastSpeedKmh = last.SpeedKmh; day.LastSeenUtc = DateTime.SpecifyKind(last.Utc, DateTimeKind.Utc); }
         if (day.Status == FleetDayStatus.Active)
             foreach (var p in points.Where(p => p.AccuracyM is null or <= 80).TakeLast(20)) await fleet.CheckNearbyAsync(day, p.Lat, p.Lng, ct);
+        // v0.15.7: road limits of fast stretches are looked up in the background; over 120 km/h tells the supervisors (once a day)
+        foreach (var p in points.Where(p => p.SpeedKmh >= 60 && (p.AccuracyM is null || p.AccuracyM <= 35))) SpeedService.Want(p.Lat, p.Lng);
+        if (day.SpeedAlertUtc is null && SpeedService.Over120(points.Select(p => new SpeedPoint(p.Utc, p.Lat, p.Lng, p.SpeedKmh, p.AccuracyM)).ToList()))
+        {
+            day.SpeedAlertUtc = DateTime.UtcNow;
+            var fast = points.Where(p => p.SpeedKmh > 120).MaxBy(p => p.SpeedKmh)!;
+            var plate = await db.FleetVehicles.AsNoTracking().Where(v => v.Id == day.VehicleId).Select(v => v.PlateNo).FirstOrDefaultAsync(ct);
+            var who = await db.Employees.AsNoTracking().Where(e => e.Id == day.DriverId).Select(e => e.FullName).FirstOrDefaultAsync(ct);
+            var body = $"{who} ({plate}) drove at {fast.SpeedKmh:0} km/h at {fast.Utc.AddHours(4):HH:mm}. https://www.google.com/maps?q={fast.Lat.ToString(System.Globalization.CultureInfo.InvariantCulture)},{fast.Lng.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            foreach (var sid in await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => e.Id).ToListAsync(ct))
+                audit.Notify(sid, null, "Van over 120 km/h", body, $"fleet:day:{day.Id}");
+            audit.Notify(null, UserRole.Admin, "Van over 120 km/h", body, $"fleet:day:{day.Id}");
+        }
         if (day.Status == FleetDayStatus.Active)   // v0.14.4: reached the office to unload
             await fleet.CheckUnloadArrivedAsync(day, points.Where(p => p.AccuracyM is null or <= 80).Select(p => (p.Utc, p.Lat, p.Lng)), ct);
         await db.SaveChangesAsync(ct);

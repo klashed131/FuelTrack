@@ -727,6 +727,8 @@ public class FleetReport : Entity
 /// <summary>A driver's working day with one vehicle: km out/in, time out/in, the route and every stop.</summary>
 public class FleetDay : Entity
 {
+    /// <summary>v0.15.7: when the supervisor was told the van went over 120 km/h this day (told once a day).</summary>
+    public DateTime? SpeedAlertUtc { get; set; }
     /// <summary>v0.13: Tarahum AI's reading of the odometer photos out / in (Match | Differs | Unreadable | Suspicious).</summary>
     public double? AiStartKm { get; set; }
     public string? AiStartStatus { get; set; }
@@ -999,4 +1001,14 @@ public class FleetHelperRating : Entity
     public string Source { get; set; } = "Driver";
     public int Rating { get; set; }
     public string? Note { get; set; }
+}
+
+
+/// <summary>v0.15.7 (agreed 25 Dec 2026): the road speed limit at a place (about 200 m square), from TomTom, kept so each
+/// place is asked once. LimitKmh null = TomTom knows no limit there.</summary>
+public class RoadLimit
+{
+    public string Cell { get; set; } = "";
+    public int? LimitKmh { get; set; }
+    public DateTime CheckedUtc { get; set; }
 }

@@ -754,6 +754,8 @@ async function toggleNotifications() {
     box.remove();
     const link = it.dataset.link;
     if (link.startsWith('/topups')) location.hash = '#/topups?open=' + (link.split('/')[2] || '');
+    else if (link.startsWith('fleet:day:')) location.hash = '#/fleet?t=drivers&day=' + link.slice(10);   // v0.15.7
+    else if (link.startsWith('fleet:')) location.hash = '#/fleet';
     else if (link) location.hash = '#' + link;
     refreshCounters();
   });

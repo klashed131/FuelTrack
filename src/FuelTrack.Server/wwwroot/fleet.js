@@ -1685,6 +1685,90 @@ async function fleetRequests(box, q) {
   await load(true);
 }
 
+/** v0.15.7 (asked 25 Dec 2026): a driver's appraisal in plain words - no "per 100 km" figures. Every measure says what it
+ *  is, how this driver did, how the fleet did, and a verdict. Used by the Drivers page and its PDF / Excel. */
+function driverAppraisal(r) {
+  const p = r.driver, f = r.fleet || {};
+  const km = p.km || 0;
+  const pl = (n, one, many) => `${n} ${n === 1 ? tr(one) : tr(many)}`;
+  const every = (per100) => (per100 > 0 ? `${tr('1 every')} ${n0(100 / per100)} km` : tr('None'));
+  // verdict: lower is better unless up = true
+  const judge = (v, avg, up = false) => {
+    if (v == null) return { tone: 'info', verdict: '' };
+    if (avg == null || avg === 0) return up ? { tone: 'info', verdict: '' } : (v === 0 ? { tone: 'good', verdict: tr('Good') } : { tone: 'ok', verdict: tr('Check') });
+    const ratio = up ? avg / Math.max(v, 0.0001) : v / avg;
+    return ratio <= 1.1 ? { tone: 'good', verdict: ratio < 0.9 ? tr('Better than fleet') : tr('Like the fleet') } : ratio <= 1.5 ? { tone: 'ok', verdict: tr('A bit worse') } : { tone: 'bad', verdict: tr('Needs attention') };
+  };
+  const pct = (v, avg) => { const m = Math.max(v || 0, avg || 0) * 1.4 || 1; return { pct: (v || 0) / m * 100, avgPct: avg != null ? avg / m * 100 : null }; };
+  const rating = p.score == null ? tr('No score yet') : p.score >= 85 ? tr('Excellent') : p.score >= 75 ? tr('Good') : p.score >= 60 ? tr('Fair – can improve') : tr('Needs improvement');
+  const sections = [];
+  sections.push({ heading: tr('Summary'), points: r.summary });
+
+  // 1) how the score is made
+  const PARTS = [['onTime', 'Reaching donors on time', 30], ['collected', 'Collecting from donors', 25], ['driving', 'Safe driving', 25], ['fuel', 'Fuel use', 15], ['fines', 'No road fines', 5]];
+  sections.push({ heading: tr('How the score is made'), note: tr('Each part is out of 100. A part with no data this period is left out and the others count more.'),
+    bars: PARTS.map(([k, l, w]) => { const v = p.parts?.[k]; return { label: tr(l), note: `${w}% ${tr('of the score')}`, value: v == null ? tr('no data') : `${v} / 100`, pct: v || 0,
+      tone: v == null ? 'info' : v >= 85 ? 'good' : v >= 60 ? 'ok' : 'bad', verdict: v == null ? '' : v >= 85 ? tr('Good') : v >= 60 ? tr('Fair') : tr('Low') }; }) });
+
+  // 2) donors, in one clear count
+  const lateNote = `${tr('reached by')} ${LATE_AT}`;
+  sections.push({ heading: tr('Donors'), columns: [{ h: tr('What') }, { h: tr('Count'), fmt: 'int' }, { h: tr('Meaning') }], rows: [
+    [tr('Donors given'), p.assigned, tr('All donors on his days')],
+    [tr('Collected'), p.collected, tr('Items picked up')],
+    [tr('Not collected'), p.notCollected, tr('Donor not home, items refused, or moved to another day')],
+    [tr('Not finished'), p.open, tr('No result recorded by the end of the day')],
+    [tr('On time'), `${p.onTime} / ${p.timed}`, lateNote],
+    [tr('Time at a donor'), p.avgMinutes != null ? mins(p.avgMinutes) : '—', tr('Average, from arrival to done')],
+    [tr('Items collected'), p.items, `${tr('worth about')} AED ${n0(p.valueAed)}`]].map((c) => ({ cells: c })) });
+
+  // 3) driving, in plain words
+  const bars = [];
+  if (km > 5) {
+    const overPer100 = km > 0 ? p.overLimitMin * 100 / km : 0;
+    const fOver = f.overLimitPer100 != null ? f.overLimitPer100 * km / 100 : null;
+    const limitWord = p.roadLimits ? tr('above the road speed limit') : tr('above 100 km/h');
+    let j = judge(overPer100, f.overLimitPer100);
+    bars.push({ label: tr('Speeding'), note: `${tr('Time driven more than 5 km/h')} ${limitWord}`, value: p.overLimitMin === 0 ? tr('Never') : p.overLimitMin < 1 ? tr('Under 1 min') : `${n0(p.overLimitMin)} min`,
+      avg: fOver != null ? `${tr('fleet')}: ${fOver < 1 ? (fOver === 0 ? tr('never') : tr('under 1 min')) : n0(fOver) + ' min'}` : '', ...pct(p.overLimitMin, fOver), ...j });
+    if (p.topKmh != null) {
+      const t = p.topKmh > 120 ? { tone: 'bad', verdict: tr('Too fast') } : p.topKmh > 100 ? { tone: 'ok', verdict: tr('Check') } : { tone: 'good', verdict: tr('Good') };
+      bars.push({ label: tr('Top speed'), note: p.topUtc ? `${fmtDate(p.topUtc)} ${fmtTime(p.topUtc)} · ${tr('see on map')}` : '', link: p.topLat != null ? `https://www.google.com/maps?q=${p.topLat},${p.topLng}` : null,
+        value: `${n0(p.topKmh)} km/h`, avg: f.topKmh ? `${tr('fleet usual top')}: ${n0(f.topKmh)}` : '', pct: p.topKmh / 160 * 100, avgPct: f.topKmh ? f.topKmh / 160 * 100 : null, ...t });
+    }
+    j = judge(p.brakesPer100, f.brakesPer100);
+    bars.push({ label: tr('Harsh braking'), note: `${pl(Math.round(p.brakesPer100 * km / 100), 'time', 'times')} ${tr('in')} ${n0(km)} km`, value: every(p.brakesPer100), avg: `${tr('fleet')}: ${every(f.brakesPer100 || 0)}`, ...pct(p.brakesPer100, f.brakesPer100), ...j });
+    j = judge(p.accelsPer100, f.accelsPer100);
+    bars.push({ label: tr('Sudden starts'), note: `${pl(Math.round(p.accelsPer100 * km / 100), 'time', 'times')} ${tr('in')} ${n0(km)} km`, value: every(p.accelsPer100), avg: `${tr('fleet')}: ${every(f.accelsPer100 || 0)}`, ...pct(p.accelsPer100, f.accelsPer100), ...j });
+    j = judge(p.idlePct, f.idlePct);
+    bars.push({ label: tr('Engine running while parked'), note: tr('Share of engine time standing still'), value: `${n0(p.idlePct)}%`, avg: `${tr('fleet')}: ${n0(f.idlePct || 0)}%`, ...pct(p.idlePct, f.idlePct), ...j });
+    if (p.kmPerL) { j = judge(p.kmPerL, f.kmPerL, true); bars.push({ label: tr('Fuel use'), note: tr('Kilometres per litre (more is better)'), value: `${p.kmPerL} km/L`, avg: f.kmPerL ? `${tr('fleet')}: ${f.kmPerL} km/L` : '', ...pct(p.kmPerL, f.kmPerL), ...j }); }
+    if (p.nightPct > 0 || f.nightPct > 0) { j = judge(p.nightPct, f.nightPct); bars.push({ label: tr('Night driving'), note: tr('Share of driving after dark'), value: `${n0(p.nightPct)}%`, avg: `${tr('fleet')}: ${n0(f.nightPct || 0)}%`, ...pct(p.nightPct, f.nightPct), ...j }); }
+  }
+  sections.push({ heading: tr('Driving'), bars, note: km > 5 ? `${tr('Grey mark = fleet average.')} ${p.roadLimits ? tr('Road speed limits from TomTom.') : tr('No TomTom key: 100 km/h is used as the limit.')}${p.limitsPending ? ' ' + tr('Some road limits are still being checked; speeding may go up a little.') : ''}` : tr('Not enough driving in this period.') });
+
+  // 4) speed bands
+  const bands = p.bands || [0, 0, 0, 0, 0], tot = bands.reduce((a, b) => a + b, 0);
+  if (tot > 1) sections.push({ heading: tr('Speed while driving'), note: tr('Minutes spent at each speed.'),
+    bars: ['0–60', '60–80', '80–100', '100–120', tr('over 120')].map((l, i) => ({ label: `${l} km/h`, value: `${n0(bands[i])} min`, avg: `${n0(bands[i] / tot * 100)}%`, pct: bands[i] / tot * 100,
+      tone: i <= 2 ? 'good' : i === 3 ? 'ok' : 'bad' })) });
+
+  // 5) score by month
+  sections.push({ heading: tr('Score, last 6 months'), bars: r.trend.map((t) => ({ label: new Date(t.month + '-15T00:00:00Z').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'long', year: 'numeric' }),
+    value: t.score != null ? `${t.score}` : '—', avg: t.days ? pl(t.days, 'day', 'days') : tr('not working'), pct: t.score || 0, tone: t.score == null ? 'info' : t.score >= 85 ? 'good' : t.score >= 60 ? 'ok' : 'bad' })) });
+
+  // 6) day by day
+  sections.push({ heading: tr('Day by day'), dayIds: r.history.map((h) => h.id), empty: tr('No working days in this period.'),
+    columns: [{ h: tr('Date') }, { h: tr('Van') }, { h: 'Km', fmt: 'int' }, { h: tr('Donors'), fmt: 'int' }, { h: tr('Collected'), fmt: 'int' }, { h: tr('Late'), fmt: 'int' }, { h: tr('Top speed') }, { h: tr('Speeding') }, { h: tr('Harsh') , fmt: 'int' }],
+    rows: r.history.map((h) => ({ cells: [fmtDate(h.date + 'T08:00:00Z'), h.van || '', h.km, h.donors, h.collected, h.late, h.topKmh != null ? `${n0(h.topKmh)} km/h` : '—',
+      !h.overSpeedMin ? '—' : h.overSpeedMin < 1 ? tr('under 1 min') : `${n0(h.overSpeedMin)} min`, h.harsh] })) });
+
+  const tiles = [{ label: tr('On time'), value: p.timed ? `${p.onTime} / ${p.timed}` : '—', sub: lateNote },
+    { label: tr('Collected'), value: `${p.collected} / ${p.assigned}`, sub: tr('donors') },
+    { label: tr('Km driven'), value: n0(km), sub: p.topKmh != null ? `${tr('top speed')} ${n0(p.topKmh)} km/h` : '' },
+    { label: tr('Items'), value: n0(p.items), sub: `AED ${n0(p.valueAed)}` }];
+  return { rating, tiles, sections };
+}
+
 // ================================================================ Drivers: performance and history (for appraisals)
 async function fleetPerformance(box, q) {
   const today = dubaiToday();
@@ -1730,52 +1814,34 @@ async function fleetPerformance(box, q) {
     d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     const r = await api(`/api/fleet/performance/${pick}?from=${from}&to=${to}`);
     const p = r.driver, f = r.fleet;
-    const kc = (l, v, sub) => `<div class="pf-k"><span>${esc(tr(l))}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
-    const bar = (l, v, avg, max, unit = '') => `<div class="pf-bar"><span>${esc(tr(l))}</span><span class="pf-tr"><i style="width:${Math.min(100, (v || 0) / max * 100)}%;background:${v > avg * 1.3 && v > 0 ? '#dc2626' : v > avg ? '#d97706' : '#16a34a'}"></i><em style="left:${Math.min(100, avg / max * 100)}%" title="${esc(tr('Fleet average'))}"></em></span><b>${v ?? 0}${unit}</b><small>${tr('fleet')} ${(+avg).toFixed(1)}${unit}</small></div>`;
-    const maxT = Math.max(100, ...r.trend.map((t) => t.score || 0));
+    // v0.15.7 (asked 25 Dec 2026): the appraisal in plain words - the same sections on the screen and in the PDF / Excel
+    const A = driverAppraisal(r);
+    const tone = (t) => (t === 'good' ? '#16a34a' : t === 'ok' ? '#d97706' : t === 'bad' ? '#dc2626' : '#4f46e5');
+    const secHtml = (s) => `<div class="pf-sec"><h4>${esc(s.heading)}</h4>
+      ${s.points ? `<ul class="pf-sum">${s.points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${s.bars ? `<div class="ap-bars">${s.bars.map((b) => `<div class="ap-bar"><div class="ap-l"><b>${esc(b.label)}</b>${b.note ? `<small>${b.link ? `<a href="${esc(b.link)}" target="_blank" rel="noopener">${esc(b.note)}</a>` : esc(b.note)}</small>` : ''}</div>
+          <div class="ap-t"><i style="width:${Math.max(0, Math.min(100, b.pct))}%;background:${tone(b.tone)}"></i>${b.avgPct != null ? `<em style="inset-inline-start:${Math.max(0, Math.min(100, b.avgPct))}%"></em>` : ''}</div>
+          <div class="ap-v"><b>${esc(b.value)}</b>${b.avg ? `<small>${esc(b.avg)}</small>` : ''}</div><div class="ap-c">${b.verdict ? `<span class="ap-vd ${b.tone}">${esc(b.verdict)}</span>` : ''}</div></div>`).join('')}</div>` : ''}
+      ${s.columns ? `<div class="table-wrap"><table><thead><tr>${s.columns.map((c) => `<th class="${c.fmt && c.fmt !== 'text' ? 'num' : ''}">${esc(c.h)}</th>`).join('')}</tr></thead><tbody>${s.rows.map((x, k) => `<tr ${s.dayIds ? `class="click" data-day="${s.dayIds[k]}"` : ''}>${x.cells.map((v, i) => `<td class="${s.columns[i].fmt && s.columns[i].fmt !== 'text' ? 'num' : ''}">${esc(v == null ? '' : String(typeof v === 'number' ? n0(v) : v))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${s.columns.length}" class="empty">${esc(s.empty || tr('Nothing in this period.'))}</td></tr>`}</tbody></table></div>` : ''}
+      ${s.note ? `<div class="small muted" style="margin-top:6px">${esc(s.note)}</div>` : ''}</div>`;
     d.innerHTML = `<div class="pf-h"><span class="pf-av lg">${esc(ini(p.name))}</span><div style="flex:1"><h3>${esc(p.name)}</h3><div class="small muted">${r.usualVan ? tr('Usually van') + ' ' + esc(r.usualVan) + ' · ' : ''}${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}</div></div>
-        <div class="pf-score" style="--c:${scoreCol(p.score)}"><b>${p.score ?? '—'}</b><span>${tr('score')} / 100</span></div></div>
-      <div class="pf-sec"><div class="row" style="justify-content:space-between"><h4>${tr('Summary')}</h4><span id="pExp"><button>${tr('Appraisal')}</button></span></div>
-        <ul class="pf-sum">${r.summary.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></div>
-      <div class="pf-sec"><h4>${tr('Work')}</h4><div class="pf-ks">
-        ${kc('Days worked', p.days)}${kc('Donors visited', p.visited)}${kc('Collected', p.collectedPct != null ? p.collectedPct + '%' : '—', `${p.collected} / ${p.withOutcome}`)}${kc('On time', p.onTimePct != null ? p.onTimePct + '%' : '—', `${tr('fleet')} ${Math.round(f.onTimePct || 0)}%`)}
-        ${kc('Late donors', p.late)}${kc('Avg time per donor', p.avgMinutes != null ? mins(p.avgMinutes) : '—')}${kc('Items collected', n0(p.items))}${kc('Value (AED)', n0(p.valueAed))}</div></div>
-      <div class="pf-sec"><h4>${tr('Fuel and distance')}</h4><div class="pf-ks">
-        ${kc('Km driven', n0(p.km))}${kc('Fuel (litres)', p.litres ? n0(p.litres) : '—')}${kc('Fuel (AED)', p.fuelAed ? n0(p.fuelAed) : '—')}${kc('Km per litre', p.kmPerL ?? '—', f.kmPerL ? `${tr('fleet')} ${f.kmPerL}` : '')}</div></div>
-      <div class="pf-sec"><h4>${tr('Road fines')}</h4>${r.fines.length ? `<div class="pf-ks">${kc('Fines', r.fines.length)}${kc('Amount (AED)', n0(p.finesAed))}${kc('Black points', p.blackPoints)}</div>
-        <div class="table-wrap" style="margin-top:8px"><table><tbody>${r.fines.map((x) => `<tr><td>${x.occurred ? fmtDate(x.occurred) + ' ' + fmtTime(x.occurred) : ''}</td><td>${esc(x.violation || '')}</td><td class="small">${esc(x.place || '')}</td><td>${n0(x.amountAed)} AED</td><td>${x.blackPoints || 0} ${tr('pts')}</td><td>${x.hasPhoto ? `<a href="#" data-fph="${x.id}">${tr('Screenshot')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="small muted">${tr('No road fines in this period.')}</div>`}</div>
-      <div class="pf-sec"><h4>${tr('Driving behaviour')} <span class="small muted">(${tr('grey line = fleet average')})</span></h4>
-        ${bar('Over-speed min / 100 km', p.overSpeedPer100, f.overSpeedPer100, Math.max(5, f.overSpeedPer100 * 3))}
-        ${bar('Harsh brakes / 100 km', p.brakesPer100, f.brakesPer100, Math.max(2, f.brakesPer100 * 3))}
-        ${bar('Harsh starts / 100 km', p.accelsPer100, f.accelsPer100, Math.max(2, f.accelsPer100 * 3))}
-        ${bar('Engine idle', p.idlePct, f.idlePct, Math.max(30, f.idlePct * 2), '%')}
-        ${bar('Night driving', p.nightPct, f.nightPct, Math.max(20, f.nightPct * 2), '%')}</div>
-      <div class="pf-sec"><h4>${tr('Score, last 6 months')}</h4><div class="pf-cols">${r.trend.map((t) => `<div><span>${t.score ?? '—'}</span><i style="height:${t.score ? Math.max(4, t.score / maxT * 80) : 2}px;background:${scoreCol(t.score)}"></i>${esc(new Date(t.month + '-01T00:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'short' }))}</div>`).join('')}</div>
-        <div class="small muted">${tr('Score')} = ${tr('on time')} 30% · ${tr('collected')} 25% · ${tr('driving')} 25% · ${tr('fuel use')} 15% · ${tr('road fines')} 5%${Object.values(p.parts).some((x) => x == null) ? ' · ' + tr('parts without data are left out') : ''}</div></div>
-      <div class="pf-sec"><h4>${tr('History')}</h4>${r.history.length ? `<div class="table-wrap"><table><thead><tr><th>${tr('Date')}</th><th>${tr('Van')}</th><th>Km</th><th>${tr('Donors')}</th><th>${tr('Collected')}</th><th>${tr('Late')}</th><th>${tr('Over-speed')}</th><th>${tr('Harsh')}</th><th>${tr('Fuel')}</th></tr></thead>
-        <tbody>${r.history.map((h) => `<tr class="click" data-day="${h.id}"><td>${fmtDate(h.date + 'T08:00:00Z')}</td><td>${esc(h.van || '')}</td><td>${n0(h.km)}</td><td>${h.donors}</td><td>${h.collected}</td><td class="${h.late ? 'bad' : ''}">${h.late}</td><td>${h.overSpeedMin ? h.overSpeedMin + ' min' : '—'}</td><td>${h.harsh || '—'}</td><td>${h.litres ? h.litres + ' L' : '—'}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No working days in this period.')}</div>`}</div>`;
+        <span id="pExp"><button>${tr('Appraisal')}</button></span>
+        <div class="pf-score" style="--c:${scoreCol(p.score)}"><b>${p.score ?? '—'}</b><span>${esc(A.rating)}</span></div></div>
+      <div class="pf-sec"><div class="pf-ks">${A.tiles.map((t) => `<div class="pf-k"><span>${esc(t.label)}</span><b>${esc(t.value)}</b>${t.sub ? `<small>${esc(t.sub)}</small>` : ''}</div>`).join('')}</div></div>
+      ${A.sections.map(secHtml).join('')}
+      ${r.fines.length ? `<div class="pf-sec"><h4>${tr('Road fines')}</h4><div class="table-wrap"><table><tbody>${r.fines.map((x) => `<tr><td>${x.occurred ? fmtDate(x.occurred) + ' ' + fmtTime(x.occurred) : ''}</td><td>${esc(x.violation || '')}</td><td class="small">${esc(x.place || '')}</td><td>${n0(x.amountAed)} AED</td><td>${x.blackPoints || 0} ${tr('pts')}</td><td>${x.hasPhoto ? `<a href="#" data-fph="${x.id}">${tr('Screenshot')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
     $$('tr[data-day]', d).forEach((tr_) => tr_.onclick = () => (location.hash = `#/fleet?t=drivers&day=${tr_.dataset.day}`));
     $$('[data-fph]', d).forEach((a) => a.onclick = (e) => { e.preventDefault(); openDocument(`/api/fleet/fines/${a.dataset.fph}/photo`, tr('Fine')); });
-    // appraisal: PDF / Excel (Tarahum logo top right, watermark) from the same numbers
+    // appraisal: PDF / Excel (Tarahum logo top right, watermark) from the same sections
     exportButtons($('#pExp button', d), async () => ({
-      title: `${tr('Driver appraisal')} – ${p.name}`, subtitle: `${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}`, lang: LANG,
+      title: `${tr('Driver appraisal')} – ${p.name}`, subtitle: `${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}${r.usualVan ? ' · ' + tr('Usually van') + ' ' + r.usualVan : ''}`, lang: LANG,
       fileName: `Appraisal ${p.name} ${r.from} to ${r.to}`,
-      tiles: [{ label: tr('Score'), value: `${p.score ?? '—'} / 100`, hi: true }, { label: tr('On time'), value: p.onTimePct != null ? p.onTimePct + '%' : '—' },
-        { label: tr('Collected'), value: p.collectedPct != null ? p.collectedPct + '%' : '—' }, { label: tr('Km driven'), value: n0(p.km) }],
-      sections: [
-        { heading: tr('Summary'), text: r.summary.join('\n') },
-        { heading: tr('Work'), columns: [{ h: tr('Measure') }, { h: tr('Value') }], rows: [
-          [tr('Days worked'), p.days], [tr('Donors visited'), p.visited], [tr('Collected'), `${p.collected} / ${p.withOutcome}`], [tr('On time'), p.onTimePct != null ? p.onTimePct + '%' : '—'],
-          [tr('Late donors'), p.late], [tr('Avg time per donor'), p.avgMinutes != null ? mins(p.avgMinutes) : '—'], [tr('Items collected'), p.items], [tr('Value (AED)'), n0(p.valueAed)]].map((c) => ({ cells: c })) },
-        { heading: tr('Fuel and driving'), columns: [{ h: tr('Measure') }, { h: tr('Driver') }, { h: tr('Fleet average') }], rows: [
-          [tr('Km driven'), n0(p.km), ''], [tr('Km per litre'), p.kmPerL ?? '—', f.kmPerL ?? '—'], [tr('Over-speed min / 100 km'), p.overSpeedPer100, f.overSpeedPer100],
-          [tr('Harsh brakes / 100 km'), p.brakesPer100, f.brakesPer100], [tr('Harsh starts / 100 km'), p.accelsPer100, f.accelsPer100], [tr('Engine idle'), p.idlePct + '%', f.idlePct + '%'],
-          [tr('Night driving'), p.nightPct + '%', f.nightPct + '%']].map((c) => ({ cells: c })) },
-        { heading: tr('Road fines'), text: r.fines.length ? '' : tr('No road fines in this period.'), columns: r.fines.length ? [{ h: tr('Date') }, { h: tr('Violation') }, { h: tr('Place') }, { h: 'AED', fmt: 'int' }, { h: tr('Black points'), fmt: 'int' }] : [],
-          rows: r.fines.map((x) => ({ cells: [x.occurred ? fmtDate(x.occurred) : '', x.violation || '', x.place || '', x.amountAed || 0, x.blackPoints || 0] })) },
-        { heading: tr('History'), columns: [{ h: tr('Date') }, { h: tr('Van') }, { h: 'Km', fmt: 'int' }, { h: tr('Donors'), fmt: 'int' }, { h: tr('Collected'), fmt: 'int' }, { h: tr('Late'), fmt: 'int' }, { h: tr('Over-speed min'), fmt: 'int' }, { h: tr('Harsh'), fmt: 'int' }],
-          rows: r.history.map((h) => ({ cells: [h.date, h.van || '', h.km, h.donors, h.collected, h.late, h.overSpeedMin, h.harsh] })) },
-      ],
+      tiles: [{ label: tr('Score'), value: `${p.score ?? '—'} / 100`, sub: A.rating, hi: true }, ...A.tiles.slice(0, 4)],
+      sections: [...A.sections.map((s) => ({ heading: s.heading, points: s.points || null, note: s.note || null,
+          bars: s.bars ? s.bars.map((b) => ({ label: b.label, value: b.value, pct: Math.max(0, Math.min(100, b.pct)), avgPct: b.avgPct, tone: b.tone, verdict: b.verdict || null, note: b.note || null, avg: b.avg || null })) : null,
+          columns: s.columns || null, rows: s.rows || null })),
+        ...(r.fines.length ? [{ heading: tr('Road fines'), columns: [{ h: tr('Date') }, { h: tr('Violation') }, { h: tr('Place') }, { h: 'AED', fmt: 'int' }, { h: tr('Black points'), fmt: 'int' }],
+          rows: r.fines.map((x) => ({ cells: [x.occurred ? fmtDate(x.occurred) : '', x.violation || '', x.place || '', x.amountAed || 0, x.blackPoints || 0] })) }] : [])],
     }));
   };
   const setPer = (k) => { per = k; if (PERIODS[k]) { [from, to] = PERIODS[k]; $('#pFrom', box).value = from; $('#pTo', box).value = to; } loadList(); };

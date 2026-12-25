@@ -1199,3 +1199,15 @@ img.ph-loading { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f
 /* v0.15.6: the notifications list stays above maps (Leaflet uses up to 1000) */
 .dropdown { z-index: 3000 !important; }
 .nd-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line, #e5e7eb); position: sticky; top: 0; background: #fff; z-index: 1; }
+
+/* v0.15.7: appraisal bars in plain words */
+.ap-bars { display: flex; flex-direction: column; gap: 2px; }
+.ap-bar { display: grid; grid-template-columns: minmax(170px, 1.3fr) 1.2fr minmax(110px, .7fr) 130px; gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
+.ap-l small, .ap-v small { display: block; color: #64748b; font-size: 11.5px; font-weight: 400; }
+.ap-t { position: relative; height: 10px; background: #eef2f7; border-radius: 6px; }
+.ap-t i { display: block; height: 10px; border-radius: 6px; min-width: 3px; }
+.ap-t em { position: absolute; top: -3px; width: 2px; height: 16px; background: #475569; }
+.ap-v { text-align: end; } .ap-c { text-align: end; }
+.ap-vd { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.ap-vd.good { background: #dcfce7; color: #166534; } .ap-vd.ok { background: #fef3c7; color: #92400e; } .ap-vd.bad { background: #fee2e2; color: #991b1b; } .ap-vd.info { background: #eef2ff; color: #3730a3; }
+@media (max-width: 1100px) { .ap-bar { grid-template-columns: 1fr 1fr; } .ap-t { grid-column: 1 / -1; order: 3; } }

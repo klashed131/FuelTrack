@@ -16,7 +16,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/fleet")]
-public class FleetInsightsController(AppDbContext db) : ControllerBase
+public class FleetInsightsController(AppDbContext db, SpeedService speed) : ControllerBase
 {
     private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
     private bool IsOffice(Employee me) => me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
@@ -218,7 +218,7 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
     // ================================================================== drivers' performance (Drivers tab)
     public const double VanSpeedLimitKmh = 100;
     private record DayFacts(Guid DayId, DateOnly Date, double Km, double? Litres, decimal? FuelAed, double DrivingMin, double IdleMin,
-        double OverSpeedMin, int HarshBrakes, int HarshAccels, double NightMin);
+        double OverSpeedMin, int HarshBrakes, int HarshAccels, double NightMin, DaySpeed? Speed = null);
     /// <summary>Finished days do not change: their driving facts are worked out once per server run.</summary>
     private static readonly ConcurrentDictionary<Guid, DayFacts> DayCache = new();
 
@@ -226,18 +226,21 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
     {
         if (d.Status != FleetDayStatus.Active && DayCache.TryGetValue(d.Id, out var c)) return c;
         var pts = await db.FleetPoints.AsNoTracking().Where(p => p.DayId == d.Id).OrderBy(p => p.Utc)
-            .Select(p => new { p.Utc, p.SpeedKmh, p.AccuracyM }).ToListAsync(ct);
+            .Select(p => new { p.Utc, p.SpeedKmh, p.AccuracyM, p.Lat, p.Lng }).ToListAsync(ct);
         var seq = pts.Select(p => (p.Utc, p.SpeedKmh, p.AccuracyM)).ToList();
         var km = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km;
+        // v0.15.7: speed - top speed, bands, and minutes over each road's own limit (TomTom); fixed 100 km/h without a key
+        var spd = await speed.ForDayAsync(pts.Select(p => new SpeedPoint(p.Utc, p.Lat, p.Lng, p.SpeedKmh, p.AccuracyM)).ToList(), ct);
         DayFacts f;
         if (seq.Count >= 2)
         {
-            var sp = GeoMath.Speeds(seq, VanSpeedLimitKmh);
             var dv = DrivingBehaviour.Analyse(seq);
             f = new(d.Id, DateOnly.FromDateTime(d.StartUtc.AddHours(4)), km, d.Litres, d.FuelCostAed, dv.DrivingMinutes, dv.IdleMinutes,
-                sp.OverLimitMinutes, dv.HarshBrakes, dv.HarshAccels, dv.NightMinutes);
+                spd.OverLimitMin, dv.HarshBrakes, dv.HarshAccels, dv.NightMinutes, spd);
         }
-        else f = new(d.Id, DateOnly.FromDateTime(d.StartUtc.AddHours(4)), km, d.Litres, d.FuelCostAed, d.DrivingMinutes, 0, 0, 0, 0, 0);
+        else f = new(d.Id, DateOnly.FromDateTime(d.StartUtc.AddHours(4)), km, d.Litres, d.FuelCostAed, d.DrivingMinutes, 0, 0, 0, 0, 0, spd);
+        // a day whose road limits are still being looked up is worked out again next time
+        if (spd.LimitsMissing > 0) return f;
         if (d.Status != FleetDayStatus.Active) DayCache[d.Id] = f;
         return f;
     }
@@ -245,7 +248,10 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
     public record Perf(Guid Id, string Name, int Days, int Visited, int Collected, int OnTime, int WithOutcome, int Late, double? AvgMinutes,
         int Items, decimal ValueAed, double Km, double Litres, decimal FuelAed, double? KmPerL, double OverSpeedPer100, double HarshPer100,
         double BrakesPer100, double AccelsPer100, double IdlePct, double NightPct, double? CollectedPct, double? OnTimePct, int? Score,
-        Dictionary<string, int?> Parts, int Fines, decimal FinesAed, int BlackPoints);
+        Dictionary<string, int?> Parts, int Fines, decimal FinesAed, int BlackPoints,
+        // v0.15.7: speed and a clear donor count
+        double? TopKmh = null, DateTime? TopUtc = null, double? TopLat = null, double? TopLng = null, double[]? Bands = null,
+        double OverLimitMin = 0, bool RoadLimits = false, bool LimitsPending = false, int Assigned = 0, int NotCollected = 0, int Open = 0, int Timed = 0);
 
     private async Task<Dictionary<Guid, (List<FleetDay> days, List<DayFacts> facts, List<FleetJob> jobs, List<FleetItem> items, List<FleetFine> fines)>> LoadAsync(
         List<Guid> drivers, DateOnly from, DateOnly to, CancellationToken ct)
@@ -285,6 +291,7 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
         var per100 = km > 5 ? 100 / km : 0;
         var drive = facts.Sum(f => f.DrivingMin); var idle = facts.Sum(f => f.IdleMin);
         var os = facts.Sum(f => f.OverSpeedMin) * per100; var hb = facts.Sum(f => f.HarshBrakes) * per100; var ha = facts.Sum(f => f.HarshAccels) * per100;
+        var topDay = facts.Where(x => x.Speed?.TopKmh != null).MaxBy(x => x.Speed!.TopKmh);
         var idlePct = drive + idle > 0 ? 100 * idle / (drive + idle) : 0; var nightPct = drive > 0 ? 100 * facts.Sum(f => f.NightMin) / drive : 0;
         double? colPct = outcome.Count > 0 ? 100.0 * collected / outcome.Count : null;
         double? onPct = timed.Count > 0 ? 100.0 * onTime / timed.Count : null;
@@ -300,7 +307,14 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
             good.Sum(i => i.Count), good.Sum(i => (i.UnitValueLowAed ?? 0) * i.Count), Math.Round(km), Math.Round(litres, 1), fuel, kmL is null ? null : Math.Round(kmL.Value, 1),
             Math.Round(os, 1), Math.Round(hb + ha, 2), Math.Round(hb, 2), Math.Round(ha, 2), Math.Round(idlePct, 1), Math.Round(nightPct, 1),
             colPct is null ? null : Math.Round(colPct.Value), onPct is null ? null : Math.Round(onPct.Value), score,
-            parts.ToDictionary(p => p.k, p => p.v is null ? (int?)null : (int)Math.Round(p.v.Value)), fines.Count, fines.Sum(f => f.AmountAed ?? 0), fines.Sum(f => f.BlackPoints));
+            parts.ToDictionary(p => p.k, p => p.v is null ? (int?)null : (int)Math.Round(p.v.Value)), fines.Count, fines.Sum(f => f.AmountAed ?? 0), fines.Sum(f => f.BlackPoints))
+        {
+            TopKmh = topDay?.Speed?.TopKmh, TopUtc = topDay?.Speed?.TopUtc, TopLat = topDay?.Speed?.TopLat, TopLng = topDay?.Speed?.TopLng,
+            Bands = Enumerable.Range(0, 5).Select(b => Math.Round(facts.Sum(x => x.Speed?.Bands[b] ?? 0), 1)).ToArray(),
+            OverLimitMin = Math.Round(facts.Sum(x => x.Speed?.OverLimitMin ?? 0), 1), RoadLimits = facts.Any(x => x.Speed?.RoadLimits == true),
+            LimitsPending = facts.Any(x => (x.Speed?.LimitsMissing ?? 0) > 0),
+            Assigned = jobs.Count, NotCollected = outcome.Count - collected, Open = jobs.Count - outcome.Count, Timed = timed.Count,
+        };
     }
 
     private static (DateOnly from, DateOnly to) Period(string? from, string? to)
@@ -325,7 +339,10 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
         double Avg(Func<Perf, double> f) => w.Count > 0 ? Math.Round(w.Average(f), 2) : 0;
         var km = all.Sum(p => p.Km); var l = all.Sum(p => p.Litres);
         return new { overSpeedPer100 = Avg(p => p.OverSpeedPer100), brakesPer100 = Avg(p => p.BrakesPer100), accelsPer100 = Avg(p => p.AccelsPer100),
-            idlePct = Avg(p => p.IdlePct), nightPct = Avg(p => p.NightPct), kmPerL = l > 1 ? Math.Round(km / l, 1) : (double?)null,
+            idlePct = Avg(p => p.IdlePct), nightPct = Avg(p => p.NightPct),
+            topKmh = w.Where(p => p.TopKmh != null).Select(p => p.TopKmh!.Value).DefaultIfEmpty().Average() is var tk && tk > 0 ? Math.Round(tk) : (double?)null,
+            overLimitPer100 = Avg(p => p.Km > 5 ? p.OverLimitMin * 100 / p.Km : 0),
+            harshPer100 = Avg(p => p.HarshPer100), kmPerL = l > 1 ? Math.Round(km / l, 1) : (double?)null,
             onTimePct = all.Where(p => p.OnTimePct != null).Select(p => p.OnTimePct!.Value).DefaultIfEmpty().Average(),
             collectedPct = all.Where(p => p.CollectedPct != null).Select(p => p.CollectedPct!.Value).DefaultIfEmpty().Average() };
     }
@@ -369,7 +386,8 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
                 d.Id, date = fx.Date.ToString("yyyy-MM-dd"), van = plates.GetValueOrDefault(d.VehicleId), km = Math.Round(fx.Km), litres = fx.Litres, fuelAed = fx.FuelAed,
                 donors = jj.Count, collected = jj.Count(j => j.Status == FleetJobStatus.Collected),
                 late = jj.Count(j => j.ArrivedUtc is DateTime a ? TimeOnly.FromDateTime(a.AddHours(4)) > LateAt : j.Status == FleetJobStatus.Pending),
-                overSpeedMin = Math.Round(fx.OverSpeedMin), harsh = fx.HarshBrakes + fx.HarshAccels, status = d.Status.ToString(),
+                overSpeedMin = Math.Round(fx.OverSpeedMin, 1), harsh = fx.HarshBrakes + fx.HarshAccels, status = d.Status.ToString(),
+                topKmh = fx.Speed?.TopKmh, topUtc = fx.Speed?.TopUtc,
             };
         });
         var fleet = FleetAverage(all);
@@ -492,25 +510,37 @@ public class FleetInsightsController(AppDbContext db) : ControllerBase
         return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), helper = me, avgMinPerItem = Math.Round(avg, 1), trend, history, monthly, summary = sum });
     }
 
-    /// <summary>Short appraisal notes from the numbers (what went well, what to talk about).</summary>
+    /// <summary>Short appraisal notes from the numbers, in plain words (v0.15.7: no rates per 100 km).</summary>
     private static List<string> Summary(Perf p, List<Perf> all, List<int?> trend)
     {
         var s = new List<string>();
         if (p.Days == 0) { s.Add("No working days in this period."); return s; }
         var w = all.Where(x => x.Km > 5).ToList();
         double Avg(Func<Perf, double> f) => w.Count > 0 ? w.Average(f) : 0;
-        s.Add($"{p.Days} working days, {p.Visited} donors visited, {p.Collected} collected ({p.CollectedPct ?? 0}%), {p.Items} items worth about AED {p.ValueAed:N0}.");
-        if (p.OnTimePct is double ot) s.Add(ot >= 90 ? $"Reaches donors on time ({ot}%)." : $"On time {ot}%: {p.Late} donors were reached after {LateAt:HH\\:mm} or not visited.");
+        string Pl(int n, string one, string many) => $"{n} {(n == 1 ? one : many)}";
+        s.Add($"Worked {Pl(p.Days, "day", "days")} and had {Pl(p.Assigned, "donor", "donors")}: collected from {p.Collected}" +
+              (p.NotCollected > 0 ? $", {p.NotCollected} could not be collected (donor not home, items refused or moved to another day)" : "") +
+              (p.Open > 0 ? $", {p.Open} not finished" : "") + $". {Pl(p.Items, "item", "items")} worth about AED {p.ValueAed:N0}.");
+        if (p.Timed > 0) s.Add(p.OnTimePct >= 90 ? $"Reached donors on time: {p.OnTime} of {p.Timed} by {LateAt:HH\\:mm}."
+            : $"Reached {p.OnTime} of {p.Timed} donors by {LateAt:HH\\:mm}; {Pl(p.Late, "donor was", "donors were")} reached later or not at all.");
         if (p.Km > 5)
         {
-            if (p.OverSpeedPer100 > Avg(x => x.OverSpeedPer100) * 1.5 && p.OverSpeedPer100 > 0.5) s.Add($"Over-speeding is high: {p.OverSpeedPer100} min above {VanSpeedLimitKmh} km/h per 100 km (fleet {Avg(x => x.OverSpeedPer100):0.0}).");
-            if (p.HarshPer100 > Avg(x => x.HarshPer100) * 1.5 && p.HarshPer100 > 0.5) s.Add($"Harsh braking / starts {p.HarshPer100} per 100 km, fleet {Avg(x => x.HarshPer100):0.0}: worth a talk about driving style.");
-            if (p.IdlePct > Math.Max(15, Avg(x => x.IdlePct) * 1.3)) s.Add($"Engine idle {p.IdlePct}% of the time (fleet {Avg(x => x.IdlePct):0}%).");
-            if (s.Count <= 2) s.Add("Driving behaviour is in line with the fleet or better.");
+            var hp = p.HarshPer100; var fh = Avg(x => x.HarshPer100);
+            var harsh = (int)Math.Round(hp * p.Km / 100);
+            var bits = new List<string>();
+            if (p.TopKmh is double tk) bits.Add($"top speed {tk:0} km/h");
+            bits.Add(p.OverLimitMin >= 1 ? $"{p.OverLimitMin:0} minutes above the road speed limit" : p.OverLimitMin > 0 ? "less than a minute above the road speed limit" : "never above the road speed limit");
+            bits.Add(harsh == 0 ? "no harsh braking or sudden starts" : $"{Pl(harsh, "harsh brake or sudden start", "harsh brakes or sudden starts")}");
+            s.Add($"Drove {p.Km:0} km: " + string.Join(", ", bits) + ".");
+            var worse = new List<string>();
+            if (p.OverLimitMin * 100 / p.Km > Math.Max(0.5, Avg(x => x.Km > 5 ? x.OverLimitMin * 100 / x.Km : 0) * 1.5)) worse.Add("speeding");
+            if (hp > Math.Max(0.5, fh * 1.5)) worse.Add("harsh braking and sudden starts");
+            if (p.IdlePct > Math.Max(15, Avg(x => x.IdlePct) * 1.3)) worse.Add($"engine left running while parked ({p.IdlePct:0}% of engine time)");
+            s.Add(worse.Count == 0 ? "Driving is as good as the rest of the fleet or better." : "Worth a talk: " + string.Join(", ", worse) + ".");
         }
-        if (p.Fines > 0) s.Add($"{p.Fines} road fine(s) in this period: AED {p.FinesAed:N0}, {p.BlackPoints} black points.");
+        if (p.Fines > 0) s.Add($"{Pl(p.Fines, "road fine", "road fines")} in this period: AED {p.FinesAed:N0}, {Pl(p.BlackPoints, "black point", "black points")}.");
         var tr = trend.Where(x => x != null).Select(x => x!.Value).ToList();
-        if (tr.Count >= 3) s.Add(tr[^1] > tr[0] + 4 ? $"Improving: score {tr[0]} → {tr[^1]} over the months." : tr[^1] < tr[0] - 4 ? $"Going down: score {tr[0]} → {tr[^1]} over the months." : "Score is steady over the months.");
+        if (tr.Count >= 3) s.Add(tr[^1] > tr[0] + 4 ? $"Improving: score went from {tr[0]} to {tr[^1]} over the months." : tr[^1] < tr[0] - 4 ? $"Going down: score went from {tr[0]} to {tr[^1]} over the months." : "Score is steady over the months.");
         return s;
     }
 }

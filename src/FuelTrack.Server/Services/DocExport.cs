@@ -100,7 +100,11 @@ public record DocModel(string Title, string? Subtitle, string? Lang, List<DocTil
 public record DocTile(string Label, string Value, string? Sub = null, bool Hi = false);
 public record DocCol(string H, string? Fmt = null);                 // Fmt: text | int | dec1 | aed | pct
 public record DocRow(List<JsonElement?> Cells, string? Style = null); // Style: group | subtotal | total | muted
-public record DocSection(string Heading, string? Text = null, List<DocCol>? Columns = null, List<DocRow>? Rows = null, string? Check = null, bool PageBreak = false);
+public record DocSection(string Heading, string? Text = null, List<DocCol>? Columns = null, List<DocRow>? Rows = null, string? Check = null, bool PageBreak = false,
+    List<DocBar>? Bars = null, List<string>? Points = null, string? Note = null);
+/// <summary>v0.15.7: a bar like the portal's (value bar, a grey mark for the fleet average, a coloured verdict).
+/// Tone: good | ok | bad | info. Pct and AvgPct are 0-100 along the bar.</summary>
+public record DocBar(string Label, string Value, double Pct, double? AvgPct = null, string? Tone = null, string? Verdict = null, string? Note = null, string? Avg = null);
 
 public static class DocRender
 {
@@ -149,6 +153,22 @@ public static class DocRender
         {
             sb.Append($"<div class=\"sec{(s.PageBreak ? " pb" : "")}\">{(s.Heading.Length > 0 ? $"<h2 class=\"sec\">{E(s.Heading)}</h2>" : "")}");
             if (!string.IsNullOrWhiteSpace(s.Text)) sb.Append($"<p class=\"sum\">{E(s.Text)}</p>");
+            if (s.Points is { Count: > 0 }) sb.Append("<ul class=\"pts\">" + string.Concat(s.Points.Select(x => $"<li>{E(x)}</li>")) + "</ul>");
+            if (s.Bars is { Count: > 0 })
+            {
+                static string Col(string? t) => t switch { "good" => "#16a34a", "ok" => "#d97706", "bad" => "#dc2626", _ => "#4f46e5" };
+                sb.Append("<table class=\"bars\"><tbody>");
+                foreach (var b in s.Bars)
+                {
+                    var pct = Math.Clamp(b.Pct, 0, 100).ToString("0.#", CultureInfo.InvariantCulture);
+                    var avg = b.AvgPct is double ap ? $"<em style=\"{(ar ? "right" : "left")}:{Math.Clamp(ap, 0, 100).ToString("0.#", CultureInfo.InvariantCulture)}%\"></em>" : "";
+                    sb.Append($"<tr><td class=\"bl\">{E(b.Label)}{(b.Note is null ? "" : $"<small>{E(b.Note)}</small>")}</td>" +
+                        $"<td class=\"bt\"><span class=\"tr\"><i style=\"width:{pct}%;background:{Col(b.Tone)}\"></i>{avg}</span></td>" +
+                        $"<td class=\"bv\"><b>{E(b.Value)}</b>{(b.Avg is null ? "" : $"<small>{E(b.Avg)}</small>")}</td>" +
+                        $"<td class=\"bc\">{(b.Verdict is null ? "" : $"<span class=\"vd {b.Tone}\">{E(b.Verdict)}</span>")}</td></tr>");
+                }
+                sb.Append("</tbody></table>");
+            }
             if (!string.IsNullOrWhiteSpace(s.Check)) sb.Append($"<div class=\"check\">{E(s.Check)}</div>");
             if (s.Columns is { Count: > 0 })
             {
@@ -173,12 +193,21 @@ public static class DocRender
                 sb.Append("</tbody></table>");
                 if ((s.Rows ?? new()).Count == 0) sb.Append($"<div class=\"sm\" style=\"padding:6px\">{E(ar ? "لا شيء في هذه الفترة." : "Nothing in this period.")}</div>");
             }
+            if (!string.IsNullOrWhiteSpace(s.Note)) sb.Append($"<div class=\"snote\">{E(s.Note)}</div>");
             sb.Append("</div>");
         }
         if (!string.IsNullOrWhiteSpace(m.Note)) sb.Append($"<div class=\"fine\">{E(m.Note)}</div>");
         // v0.15.4: a wide table (many columns) makes the page on screen as wide as the table, so nothing sticks out of it
         if (m.Sections.Any(x => (x.Columns?.Count ?? 0) > 8))
             sb.Append("<script>document.body.classList.add('wide')</script><style>@media screen { body.wide { max-width: none !important; width: max-content; min-width: 780px; } }</style>");
+        sb.Append("<style>.pts{margin:4px 0 8px;padding-inline-start:18px}.pts li{margin:3px 0;line-height:1.45}" +
+            ".bars{width:100%;border-collapse:collapse;margin:2px 0 6px}.bars td{padding:5px 4px;border-bottom:1px solid #EEF2F7;vertical-align:middle}" +
+            ".bars .bl{width:34%;font-weight:600}.bars .bl small,.bars .bv small{display:block;font-weight:400;color:#64748B;font-size:8pt}" +
+            ".bars .bt{width:34%}.bars .tr{display:block;position:relative;height:9px;background:#EEF2F7;border-radius:6px}" +
+            ".bars .tr i{display:block;height:9px;border-radius:6px;min-width:3px}.bars .tr em{position:absolute;top:-3px;width:2px;height:15px;background:#475569}" +
+            ".bars .bv{width:16%;text-align:end}.bars .bc{width:16%;text-align:end}" +
+            ".vd{display:inline-block;padding:2px 8px;border-radius:999px;font-size:8pt;font-weight:700;white-space:nowrap}.vd.good{background:#DCFCE7;color:#166534}" +
+            ".vd.ok{background:#FEF3C7;color:#92400E}.vd.bad{background:#FEE2E2;color:#991B1B}.vd.info{background:#EEF2FF;color:#3730A3}.snote{color:#64748B;font-size:8.5pt;margin:2px 0 6px}</style>");
         sb.Append("<style>.grp td{background:#EEF2FF;color:#3730A3;font-weight:800;font-size:9.5pt;padding:6px}.subtotal td{font-weight:700;background:#F8FAFC}.total td{font-weight:800;border-top:1.5px solid #0F172A}.muted td{color:#94A3B8}.pb{page-break-before:always}.sec{margin-top:6px}</style>");
         return FleetReportService.Shell2(webRoot, ar, m.Title, m.Subtitle ?? "", sb.ToString());
     }
@@ -213,6 +242,9 @@ public static class DocRender
             if (s.Heading.Length > 0) { r++; Line(Str(0, s.Heading, 7)); merges.Add($"A{r}:{Col(Math.Max(1, (s.Columns?.Count ?? 2) - 1))}{r}"); }
             if (!string.IsNullOrWhiteSpace(s.Text)) { r++; Line(Str(0, s.Text!, 0)); }
             if (!string.IsNullOrWhiteSpace(s.Check)) { r++; Line(Str(0, s.Check!, 10)); }
+            foreach (var pt in s.Points ?? new()) { r++; Line(Str(0, "• " + pt, 0)); }
+            foreach (var b in s.Bars ?? new()) { r++; Line(Str(0, b.Label, 2), Str(1, b.Value, 0), Str(2, b.Avg ?? "", 10), Str(3, b.Verdict ?? "", 0), Str(4, b.Note ?? "", 10)); }
+            if (!string.IsNullOrWhiteSpace(s.Note) && s.Columns is not { Count: > 0 }) { r++; Line(Str(0, s.Note!, 10)); }
             if (s.Columns is not { Count: > 0 } cols) continue;
             r++; Line(cols.Select((c, i) => Str(i, c.H, 3)).ToArray());
             foreach (var row in s.Rows ?? new())
