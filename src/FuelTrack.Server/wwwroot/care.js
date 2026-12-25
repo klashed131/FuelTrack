@@ -33,6 +33,7 @@ async function pageCareBody(el, id, q) {
   $$('[data-t]', el).forEach((b) => b.onclick = () => (location.hash = '#/care?t=' + b.dataset.t));
   const box = $('#careBox', el);
   if (tab === 'bills') return careBills(box, r.vehicles);
+  const cases = await api('/api/care/cases').catch(() => ({ cases: [] }));
   const due = r.vehicles.filter((v) => v.inspectionDue || v.checkDue).length;
   const max = Math.max(1, ...r.vehicles.map((v) => v.costs.total));
   box.innerHTML = `${due ? `<div class="notice warn">${due} ${tr('vehicle(s) due for the weekly inspection or checklist')}</div>` : ''}
@@ -47,6 +48,37 @@ async function pageCareBody(el, id, q) {
         <td>${v.advice ? `<span class="chip ${VERDICT[v.advice.verdict]?.[0] || 'info'}" title="${esc(v.advice.headline)}">${tr(VERDICT[v.advice.verdict]?.[1] || v.advice.verdict)}</span>` : '<span class="small muted">—</span>'}</td></tr>`; }).join('')}
     </tbody></table></div></div>`;
   $$('[data-v]', box).forEach((t) => t.onclick = () => (location.hash = '#/care/' + t.dataset.v));
+  if (cases.cases?.length) { const c = document.createElement('div'); box.prepend(c); careCases(c, cases); }
+}
+
+// ---------------------------------------------------------------- v0.16.5: investigations of new damage
+const OUTCOME = { responsible: 'Responsible', not: 'Not responsible', unknown: "Can't tell" };
+function careCases(box, r) {
+  box.innerHTML = `<div class="card"><h2>🔎 ${tr('Damage investigations')} <span class="chip warn">${r.cases.length}</span></h2>
+    <p class="small muted">${tr('New damage was found. Check who had the vehicle, investigate, and choose for each person. A supervisor or admin then confirms; a confirmed "responsible" lowers that person\'s Vehicle care score.')}</p>
+    ${r.cases.map((c) => `<div class="case" data-c="${c.id}"><div class="row" style="justify-content:space-between;flex-wrap:wrap"><b>${esc(c.plate)} · ${fmtDate(c.date + 'T08:00:00Z')}</b>
+        <span><span class="chip ${c.severity === 'major' ? 'bad' : c.severity === 'medium' ? 'warn' : 'info'}">${tr(c.severity)}</span> <span class="chip ${c.status === 'Proposed' ? 'warn' : 'info'}">${tr(c.status === 'Proposed' ? 'Waiting for confirmation' : 'To investigate')}</span>
+        <a href="#" data-pdf="${c.inspectionId}">${tr('Inspection')}</a></span></div>
+      <div class="small" style="margin:4px 0">${esc(c.description)}</div>
+      <div class="small muted">${tr('Who had the vehicle')} ${c.since ? tr('since') + ' ' + fmtDate(c.since + 'T08:00:00Z') : ''}:</div>
+      <div class="table-wrap"><table><tbody>${(c.candidates || []).map((p) => { const d = (c.decisions || []).find((x) => x.employeeId === p.employeeId);
+        return `<tr data-e="${p.employeeId}"><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.role)} · ${esc(p.dates)}</div></td><td class="small">${n0(p.km)} km · ${esc(p.detail)}</td>
+          <td>${c.status === 'Proposed' ? `<span class="chip ${d?.outcome === 'responsible' ? 'bad' : 'ok'}">${tr(OUTCOME[d?.outcome] || '—')}</span>${d?.note ? ` <span class="small muted">${esc(d.note)}</span>` : ''}`
+            : `<select data-o>${Object.entries(OUTCOME).map(([k, l]) => `<option value="${k}" ${(d?.outcome || 'unknown') === k ? 'selected' : ''}>${tr(l)}</option>`).join('')}</select> <input data-n placeholder="${esc(tr('Note'))}" value="${esc(d?.note || '')}">`}</td></tr>`; }).join('')
+        || `<tr><td class="empty">${tr('No one recorded with the vehicle in this time.')}</td></tr>`}</tbody></table></div>
+      ${c.status === 'Proposed' ? `<div class="small muted">${tr('Decided by')} ${esc(c.decidedBy || '')}</div>${r.canConfirm ? `<div class="row" style="gap:6px;margin-top:6px"><input data-cn placeholder="${esc(tr('Note (optional)'))}" style="flex:1"><button class="sm primary" data-ok="1">${tr('Confirm')}</button><button class="sm" data-ok="0">${tr('Send back')}</button></div>` : ''}`
+        : `${c.confirmNote ? `<div class="small"><b>${tr('Sent back')}:</b> ${esc(c.confirmNote)}</div>` : ''}<button class="sm primary" data-save style="margin-top:6px">${tr('Save decision')}</button>`}</div>`).join('')}</div>`;
+  $$('[data-pdf]', box).forEach((a) => a.onclick = (e) => { e.preventDefault(); location.hash = '#/care?ins=' + a.dataset.pdf; });
+  $$('.case', box).forEach((card) => {
+    const id = card.dataset.c;
+    $('[data-save]', card)?.addEventListener('click', (e) => runBusy(e.currentTarget, async () => {
+      const decisions = $$('tr[data-e]', card).map((tr_) => ({ employeeId: tr_.dataset.e, outcome: $('[data-o]', tr_).value, note: $('[data-n]', tr_).value || null }));
+      await api(`/api/care/cases/${id}`, { method: 'PUT', body: { decisions } }); toast(tr('Saved – waiting for confirmation'), 'ok'); route();
+    }));
+    $$('[data-ok]', card).forEach((b) => b.onclick = (e) => runBusy(e.currentTarget, async () => {
+      await api(`/api/care/cases/${id}/confirm`, { method: 'POST', body: { agree: b.dataset.ok === '1', note: $('[data-cn]', card).value || null } }); toast(tr('Saved'), 'ok'); route();
+    }));
+  });
 }
 
 // ---------------------------------------------------------------- bills: drop many, AI files them, a person confirms
@@ -156,6 +188,11 @@ async function careInspection(el, id) {
       <label>${tr('Odometer (km)')}<input type="number" id="iOdo" value="${i.odometerKm ?? ''}" ${done ? 'disabled' : ''}></label>
       <label>${tr('2nd inspector')}<select id="iIns2" ${done ? 'disabled' : ''}><option value="">—</option>${i.inspectors.filter((x) => x.id !== i.inspector1Id).map((x) => `<option value="${x.id}" ${x.id === i.inspector2Id ? 'selected' : ''}>${esc(x.fullName)}</option>`).join('')}</select></label>
       <label style="grid-column:1/-1">${tr('Notes')}<textarea id="iNotes" rows="2" ${done ? 'disabled' : ''}>${esc(i.notes || '')}</textarea></label></div></div>
+    <div class="card"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:6px"><h3 style="margin:0">🚗 ${tr('3D model')} <span class="small muted" id="c3dName"></span></h3>
+        <div class="row" style="gap:4px">${['front', 'left', 'back', 'right'].map((x) => `<button class="sm" data-turn="${x}">${tr(x[0].toUpperCase() + x.slice(1))}</button>`).join('')}</div></div>
+      <div id="car3d" class="car3d"><div class="fx-loading"><span class="spin"></span> ${tr('Making the 3D model of this vehicle…')}</div></div>
+      <div class="small muted">${done ? '' : tr('Spin with one finger, zoom with two. Tap the body to mark damage; tap a mark to see or remove it.')} <span class="c3d-key"><i style="background:#f59e0b"></i>${tr('minor')} <i style="background:#ea580c"></i>${tr('medium')} <i style="background:#dc2626"></i>${tr('major')} · ${tr('blue ring = found by Tarahum AI')}</span></div>
+      <div id="c3dList" class="chk-items" style="margin-top:6px"></div></div>
     <div class="ins-grid">${i.sides.map((s) => `<div class="card ins-side"><h3>${tr(s === 'AC' ? 'AC' : s + ' side')}</h3>
       ${bySide(s).map((p) => `<div class="ins-ph"><img data-ph="${p.id}" alt=""><div>${dmg(p)}${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}</div></div>`).join('')}
       ${done ? '' : `<label class="drop sm"><input type="file" accept="image/*" capture="environment" data-side="${s}" hidden>📷 ${bySide(s).length ? tr('Add another photo') : tr('Take photo')}</label>`}</div>`).join('')}</div>
@@ -166,6 +203,39 @@ async function careInspection(el, id) {
       : `<div class="row" style="gap:8px;margin-bottom:30px"><button class="primary" id="iFinish">${tr('Finish inspection')}</button><button class="danger" id="iDel">${tr('Delete')}</button></div>`}`;
   $$('img[data-ph]', el).forEach(async (img) => { try { img.src = await photoUrl(`/api/care/photos/${img.dataset.ph}`); } catch { } });
   $$('img[data-ph]', el).forEach((img) => img.onclick = () => openGallery(i.photos.map((p) => ({ src: `/api/care/photos/${p.id}`, cap: p.side })), i.photos.findIndex((p) => p.id === img.dataset.ph)));
+  // ---- the 3D model with the marks (AI ones from the photos, placed on the body part; manual ones where tapped)
+  const manual = (i.marks || []).map((m) => ({ ...m, source: 'manual' }));
+  const aiMarks = () => i.photos.flatMap((p) => (p.damages || []).filter((d) => d.confirmed !== false).map((d) => ({ type: d.type, zone: d.zone || 'other', severity: d.severity, isNew: d.isNew, note: d.where, source: 'ai' })));
+  let viewer = null;
+  const allMarks = () => [...aiMarks(), ...manual];
+  const drawList = () => {
+    $('#c3dList', el).innerHTML = allMarks().map((m, k) => `<span class="chip ${m.severity === 'major' ? 'bad' : m.severity === 'medium' ? 'warn' : 'info'}">${m.source === 'ai' ? '✦ ' : ''}${esc(tr(m.type))} · ${esc(tr(ZONE_LABEL[m.zone] || m.zone))}${m.isNew ? ' · ' + tr('NEW') : ''}${!done && m.source === 'manual' ? ` <a href="#" data-rm="${k - aiMarks().length}">✕</a>` : ''}</span>`).join('') || `<span class="small muted">${tr('No damage marked.')}</span>`;
+    $$('[data-rm]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); manual.splice(+a.dataset.rm, 1); saveMarks(); });
+  };
+  const saveMarks = async () => { viewer?.setMarks(allMarks()); drawList(); if (!done) await api(`/api/care/inspections/${id}/marks`, { method: 'PUT', body: { marksJson: JSON.stringify(manual.map(({ source, ...m }) => m)) } }).catch(fail); };
+  (async () => {
+    try {
+      const shape = await api(`/api/care/vehicles/${i.vehicleId}/shape`);
+      $('#c3dName', el).textContent = shape.note ? '· ' + shape.note : '';
+      viewer = await mountCar3D($('#car3d', el), shape, {
+        onPick: done ? null : (pt, zone) => {
+          const m = modal(`${tr('Mark damage')} · ${tr(ZONE_LABEL[zone] || zone)}`, `<div class="form-grid">
+              <label>${tr('What')}<select id="mkT">${['dent', 'scratch', 'crack', 'broken', 'missing', 'paint', 'rust', 'other'].map((x) => `<option value="${x}">${tr(x)}</option>`).join('')}</select></label>
+              <label>${tr('Size')}<select id="mkS"><option value="minor">${tr('minor')}</option><option value="medium">${tr('medium')}</option><option value="major">${tr('major')}</option></select></label>
+              <label>${tr('Body part')}<select id="mkZ">${Object.entries(ZONE_LABEL).map(([k, l]) => `<option value="${k}" ${k === zone ? 'selected' : ''}>${tr(l)}</option>`).join('')}</select></label>
+              <label style="grid-column:1/-1">${tr('Note')}<input id="mkN" placeholder="${esc(tr('e.g. 10 cm scratch near the handle'))}"></label>
+              <label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-direction:row"><input type="checkbox" id="mkNew" checked style="width:auto"> ${tr('New since the last inspection')}</label></div>`,
+            [{ label: tr('Cancel') }, { label: tr('Add mark'), cls: 'primary', onClick: async (mm, close) => {
+              manual.push({ id: Math.random().toString(36).slice(2), ...pt, zone: $('#mkZ', mm).value, type: $('#mkT', mm).value, severity: $('#mkS', mm).value, note: $('#mkN', mm).value || null, isNew: $('#mkNew', mm).checked });
+              close(); await saveMarks();
+            } }]);
+        },
+        onMarkTap: (k) => { const m = allMarks()[k]; if (m) toast(`${tr(m.type)} · ${tr(ZONE_LABEL[m.zone] || m.zone)} · ${tr(m.severity)}${m.note ? ' – ' + m.note : ''}`, 'info'); },
+      });
+      viewer.setMarks(allMarks()); drawList();
+      $$('[data-turn]', el).forEach((b) => b.onclick = () => viewer.turn(b.dataset.turn));
+    } catch (e) { $('#car3d', el).innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
+  })();
   if (done) { $('#iPdf').onclick = () => openDocument(`/api/care/inspections/${id}/report?format=pdf`, tr('Vehicle inspection')); return; }
   const saveHead = () => api(`/api/care/inspections/${id}`, { method: 'PUT', body: { date: $('#iDate').value, nextDate: $('#iNext').value, odometerKm: $('#iOdo').value ? Number($('#iOdo').value) : null, notes: $('#iNotes').value, inspector2Id: $('#iIns2').value || null } }).catch(fail);
   ['#iDate', '#iNext', '#iOdo', '#iNotes', '#iIns2'].forEach((s) => $(s).onchange = saveHead);
@@ -181,6 +251,7 @@ async function careInspection(el, id) {
     const p = i.photos.find((x) => x.id === pid);
     const list = (p.damages || []).map((d, k) => ({ ...d, confirmed: $(`[data-d="${pid}|${k}"]`, el).checked }));
     await api(`/api/care/photos/${pid}`, { method: 'PUT', body: { damagesJson: JSON.stringify(list) } }).catch(fail);
+    p.damages = list; viewer?.setMarks(allMarks()); drawList();
   });
   // signatures drawn with a finger, stylus or mouse
   $$('canvas.sig', el).forEach((cv) => {
@@ -202,7 +273,7 @@ async function careInspection(el, id) {
     await api(`/api/care/inspections/${id}/sign`, { method: 'POST', body: { who: n, png: cv.toDataURL('image/png') } });
     toast(tr('Signature saved'), 'ok'); route();
   }));
-  $('#iFinish').onclick = (e) => runBusy(e.currentTarget, async () => { await saveHead(); const r = await api(`/api/care/inspections/${id}/finish`, { method: 'POST' }); toast(r.newDamages ? `${r.newDamages} ${tr('new damage – supervisors told')}` : tr('Inspection finished'), r.newDamages ? 'bad' : 'ok'); route(); });
+  $('#iFinish').onclick = (e) => runBusy(e.currentTarget, async () => { await saveHead(); if (viewer) await api(`/api/care/inspections/${id}/views`, { method: 'POST', body: viewer.views() }).catch(() => {}); const r = await api(`/api/care/inspections/${id}/finish`, { method: 'POST' }); toast(r.newDamages ? `${r.newDamages} ${tr('new damage – supervisors told')}` : tr('Inspection finished'), r.newDamages ? 'bad' : 'ok'); route(); });
   $('#iDel').onclick = async () => { if (!confirm(tr('Delete this inspection?'))) return; await api(`/api/care/inspections/${id}`, { method: 'DELETE' }); location.hash = '#/care/' + i.vehicleId; };
 }
 

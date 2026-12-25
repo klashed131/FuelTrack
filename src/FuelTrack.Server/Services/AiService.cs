@@ -629,13 +629,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Str(j, "kind"), Str(j, "title"), Str(j, "notes"), Str(j, "expiryDate"), lines);
     }
 
-    public record Damage(string Type, string Where, string Severity, bool IsNew);
+    public record Damage(string Type, string Where, string Severity, bool IsNew, string Zone = "other");
     public record PhotoInspection(List<Damage> Damages, string? Summary, bool? AcWorking);
     private static readonly Dictionary<string, JsonElement> DamageSchema = Schema("""
         {"type":"object","additionalProperties":false,"required":["damages","summary","acWorking"],"properties":{
-          "damages":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["type","where","severity","isNew"],
+          "damages":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["type","where","zone","severity","isNew"],
             "properties":{"type":{"type":"string","enum":["dent","scratch","crack","broken","missing","rust","paint","stain","tear","other"]},
-              "where":{"type":"string"},"severity":{"type":"string","enum":["minor","medium","major"]},"isNew":{"type":"boolean"}}}},
+              "where":{"type":"string"},"zone":{"type":"string","enum":["front-bumper","bonnet","windshield","roof","rear-bumper","rear","rear-window","left-front-door","left-rear-door","left-front-fender","left-rear-side","left-mirror","left-sill","right-front-door","right-rear-door","right-front-fender","right-rear-side","right-mirror","right-sill","left-headlight","right-headlight","left-taillight","right-taillight","front-left-wheel","front-right-wheel","rear-left-wheel","rear-right-wheel","cargo","interior","ac","other"]},"severity":{"type":"string","enum":["minor","medium","major"]},"isNew":{"type":"boolean"}}}},
           "summary":{"type":"string"},"acWorking":{"type":["boolean","null"]}}}
         """);
 
@@ -646,7 +646,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var prompt = $"""
             Vehicle inspection for Tarahum Charity Foundation (UAE). Vehicle: {vehicle}. This photo shows the {side} {(side == "AC" ? "(air-conditioning: dashboard vents, display or the AC unit)" : "side")}.
             List every visible damage: dents, scratches, cracks, broken or missing parts (lights, mirrors, bumpers, trims), rust,
-            paint damage; inside: stains, tears. For each: type, where (short and exact, e.g. "rear bumper, left corner"), severity.
+            paint damage; inside: stains, tears. For each: type, where (short and exact, e.g. "rear bumper, left corner"), zone (the
+            body part from the list; left/right as seen from the DRIVER's seat facing forward), severity.
             {(previous is null ? "There is no earlier photo: set isNew false for all." : "The FIRST image is from the last inspection, the SECOND is today. List damages in TODAY's photo; isNew = true only when that damage is clearly NOT in the earlier photo.")}
             For the AC side: acWorking true/false if a display or reading shows it, else null. Other sides: acWorking null.
             summary: one short English line. Do not invent damage you can't see; dirt and reflections are not damage. Return only the JSON.
@@ -656,9 +657,38 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         if (json is not JsonElement j) return null;
         var list = j.TryGetProperty("damages", out var d) && d.ValueKind == JsonValueKind.Array
             ? d.EnumerateArray().Select(x => new Damage(Str(x, "type") ?? "other", Str(x, "where") ?? "", Str(x, "severity") ?? "minor",
-                x.TryGetProperty("isNew", out var n) && n.ValueKind == JsonValueKind.True)).ToList() : new List<Damage>();
+                x.TryGetProperty("isNew", out var n) && n.ValueKind == JsonValueKind.True, Str(x, "zone") ?? "other")).ToList() : new List<Damage>();
         return new PhotoInspection(list, Str(j, "summary"),
             j.TryGetProperty("acWorking", out var ac) && ac.ValueKind is JsonValueKind.True or JsonValueKind.False ? ac.GetBoolean() : null);
+    }
+
+    public record VehicleShape(string Body, string Cab, double LengthM, double WidthM, double HeightM, double WheelbaseM, string ColorHex, string? Note);
+    private static readonly Dictionary<string, JsonElement> ShapeSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["body","cab","lengthM","widthM","heightM","wheelbaseM","colorHex","note"],"properties":{
+          "body":{"type":"string","enum":["sedan","hatchback","suv","van","minibus","pickup","truck"]},"cab":{"type":"string","enum":["none","single","double"]},
+          "lengthM":{"type":"number"},"widthM":{"type":"number"},"heightM":{"type":"number"},"wheelbaseM":{"type":"number"},"colorHex":{"type":"string"},"note":{"type":["string","null"]}}}
+        """);
+
+    /// <summary>v0.16.5: the body shape and size of a vehicle for its 3D model: body type, cab, length, width, height and
+    /// wheelbase of that make and model (looked up), and its colour (from a photo when there is one).</summary>
+    public async Task<VehicleShape?> VehicleShapeAsync(string vehicle, byte[]? photo, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            Vehicle of Tarahum Charity Foundation (UAE): {vehicle}.
+            Give its body shape for a 3D model: body type, cab (pickups and trucks: single or double cab; others: none), and the real
+            exterior length, width (without mirrors), height and wheelbase in metres of this make and model (look them up; if the
+            model is unknown use typical figures for that kind of vehicle). colorHex: the body colour as #RRGGBB {(photo is null ? "(no photo: use #FFFFFF for a fleet van or pickup, #C0C0C0 otherwise)" : "from the photo")}.
+            note: the exact model and generation you used, in a few words. Return only the JSON.
+            """;
+        JsonElement? json = photo is null
+            ? await AskAsync(prompt, ShapeSchema, webSearch: true, ct, [])
+            : await AskAsync(prompt, ShapeSchema, webSearch: true, ct, [(photo, "image/jpeg")], Image(photo, "image/jpeg"));
+        if (json is not JsonElement j) return null;
+        double N(string n, double def, double lo, double hi) => j.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? Math.Clamp(v.GetDouble(), lo, hi) : def;
+        var color = Str(j, "colorHex") ?? "#FFFFFF";
+        if (!System.Text.RegularExpressions.Regex.IsMatch(color, "^#[0-9A-Fa-f]{6}$")) color = "#FFFFFF";
+        return new VehicleShape(Str(j, "body") ?? "pickup", Str(j, "cab") ?? "none", N("lengthM", 5.2, 3, 12), N("widthM", 1.8, 1.4, 2.6), N("heightM", 1.8, 1.2, 3.8),
+            N("wheelbaseM", 3.0, 2, 7), color, Str(j, "note"));
     }
 
     public record Cause(string Issue, string LikelyCause, string Fix);

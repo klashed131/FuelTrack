@@ -276,7 +276,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         });
     }
 
-    private static Perf Compute(Guid id, string name, List<FleetDay> days, List<DayFacts> facts, List<FleetJob> jobs, List<FleetItem> items, List<FleetFine> fines, double? fleetKmPerL)
+    private static Perf Compute(Guid id, string name, List<FleetDay> days, List<DayFacts> facts, List<FleetJob> jobs, List<FleetItem> items, List<FleetFine> fines, double? fleetKmPerL, double? care = null)
     {
         var visited = jobs.Where(j => j.ArrivedUtc != null || j.Status is FleetJobStatus.Collected or FleetJobStatus.Rejected or FleetJobStatus.NotAvailable).ToList();
         var outcome = jobs.Where(j => j.Status is FleetJobStatus.Collected or FleetJobStatus.Rejected or FleetJobStatus.NotAvailable or FleetJobStatus.Rescheduled).ToList();
@@ -300,7 +300,9 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         double? driving = km > 5 ? Math.Clamp(100 - (os * 2 + (hb + ha) * 10 + idlePct * 0.5), 0, 100) : null;
         double? fuelPart = kmL is double k && fleetKmPerL is double fl && fl > 0 ? Math.Clamp((k / fl - 0.6) / 0.4 * 100, 0, 100) : null;
         double? finesPart = days.Count > 0 ? Math.Clamp(100 - fines.Count * 20 - fines.Sum(f => f.BlackPoints) * 5, 0, 100) : null;
-        var parts = new (double? v, double w, string k)[] { (onPct, .30, "onTime"), (colPct, .25, "collected"), (driving, .25, "driving"), (fuelPart, .15, "fuel"), (finesPart, .05, "fines") };
+        // v0.16.5 (agreed 25 Dec 2026): on time 25, collected 25, driving 25, fuel 10, fines 5, vehicle care 10
+        double? carePart = days.Count > 0 ? care ?? 100 : null;
+        var parts = new (double? v, double w, string k)[] { (onPct, .25, "onTime"), (colPct, .25, "collected"), (driving, .25, "driving"), (fuelPart, .10, "fuel"), (finesPart, .05, "fines"), (carePart, .10, "care") };
         var wsum = parts.Where(p => p.v != null).Sum(p => p.w);
         int? score = wsum > 0 ? (int)Math.Round(parts.Where(p => p.v != null).Sum(p => p.v!.Value * p.w) / wsum) : null;
         return new Perf(id, name, days.Count, visited.Count, collected, onTime, outcome.Count, timed.Count - onTime, mins.Count > 0 ? Math.Round(mins.Average()) : null,
@@ -330,7 +332,8 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         var data = await LoadAsync(drivers.Select(d => d.Id).ToList(), f, t, ct);
         var fkm = data.Values.SelectMany(v => v.facts).Sum(x => x.Km); var fl = data.Values.SelectMany(v => v.facts).Sum(x => x.Litres ?? 0);
         double? fleetKmL = fl > 1 ? fkm / fl : null;
-        return drivers.Select(d => { var x = data[d.Id]; return Compute(d.Id, d.FullName, x.days, x.facts, x.jobs, x.items, x.fines, fleetKmL); }).ToList();
+        var care = await VehicleCareController.CareAsync(db, f, t, ct);
+        return drivers.Select(d => { var x = data[d.Id]; return Compute(d.Id, d.FullName, x.days, x.facts, x.jobs, x.items, x.fines, fleetKmL, care.TryGetValue(d.Id, out var c) ? c.Points : null); }).ToList();
     }
 
     internal static object FleetAverage(List<Perf> all)
@@ -455,6 +458,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
                 places: collectedJobs.Where(j => j.SiteKind != null).GroupBy(j => j.SiteKind!).ToDictionary(g => g.Key, g => g.Count()));
         }).ToList();
         var effAvg = raw.Where(x => x.effortPerDay > 0).Select(x => x.effortPerDay).DefaultIfEmpty().Average();
+        var care = await VehicleCareController.CareAsync(db, from, to, ct);
         return raw.Select(x =>
         {
             var outcome = x.hj.Where(j => j.Status is FleetJobStatus.Collected or FleetJobStatus.Rejected or FleetJobStatus.NotAvailable or FleetJobStatus.Rescheduled).ToList();
@@ -469,7 +473,9 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
             var sr = ratings.Where(r => r.HelperId == x.h.Id && r.Source == "Supervisor").Select(r => RateScore(r.Rating)).ToList();
             double? drv = dr.Count > 0 ? dr.Average() : null, sup = sr.Count > 0 ? sr.Average() : null;
             double? rating = drv is not null && sup is not null ? (drv + sup) / 2 : drv ?? sup;
-            var parts = new (double? v, double w, string k)[] { (load, .35, "loading"), (eff, .20, "effort"), (att, .20, "attendance"), (rating, .25, "rating") };
+            // v0.16.5 (agreed 25 Dec 2026): loading 30, effort 20, attendance 15, ratings 25, vehicle care 10
+            double? carePart = x.hd.Count > 0 ? (care.TryGetValue(x.h.Id, out var cc) ? cc.Points : 100) : null;
+            var parts = new (double? v, double w, string k)[] { (load, .30, "loading"), (eff, .20, "effort"), (att, .15, "attendance"), (rating, .25, "rating"), (carePart, .10, "care") };
             var ws = parts.Where(p => p.v != null).Sum(p => p.w);
             int? score = x.hd.Count > 0 && ws > 0 ? (int)Math.Round(parts.Where(p => p.v != null).Sum(p => p.v!.Value * p.w) / ws) : null;
             var pieces = x.mine.Sum(i => i.Count);

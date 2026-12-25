@@ -105,6 +105,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
                 "response" => "Open alerts (late donor, van unloading, over 120 km/h) as soon as they come and act on them.",
                 "followup" => "Test electrical items within 2 days, receive items at the warehouse the same day and rate the helpers each month.",
                 "data" => "Add a map pin and the items for every donor, and merge duplicate donors.",
+                "care" => "Check the vehicle before and after use, load and drive carefully, and report any damage straight away.",
                 _ => $"Work on '{p.Label}'.",
             });
         if (tips.Count == 0 && parts.Any(p => p.Points is not null)) tips.Add("Keep it up: every part of your score is good.");
@@ -128,11 +129,12 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         if (p is null) return Empty(e, "Driver", f, t, trend);
         var parts = new List<Part>
         {
-            new("onTime", "Reaching donors on time", 30, p.Parts.GetValueOrDefault("onTime"), "Donors reached by 11:30"),
+            new("onTime", "Reaching donors on time", 25, p.Parts.GetValueOrDefault("onTime"), "Donors reached by 11:30"),
             new("collected", "Collecting from donors", 25, p.Parts.GetValueOrDefault("collected"), "Donors collected out of those with a result"),
             new("driving", "Safe driving", 25, p.Parts.GetValueOrDefault("driving"), "Speeding, harsh braking, sudden starts, engine left running"),
-            new("fuel", "Fuel use", 15, p.Parts.GetValueOrDefault("fuel"), "Km per litre against the fleet"),
+            new("fuel", "Fuel use", 10, p.Parts.GetValueOrDefault("fuel"), "Km per litre against the fleet"),
             new("fines", "No road fines", 5, p.Parts.GetValueOrDefault("fines"), "Fines and black points"),
+            new("care", "Vehicle care", 10, p.Parts.GetValueOrDefault("care"), "No damage found to be his fault at inspections"),
         };
         string Every(double per100) => per100 > 0 ? $"1 every {100 / per100:0} km" : "None";
         var ind = new List<Indicator>
@@ -167,10 +169,11 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         var effAvg = all.Where(x => x.EffortPerDay > 0).Select(x => x.EffortPerDay).DefaultIfEmpty().Average();
         var parts = new List<Part>
         {
-            new("loading", "Loading speed for the work", 35, p.Parts.GetValueOrDefault("loading"), "Actual loading time against the time Tarahum AI expects"),
+            new("loading", "Loading speed for the work", 30, p.Parts.GetValueOrDefault("loading"), "Actual loading time against the time Tarahum AI expects"),
             new("effort", "Loading work done", 20, p.Parts.GetValueOrDefault("effort"), "Weight, big items, taking apart, hard places"),
-            new("attendance", "Attendance", 20, p.Parts.GetValueOrDefault("attendance"), "Days on a van out of fleet working days"),
+            new("attendance", "Attendance", 15, p.Parts.GetValueOrDefault("attendance"), "Days on a van out of fleet working days"),
             new("rating", "Ratings", 25, p.Parts.GetValueOrDefault("rating"), "Driver's and supervisor's ratings"),
+            new("care", "Vehicle care", 10, p.Parts.GetValueOrDefault("care"), "No damage found to be his fault at inspections"),
         };
         var ind = new List<Indicator>
         {
@@ -216,6 +219,9 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             new("Fuel bills refused", $"{rejected} of {bills.Count}", null, rejected == 0 ? "good" : "bad", null),
             new("Trips without a GPS route", $"{noGps}", null, noGps == 0 ? "good" : "ok", "Location not set to Always, or the phone in Low Power Mode"),
         };
+        // v0.16.5: damage to a Tarahum car found to be this person's fault
+        var care = await VehicleCareController.CareAsync(db, f, t, ct);
+        if (care.TryGetValue(e.Id, out var cr)) ind.Add(new("Vehicle damage (confirmed)", $"{cr.Cases}", null, "bad", string.Join("; ", cr.Lines)));
         var tips = new List<string>();
         if (badPhotos > 0) tips.Add("Take the odometer photo straight on, close, with the numbers sharp and no glare.");
         if (noGps > 0) tips.Add("Set location to 'Always' for Tarahum Logistics and turn off Low Power Mode while driving.");

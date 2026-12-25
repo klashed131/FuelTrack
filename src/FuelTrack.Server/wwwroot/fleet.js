@@ -1714,7 +1714,7 @@ function driverAppraisal(r) {
   sections.push({ heading: tr('Summary'), points: r.summary });
 
   // 1) how the score is made
-  const PARTS = [['onTime', 'Reaching donors on time', 30], ['collected', 'Collecting from donors', 25], ['driving', 'Safe driving', 25], ['fuel', 'Fuel use', 15], ['fines', 'No road fines', 5]];
+  const PARTS = [['onTime', 'Reaching donors on time', 25], ['collected', 'Collecting from donors', 25], ['driving', 'Safe driving', 25], ['fuel', 'Fuel use', 10], ['fines', 'No road fines', 5], ['care', 'Vehicle care', 10]];
   sections.push({ heading: tr('How the score is made'), note: tr('Each part is out of 100. A part with no data this period is left out and the others count more.'),
     bars: PARTS.map(([k, l, w]) => { const v = p.parts?.[k]; return { label: tr(l), note: `${w}% ${tr('of the score')}`, value: v == null ? tr('no data') : `${v} / 100`, pct: v || 0,
       tone: v == null ? 'info' : v >= 85 ? 'good' : v >= 60 ? 'ok' : 'bad', verdict: v == null ? '' : v >= 85 ? tr('Good') : v >= 60 ? tr('Fair') : tr('Low') }; }) });
@@ -1956,8 +1956,8 @@ function helperAppraisal(r) {
   const rateTxt = (x) => (x == null ? tr('no rating yet') : x >= 85 ? tr('Good') : x >= 55 ? tr('OK') : tr('Poor'));
   const rating = p.score == null ? tr('No score yet') : p.score >= 85 ? tr('Excellent') : p.score >= 75 ? tr('Good') : p.score >= 60 ? tr('Fair – can improve') : tr('Needs improvement');
   const sections = [{ heading: tr('Summary'), points: r.summary }];
-  const PARTS = [['loading', 'Loading speed for the work', 35, 'Actual time against the time Tarahum AI expects'], ['effort', 'Loading work done', 20, 'Weight, big items, taking apart, hard places'],
-    ['attendance', 'Attendance', 20, 'Days worked out of fleet working days'], ['rating', 'Ratings', 25, "Driver's and supervisor's ratings"]];
+  const PARTS = [['loading', 'Loading speed for the work', 30, 'Actual time against the time Tarahum AI expects'], ['effort', 'Loading work done', 20, 'Weight, big items, taking apart, hard places'],
+    ['attendance', 'Attendance', 15, 'Days worked out of fleet working days'], ['rating', 'Ratings', 25, "Driver's and supervisor's ratings"], ['care', 'Vehicle care', 10, 'No damage found to be his fault at inspections']];
   sections.push({ heading: tr('How the score is made'), note: tr('Each part is out of 100. A part with no data this period is left out and the others count more.'),
     bars: PARTS.map(([k, l, w, n]) => { const v = p.parts?.[k]; return { label: tr(l), note: `${w}% · ${tr(n)}`, value: v == null ? tr('no data') : `${v} / 100`, pct: v || 0,
       tone: v == null ? 'info' : v >= 85 ? 'good' : v >= 60 ? 'ok' : 'bad', verdict: v == null ? '' : v >= 85 ? tr('Good') : v >= 60 ? tr('Fair') : tr('Low') }; }) });

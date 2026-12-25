@@ -1,0 +1,206 @@
+// v0.16.5 (agreed with Faraz Moula, 25 Dec 2026): the vehicle in 3D for inspections - made by the system for each vehicle
+// from its body type, real size (length, width, height, wheelbase of that make and model, looked up by Tarahum AI) and its
+// colour. Spin it 360°, zoom, tap to mark damage; damage Tarahum AI finds on the photos is placed on the right body part.
+// Works with a finger (phone, iPad) or a mouse. (c) 2026 Faraz Moula. All rights reserved.
+const CAR3D = { loaded: null };
+function loadScriptOnce(src) {
+  return new Promise((ok, no) => { if ($(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Could not load ' + src)); document.head.appendChild(s); });
+}
+async function loadThree() {
+  if (!CAR3D.loaded) CAR3D.loaded = (async () => { await loadScriptOnce('lib/three.min.js?v=128'); await loadScriptOnce('lib/OrbitControls.js?v=128'); })();
+  return CAR3D.loaded;
+}
+const SEV_COL = { minor: 0xf59e0b, medium: 0xea580c, major: 0xdc2626 };
+const ZONE_LABEL = {
+  'front-bumper': 'Front bumper', bonnet: 'Bonnet', windshield: 'Windscreen', roof: 'Roof', 'rear-bumper': 'Rear bumper', rear: 'Rear / tailgate', 'rear-window': 'Rear window',
+  'left-front-door': 'Left front door', 'left-rear-door': 'Left rear door', 'left-front-fender': 'Left front wing', 'left-rear-side': 'Left rear side', 'left-mirror': 'Left mirror', 'left-sill': 'Left sill',
+  'right-front-door': 'Right front door', 'right-rear-door': 'Right rear door', 'right-front-fender': 'Right front wing', 'right-rear-side': 'Right rear side', 'right-mirror': 'Right mirror', 'right-sill': 'Right sill',
+  'left-headlight': 'Left headlight', 'right-headlight': 'Right headlight', 'left-taillight': 'Left tail light', 'right-taillight': 'Right tail light',
+  'front-left-wheel': 'Front left wheel', 'front-right-wheel': 'Front right wheel', 'rear-left-wheel': 'Rear left wheel', 'rear-right-wheel': 'Rear right wheel',
+  cargo: 'Cargo / bed', interior: 'Inside', ac: 'AC', other: 'Other',
+};
+
+/** Builds the vehicle: x = length (front is +x), y = up, z = width (the driver's left is -z). Returns {group, anchors, size}. */
+function buildVehicle(sh) {
+  const T = THREE;
+  const L = sh.lengthM || 5.2, W = sh.widthM || 1.8, H = sh.heightM || 1.8, WB = Math.min(sh.wheelbaseM || 3, L * 0.75);
+  const body = (sh.body || 'pickup').toLowerCase();
+  const g = H * 0.17;                                     // ground clearance (bottom of the body)
+  const wr = Math.max(0.3, Math.min(0.55, H * 0.19));     // wheel radius
+  const fAx = (L + WB) / 2, rAx = (L - WB) / 2;          // front and rear axle positions
+  const col = new T.Color(sh.colorHex || '#ffffff');
+  const paint = new T.MeshStandardMaterial({ color: col, metalness: 0.35, roughness: 0.45 });
+  const glass = new T.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.15, transparent: true, opacity: 0.92 });
+  const black = new T.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.8 });
+  const chrome = new T.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.9, roughness: 0.25 });
+  const lightF = new T.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0x94a3b8, emissiveIntensity: 0.3 });
+  const lightR = new T.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x7f1d1d, emissiveIntensity: 0.4 });
+  const group = new T.Group();
+  const meshes = [];
+  const extrude = (pts, depth, mat, z0) => {
+    const s = new T.Shape(); pts.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
+    const geo = new T.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2 });
+    const m = new T.Mesh(geo, mat); m.position.z = z0; group.add(m); meshes.push(m); return m;
+  };
+  const box = (sx, sy, sz, x, y, z, mat) => { const m = new T.Mesh(new T.BoxGeometry(sx, sy, sz), mat); m.position.set(x, y, z); group.add(m); meshes.push(m); return m; };
+  // side profile of the body (front at +x), by body type
+  let prof, greenhouse, windFront, windRear, cargo = null, hoodY;
+  if (body === 'pickup') {
+    const cab = (sh.cab === 'single' ? 0.3 : 0.44) * L, bedEnd = L - cab - 0.05, bedTop = g + (H - g) * 0.5;
+    hoodY = g + (H - g) * 0.52;
+    const hood = 0.2 * L, wsx = L - hood, roofF = wsx - 0.1 * L, cabRear = L - cab;
+    prof = [[cabRear, g], [L, g], [L, hoodY], [wsx, hoodY + 0.05], [roofF, H], [cabRear + 0.05, H], [cabRear, H - 0.1], [cabRear, g]];
+    greenhouse = [[wsx - 0.04, hoodY + 0.12], [roofF + 0.03, H - 0.07], [cabRear + 0.1, H - 0.07], [cabRear + 0.08, hoodY + 0.12]];
+    windFront = [[wsx, hoodY + 0.05], [roofF, H]]; windRear = null;
+    extrude(prof, W, paint, -W / 2);
+    // the open bed: floor, two sides and the tailgate
+    box(bedEnd, 0.06, W - 0.04, bedEnd / 2, g + 0.12, 0, black);
+    box(bedEnd, bedTop - g, 0.06, bedEnd / 2, (bedTop + g) / 2, W / 2 - 0.03, paint);
+    box(bedEnd, bedTop - g, 0.06, bedEnd / 2, (bedTop + g) / 2, -W / 2 + 0.03, paint);
+    box(0.06, bedTop - g, W, 0.03, (bedTop + g) / 2, 0, paint);
+    box(0.06, bedTop - g, W, bedEnd, (bedTop + g) / 2, 0, paint);
+    cargo = [bedEnd / 2, bedTop - 0.1, 0];
+  } else if (body === 'truck') {
+    const cab = 0.26 * L, cabRear = L - cab;
+    hoodY = H * 0.55;
+    prof = [[cabRear, g], [L, g], [L, H * 0.78], [L - 0.15, H * 0.98], [cabRear, H * 0.98], [cabRear, g]];
+    greenhouse = [[L - 0.12, H * 0.62], [L - 0.2, H * 0.92], [cabRear + 0.25, H * 0.92], [cabRear + 0.25, H * 0.62]];
+    windFront = [[L, H * 0.62], [L - 0.12, H * 0.92]]; windRear = null;
+    extrude(prof, W, paint, -W / 2);
+    const boxLen = cabRear - 0.15;
+    box(boxLen, H - g - 0.1, W + 0.1, boxLen / 2, (H + g + 0.1) / 2, 0, new T.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.6 }));
+    cargo = [boxLen / 2, H * 0.6, 0];
+  } else {
+    const P = {
+      sedan: { hood: 0.28, ws: 0.14, roofEnd: 0.3, deck: 0.1, deckY: 0.62, hoodY: 0.55 },
+      hatchback: { hood: 0.25, ws: 0.15, roofEnd: 0.08, deck: 0.0, deckY: 0.6, hoodY: 0.55 },
+      suv: { hood: 0.22, ws: 0.1, roofEnd: 0.03, deck: 0.0, deckY: 0.62, hoodY: 0.58 },
+      van: { hood: 0.1, ws: 0.12, roofEnd: 0.0, deck: 0.0, deckY: 0.7, hoodY: 0.5 },
+      minibus: { hood: 0.08, ws: 0.1, roofEnd: 0.0, deck: 0.0, deckY: 0.7, hoodY: 0.48 },
+    }[body] || { hood: 0.22, ws: 0.1, roofEnd: 0.03, deck: 0.0, deckY: 0.62, hoodY: 0.58 };
+    hoodY = g + (H - g) * P.hoodY;
+    const wsx = L - P.hood * L, roofF = wsx - P.ws * L, roofR = P.roofEnd * L + (P.deck * L), deckY = g + (H - g) * P.deckY;
+    prof = [[0, g], [L, g], [L, hoodY - 0.05], [L - 0.05, hoodY], [wsx, hoodY + 0.03], [roofF, H], [Math.max(roofR, 0.05), H],
+      ...(P.deck > 0 ? [[P.deck * L, deckY], [0, deckY - 0.03]] : [[0.02, H - 0.08], [0, deckY]])];
+    greenhouse = [[wsx - 0.06, hoodY + 0.12], [roofF + 0.03, H - 0.07], [Math.max(roofR, 0.05) + 0.06, H - 0.07], [Math.max(P.deck * L, 0.02) + 0.08, Math.max(deckY, hoodY) + 0.1]];
+    windFront = [[wsx, hoodY + 0.03], [roofF, H]];
+    windRear = P.deck > 0 ? [[roofR, H], [P.deck * L, deckY]] : [[0.02, H - 0.08], [0, deckY + 0.1]];
+    extrude(prof, W, paint, -W / 2);
+    if (body === 'van' || body === 'minibus') cargo = [L * 0.35, H * 0.55, 0];
+  }
+  // glass: side windows (a dark band slightly wider than the body) and the windscreen / rear window
+  extrude(greenhouse, W + 0.04, glass, -W / 2 - 0.02);
+  const slope = (a, b, mat) => { const [x1, y1] = a, [x2, y2] = b; const len = Math.hypot(x2 - x1, y2 - y1); const m = new T.Mesh(new T.BoxGeometry(len, 0.02, W - 0.22), mat); m.position.set((x1 + x2) / 2 + 0.03 * Math.sign(x1 - x2 || 1), (y1 + y2) / 2, 0); m.rotation.z = Math.atan2(y2 - y1, x2 - x1); group.add(m); meshes.push(m); };
+  if (windFront) slope(windFront[0], windFront[1], glass);
+  if (windRear) slope(windRear[0], windRear[1], glass);
+  // bumpers, lights, grille, mirrors, door lines and wheels
+  box(0.12, 0.18 * H, W + 0.04, L + 0.02, g + 0.09 * H, 0, black);
+  box(0.12, 0.18 * H, W + 0.04, -0.02, g + 0.09 * H, 0, black);
+  box(0.04, 0.1 * H, 0.5 * W, L + 0.035, hoodY - 0.12, 0, chrome);
+  [-1, 1].forEach((s) => {
+    box(0.06, 0.08 * H, 0.22 * W, L + 0.02, hoodY - 0.06, s * (W / 2 - 0.16 * W), lightF);
+    box(0.06, 0.1 * H, 0.14 * W, body === 'pickup' || body === 'truck' ? 0.0 : -0.01, g + 0.32 * H, s * (W / 2 - 0.1 * W), lightR);
+    const mx = windFront ? windFront[0][0] - 0.05 : L * 0.7;
+    box(0.12, 0.1, 0.16, mx, hoodY + 0.12, s * (W / 2 + 0.1), black);
+    // door lines (thin dark strips)
+    const d1 = fAx - 0.45 * WB * 0.6, d2 = rAx + 0.5;
+    if (body !== 'truck') { box(0.015, (hoodY - g) * 0.95, 0.01, d1, (hoodY + g) / 2, s * (W / 2 + 0.035), black); if (body !== 'pickup' || sh.cab !== 'single') box(0.015, (hoodY - g) * 0.95, 0.01, (d1 + d2) / 2 + 0.2, (hoodY + g) / 2, s * (W / 2 + 0.035), black); }
+  });
+  const tyre = new T.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 }), rim = new T.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.8, roughness: 0.3 });
+  [[fAx, -1], [fAx, 1], [rAx, -1], [rAx, 1]].forEach(([x, s]) => {
+    const t = new T.Mesh(new T.CylinderGeometry(wr, wr, 0.26, 28), tyre); t.rotation.x = Math.PI / 2; t.position.set(x, wr, s * (W / 2 - 0.1)); group.add(t); meshes.push(t);
+    const r = new T.Mesh(new T.CylinderGeometry(wr * 0.6, wr * 0.6, 0.27, 20), rim); r.rotation.x = Math.PI / 2; r.position.set(x, wr, s * (W / 2 - 0.09)); group.add(r);
+  });
+  // where each body part is (for the marks Tarahum AI finds on photos)
+  const z = W / 2 + 0.04, mid = (hoodY + g) / 2;
+  const A = {
+    'front-bumper': [L + 0.1, g + 0.09 * H, 0], bonnet: [L - 0.1 * L, hoodY + 0.05, 0], windshield: windFront ? [(windFront[0][0] + windFront[1][0]) / 2 + 0.05, (windFront[0][1] + windFront[1][1]) / 2, 0] : [L - 0.1, H * 0.75, 0],
+    roof: [body === 'pickup' ? L * 0.7 : L * 0.5, H + 0.03, 0], 'rear-bumper': [-0.1, g + 0.09 * H, 0], rear: [-0.04, H * 0.5, 0], 'rear-window': windRear ? [(windRear[0][0] + windRear[1][0]) / 2 - 0.05, (windRear[0][1] + windRear[1][1]) / 2, 0] : [body === 'pickup' ? L * 0.52 : 0.02, H * 0.8, 0],
+    'left-front-door': [fAx - 0.25 * WB - 0.3, mid, -z], 'left-rear-door': [rAx + 0.35 * WB, mid, -z], 'left-front-fender': [fAx, hoodY - 0.08, -z], 'left-rear-side': [rAx, mid + 0.1, -z],
+    'left-mirror': [(windFront ? windFront[0][0] - 0.05 : L * 0.7), hoodY + 0.12, -(W / 2 + 0.18)], 'left-sill': [L / 2, g + 0.04, -z],
+    'left-headlight': [L + 0.06, hoodY - 0.06, -(W / 2 - 0.16 * W)], 'left-taillight': [-0.04, g + 0.32 * H, -(W / 2 - 0.1 * W)],
+    'front-left-wheel': [fAx, wr, -(W / 2 + 0.05)], 'rear-left-wheel': [rAx, wr, -(W / 2 + 0.05)],
+    cargo: cargo || [L * 0.3, H * 0.6, 0], interior: [L * 0.55, H * 0.6, 0], ac: [L * 0.62, hoodY + 0.15, 0], other: [L * 0.5, H + 0.25, 0],
+  };
+  Object.keys(A).filter((k) => k.startsWith('left') || k.includes('-left-')).forEach((k) => { const [x, y, zz] = A[k]; A[k.replace('left', 'right')] = [x, y, -zz]; });
+  group.position.set(-L / 2, 0, 0);
+  return { group, meshes, anchors: A, size: { L, W, H } };
+}
+
+/** The 3D viewer: returns {addMark, setMarks, views(), dispose()}. onPick(point, zone) is called when a body part is tapped. */
+async function mountCar3D(host, shape, { onPick, onMarkTap } = {}) {
+  await loadThree();
+  if (CAR3D.current) { try { CAR3D.current.dispose(); } catch { } }
+  const T = THREE;
+  const w = host.clientWidth || 600, h = host.clientHeight || 380;
+  const renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); renderer.setSize(w, h);
+  host.innerHTML = ''; host.appendChild(renderer.domElement);
+  const scene = new T.Scene();
+  scene.add(new T.HemisphereLight(0xffffff, 0x64748b, 0.9));
+  const sun = new T.DirectionalLight(0xffffff, 0.8); sun.position.set(5, 8, 6); scene.add(sun);
+  const back = new T.DirectionalLight(0xffffff, 0.4); back.position.set(-6, 4, -5); scene.add(back);
+  const v = buildVehicle(shape);
+  scene.add(v.group);
+  const floor = new T.Mesh(new T.CircleGeometry(Math.max(v.size.L, 4) * 0.85, 48), new T.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 1 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -0.001; scene.add(floor);
+  const camera = new T.PerspectiveCamera(40, w / h, 0.1, 100);
+  const R = Math.max(v.size.L, 4) * 0.95;
+  camera.position.set(R * 0.75, v.size.H * 1.4, R * 0.75);
+  const controls = new T.OrbitControls(camera, renderer.domElement);
+  controls.target.set(0, v.size.H * 0.45, 0); controls.enablePan = false; controls.enableDamping = true;
+  controls.minDistance = 2; controls.maxDistance = R * 2; controls.maxPolarAngle = Math.PI * 0.49; controls.update();
+  const markGroup = new T.Group(); scene.add(markGroup);
+  const toWorld = (p) => new T.Vector3(p[0] + v.group.position.x, p[1], p[2]);
+  let marks = [];
+  const setMarks = (list) => {
+    marks = list; markGroup.clear();
+    const used = {};
+    list.forEach((m, i) => {
+      let p = m.x != null ? new T.Vector3(m.x, m.y, m.z) : toWorld(v.anchors[m.zone] || v.anchors.other);
+      if (m.x == null) { const k = m.zone || 'other'; const n = (used[k] = (used[k] || 0) + 1) - 1; p = p.clone().add(new T.Vector3(n * 0.12, n * 0.06, 0)); }
+      const s = new T.Mesh(new T.SphereGeometry(0.075, 18, 14), new T.MeshStandardMaterial({ color: SEV_COL[m.severity] || SEV_COL.minor, emissive: SEV_COL[m.severity] || SEV_COL.minor, emissiveIntensity: m.isNew ? 0.6 : 0.2 }));
+      s.position.copy(p); s.userData.mark = i; markGroup.add(s);
+      const ring = new T.Mesh(new T.TorusGeometry(0.11, 0.015, 8, 24), new T.MeshBasicMaterial({ color: m.source === 'ai' ? 0x4f46e5 : 0xffffff }));
+      ring.position.copy(p); ring.lookAt(camera.position); ring.userData.mark = i; markGroup.add(ring);
+    });
+  };
+  // tap (not drag) = pick a body part or a mark
+  const ray = new T.Raycaster(), ndc = new T.Vector2();
+  let down = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; down = null;
+    const b = renderer.domElement.getBoundingClientRect();
+    ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const hm = ray.intersectObjects(markGroup.children, false)[0];
+    if (hm && onMarkTap) return onMarkTap(hm.object.userData.mark);
+    const hit = ray.intersectObjects(v.meshes, false)[0];
+    if (!hit || !onPick) return;
+    // the nearest body part to the tapped point
+    let best = 'other', bd = 1e9;
+    for (const [k, a] of Object.entries(v.anchors)) { if (['other', 'interior', 'ac', 'cargo'].includes(k) && k !== 'cargo') continue; const d = toWorld(a).distanceTo(hit.point); if (d < bd) { bd = d; best = k; } }
+    onPick({ x: +hit.point.x.toFixed(3), y: +hit.point.y.toFixed(3), z: +hit.point.z.toFixed(3) }, best);
+  });
+  let alive = true;
+  const loop = () => { if (!alive) return; controls.update(); markGroup.children.forEach((c) => { if (c.geometry.type === 'TorusGeometry') c.lookAt(camera.position); }); renderer.render(scene, camera); requestAnimationFrame(loop); };
+  loop();
+  const ro = new ResizeObserver(() => { const ww = host.clientWidth, hh = host.clientHeight; if (!ww || !hh) return; renderer.setSize(ww, hh); camera.aspect = ww / hh; camera.updateProjectionMatrix(); });
+  ro.observe(host);
+  /** Pictures of the model from four sides, for the report. */
+  const views = () => {
+    const keep = camera.position.clone(); const out = [];
+    const d = R * 1.1, y = v.size.H * 0.9;
+    for (const [name, p] of [['front', [d, y, 0]], ['back', [-d, y, 0]], ['left', [0, y, -d]], ['right', [0, y, d]]]) {
+      camera.position.set(...p); camera.lookAt(controls.target); markGroup.children.forEach((c) => { if (c.geometry.type === 'TorusGeometry') c.lookAt(camera.position); });
+      renderer.render(scene, camera); out.push({ name, png: renderer.domElement.toDataURL('image/png') });
+    }
+    camera.position.copy(keep); controls.update();
+    return out;
+  };
+  const turn = (side) => { const d = R * 1.1, y = v.size.H * 0.9; const p = { front: [d, y, 0], back: [-d, y, 0], left: [0, y, -d], right: [0, y, d] }[side]; if (p) { camera.position.set(...p); controls.update(); } };
+  const api3 = { setMarks, views, turn, dispose: () => { alive = false; ro.disconnect(); renderer.dispose(); } };
+  CAR3D.current = api3;
+  return api3;
+}

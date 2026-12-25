@@ -1061,6 +1061,30 @@ public class VehicleInspection : Entity
     public int NewDamages { get; set; }
     public string? AiSummary { get; set; }
     public string? UsersBetween { get; set; }       // who had the vehicle since the last inspection (names)
+    /// <summary>v0.16.5: marks on the 3D model [{id, x, y, z, zone, type, severity, note, isNew, source: ai|manual, photoId}].</summary>
+    public string? MarksJson { get; set; }
+}
+
+/// <summary>v0.16.5 (agreed 25 Dec 2026): new damage found at an inspection, investigated: the inspector decides who was
+/// responsible (from the people who had the vehicle since the last inspection) and a supervisor or admin confirms. A
+/// confirmed "responsible" lowers that person's Vehicle care score.</summary>
+public class DamageCase : Entity
+{
+    public Guid InspectionId { get; set; }
+    public Guid VehicleId { get; set; }
+    public string Plate { get; set; } = "";
+    public DateOnly Date { get; set; }
+    public DateOnly? SinceDate { get; set; }
+    public string Description { get; set; } = "";
+    public string Severity { get; set; } = "minor";     // the worst new damage: minor | medium | major
+    public string Status { get; set; } = "Open";         // Open | Proposed | Confirmed
+    public string? CandidatesJson { get; set; }          // [{employeeId, name, role, days, km, detail}]
+    public string? DecisionsJson { get; set; }           // [{employeeId, name, outcome: responsible|not|unknown, note}]
+    public Guid? DecidedById { get; set; }
+    public DateTime? DecidedUtc { get; set; }
+    public Guid? ConfirmedById { get; set; }
+    public DateTime? ConfirmedUtc { get; set; }
+    public string? ConfirmNote { get; set; }
 }
 
 public class InspectionPhoto : Entity
