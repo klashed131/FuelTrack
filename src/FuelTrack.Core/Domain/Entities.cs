@@ -13,6 +13,8 @@ public abstract class Entity
 
 public class Employee : Entity
 {
+    /// <summary>v0.16.1: may do vehicle inspections and the weekly checklist (supervisors always may).</summary>
+    public bool IsVehicleInspector { get; set; }
     public string EmployeeNo { get; set; } = "";
     public string FullName { get; set; } = "";
     public string? Email { get; set; }
@@ -589,6 +591,11 @@ public class FleetFuelFill
 /// <summary>v0.12: one dated line on a vehicle's timeline (service, repair, renewal, permit, document…).</summary>
 public class FleetVehicleRecord : Entity
 {
+    /// <summary>v0.16.1: "fleet" (a van) or "car" (a Tarahum staff car); VehicleId is that vehicle's id (Guid.Empty = not matched yet).</summary>
+    public string VehicleKind { get; set; } = "fleet";
+    /// <summary>v0.16.1: fingerprint of the uploaded file, so the same bill is not filed twice.</summary>
+    public string? FileHash { get; set; }
+    public string? PlateOnDocument { get; set; }
     public Guid VehicleId { get; set; }
     public VehicleRecordKind Kind { get; set; }
     public DateOnly Date { get; set; }
@@ -1030,4 +1037,53 @@ public class RoadLimit
     public string Cell { get; set; } = "";
     public int? LimitKmh { get; set; }
     public DateTime CheckedUtc { get; set; }
+}
+
+
+/// <summary>v0.16.1 (agreed 25 Dec 2026): a weekly vehicle inspection - photos of each side and the AC, damages found by
+/// Tarahum AI and confirmed by the inspector, two signatures, and the damage-responsibility declaration.</summary>
+public class VehicleInspection : Entity
+{
+    public Guid VehicleId { get; set; }
+    public string VehicleKind { get; set; } = "fleet";
+    public string Plate { get; set; } = "";
+    public DateOnly Date { get; set; }
+    public DateOnly? NextDate { get; set; }
+    public double? OdometerKm { get; set; }
+    public string? Notes { get; set; }
+    public Guid? Inspector1Id { get; set; }
+    public string? Inspector1Sign { get; set; }     // file path of the signature image
+    public DateTime? Inspector1SignedUtc { get; set; }
+    public Guid? Inspector2Id { get; set; }
+    public string? Inspector2Sign { get; set; }
+    public DateTime? Inspector2SignedUtc { get; set; }
+    public string Status { get; set; } = "Draft";  // Draft | Done
+    public int NewDamages { get; set; }
+    public string? AiSummary { get; set; }
+    public string? UsersBetween { get; set; }       // who had the vehicle since the last inspection (names)
+}
+
+public class InspectionPhoto : Entity
+{
+    public Guid InspectionId { get; set; }
+    public string Side { get; set; } = "";         // Front | Back | Left | Right | AC | Other
+    public string PhotoPath { get; set; } = "";
+    public string? DamagesJson { get; set; }        // [{type, where, severity, isNew, confirmed}]
+    public string? Note { get; set; }
+}
+
+/// <summary>v0.16.1: the weekly preventive-maintenance checklist (toolbox, fire extinguisher, first aid kit, triangle,
+/// sticker, inside cleaning) with corrective actions that stay open until fixed.</summary>
+public class VehicleCheck : Entity
+{
+    public Guid VehicleId { get; set; }
+    public string VehicleKind { get; set; } = "fleet";
+    public string Plate { get; set; } = "";
+    public DateOnly Date { get; set; }
+    public DateOnly? NextDate { get; set; }
+    public Guid? DriverId { get; set; }
+    public Guid? InspectorId { get; set; }
+    public string ItemsJson { get; set; } = "[]";   // [{key, label, ok, note, photo, fixedUtc, fixedById}]
+    public string? CorrectiveAction { get; set; }
+    public int OpenIssues { get; set; }
 }

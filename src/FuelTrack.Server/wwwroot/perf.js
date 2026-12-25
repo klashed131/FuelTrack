@@ -91,7 +91,7 @@ const AI_SCREENS = {
 };
 const AI_CHAT = { history: [] };
 function mountTarahumAi() {
-  if (!S.access || $('#taiBtn')) return;
+  if (!S.access || !S.me || $('#taiBtn')) return;
   const b = document.createElement('button');
   b.id = 'taiBtn'; b.className = 'tai-btn'; b.innerHTML = `✦ <span>${tr('Tarahum AI')}</span>`;
   b.onclick = () => openTarahumAi();
@@ -142,5 +142,24 @@ async function sendAi(text) {
   } catch (e) { AI_CHAT.history.push({ role: 'ai', text: e.message || tr('Tarahum AI is not available right now.') }); }
   drawAi();
 }
+/** v0.16.0: Tarahum AI only for a signed-in person, never on the sign-in page; signing out (or another person signing in)
+ *  removes the chat and its conversation from the screen and from memory. */
+function unmountTarahumAi() {
+  AI_CHAT.history = []; AI_CHAT.owner = null;
+  $('#taiBtn')?.remove(); $('#taiPanel')?.remove();
+}
+function aiGuard() {
+  const signedIn = !!S.access && !!S.me && !location.hash.startsWith('#/login') && !document.querySelector('.login2');
+  if (!signedIn) { unmountTarahumAi(); return; }
+  if (AI_CHAT.owner && AI_CHAT.owner !== S.me.id) unmountTarahumAi();   // another person signed in
+  AI_CHAT.owner = S.me.id;
+  mountTarahumAi();
+}
 const _afterRender0 = typeof afterRender === 'function' ? afterRender : null;
-afterRender = function () { if (_afterRender0) _afterRender0(); mountTarahumAi(); };
+afterRender = function () { if (_afterRender0) _afterRender0(); aiGuard(); };
+const _renderLogin0 = renderLogin;
+renderLogin = function (...a) { unmountTarahumAi(); return _renderLogin0(...a); };
+const _logout0 = logout;
+logout = function (...a) { unmountTarahumAi(); return _logout0(...a); };
+window.addEventListener('hashchange', aiGuard);
+setInterval(aiGuard, 2000);

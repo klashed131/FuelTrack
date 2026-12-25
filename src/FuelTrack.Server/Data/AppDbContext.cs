@@ -44,6 +44,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<FleetUnload> FleetUnloads => Set<FleetUnload>();
     public DbSet<SystemProblem> SystemProblems => Set<SystemProblem>();
     public DbSet<RoadLimit> RoadLimits => Set<RoadLimit>();   // v0.15.7
+    public DbSet<VehicleInspection> VehicleInspections => Set<VehicleInspection>();   // v0.16.1
+    public DbSet<InspectionPhoto> InspectionPhotos => Set<InspectionPhoto>();
+    public DbSet<VehicleCheck> VehicleChecks => Set<VehicleCheck>();
     public DbSet<VehicleCustody> VehicleCustodies => Set<VehicleCustody>();
     public DbSet<PushDevice> PushDevices => Set<PushDevice>();
     public DbSet<TrackerPoint> TrackerPoints => Set<TrackerPoint>();
@@ -168,6 +171,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<TrackerPoint>(e => { e.HasIndex(x => new { x.Plate, x.Utc }).IsUnique(); e.Property(x => x.Plate).HasMaxLength(20); });
         b.Entity<PushDevice>(e => { e.HasIndex(x => x.Token).IsUnique(); e.Property(x => x.Token).HasMaxLength(200); });
         b.Entity<VehicleCustody>(e => e.HasIndex(x => new { x.VehicleId, x.TakenUtc }));
+        b.Entity<VehicleInspection>(e => { e.HasIndex(x => new { x.VehicleId, x.Date }); e.Property(x => x.Plate).HasMaxLength(40); });
+        b.Entity<InspectionPhoto>(e => e.HasIndex(x => x.InspectionId));
+        b.Entity<VehicleCheck>(e => { e.HasIndex(x => new { x.VehicleId, x.Date }); e.Property(x => x.Plate).HasMaxLength(40); });
         b.Entity<RoadLimit>(e => { e.HasKey(x => x.Cell); e.Property(x => x.Cell).HasMaxLength(40); });   // v0.15.7
         b.Entity<SystemProblem>(e => { e.HasIndex(x => new { x.Key, x.ResolvedUtc }); e.Property(x => x.Key).HasMaxLength(200); e.Property(x => x.Title).HasMaxLength(300); });
         b.Entity<FuelSettlement>(e => { e.HasIndex(x => new { x.EmployeeId, x.Utc }); e.Property(x => x.Aed).HasPrecision(12, 2); });

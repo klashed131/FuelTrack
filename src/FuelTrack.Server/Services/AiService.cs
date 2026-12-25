@@ -578,6 +578,128 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Str(j, "workshop"), Str(j, "plateNo"), Str(j, "details"));
     }
 
+    // ================================================================== v0.16.1: vehicle bills, inspections, advice
+    public record BillLine(string Description, string Category, decimal? AmountAed);
+    public record BillRead(string? PlateNo, string? ChassisNo, string? Date, string? Supplier, string? InvoiceNo, double? OdometerKm, decimal? TotalAed,
+        string? Kind, string? Title, string? Notes, string? ExpiryDate, List<BillLine> Lines);
+    private static readonly Dictionary<string, JsonElement> BillSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["plateNo","chassisNo","date","supplier","invoiceNo","odometerKm","totalAed","kind","title","notes","expiryDate","lines"],
+         "properties":{"plateNo":{"type":["string","null"]},"chassisNo":{"type":["string","null"]},"date":{"type":["string","null"]},"supplier":{"type":["string","null"]},
+           "invoiceNo":{"type":["string","null"]},"odometerKm":{"type":["number","null"]},"totalAed":{"type":["number","null"]},
+           "kind":{"type":"string","enum":["Service","Repair","Registration","Insurance","Permit","Purchase","Fine","Tyres","Accident","Other"]},
+           "title":{"type":"string"},"notes":{"type":["string","null"]},"expiryDate":{"type":["string","null"]},
+           "lines":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["description","category","amountAed"],
+             "properties":{"description":{"type":"string"},"category":{"type":"string","enum":["parts","labour","tyres","battery","oil","ac","body","electrical","brakes","engine","fine","insurance","registration","cleaning","other"]},
+               "amountAed":{"type":["number","null"]}}}}}}
+        """);
+
+    /// <summary>Reads a vehicle bill, invoice, quotation or maintenance report (photo, PDF, or the text of a Word/Excel file).</summary>
+    public async Task<BillRead?> ReadBillAsync(byte[]? bytes, string? mime, string? text, IReadOnlyList<string> knownPlates, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            This is a document about one of Tarahum Charity Foundation's vehicles (UAE): a workshop invoice, a parts or tyre bill, a
+            service or maintenance report, an insurance or registration paper, a fine, or a quotation. Read it carefully.
+            - plateNo: the vehicle plate as written (e.g. "Dubai P 44291"), null if not shown. Tarahum's plates include: {string.Join(", ", knownPlates.Take(80))}
+            - chassisNo: VIN / chassis number if shown
+            - date: the document date YYYY-MM-DD; expiryDate for insurance/registration (YYYY-MM-DD) else null
+            - supplier: workshop / garage / shop / insurer; invoiceNo: the invoice or reference number
+            - odometerKm: the vehicle km written on it, if any
+            - totalAed: the total paid including VAT (AED); lines: each item with its amount and a category
+            - kind: Service (routine service, oil, filters), Repair, Tyres, Accident (body repair after an accident), Registration,
+              Insurance, Permit, Fine, Purchase, Other
+            - title: a short English title (e.g. "Brake pads and discs, front"); notes: anything important the workshop wrote
+              (recommendations, faults found, warranty)
+            Do not guess numbers that are not on the document. Return only the JSON.
+            {(text is null ? "" : "\nDOCUMENT TEXT:\n" + (text.Length > 30000 ? text[..30000] : text))}
+            """;
+        JsonElement? json;
+        if (bytes is not null && mime is not null)
+        {
+            BetaContentBlockParam block = mime == "application/pdf"
+                ? new BetaRequestDocumentBlock { Source = new BetaBase64PdfSource { Data = Convert.ToBase64String(bytes) } }
+                : Image(bytes, mime);
+            json = await AskAsync(prompt, BillSchema, webSearch: false, ct, [(bytes, mime)], block);
+        }
+        else json = await AskAsync(prompt, BillSchema, webSearch: false, ct, []);
+        if (json is not JsonElement j) return null;
+        var lines = j.TryGetProperty("lines", out var la) && la.ValueKind == JsonValueKind.Array
+            ? la.EnumerateArray().Select(x => new BillLine(Str(x, "description") ?? "", Str(x, "category") ?? "other", Dec(x, "amountAed"))).ToList() : new List<BillLine>();
+        return new BillRead(Str(j, "plateNo"), Str(j, "chassisNo"), Str(j, "date"), Str(j, "supplier"), Str(j, "invoiceNo"),
+            j.TryGetProperty("odometerKm", out var o) && o.ValueKind == JsonValueKind.Number ? o.GetDouble() : null, Dec(j, "totalAed"),
+            Str(j, "kind"), Str(j, "title"), Str(j, "notes"), Str(j, "expiryDate"), lines);
+    }
+
+    public record Damage(string Type, string Where, string Severity, bool IsNew);
+    public record PhotoInspection(List<Damage> Damages, string? Summary, bool? AcWorking);
+    private static readonly Dictionary<string, JsonElement> DamageSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["damages","summary","acWorking"],"properties":{
+          "damages":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["type","where","severity","isNew"],
+            "properties":{"type":{"type":"string","enum":["dent","scratch","crack","broken","missing","rust","paint","stain","tear","other"]},
+              "where":{"type":"string"},"severity":{"type":"string","enum":["minor","medium","major"]},"isNew":{"type":"boolean"}}}},
+          "summary":{"type":"string"},"acWorking":{"type":["boolean","null"]}}}
+        """);
+
+    /// <summary>Finds dents, scratches and other damage on one side of a vehicle. With the photo of the same side from the last
+    /// inspection, damages not seen before are marked isNew.</summary>
+    public async Task<PhotoInspection?> InspectPhotoAsync(byte[] photo, string side, string vehicle, byte[]? previous, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            Vehicle inspection for Tarahum Charity Foundation (UAE). Vehicle: {vehicle}. This photo shows the {side} {(side == "AC" ? "(air-conditioning: dashboard vents, display or the AC unit)" : "side")}.
+            List every visible damage: dents, scratches, cracks, broken or missing parts (lights, mirrors, bumpers, trims), rust,
+            paint damage; inside: stains, tears. For each: type, where (short and exact, e.g. "rear bumper, left corner"), severity.
+            {(previous is null ? "There is no earlier photo: set isNew false for all." : "The FIRST image is from the last inspection, the SECOND is today. List damages in TODAY's photo; isNew = true only when that damage is clearly NOT in the earlier photo.")}
+            For the AC side: acWorking true/false if a display or reading shows it, else null. Other sides: acWorking null.
+            summary: one short English line. Do not invent damage you can't see; dirt and reflections are not damage. Return only the JSON.
+            """;
+        var imgs = previous is null ? new[] { photo } : new[] { previous, photo };
+        var json = await AskAsync(prompt, DamageSchema, webSearch: false, ct, imgs.Select(b => (b, "image/jpeg")).ToArray(), imgs.Select(b => Image(b, "image/jpeg")).ToArray());
+        if (json is not JsonElement j) return null;
+        var list = j.TryGetProperty("damages", out var d) && d.ValueKind == JsonValueKind.Array
+            ? d.EnumerateArray().Select(x => new Damage(Str(x, "type") ?? "other", Str(x, "where") ?? "", Str(x, "severity") ?? "minor",
+                x.TryGetProperty("isNew", out var n) && n.ValueKind == JsonValueKind.True)).ToList() : new List<Damage>();
+        return new PhotoInspection(list, Str(j, "summary"),
+            j.TryGetProperty("acWorking", out var ac) && ac.ValueKind is JsonValueKind.True or JsonValueKind.False ? ac.GetBoolean() : null);
+    }
+
+    public record Cause(string Issue, string LikelyCause, string Fix);
+    public record VehicleAdvice(string Verdict, string Headline, List<string> Reasons, List<string> Patterns, List<Cause> Causes, List<string> InspectorChecks, string? FleetNote);
+    private static readonly Dictionary<string, JsonElement> AdviceSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["verdict","headline","reasons","patterns","causes","inspectorChecks","fleetNote"],"properties":{
+          "verdict":{"type":"string","enum":["keep","repair","watch","sell","replace"]},"headline":{"type":"string"},
+          "reasons":{"type":"array","items":{"type":"string"}},"patterns":{"type":"array","items":{"type":"string"}},
+          "causes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["issue","likelyCause","fix"],
+            "properties":{"issue":{"type":"string"},"likelyCause":{"type":"string"},"fix":{"type":"string"}}}},
+          "inspectorChecks":{"type":"array","items":{"type":"string"}},"fleetNote":{"type":["string","null"]}}}
+        """);
+
+    /// <summary>Advice on one vehicle from its costs, repairs and inspections, with known problems of that make and model
+    /// looked up online: keep / repair / watch / sell / replace, why, likely causes and what inspectors should check.</summary>
+    public async Task<VehicleAdvice?> VehicleAdviceAsync(string facts, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            You are Tarahum AI, advising the fleet manager of Tarahum Charity Foundation (UAE) on one vehicle. Use the facts below
+            and search online for known problems, recalls and typical repair costs of this exact make, model and year in the UAE.
+            - verdict: keep (fine), repair (fix a specific problem), watch (costs rising, check again), sell (repairs cost too much
+              against its value or it is unreliable), replace (sell and buy a better-suited vehicle)
+            - headline: one plain sentence for the manager
+            - reasons: 2-5 short reasons with numbers from the facts (cost per km, repairs against market value, repeats)
+            - patterns: repeated repairs, the same part replaced again, rising costs, damage that keeps coming back
+            - causes: for each problem seen, the likely cause for THIS model (from what you found online) and the fix
+            - inspectorChecks: 3-8 concrete things the next inspection should look at on this vehicle
+            - fleetNote: if the facts suggest the fleet needs another vehicle (very high use) or has one too many, say so; else null
+            Plain, short English. Return only the JSON.
+
+            FACTS:
+            {facts}
+            """;
+        var json = await AskAsync(prompt, AdviceSchema, webSearch: true, ct, []);
+        if (json is not JsonElement j) return null;
+        List<string> Arr(string n) => j.TryGetProperty(n, out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : new();
+        var causes = j.TryGetProperty("causes", out var c) && c.ValueKind == JsonValueKind.Array
+            ? c.EnumerateArray().Select(x => new Cause(Str(x, "issue") ?? "", Str(x, "likelyCause") ?? "", Str(x, "fix") ?? "")).ToList() : new List<Cause>();
+        return new VehicleAdvice(Str(j, "verdict") ?? "watch", Str(j, "headline") ?? "", Arr("reasons"), Arr("patterns"), causes, Arr("inspectorChecks"), Str(j, "fleetNote"));
+    }
+
     // ================================================================== v0.13.41: road fines
     public record FineRead(string? FineNo, string? DateTime, string? Place, string? Violation, decimal? AmountAed, int? BlackPoints, string? PlateNo, string? Source);
     private const string FinePrompt = """
