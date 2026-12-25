@@ -1,0 +1,235 @@
+// v0.16.1 (agreed with Faraz Moula, 25 Dec 2026): Vehicle care - bills read by Tarahum AI and filed to the right vehicle,
+// cost per vehicle, Tarahum AI advice, the weekly inspection (photos, damages, two signatures, PDF) and the weekly
+// preventive-maintenance checklist. Fleet vans and Tarahum cars. (c) 2026 Faraz Moula. All rights reserved.
+NAV.splice(NAV.findIndex((n) => n.id === 'fleet') + 1, 0, { id: 'care', label: 'Vehicle care', show: () => isFleetOffice() || !!S.me?.isVehicleInspector });
+ROUTES.care = pageCare;
+ICON.care = '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>';
+
+const KINDS = ['Service', 'Repair', 'Tyres', 'Accident', 'Registration', 'Insurance', 'Permit', 'Fine', 'Purchase', 'Other'];
+const VERDICT = { keep: ['good', 'Keep'], repair: ['warn', 'Repair'], watch: ['warn', 'Watch'], sell: ['bad', 'Sell'], replace: ['bad', 'Replace'] };
+const SIDE_AR = { Front: 'الأمام', Back: 'الخلف', Left: 'اليسار', Right: 'اليمين', AC: 'المكيف' };
+const aedN = (v) => (v == null ? '—' : 'AED ' + n0(v));
+
+async function pageCare(el, id, q) {
+  if (q.get('ins')) return careInspection(el, q.get('ins'));
+  if (q.get('check')) return careCheck(el, q.get('check'));
+  if (id) return careVehicle(el, id);
+  const tab = q.get('t') || 'vehicles';
+  const r = await api('/api/care/vehicles');
+  el.innerHTML = `<div class="page-head"><div><h1>${tr('Vehicle care')}</h1><div class="muted">${tr('Costs, bills, weekly inspections and checklists for the fleet vans and Tarahum cars')}</div></div></div>
+    <div class="tabs" style="margin-bottom:12px"><button data-t="vehicles" class="${tab === 'vehicles' ? 'active' : ''}">${tr('Vehicles')}</button>
+      ${r.office ? `<button data-t="bills" class="${tab === 'bills' ? 'active' : ''}">${tr('Upload bills')}${r.waiting ? ` <span class="chip warn">${r.waiting}</span>` : ''}</button>` : ''}</div>
+    <div id="careBox"></div>`;
+  $$('[data-t]', el).forEach((b) => b.onclick = () => (location.hash = '#/care?t=' + b.dataset.t));
+  const box = $('#careBox', el);
+  if (tab === 'bills') return careBills(box, r.vehicles);
+  const due = r.vehicles.filter((v) => v.inspectionDue || v.checkDue).length;
+  const max = Math.max(1, ...r.vehicles.map((v) => v.costs.total));
+  box.innerHTML = `${due ? `<div class="notice warn">${due} ${tr('vehicle(s) due for the weekly inspection or checklist')}</div>` : ''}
+    <div class="card"><h2>${tr('Cost per vehicle')} <span class="small muted">${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}</span></h2>
+    <div class="table-wrap"><table><thead><tr><th>${tr('Vehicle')}</th><th class="num">${tr('Total')}</th><th style="width:18%"></th><th class="num">${tr('Per km')}</th><th class="num">${tr('Fuel')}</th><th class="num">${tr('Repairs and service')}</th><th class="num">${tr('Renewals')}</th><th>${tr('Inspection')}</th><th>${tr('Checklist')}</th><th>${tr('Tarahum AI')}</th></tr></thead><tbody>
+    ${r.vehicles.sort((a, b) => b.costs.total - a.costs.total).map((v) => { const c = v.costs; const rep = c.maintenance + c.tyres + c.accident;
+      return `<tr class="click" data-v="${v.id}"><td><b>${esc(v.plate)}</b><div class="small muted">${esc(v.name)} · ${v.kind === 'car' ? tr('Tarahum car') : tr('Fleet van')}</div></td>
+        <td class="num"><b>${aedN(c.total)}</b></td><td><div class="ap-t"><i style="width:${c.total / max * 100}%;background:#4f46e5"></i></div></td><td class="num">${c.perKm != null ? c.perKm.toFixed(2) : '—'}</td>
+        <td class="num">${n0(c.fuel)}</td><td class="num">${n0(rep)}</td><td class="num">${n0(c.renewals)}</td>
+        <td>${v.inspectionDue ? `<span class="chip warn">${tr('Due')}</span>` : `<span class="chip ok">${fmtDate(v.lastInspection + 'T08:00:00Z')}</span>`}</td>
+        <td>${v.checkDue ? `<span class="chip warn">${tr('Due')}</span>` : `<span class="chip ok">${fmtDate(v.lastCheck + 'T08:00:00Z')}</span>`}${v.openIssues ? ` <span class="chip bad">${v.openIssues} ${tr('to fix')}</span>` : ''}</td>
+        <td>${v.advice ? `<span class="chip ${VERDICT[v.advice.verdict]?.[0] || 'info'}" title="${esc(v.advice.headline)}">${tr(VERDICT[v.advice.verdict]?.[1] || v.advice.verdict)}</span>` : '<span class="small muted">—</span>'}</td></tr>`; }).join('')}
+    </tbody></table></div></div>`;
+  $$('[data-v]', box).forEach((t) => t.onclick = () => (location.hash = '#/care/' + t.dataset.v));
+}
+
+// ---------------------------------------------------------------- bills: drop many, AI files them, a person confirms
+async function careBills(box, vehicles) {
+  const vOpt = (sel) => `<option value="">${tr('— choose the vehicle —')}</option>` + vehicles.map((v) => `<option value="${v.id}" ${v.id === sel ? 'selected' : ''}>${esc(v.plate)} · ${esc(v.name)}</option>`).join('');
+  box.innerHTML = `<div class="card"><h2>✦ ${tr('Upload bills, invoices and maintenance reports')}</h2>
+      <p class="small muted">${tr('Drop as many as you like: PDF, photos, Word or Excel. Tarahum AI reads each one, finds the vehicle by its plate and files it. Check and confirm below.')}</p>
+      <label class="drop" id="bDrop"><input type="file" id="bFiles" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx" hidden><b>${tr('Choose files')}</b> ${tr('or drop them here')}</label>
+      <div id="bOut" style="margin-top:10px"></div></div>
+    <div class="card"><h2>${tr('Waiting for a check')}</h2><div id="bWait"><div class="fx-loading"><span class="spin"></span></div></div></div>`;
+  const send = async (list) => {
+    if (!list.length) return;
+    const out = $('#bOut', box);
+    out.innerHTML = `<div class="notice"><span class="spin"></span> ${tr('Tarahum AI is reading')} ${list.length} ${tr('file(s)…')}</div>`;
+    const fd = new FormData(); [...list].forEach((f) => fd.append('files', f));
+    try {
+      const res = await api('/api/care/bills', { method: 'POST', form: fd });
+      out.innerHTML = `<ul class="pf-sum">${res.map((x) => `<li>${esc(x.file)}: ${x.ok ? (x.plate ? `<span class="chip ok">${esc(x.plate)}</span> ${esc(x.kind)} · ${esc(x.title || '')} · ${aedN(x.costAed)}` : `<span class="chip warn">${tr('vehicle not found')}</span> ${x.plateOnDocument ? esc(x.plateOnDocument) : ''}`) : `<span class="chip ${x.duplicate ? 'info' : 'bad'}">${esc(x.message)}</span>`}</li>`).join('')}</ul>`;
+    } catch (e) { out.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
+    loadWait();
+  };
+  $('#bFiles', box).onchange = (e) => send(e.target.files);
+  const drop = $('#bDrop', box);
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('on'); };
+  drop.ondragleave = () => drop.classList.remove('on');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('on'); send(e.dataTransfer.files); };
+  const loadWait = async () => {
+    const w = await api('/api/care/bills/waiting');
+    const el = $('#bWait', box);
+    if (!w.length) { el.innerHTML = `<div class="empty">${tr('Nothing waiting.')}</div>`; return; }
+    el.innerHTML = w.map((b) => `<div class="bill" data-b="${b.id}">
+        <div class="bill-g"><label>${tr('Vehicle')}<select data-f="vehicleId">${vOpt(b.vehicleId === '00000000-0000-0000-0000-000000000000' ? '' : b.vehicleId)}</select>${b.plateOnDocument ? `<small class="muted">${tr('on the document')}: ${esc(b.plateOnDocument)}</small>` : ''}</label>
+        <label>${tr('What')}<select data-f="kind">${KINDS.map((k) => `<option ${k === b.kind ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+        <label>${tr('Date')}<input type="date" data-f="date" value="${b.date}"></label>
+        <label>${tr('Cost (AED)')}<input type="number" step="0.01" data-f="costAed" value="${b.costAed ?? ''}"></label>
+        <label style="grid-column:1/-1">${tr('Title')}<input data-f="title" value="${esc(b.title)}"></label></div>
+        <div class="small muted">${esc(b.workshop || '')}${b.referenceNo ? ' · #' + esc(b.referenceNo) : ''}${b.odometerKm ? ` · ${n0(b.odometerKm)} km` : ''}${b.details ? ' · ' + esc(b.details) : ''}</div>
+        ${b.lines?.length ? `<div class="small" style="margin-top:4px">${b.lines.map((l) => `${esc(l.description)} <b>${l.amountAed != null ? n0(l.amountAed) : ''}</b> <span class="muted">(${esc(l.category)})</span>`).join(' · ')}</div>` : ''}
+        <div class="row" style="gap:6px;margin-top:8px"><button class="primary sm" data-a="ok">${tr('Confirm')}</button><button class="sm" data-a="file">${tr('View file')}</button><button class="sm danger" data-a="del">${tr('Remove')}</button></div></div>`).join('');
+    $$('[data-b]', el).forEach((card) => {
+      const id = card.dataset.b;
+      const val = (f) => $(`[data-f="${f}"]`, card).value;
+      $('[data-a="ok"]', card).onclick = (e) => runBusy(e.currentTarget, async () => {
+        await api(`/api/care/bills/${id}/confirm`, { method: 'POST', body: { vehicleId: val('vehicleId') || null, kind: val('kind'), date: val('date'), title: val('title'), costAed: val('costAed') === '' ? null : Number(val('costAed')) } });
+        toast(tr('Filed'), 'ok'); card.remove();
+      });
+      $('[data-a="file"]', card).onclick = () => openDocument(`/api/care/records/${id}/file`, tr('Bill'));
+      $('[data-a="del"]', card).onclick = async () => { if (!confirm(tr('Remove this upload?'))) return; await api(`/api/care/bills/${id}/confirm`, { method: 'POST', body: { remove: true } }); card.remove(); };
+    });
+  };
+  loadWait();
+}
+
+// ---------------------------------------------------------------- one vehicle
+async function careVehicle(el, id) {
+  const r = await api(`/api/care/vehicles/${id}`);
+  const v = r.vehicle, c = r.costsYear, a = r.advice;
+  const cats = Object.entries(c.byCategory || {}).sort((x, y) => y[1] - x[1]);
+  const catMax = Math.max(1, ...cats.map((x) => x[1]));
+  el.innerHTML = `<div class="page-head"><div><a href="#/care" class="small">‹ ${tr('Vehicle care')}</a><h1>${esc(v.plate)}</h1><div class="muted">${esc(v.name)}${v.year ? ' · ' + v.year : ''} · ${v.kind === 'car' ? tr('Tarahum car') : tr('Fleet van')}${v.km ? ` · ${n0(v.km)} km` : ''}</div></div><div class="spacer"></div>
+      <button class="primary" id="cvIns">📷 ${tr('New inspection')}</button><button id="cvChk">☑ ${tr('Weekly checklist')}</button></div>
+    <div class="tiles"><div class="tile hi"><div class="label">${tr('Cost, last 12 months')}</div><div class="value">${aedN(c.total)}</div><div class="sub">${c.perKm != null ? c.perKm.toFixed(2) + ' ' + tr('AED per km') : ''}</div></div>
+      <div class="tile"><div class="label">${tr('Fuel')}</div><div class="value">${aedN(c.fuel)}</div><div class="sub">${n0(c.km)} km</div></div>
+      <div class="tile"><div class="label">${tr('Repairs and service')}</div><div class="value">${aedN(c.maintenance + c.tyres + c.accident)}</div><div class="sub">${tr('tyres')} ${n0(c.tyres)} · ${tr('accident')} ${n0(c.accident)}</div></div>
+      <div class="tile"><div class="label">${tr('Renewals and fines')}</div><div class="value">${aedN(c.renewals + c.fines)}</div><div class="sub">${tr('since bought')}: ${aedN(r.costsAll.total)}</div></div></div>
+    <div class="card"><div class="row" style="justify-content:space-between"><h2>✦ ${tr('Tarahum AI advice')}</h2><button class="sm" id="cvAdv">${a ? tr('Ask again') : tr('Ask Tarahum AI')}</button></div><div id="cvAdvBox">${adviceHtml(a)}</div></div>
+    ${cats.length ? `<div class="card"><h2>${tr('Where the repair money went')}</h2><div class="ap-bars">${cats.map(([k, x]) => `<div class="ap-bar"><div class="ap-l"><b>${esc(tr(k))}</b></div><div class="ap-t"><i style="width:${x / catMax * 100}%;background:#4f46e5"></i></div><div class="ap-v"><b>${aedN(x)}</b></div><div class="ap-c"></div></div>`).join('')}</div></div>` : ''}
+    <div class="card"><h2>${tr('Weekly inspections')}</h2>${r.inspections.length ? `<div class="table-wrap"><table><tbody>${r.inspections.map((i) => `<tr><td>${fmtDate(i.date + 'T08:00:00Z')}</td>
+        <td>${i.status === 'Done' ? (i.newDamages ? `<span class="chip bad">${i.newDamages} ${tr('new damage')}</span>` : `<span class="chip ok">${tr('No new damage')}</span>`) : `<span class="chip warn">${tr('Not finished')}</span>`}</td>
+        <td class="small">${esc(i.aiSummary || '')}${i.usersBetween ? `<div class="muted">${tr('Used by')}: ${esc(i.usersBetween)}</div>` : ''}</td><td class="small">${esc([i.inspector1, i.inspector2].filter(Boolean).join(', '))}</td>
+        <td>${i.status === 'Done' ? `<a href="#" data-pdf="${i.id}">PDF</a>` : `<a href="#/care?ins=${i.id}">${tr('Continue')}</a>`}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No inspections yet.')}</div>`}</div>
+    <div class="card"><h2>${tr('Weekly checklist')}</h2>${r.checks.length ? r.checks.map((k) => `<div class="chk"><div class="row" style="justify-content:space-between"><b>${fmtDate(k.date + 'T08:00:00Z')}</b><span class="small muted">${esc([k.driver && tr('Driver') + ': ' + k.driver, k.inspector && tr('By') + ': ' + k.inspector].filter(Boolean).join(' · '))}</span></div>
+        <div class="chk-items">${k.items.map((it) => `<span class="chip ${it.ok ? 'ok' : it.fixedUtc ? 'info' : 'bad'}">${it.ok ? '✓' : it.fixedUtc ? '✓ ' + tr('fixed') : '✗'} ${esc(tr(it.label))}${it.note ? ' – ' + esc(it.note) : ''}${!it.ok && !it.fixedUtc ? ` <a href="#" data-fix="${k.id}|${it.key}">${tr('Mark fixed')}</a>` : ''}</span>`).join(' ')}</div>
+        ${k.correctiveAction ? `<div class="small"><b>${tr('Corrective action')}:</b> ${esc(k.correctiveAction)}</div>` : ''}</div>`).join('') : `<div class="empty">${tr('No checklist yet.')}</div>`}</div>
+    <div class="card"><h2>${tr('Bills and records')}</h2>${r.records.length ? `<div class="table-wrap"><table><tbody>${r.records.map((x) => `<tr><td>${fmtDate(x.date + 'T08:00:00Z')}</td><td><span class="chip info">${esc(x.kind)}</span>${x.confirmed ? '' : ` <span class="chip warn">${tr('to check')}</span>`}</td>
+        <td><b>${esc(x.title)}</b><div class="small muted">${esc(x.workshop || '')}${x.odometerKm ? ` · ${n0(x.odometerKm)} km` : ''}</div></td><td class="num">${aedN(x.costAed)}</td><td>${x.hasFile ? `<a href="#" data-file="${x.id}">${tr('File')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No bills yet. Upload them on the Vehicle care page.')}</div>`}</div>`;
+  $('#cvIns').onclick = (e) => runBusy(e.currentTarget, async () => { const x = await api('/api/care/inspections', { method: 'POST', body: { vehicleId: id, odometerKm: v.km || null } }); location.hash = '#/care?ins=' + x.id; });
+  $('#cvChk').onclick = () => (location.hash = `#/care?check=${id}`);
+  $('#cvAdv').onclick = (e) => runBusy(e.currentTarget, async () => { $('#cvAdvBox').innerHTML = `<div class="notice"><span class="spin"></span> ${tr('Tarahum AI is looking at the costs, repairs and known problems of this model…')}</div>`; $('#cvAdvBox').innerHTML = adviceHtml(await api(`/api/care/vehicles/${id}/advice`, { method: 'POST' })); });
+  $$('[data-pdf]', el).forEach((x) => x.onclick = (e) => { e.preventDefault(); openDocument(`/api/care/inspections/${x.dataset.pdf}/report?format=pdf`, tr('Vehicle inspection')); });
+  $$('[data-file]', el).forEach((x) => x.onclick = (e) => { e.preventDefault(); openDocument(`/api/care/records/${x.dataset.file}/file`, tr('Bill')); });
+  $$('[data-fix]', el).forEach((x) => x.onclick = async (e) => { e.preventDefault(); const [cid, key] = x.dataset.fix.split('|'); await api(`/api/care/checks/${cid}/fix/${key}`, { method: 'POST' }); toast(tr('Saved'), 'ok'); route(); });
+}
+
+function adviceHtml(a) {
+  if (!a) return `<div class="small muted">${tr('Tarahum AI looks at this vehicle\'s costs, repairs and inspections, searches online for known problems of the model, and says whether to keep, repair or sell it and what inspectors should check.')}</div>`;
+  const [cls, word] = VERDICT[a.verdict] || ['info', a.verdict];
+  return `<div class="adv"><span class="chip ${cls} big">${tr(word)}</span> <b>${esc(a.headline)}</b></div>
+    ${a.reasons?.length ? `<h4>${tr('Why')}</h4><ul class="pf-sum">${a.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${a.patterns?.length ? `<h4>${tr('Patterns found')}</h4><ul class="pf-sum">${a.patterns.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${a.causes?.length ? `<h4>${tr('Likely causes and fixes')}</h4><div class="table-wrap"><table><thead><tr><th>${tr('Problem')}</th><th>${tr('Likely cause')}</th><th>${tr('Fix')}</th></tr></thead><tbody>${a.causes.map((x) => `<tr><td>${esc(x.issue)}</td><td>${esc(x.likelyCause)}</td><td>${esc(x.fix)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${a.inspectorChecks?.length ? `<h4>${tr('What the next inspection should check')}</h4><ul class="pf-sum">${a.inspectorChecks.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${a.fleetNote ? `<div class="notice">${esc(a.fleetNote)}</div>` : ''}`;
+}
+
+// ---------------------------------------------------------------- the inspection (phone, iPad or computer)
+async function careInspection(el, id) {
+  const i = await api(`/api/care/inspections/${id}`);
+  const done = i.status === 'Done';
+  const bySide = (s) => i.photos.filter((p) => p.side === s);
+  const dmg = (p) => (p.damages || []).map((d, k) => `<label class="dmg ${d.isNew ? 'new' : ''}"><input type="checkbox" data-d="${p.id}|${k}" ${d.confirmed !== false ? 'checked' : ''} ${done ? 'disabled' : ''}>
+      <b>${esc(tr(d.type))}</b> – ${esc(d.where)} <span class="muted">(${esc(tr(d.severity))})</span>${d.isNew ? ` <span class="chip bad">${tr('NEW')}</span>` : ''}</label>`).join('') || `<div class="small muted">${tr('No damage found.')}</div>`;
+  el.innerHTML = `<div class="page-head"><div><a href="#/care/${i.vehicleId}" class="small">‹ ${esc(i.plate)}</a><h1>${tr('Vehicle inspection')} · ${esc(i.plate)}</h1><div class="muted">${done ? tr('Finished') : tr('Take a photo of each side and the AC. Tarahum AI marks the damage; untick anything that is not damage.')}</div></div></div>
+    <div class="card"><div class="form-grid">
+      <label>${tr('Inspection date')}<input type="date" id="iDate" value="${i.date}" ${done ? 'disabled' : ''}></label>
+      <label>${tr('Next inspection')}<input type="date" id="iNext" value="${i.next || ''}" ${done ? 'disabled' : ''}></label>
+      <label>${tr('Odometer (km)')}<input type="number" id="iOdo" value="${i.odometerKm ?? ''}" ${done ? 'disabled' : ''}></label>
+      <label>${tr('2nd inspector')}<select id="iIns2" ${done ? 'disabled' : ''}><option value="">—</option>${i.inspectors.filter((x) => x.id !== i.inspector1Id).map((x) => `<option value="${x.id}" ${x.id === i.inspector2Id ? 'selected' : ''}>${esc(x.fullName)}</option>`).join('')}</select></label>
+      <label style="grid-column:1/-1">${tr('Notes')}<textarea id="iNotes" rows="2" ${done ? 'disabled' : ''}>${esc(i.notes || '')}</textarea></label></div></div>
+    <div class="ins-grid">${i.sides.map((s) => `<div class="card ins-side"><h3>${tr(s === 'AC' ? 'AC' : s + ' side')}</h3>
+      ${bySide(s).map((p) => `<div class="ins-ph"><img data-ph="${p.id}" alt=""><div>${dmg(p)}${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}</div></div>`).join('')}
+      ${done ? '' : `<label class="drop sm"><input type="file" accept="image/*" capture="environment" data-side="${s}" hidden>📷 ${bySide(s).length ? tr('Add another photo') : tr('Take photo')}</label>`}</div>`).join('')}</div>
+    <div class="card"><h3>${tr('Vehicle Inspection & Damage Responsibility Declaration')}</h3><p class="small">${esc(i.declaration)}</p>
+      <div class="sig-grid">${[1, 2].map((n) => `<div><b>${n === 1 ? tr('1st inspected by') : tr('2nd inspected by')}:</b> ${esc((n === 1 ? i.inspector1 : i.inspector2) || '—')} ${(n === 1 ? i.signed1 : i.signed2) ? `<span class="chip ok">${tr('Signed')}</span>` : ''}
+        ${done ? '' : `<canvas class="sig" data-sig="${n}" width="500" height="160"></canvas><div class="row" style="gap:6px"><button class="sm" data-clear="${n}">${tr('Clear')}</button><button class="sm primary" data-save="${n}">${tr('Save signature')}</button></div>`}</div>`).join('')}</div></div>
+    ${done ? `<div class="card"><div class="notice ${i.newDamages ? 'warn' : ''}">${esc(i.aiSummary || '')}${i.usersBetween ? ` ${tr('Used since the last inspection by')}: ${esc(i.usersBetween)}` : ''}</div><button class="primary" id="iPdf">${tr('Open the PDF')}</button></div>`
+      : `<div class="row" style="gap:8px;margin-bottom:30px"><button class="primary" id="iFinish">${tr('Finish inspection')}</button><button class="danger" id="iDel">${tr('Delete')}</button></div>`}`;
+  $$('img[data-ph]', el).forEach(async (img) => { try { img.src = await photoUrl(`/api/care/photos/${img.dataset.ph}`); } catch { } });
+  $$('img[data-ph]', el).forEach((img) => img.onclick = () => openGallery(i.photos.map((p) => ({ src: `/api/care/photos/${p.id}`, cap: p.side })), i.photos.findIndex((p) => p.id === img.dataset.ph)));
+  if (done) { $('#iPdf').onclick = () => openDocument(`/api/care/inspections/${id}/report?format=pdf`, tr('Vehicle inspection')); return; }
+  const saveHead = () => api(`/api/care/inspections/${id}`, { method: 'PUT', body: { date: $('#iDate').value, nextDate: $('#iNext').value, odometerKm: $('#iOdo').value ? Number($('#iOdo').value) : null, notes: $('#iNotes').value, inspector2Id: $('#iIns2').value || null } }).catch(fail);
+  ['#iDate', '#iNext', '#iOdo', '#iNotes', '#iIns2'].forEach((s) => $(s).onchange = saveHead);
+  $$('input[data-side]', el).forEach((inp) => inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    const lab = inp.closest('label'); lab.innerHTML = `<span class="spin"></span> ${tr('Tarahum AI is checking the photo…')}`;
+    const fd = new FormData(); fd.append('side', inp.dataset.side); fd.append('file', await shrinkPhoto(f));
+    try { await api(`/api/care/inspections/${id}/photo`, { method: 'POST', form: fd }); } catch (e) { fail(e); }
+    route();
+  });
+  $$('[data-d]', el).forEach((cb) => cb.onchange = async () => {
+    const [pid] = cb.dataset.d.split('|');
+    const p = i.photos.find((x) => x.id === pid);
+    const list = (p.damages || []).map((d, k) => ({ ...d, confirmed: $(`[data-d="${pid}|${k}"]`, el).checked }));
+    await api(`/api/care/photos/${pid}`, { method: 'PUT', body: { damagesJson: JSON.stringify(list) } }).catch(fail);
+  });
+  // signatures drawn with a finger, stylus or mouse
+  $$('canvas.sig', el).forEach((cv) => {
+    const g = cv.getContext('2d'); g.lineWidth = 3; g.lineCap = 'round'; g.strokeStyle = '#0f172a';
+    let draw = false;
+    const pos = (e) => { const b = cv.getBoundingClientRect(); const t = e.touches ? e.touches[0] : e; return [(t.clientX - b.left) * cv.width / b.width, (t.clientY - b.top) * cv.height / b.height]; };
+    const start = (e) => { e.preventDefault(); draw = true; const [x, y] = pos(e); g.beginPath(); g.moveTo(x, y); cv.dataset.ink = '1'; };
+    const move = (e) => { if (!draw) return; e.preventDefault(); const [x, y] = pos(e); g.lineTo(x, y); g.stroke(); };
+    const end = () => { draw = false; };
+    cv.addEventListener('pointerdown', start); cv.addEventListener('pointermove', move); window.addEventListener('pointerup', end);
+    cv.style.touchAction = 'none';
+  });
+  $$('[data-clear]', el).forEach((b) => b.onclick = () => { const cv = $(`canvas[data-sig="${b.dataset.clear}"]`, el); cv.getContext('2d').clearRect(0, 0, cv.width, cv.height); cv.dataset.ink = ''; });
+  $$('[data-save]', el).forEach((b) => b.onclick = (e) => runBusy(e.currentTarget, async () => {
+    const n = +b.dataset.save; const cv = $(`canvas[data-sig="${n}"]`, el);
+    if (!cv.dataset.ink) { toast(tr('Please sign in the box.'), 'bad'); return; }
+    if (n === 2 && !$('#iIns2').value) { toast(tr('Choose the 2nd inspector first.'), 'bad'); return; }
+    await saveHead();
+    await api(`/api/care/inspections/${id}/sign`, { method: 'POST', body: { who: n, png: cv.toDataURL('image/png') } });
+    toast(tr('Signature saved'), 'ok'); route();
+  }));
+  $('#iFinish').onclick = (e) => runBusy(e.currentTarget, async () => { await saveHead(); const r = await api(`/api/care/inspections/${id}/finish`, { method: 'POST' }); toast(r.newDamages ? `${r.newDamages} ${tr('new damage – supervisors told')}` : tr('Inspection finished'), r.newDamages ? 'bad' : 'ok'); route(); });
+  $('#iDel').onclick = async () => { if (!confirm(tr('Delete this inspection?'))) return; await api(`/api/care/inspections/${id}`, { method: 'DELETE' }); location.hash = '#/care/' + i.vehicleId; };
+}
+
+/** Photos from phones are made smaller (long side 1600 px) before upload: faster and enough to see damage. */
+async function shrinkPhoto(file) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+    return new File([blob], 'photo.jpg', { type: 'image/jpeg' });
+  } catch { return file; }
+}
+
+// ---------------------------------------------------------------- the weekly checklist
+async function careCheck(el, vehicleId) {
+  const [f, r] = await Promise.all([api('/api/care/checks/form'), api(`/api/care/vehicles/${vehicleId}`)]);
+  const v = r.vehicle;
+  el.innerHTML = `<div class="page-head"><div><a href="#/care/${vehicleId}" class="small">‹ ${esc(v.plate)}</a><h1>${tr('Weekly checklist')} · ${esc(v.plate)}</h1><div class="muted">${tr('Preventive maintenance: tick each item. Anything not OK needs a corrective action and stays open until fixed.')}</div></div></div>
+    <div class="card"><div class="form-grid"><label>${tr('Date')}<input type="date" id="cDate" value="${new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)}"></label>
+      <label>${tr('Driver')}<select id="cDrv"><option value="">—</option>${f.drivers.map((d) => `<option value="${d.id}">${esc(d.fullName)}</option>`).join('')}</select></label></div>
+      <div class="chk-form">${f.items.map((it) => `<div class="chk-row" data-k="${it.key}"><b>${esc(LANG === 'ar' ? it.labelAr : it.label)}</b>
+        <div class="seg"><button class="on" data-ok="1">✓ ${tr('OK')}</button><button data-ok="0">✗ ${tr('Not OK')}</button></div>
+        <input placeholder="${esc(tr('Note (optional)'))}" data-note><label class="small"><input type="file" accept="image/*" capture="environment" data-photo hidden>📷 ${tr('Photo')}</label></div>`).join('')}</div>
+      <label style="display:block;margin-top:10px">${tr('Corrective action (if any)')}<textarea id="cAct" rows="2" style="width:100%"></textarea></label>
+      <div style="margin-top:10px"><button class="primary" id="cSave">${tr('Save checklist')}</button></div></div>`;
+  $$('.chk-row', el).forEach((row) => $$('[data-ok]', row).forEach((b) => b.onclick = () => { $$('[data-ok]', row).forEach((x) => x.classList.toggle('on', x === b)); row.classList.toggle('bad', b.dataset.ok === '0'); }));
+  $$('[data-photo]', el).forEach((p) => p.onchange = () => { p.closest('label').lastChild.textContent = ' ✓ ' + tr('photo added'); });
+  $('#cSave').onclick = (e) => runBusy(e.currentTarget, async () => {
+    const items = $$('.chk-row', el).map((row) => ({ key: row.dataset.k, ok: $('[data-ok].on', row).dataset.ok === '1', note: $('[data-note]', row).value || null }));
+    const res = await api('/api/care/checks', { method: 'POST', body: { vehicleId, date: $('#cDate').value, driverId: $('#cDrv').value || null, items, correctiveAction: $('#cAct').value || null } });
+    for (const row of $$('.chk-row', el)) {
+      const file = $('[data-photo]', row).files[0];
+      if (file) { const fd = new FormData(); fd.append('file', await shrinkPhoto(file)); await api(`/api/care/checks/${res.id}/photo/${row.dataset.k}`, { method: 'POST', form: fd }).catch(() => {}); }
+    }
+    toast(res.open ? `${res.open} ${tr('item(s) to fix – supervisors told')}` : tr('Checklist saved'), res.open ? 'bad' : 'ok');
+    location.hash = '#/care/' + vehicleId;
+  });
+}

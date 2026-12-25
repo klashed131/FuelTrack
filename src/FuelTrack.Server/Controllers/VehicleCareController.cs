@@ -1,0 +1,766 @@
+// v0.16.1 (agreed with Faraz Moula, 25 Dec 2026): vehicle care for the fleet vans and the Tarahum cars -
+//  - bills, invoices and maintenance reports dropped in any number: Tarahum AI reads them, finds the vehicle and files them
+//  - cost per vehicle (fuel, maintenance, renewals, fines) and Tarahum AI advice (keep / repair / watch / sell / replace,
+//    likely causes for that make and model found online, what the next inspection should check)
+//  - the weekly inspection (photos of each side and the AC, damages found by Tarahum AI, two signatures, declaration, PDF)
+//    with new damage alerts naming who had the vehicle in between
+//  - the weekly preventive-maintenance checklist with corrective actions that stay open until fixed
+// (c) 2026 Faraz Moula. All rights reserved.
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Auth;
+using FuelTrack.Server.Data;
+using FuelTrack.Server.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Controllers;
+
+[ApiController]
+[Authorize]
+[Route("api/care")]
+public class VehicleCareController(AppDbContext db, AiService ai, FileStorage files, AuditService audit, FleetVehicleService fleetVehicles,
+    IWebHostEnvironment env, ILogger<VehicleCareController> log) : ControllerBase
+{
+    public static readonly (string Key, string Label, string LabelAr)[] CheckItems =
+    {
+        ("toolbox", "Toolbox", "صندوق العدة"), ("extinguisher", "Fire extinguisher", "طفاية الحريق"), ("firstaid", "First aid kit", "حقيبة الإسعافات الأولية"),
+        ("triangle", "Warning triangle", "مثلث التحذير"), ("sticker", "Sticker", "الملصق"), ("cleaning", "Inside cleaning", "النظافة الداخلية"),
+    };
+    public static readonly string[] Sides = { "Front", "Back", "Left", "Right", "AC" };
+
+    private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
+    private bool IsOffice(Employee me) => me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
+    private bool CanCare(Employee me) => IsOffice(me) || me.IsVehicleInspector;
+    private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+    private static DateOnly? D(string? s) => DateOnly.TryParse(s, out var d) ? d : null;
+    private static string Norm(string? s) => new string((s ?? "").Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+
+    // ------------------------------------------------------------------ one list of vehicles: fleet vans + Tarahum cars
+    public record Ref(Guid Id, string Kind, string Plate, string Name, string? Make, string? Model, int? Year, double? Km, decimal? MarketValue, DateOnly? Acquired);
+
+    private async Task<List<Ref>> VehiclesAsync(CancellationToken ct)
+    {
+        var fleet = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).ToListAsync(ct);
+        var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).ToListAsync(ct);
+        return fleet.Select(v => new Ref(v.Id, "fleet", v.PlateNo, string.IsNullOrWhiteSpace(v.Name) ? v.Type : v.Name, v.Make, v.Model, v.Year, v.LastOdometerKm, v.MarketValueLowAed, v.AcquiredDate))
+            .Concat(cars.Select(c => new Ref(c.Id, "car", c.PlateNumber, $"{c.Make} {c.Model}".Trim(), c.Make, c.Model, c.Year, c.LastOdometerKm, null, null)))
+            .OrderBy(v => v.Plate).ToList();
+    }
+
+    /// <summary>Which vehicle a plate written on a document belongs to (the digits must match; letters and emirate help).</summary>
+    private static Ref? Match(List<Ref> all, string? plate)
+    {
+        var n = Norm(plate); if (n.Length < 3) return null;
+        var digits = new string(n.Where(char.IsDigit).ToArray());
+        var byDigits = all.Where(v => digits.Length >= 3 && new string(Norm(v.Plate).Where(char.IsDigit).ToArray()) == digits).ToList();
+        if (byDigits.Count == 1) return byDigits[0];
+        return byDigits.FirstOrDefault(v => n.EndsWith(Norm(v.Plate)) || Norm(v.Plate).EndsWith(n)) ?? all.FirstOrDefault(v => Norm(v.Plate) == n);
+    }
+
+    [HttpGet("vehicles")]
+    public async Task<IActionResult> List(CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var all = await VehiclesAsync(ct);
+        var ids = all.Select(v => v.Id).ToList();
+        var insp = await db.VehicleInspections.AsNoTracking().Where(i => ids.Contains(i.VehicleId) && i.Status == "Done").GroupBy(i => i.VehicleId)
+            .Select(g => new { g.Key, Last = g.Max(i => i.Date), Next = g.Max(i => i.NextDate) }).ToListAsync(ct);
+        var checks = await db.VehicleChecks.AsNoTracking().Where(c => ids.Contains(c.VehicleId)).GroupBy(c => c.VehicleId)
+            .Select(g => new { g.Key, Last = g.Max(c => c.Date), Next = g.Max(c => c.NextDate), Open = g.Sum(c => c.OpenIssues) }).ToListAsync(ct);
+        var from = Today().AddYears(-1).AddDays(1); var to = Today();
+        var rows = new List<object>();
+        foreach (var v in all)
+        {
+            var c = await CostsAsync(v, from, to, ct);
+            var i = insp.FirstOrDefault(x => x.Key == v.Id); var k = checks.FirstOrDefault(x => x.Key == v.Id);
+            rows.Add(new
+            {
+                v.Id, v.Kind, v.Plate, v.Name, v.Make, v.Model, v.Year, costs = c,
+                lastInspection = i?.Last.ToString("yyyy-MM-dd"), nextInspection = (i?.Next ?? i?.Last.AddDays(7))?.ToString("yyyy-MM-dd"),
+                inspectionDue = i is null || (i.Next ?? i.Last.AddDays(7)) <= Today(),
+                lastCheck = k?.Last.ToString("yyyy-MM-dd"), nextCheck = (k?.Next ?? k?.Last.AddDays(7))?.ToString("yyyy-MM-dd"),
+                checkDue = k is null || (k.Next ?? k.Last.AddDays(7)) <= Today(), openIssues = k?.Open ?? 0,
+                advice = await AdviceCachedAsync(v.Id, ct) is { } a ? new { a.Verdict, a.Headline } : null,
+            });
+        }
+        var waiting = await db.FleetVehicleRecords.AsNoTracking().CountAsync(r => !r.Confirmed && r.FileHash != null, ct);
+        return Ok(new { from = from.ToString("yyyy-MM-dd"), to = to.ToString("yyyy-MM-dd"), vehicles = rows, waiting, inspector = CanCare(me), office = IsOffice(me) });
+    }
+
+    // ------------------------------------------------------------------ costs (last 12 months unless asked)
+    public record CostLine(decimal Fuel, decimal Maintenance, decimal Tyres, decimal Accident, decimal Renewals, decimal Fines, decimal Other, double Km, decimal Total, decimal? PerKm, Dictionary<string, decimal> ByCategory);
+
+    private async Task<CostLine> CostsAsync(Ref v, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var recs = await db.FleetVehicleRecords.AsNoTracking().Where(r => r.VehicleId == v.Id && r.Confirmed && r.Date >= from && r.Date <= to && r.CostAed != null).ToListAsync(ct);
+        decimal fuel; double km;
+        if (v.Kind == "fleet")
+        {
+            var fv = await db.FleetVehicles.AsNoTracking().FirstAsync(x => x.Id == v.Id, ct);
+            var c = await fleetVehicles.CostsAsync(fv, from, to, ct);
+            fuel = c.Fuel; km = c.Km;
+        }
+        else
+        {
+            var fu = from.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = to.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
+            var trips = await db.Trips.AsNoTracking().Where(t => t.VehicleId == v.Id && t.StartUtc >= fu && t.StartUtc < tu && t.Status != TripStatus.Cancelled)
+                .Select(t => new { t.EstimatedCostAed, t.FinalDistanceKm }).ToListAsync(ct);
+            fuel = trips.Sum(t => t.EstimatedCostAed ?? 0); km = trips.Sum(t => t.FinalDistanceKm ?? 0);
+        }
+        decimal Sum(params VehicleRecordKind[] k) => recs.Where(r => k.Contains(r.Kind)).Sum(r => r.CostAed ?? 0);
+        var maint = Sum(VehicleRecordKind.Service, VehicleRecordKind.Repair); var tyres = Sum(VehicleRecordKind.Tyres); var acc = Sum(VehicleRecordKind.Accident);
+        var ren = Sum(VehicleRecordKind.Registration, VehicleRecordKind.Insurance, VehicleRecordKind.Permit); var fines = Sum(VehicleRecordKind.Fine);
+        var other = Sum(VehicleRecordKind.Other, VehicleRecordKind.Purchase);
+        var total = fuel + maint + tyres + acc + ren + fines + other;
+        // parts of the bills by category (from what Tarahum AI read on each line)
+        var cats = new Dictionary<string, decimal>();
+        foreach (var r in recs.Where(r => r.AiJson != null))
+            try
+            {
+                var b = JsonSerializer.Deserialize<AiService.BillRead>(r.AiJson!);
+                foreach (var l in b?.Lines ?? new()) if (l.AmountAed is decimal a) cats[l.Category] = cats.GetValueOrDefault(l.Category) + a;
+            }
+            catch { }
+        return new CostLine(Math.Round(fuel), Math.Round(maint), Math.Round(tyres), Math.Round(acc), Math.Round(ren), Math.Round(fines), Math.Round(other),
+            Math.Round(km), Math.Round(total), km > 0 ? Math.Round(total / (decimal)km, 2) : null, cats.ToDictionary(x => x.Key, x => Math.Round(x.Value)));
+    }
+
+    // ------------------------------------------------------------------ bills dropped in any number
+    private static string? TextOf(byte[] bytes, string ext)
+    {
+        try
+        {
+            using var zip = new ZipArchive(new MemoryStream(bytes));
+            if (ext == ".docx")
+            {
+                var e = zip.GetEntry("word/document.xml"); if (e is null) return null;
+                using var r = new StreamReader(e.Open());
+                var xml = r.ReadToEnd().Replace("</w:p>", "\n").Replace("<w:tab/>", "\t");
+                return WebUtility.HtmlDecode(Regex.Replace(xml, "<[^>]+>", ""));
+            }
+            if (ext == ".xlsx")
+            {
+                var shared = new List<string>();
+                if (zip.GetEntry("xl/sharedStrings.xml") is { } ss)
+                {
+                    using var r = new StreamReader(ss.Open());
+                    foreach (Match m in Regex.Matches(r.ReadToEnd(), "<si>(.*?)</si>", RegexOptions.Singleline))
+                        shared.Add(WebUtility.HtmlDecode(Regex.Replace(m.Groups[1].Value, "<[^>]+>", "")));
+                }
+                var sb = new StringBuilder();
+                foreach (var sh in zip.Entries.Where(x => x.FullName.StartsWith("xl/worksheets/sheet")))
+                {
+                    using var r = new StreamReader(sh.Open());
+                    foreach (Match row in Regex.Matches(r.ReadToEnd(), "<row[^>]*>(.*?)</row>", RegexOptions.Singleline))
+                    {
+                        var cells = new List<string>();
+                        foreach (Match c in Regex.Matches(row.Groups[1].Value, "<c([^>]*)>(.*?)</c>", RegexOptions.Singleline))
+                        {
+                            var v = Regex.Match(c.Groups[2].Value, "<v>(.*?)</v>").Groups[1].Value;
+                            if (c.Groups[1].Value.Contains("t=\"s\"") && int.TryParse(v, out var si) && si < shared.Count) v = shared[si];
+                            else if (c.Groups[2].Value.Contains("<is>")) v = Regex.Replace(c.Groups[2].Value, "<[^>]+>", "");
+                            if (v.Length > 0) cells.Add(WebUtility.HtmlDecode(v));
+                        }
+                        if (cells.Count > 0) sb.AppendLine(string.Join(" | ", cells));
+                    }
+                }
+                return sb.ToString();
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    [HttpPost("bills")]
+    [RequestSizeLimit(150_000_000)]
+    public async Task<IActionResult> Bills([FromForm(Name = "files")] List<IFormFile> uploads, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        if (uploads.Count == 0) return BadRequest(new { message = "Choose one or more files." });
+        var all = await VehiclesAsync(ct);
+        var plates = all.Select(v => v.Plate).ToList();
+        var results = new List<object>();
+        foreach (var file in uploads.Take(40))
+        {
+            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            var mime = ext switch { ".pdf" => "application/pdf", ".png" => "image/png", ".webp" => "image/webp", ".jpg" or ".jpeg" => "image/jpeg", _ => "" };
+            if (mime.Length == 0 && ext is not (".docx" or ".xlsx")) { results.Add(new { file = file.FileName, ok = false, message = "Use PDF, a photo, Word (.docx) or Excel (.xlsx)." }); continue; }
+            using var ms = new MemoryStream();
+            await file.CopyToAsync(ms, ct);
+            var bytes = ms.ToArray();
+            var hash = Convert.ToHexString(SHA256.HashData(bytes))[..32];
+            var dup = await db.FleetVehicleRecords.AsNoTracking().FirstOrDefaultAsync(r => r.FileHash == hash, ct);
+            if (dup is not null) { results.Add(new { file = file.FileName, ok = false, duplicate = true, message = "This file was uploaded before." }); continue; }
+            var text = mime.Length == 0 ? TextOf(bytes, ext) : null;
+            var read = await ai.ReadBillAsync(mime.Length > 0 ? bytes : null, mime.Length > 0 ? mime : null, text, plates, ct);
+            var v = Match(all, read?.PlateNo);
+            // the same invoice number from the same supplier already filed (a second copy or a photo of it)
+            if (read?.InvoiceNo is string inv && inv.Length >= 3 && await db.FleetVehicleRecords.AsNoTracking().AnyAsync(r => r.ReferenceNo == inv && r.Workshop == read.Supplier, ct))
+            { results.Add(new { file = file.FileName, ok = false, duplicate = true, message = $"Invoice {inv} from {read.Supplier} is already filed." }); continue; }
+            var rec = new FleetVehicleRecord
+            {
+                VehicleId = v?.Id ?? Guid.Empty, VehicleKind = v?.Kind ?? "fleet", CreatedById = me.Id, Confirmed = false, FileHash = hash, PlateOnDocument = read?.PlateNo,
+                Kind = Enum.TryParse<VehicleRecordKind>(read?.Kind, true, out var k) ? k : VehicleRecordKind.Other,
+                Date = D(read?.Date) ?? Today(), Title = (read?.Title ?? Path.GetFileNameWithoutExtension(file.FileName)) is var t && t.Length > 200 ? t[..200] : t,
+                Details = read?.Notes, Workshop = read?.Supplier, CostAed = read?.TotalAed ?? (read?.Lines.Where(l => l.AmountAed != null).Sum(l => l.AmountAed) is decimal s && s > 0 ? s : null),
+                OdometerKm = read?.OdometerKm, ReferenceNo = read?.InvoiceNo, ExpiryDate = D(read?.ExpiryDate),
+                AiJson = read is null ? null : JsonSerializer.Serialize(read), DocumentName = file.FileName,
+            };
+            var rel = Path.Combine((v?.Id ?? Guid.Empty).ToString("N"), rec.Id.ToString("N") + ext);
+            var full = files.Under("documents", "vehicles", rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            await System.IO.File.WriteAllBytesAsync(full, bytes, ct);
+            rec.DocumentPath = rel;
+            db.FleetVehicleRecords.Add(rec);
+            audit.Log(me.Id, "VehicleBillUploaded", nameof(FleetVehicleRecord), rec.Id, $"{file.FileName} -> {v?.Plate ?? "not matched"}");
+            await db.SaveChangesAsync(ct);
+            results.Add(new { file = file.FileName, ok = true, read = read is not null, rec.Id, vehicleId = v?.Id, plate = v?.Plate, plateOnDocument = read?.PlateNo,
+                kind = rec.Kind.ToString(), rec.Title, date = rec.Date.ToString("yyyy-MM-dd"), costAed = rec.CostAed, supplier = rec.Workshop });
+        }
+        return Ok(results);
+    }
+
+    /// <summary>Bills waiting for a person to check them (and the ones whose vehicle could not be found).</summary>
+    [HttpGet("bills/waiting")]
+    public async Task<IActionResult> Waiting(CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var all = (await VehiclesAsync(ct)).ToDictionary(v => v.Id);
+        var recs = await db.FleetVehicleRecords.AsNoTracking().Where(r => !r.Confirmed && r.FileHash != null).OrderByDescending(r => r.CreatedUtc).Take(200).ToListAsync(ct);
+        return Ok(recs.Select(r => new
+        {
+            r.Id, r.VehicleId, plate = all.GetValueOrDefault(r.VehicleId)?.Plate, r.PlateOnDocument, kind = r.Kind.ToString(), date = r.Date.ToString("yyyy-MM-dd"), r.Title,
+            r.Workshop, r.CostAed, r.OdometerKm, r.ReferenceNo, r.Details, r.DocumentName,
+            lines = r.AiJson is null ? null : (JsonSerializer.Deserialize<AiService.BillRead>(r.AiJson)?.Lines),
+        }));
+    }
+
+    public record Confirm(Guid? VehicleId, string? Kind, string? Date, string? Title, decimal? CostAed, double? OdometerKm, bool? Remove);
+
+    [HttpPost("bills/{id:guid}/confirm")]
+    public async Task<IActionResult> ConfirmBill(Guid id, Confirm r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var rec = await db.FleetVehicleRecords.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (rec is null) return NotFound();
+        if (r.Remove == true) { db.FleetVehicleRecords.Remove(rec); await db.SaveChangesAsync(ct); return NoContent(); }
+        var all = await VehiclesAsync(ct);
+        if (r.VehicleId is Guid vid) { var v = all.FirstOrDefault(x => x.Id == vid); if (v is null) return BadRequest(new { message = "Vehicle not found." }); rec.VehicleId = v.Id; rec.VehicleKind = v.Kind; }
+        if (rec.VehicleId == Guid.Empty) return BadRequest(new { message = "Choose the vehicle first." });
+        if (Enum.TryParse<VehicleRecordKind>(r.Kind, true, out var k)) rec.Kind = k;
+        if (D(r.Date) is DateOnly d) rec.Date = d;
+        if (!string.IsNullOrWhiteSpace(r.Title)) rec.Title = r.Title.Trim();
+        if (r.CostAed is decimal c) rec.CostAed = c;
+        if (r.OdometerKm is double o) rec.OdometerKm = o;
+        rec.Confirmed = true; rec.UpdatedUtc = DateTime.UtcNow;
+        if (rec.VehicleKind == "fleet" && await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == rec.VehicleId, ct) is { } fv) FleetVehicleService.ApplyRecord(fv, rec);
+        audit.Log(me.Id, "VehicleBillConfirmed", nameof(FleetVehicleRecord), rec.Id, $"{rec.Kind} {rec.Title} {rec.CostAed}");
+        await db.SaveChangesAsync(ct);
+        await db.AppSettings.Where(x => x.Key == "Veh.Advice." + rec.VehicleId).ExecuteDeleteAsync(ct);   // costs changed: advice is made again
+        return NoContent();
+    }
+
+    [HttpGet("records/{id:guid}/file")]
+    public async Task<IActionResult> RecordFile(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var rec = await db.FleetVehicleRecords.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (rec?.DocumentPath is null) return NotFound();
+        var full = files.Under("documents", "vehicles", rec.DocumentPath);
+        if (!System.IO.File.Exists(full)) return NotFound();
+        var ext = Path.GetExtension(full).ToLowerInvariant();
+        var type = ext switch { ".pdf" => "application/pdf", ".png" => "image/png", ".webp" => "image/webp", ".jpg" or ".jpeg" => "image/jpeg",
+            ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", _ => "application/octet-stream" };
+        return PhysicalFile(full, type, rec.DocumentName ?? Path.GetFileName(full));
+    }
+
+    // ------------------------------------------------------------------ one vehicle: costs, bills, inspections, checks, advice
+    [HttpGet("vehicles/{id:guid}")]
+    public async Task<IActionResult> Vehicle(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var v = (await VehiclesAsync(ct)).FirstOrDefault(x => x.Id == id);
+        if (v is null) return NotFound();
+        var to = Today();
+        var year = await CostsAsync(v, to.AddYears(-1).AddDays(1), to, ct);
+        var all = await CostsAsync(v, v.Acquired ?? to.AddYears(-10), to, ct);
+        var recs = await db.FleetVehicleRecords.AsNoTracking().Where(r => r.VehicleId == id).OrderByDescending(r => r.Date).Take(300).ToListAsync(ct);
+        var insp = await db.VehicleInspections.AsNoTracking().Where(i => i.VehicleId == id).OrderByDescending(i => i.Date).Take(60).ToListAsync(ct);
+        var checks = await db.VehicleChecks.AsNoTracking().Where(c => c.VehicleId == id).OrderByDescending(c => c.Date).Take(60).ToListAsync(ct);
+        var names = await Names(insp.SelectMany(i => new[] { i.Inspector1Id, i.Inspector2Id }).Concat(checks.SelectMany(c => new[] { c.DriverId, c.InspectorId })), ct);
+        return Ok(new
+        {
+            vehicle = v, costsYear = year, costsAll = all,
+            records = recs.Select(r => new { r.Id, kind = r.Kind.ToString(), date = r.Date.ToString("yyyy-MM-dd"), r.Title, r.Workshop, r.CostAed, r.OdometerKm, r.Confirmed, hasFile = r.DocumentPath != null, r.Details }),
+            inspections = insp.Select(i => new { i.Id, date = i.Date.ToString("yyyy-MM-dd"), next = i.NextDate?.ToString("yyyy-MM-dd"), i.Status, i.NewDamages, i.AiSummary,
+                inspector1 = i.Inspector1Id is Guid a ? names.GetValueOrDefault(a) : null, inspector2 = i.Inspector2Id is Guid b ? names.GetValueOrDefault(b) : null, i.UsersBetween }),
+            checks = checks.Select(c => new { c.Id, date = c.Date.ToString("yyyy-MM-dd"), next = c.NextDate?.ToString("yyyy-MM-dd"), c.OpenIssues, c.CorrectiveAction,
+                driver = c.DriverId is Guid a ? names.GetValueOrDefault(a) : null, inspector = c.InspectorId is Guid b ? names.GetValueOrDefault(b) : null, items = JsonDocument.Parse(c.ItemsJson).RootElement }),
+            advice = await AdviceCachedAsync(id, ct),
+        });
+    }
+
+    private async Task<Dictionary<Guid, string>> Names(IEnumerable<Guid?> ids, CancellationToken ct)
+    {
+        var l = ids.Where(x => x != null).Select(x => x!.Value).Distinct().ToList();
+        return await db.Employees.AsNoTracking().Where(e => l.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+    }
+
+    private async Task<AiService.VehicleAdvice?> AdviceCachedAsync(Guid id, CancellationToken ct)
+    {
+        var s = await db.AppSettings.AsNoTracking().Where(x => x.Key == "Veh.Advice." + id).Select(x => x.Value).FirstOrDefaultAsync(ct);
+        try { return s is null ? null : JsonSerializer.Deserialize<AiService.VehicleAdvice>(s); } catch { return null; }
+    }
+
+    [HttpPost("vehicles/{id:guid}/advice")]
+    public async Task<IActionResult> Advice(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var all = await VehiclesAsync(ct);
+        var v = all.FirstOrDefault(x => x.Id == id);
+        if (v is null) return NotFound();
+        var to = Today();
+        var year = await CostsAsync(v, to.AddYears(-1).AddDays(1), to, ct);
+        // the fleet average for comparison
+        var others = new List<CostLine>();
+        foreach (var o in all.Where(x => x.Kind == v.Kind && x.Id != v.Id).Take(30)) others.Add(await CostsAsync(o, to.AddYears(-1).AddDays(1), to, ct));
+        var avgPerKm = others.Where(o => o.PerKm != null).Select(o => o.PerKm!.Value).DefaultIfEmpty().Average();
+        var recs = await db.FleetVehicleRecords.AsNoTracking().Where(r => r.VehicleId == id && r.Confirmed).OrderByDescending(r => r.Date).Take(60).ToListAsync(ct);
+        var insp = await db.VehicleInspections.AsNoTracking().Where(i => i.VehicleId == id && i.Status == "Done").OrderByDescending(i => i.Date).Take(6).ToListAsync(ct);
+        var checks = await db.VehicleChecks.AsNoTracking().Where(c => c.VehicleId == id).OrderByDescending(c => c.Date).Take(6).ToListAsync(ct);
+        var sb = new StringBuilder();
+        sb.AppendLine($"Vehicle: {v.Plate}, {v.Make} {v.Model} {v.Year}, {(v.Kind == "fleet" ? "collection van/pickup" : "Tarahum staff car")}; odometer {v.Km:0} km; market value {(v.MarketValue is decimal mv ? $"about AED {mv:N0}" : "unknown")}.");
+        sb.AppendLine($"Last 12 months: total AED {year.Total:N0} (fuel {year.Fuel:N0}, service+repairs {year.Maintenance:N0}, tyres {year.Tyres:N0}, accident {year.Accident:N0}, renewals {year.Renewals:N0}, fines {year.Fines:N0}); {year.Km:N0} km; cost per km {year.PerKm?.ToString("0.00") ?? "-"} AED (similar vehicles average {avgPerKm:0.00}).");
+        if (year.ByCategory.Count > 0) sb.AppendLine("Bill parts by category: " + string.Join(", ", year.ByCategory.OrderByDescending(x => x.Value).Select(x => $"{x.Key} AED {x.Value:N0}")));
+        sb.AppendLine("Maintenance records (newest first):");
+        foreach (var r in recs) sb.AppendLine($"- {r.Date:yyyy-MM-dd} {r.Kind}: {r.Title}{(r.CostAed is decimal c ? $", AED {c:N0}" : "")}{(r.OdometerKm is double o ? $", at {o:0} km" : "")}{(string.IsNullOrWhiteSpace(r.Details) ? "" : " - " + (r.Details.Length > 200 ? r.Details[..200] : r.Details))}");
+        foreach (var i in insp) sb.AppendLine($"- Inspection {i.Date:yyyy-MM-dd}: {i.AiSummary} ({i.NewDamages} new damages)");
+        foreach (var c in checks.Where(c => c.OpenIssues > 0)) sb.AppendLine($"- Checklist {c.Date:yyyy-MM-dd}: {c.OpenIssues} items not OK. {c.CorrectiveAction}");
+        var a = await ai.VehicleAdviceAsync(sb.ToString(), ct);
+        if (a is null) return StatusCode(503, new { message = "Tarahum AI could not answer right now. Try again in a minute." });
+        var key = "Veh.Advice." + id;
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == key, ct);
+        var json = JsonSerializer.Serialize(a);
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = key, Value = json }); else row.Value = json;
+        await db.SaveChangesAsync(ct);
+        return Ok(a);
+    }
+
+    // ------------------------------------------------------------------ the weekly inspection
+    public record NewInspection(Guid VehicleId, string? Date, double? OdometerKm);
+
+    [HttpPost("inspections")]
+    public async Task<IActionResult> StartInspection(NewInspection r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var v = (await VehiclesAsync(ct)).FirstOrDefault(x => x.Id == r.VehicleId);
+        if (v is null) return NotFound();
+        var date = D(r.Date) ?? Today();
+        var ins = new VehicleInspection { VehicleId = v.Id, VehicleKind = v.Kind, Plate = v.Plate, Date = date, NextDate = date.AddDays(7), OdometerKm = r.OdometerKm, Inspector1Id = me.Id };
+        db.VehicleInspections.Add(ins);
+        await db.SaveChangesAsync(ct);
+        return Ok(new { ins.Id });
+    }
+
+    [HttpGet("inspections/{id:guid}")]
+    public async Task<IActionResult> Inspection(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var i = await db.VehicleInspections.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (i is null) return NotFound();
+        var photos = await db.InspectionPhotos.AsNoTracking().Where(p => p.InspectionId == id).OrderBy(p => p.CreatedUtc).ToListAsync(ct);
+        var names = await Names(new[] { i.Inspector1Id, i.Inspector2Id }, ct);
+        var inspectors = await db.Employees.AsNoTracking().Where(e => e.IsActive && (e.IsVehicleInspector || e.FleetRole == FleetRole.Supervisor)).OrderBy(e => e.FullName).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
+        return Ok(new
+        {
+            i.Id, i.VehicleId, i.Plate, date = i.Date.ToString("yyyy-MM-dd"), next = i.NextDate?.ToString("yyyy-MM-dd"), i.OdometerKm, i.Notes, i.Status, i.NewDamages, i.AiSummary, i.UsersBetween,
+            i.Inspector1Id, inspector1 = i.Inspector1Id is Guid a ? names.GetValueOrDefault(a) : null, signed1 = i.Inspector1Sign != null,
+            i.Inspector2Id, inspector2 = i.Inspector2Id is Guid b ? names.GetValueOrDefault(b) : null, signed2 = i.Inspector2Sign != null,
+            photos = photos.Select(p => new { p.Id, p.Side, p.Note, damages = p.DamagesJson is null ? (JsonElement?)null : JsonDocument.Parse(p.DamagesJson).RootElement }),
+            inspectors, sides = Sides, declaration = Declaration,
+        });
+    }
+
+    public const string Declaration = "This inspection report records the existing dents, scratches and damages shown in the pictures and listed in the report. " +
+        "Any company vehicle used for official company work must be returned in the same condition. If any additional damage is found other than the damages " +
+        "already recorded in this report, the person using the vehicle will be held responsible.";
+
+    [HttpPost("inspections/{id:guid}/photo")]
+    [RequestSizeLimit(40_000_000)]
+    public async Task<IActionResult> InspectionPhotoUpload(Guid id, [FromForm] string side, IFormFile file, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var i = await db.VehicleInspections.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (i is null) return NotFound();
+        if (i.Status == "Done") return BadRequest(new { message = "This inspection is finished." });
+        using var ms = new MemoryStream();
+        await file.CopyToAsync(ms, ct);
+        var bytes = ms.ToArray();
+        var p = new InspectionPhoto { InspectionId = id, Side = Sides.Contains(side) ? side : "Other" };
+        var rel = Path.Combine(i.VehicleId.ToString("N"), id.ToString("N"), p.Id.ToString("N") + ".jpg");
+        var full = files.Under("documents", "inspections", rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        await System.IO.File.WriteAllBytesAsync(full, bytes, ct);
+        p.PhotoPath = rel;
+        // the same side at the last finished inspection, to find new damage
+        var prevIns = await db.VehicleInspections.AsNoTracking().Where(x => x.VehicleId == i.VehicleId && x.Status == "Done" && x.Id != id).OrderByDescending(x => x.Date).FirstOrDefaultAsync(ct);
+        byte[]? prev = null;
+        if (prevIns is not null && await db.InspectionPhotos.AsNoTracking().Where(x => x.InspectionId == prevIns.Id && x.Side == p.Side).OrderByDescending(x => x.CreatedUtc).FirstOrDefaultAsync(ct) is { } pp
+            && System.IO.File.Exists(files.Under("documents", "inspections", pp.PhotoPath)))
+            prev = await System.IO.File.ReadAllBytesAsync(files.Under("documents", "inspections", pp.PhotoPath), ct);
+        var v = (await VehiclesAsync(ct)).FirstOrDefault(x => x.Id == i.VehicleId);
+        var res = await ai.InspectPhotoAsync(bytes, p.Side, $"{v?.Make} {v?.Model} {v?.Year} ({i.Plate})", prev, ct);
+        if (res is not null)
+        {
+            p.DamagesJson = JsonSerializer.Serialize(res.Damages.Select(d => new { type = d.Type, where = d.Where, severity = d.Severity, isNew = d.IsNew && prev != null, confirmed = true }));
+            p.Note = res.Summary + (res.AcWorking == false ? " AC does not seem to be working." : "");
+        }
+        db.InspectionPhotos.Add(p);
+        await db.SaveChangesAsync(ct);
+        return Ok(new { p.Id, p.Side, p.Note, damages = p.DamagesJson is null ? (JsonElement?)null : JsonDocument.Parse(p.DamagesJson).RootElement, ai = res is not null, compared = prev != null });
+    }
+
+    [HttpGet("photos/{id:guid}")]
+    public async Task<IActionResult> InspectionPhotoFile(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var p = await db.InspectionPhotos.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (p is null) return NotFound();
+        var full = files.Under("documents", "inspections", p.PhotoPath);
+        return System.IO.File.Exists(full) ? PhysicalFile(full, "image/jpeg") : NotFound();
+    }
+
+    public record PhotoEdit(string? DamagesJson, string? Note, bool? Remove);
+    [HttpPut("photos/{id:guid}")]
+    public async Task<IActionResult> EditPhoto(Guid id, PhotoEdit r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var p = await db.InspectionPhotos.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (p is null) return NotFound();
+        if (r.Remove == true) db.InspectionPhotos.Remove(p);
+        else
+        {
+            if (r.DamagesJson is not null) { try { JsonDocument.Parse(r.DamagesJson); p.DamagesJson = r.DamagesJson; } catch { return BadRequest(new { message = "Damages list not valid." }); } }
+            if (r.Note is not null) p.Note = r.Note.Trim();
+        }
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    public record InspectionEdit(string? Date, string? NextDate, double? OdometerKm, string? Notes, Guid? Inspector2Id);
+    [HttpPut("inspections/{id:guid}")]
+    public async Task<IActionResult> EditInspection(Guid id, InspectionEdit r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var i = await db.VehicleInspections.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (i is null) return NotFound();
+        if (D(r.Date) is DateOnly d) i.Date = d;
+        if (D(r.NextDate) is DateOnly n) i.NextDate = n;
+        if (r.OdometerKm is double o) i.OdometerKm = o;
+        if (r.Notes is not null) i.Notes = r.Notes.Trim();
+        if (r.Inspector2Id is Guid i2 && i2 != i.Inspector2Id) { i.Inspector2Id = i2; i.Inspector2Sign = null; i.Inspector2SignedUtc = null; }
+        i.UpdatedUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    public record Sign(int Who, string Png);
+    /// <summary>A signature drawn on the screen (who = 1 or 2). The inspector signs on his own device or hands it over.</summary>
+    [HttpPost("inspections/{id:guid}/sign")]
+    public async Task<IActionResult> SignInspection(Guid id, Sign r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var i = await db.VehicleInspections.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (i is null) return NotFound();
+        var b64 = r.Png.Contains(',') ? r.Png[(r.Png.IndexOf(',') + 1)..] : r.Png;
+        byte[] png; try { png = Convert.FromBase64String(b64); } catch { return BadRequest(new { message = "Signature not readable." }); }
+        if (png.Length < 200 || png.Length > 2_000_000) return BadRequest(new { message = "Please sign in the box." });
+        var rel = Path.Combine(i.VehicleId.ToString("N"), id.ToString("N"), $"sign{r.Who}.png");
+        var full = files.Under("documents", "inspections", rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        await System.IO.File.WriteAllBytesAsync(full, png, ct);
+        if (r.Who == 2) { i.Inspector2Sign = rel; i.Inspector2SignedUtc = DateTime.UtcNow; } else { i.Inspector1Sign = rel; i.Inspector1SignedUtc = DateTime.UtcNow; }
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Who had the vehicle between two dates: van drivers and helpers, or the car's custody holders and trip drivers.</summary>
+    private async Task<List<string>> UsersBetweenAsync(Guid vehicleId, string kind, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var fu = from.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = to.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
+        var ids = new List<Guid>();
+        if (kind == "fleet")
+        {
+            var days = await db.FleetDays.AsNoTracking().Where(d => d.VehicleId == vehicleId && d.StartUtc >= fu && d.StartUtc < tu).ToListAsync(ct);
+            ids.AddRange(days.Select(d => d.DriverId)); ids.AddRange(days.Where(d => d.Helper1Id != null).Select(d => d.Helper1Id!.Value)); ids.AddRange(days.Where(d => d.Helper2Id != null).Select(d => d.Helper2Id!.Value));
+        }
+        else
+        {
+            ids.AddRange(await db.VehicleCustodies.AsNoTracking().Where(c => c.VehicleId == vehicleId && c.TakenUtc < tu && (c.ReturnedUtc == null || c.ReturnedUtc >= fu)).Select(c => c.EmployeeId).ToListAsync(ct));
+            ids.AddRange(await db.Trips.AsNoTracking().Where(t => t.VehicleId == vehicleId && t.StartUtc >= fu && t.StartUtc < tu).Select(t => t.EmployeeId).Distinct().ToListAsync(ct));
+        }
+        var n = await Names(ids.Distinct().Select(x => (Guid?)x), ct);
+        return n.Values.OrderBy(x => x).ToList();
+    }
+
+    [HttpPost("inspections/{id:guid}/finish")]
+    public async Task<IActionResult> FinishInspection(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var i = await db.VehicleInspections.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (i is null) return NotFound();
+        var photos = await db.InspectionPhotos.AsNoTracking().Where(p => p.InspectionId == id).ToListAsync(ct);
+        var missing = Sides.Where(s => !photos.Any(p => p.Side == s)).ToList();
+        if (missing.Count > 0) return BadRequest(new { message = "Add a photo of: " + string.Join(", ", missing) + "." });
+        if (i.Inspector1Sign is null) return BadRequest(new { message = "The first inspector has to sign." });
+        if (i.Inspector2Id is null || i.Inspector2Sign is null) return BadRequest(new { message = "Choose the second inspector and let him sign." });
+        var damages = new List<(string side, string type, string where, string sev, bool isNew)>();
+        foreach (var p in photos.Where(p => p.DamagesJson != null))
+            foreach (var d in JsonDocument.Parse(p.DamagesJson!).RootElement.EnumerateArray())
+                if (!d.TryGetProperty("confirmed", out var c) || c.ValueKind != JsonValueKind.False)
+                    damages.Add((p.Side, d.GetProperty("type").GetString() ?? "", d.GetProperty("where").GetString() ?? "", d.GetProperty("severity").GetString() ?? "", d.TryGetProperty("isNew", out var n) && n.ValueKind == JsonValueKind.True));
+        i.NewDamages = damages.Count(d => d.isNew);
+        i.AiSummary = damages.Count == 0 ? "No damage found." : $"{damages.Count} damage(s) recorded" + (i.NewDamages > 0 ? $", {i.NewDamages} NEW since the last inspection: " + string.Join("; ", damages.Where(d => d.isNew).Select(d => $"{d.type} {d.where}")) : ".");
+        var prev = await db.VehicleInspections.AsNoTracking().Where(x => x.VehicleId == i.VehicleId && x.Status == "Done" && x.Id != id).OrderByDescending(x => x.Date).FirstOrDefaultAsync(ct);
+        var users = prev is null ? new List<string>() : await UsersBetweenAsync(i.VehicleId, i.VehicleKind, prev.Date, i.Date, ct);
+        i.UsersBetween = users.Count == 0 ? null : string.Join(", ", users);
+        i.Status = "Done"; i.UpdatedUtc = DateTime.UtcNow;
+        if (i.NewDamages > 0)
+        {
+            var body = $"{i.Plate}: {i.NewDamages} new damage(s) found on {i.Date:dd MMM} - " + string.Join("; ", damages.Where(d => d.isNew).Select(d => $"{d.type} {d.where}")) +
+                (users.Count > 0 ? $". Used since the last inspection ({prev!.Date:dd MMM}) by: {string.Join(", ", users)}." : ".");
+            foreach (var sid in await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => e.Id).ToListAsync(ct))
+                audit.Notify(sid, null, "New vehicle damage found", body, $"care:inspection:{i.Id}");
+            audit.Notify(null, UserRole.Admin, "New vehicle damage found", body, $"care:inspection:{i.Id}");
+        }
+        audit.Log(me.Id, "VehicleInspected", nameof(VehicleInspection), i.Id, $"{i.Plate}: {i.AiSummary}");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { i.NewDamages, i.AiSummary, i.UsersBetween });
+    }
+
+    [HttpDelete("inspections/{id:guid}")]
+    public async Task<IActionResult> DeleteInspection(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var i = await db.VehicleInspections.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (i is null) return NotFound();
+        if (i.Status == "Done" && !User.IsAdmin()) return BadRequest(new { message = "A finished inspection can only be removed by an admin." });
+        db.InspectionPhotos.RemoveRange(await db.InspectionPhotos.Where(p => p.InspectionId == id).ToListAsync(ct));
+        db.VehicleInspections.Remove(i);
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>The inspection report (Tarahum logo top right, watermark), as a page or a PDF.</summary>
+    [HttpGet("inspections/{id:guid}/report")]
+    public async Task<IActionResult> InspectionReport(Guid id, [FromQuery] string? format, [FromQuery] string? lang, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var i = await db.VehicleInspections.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (i is null) return NotFound();
+        var photos = await db.InspectionPhotos.AsNoTracking().Where(p => p.InspectionId == id).ToListAsync(ct);
+        var names = await Names(new[] { i.Inspector1Id, i.Inspector2Id }, ct);
+        var v = (await VehiclesAsync(ct)).FirstOrDefault(x => x.Id == i.VehicleId);
+        string E(string? s) => WebUtility.HtmlEncode(s ?? "");
+        async Task<string> Img(string rel, string css)
+        {
+            var f = files.Under("documents", "inspections", rel);
+            if (!System.IO.File.Exists(f)) return "";
+            var small = f + ".m.jpg";
+            var use = rel.EndsWith(".png") ? f : await Thumbnails.MakeAsync(f, small, null, 900) ? small : f;
+            return $"<img style=\"{css}\" src=\"data:{(use.EndsWith(".png") ? "image/png" : "image/jpeg")};base64,{Convert.ToBase64String(await System.IO.File.ReadAllBytesAsync(use, ct))}\">";
+        }
+        var sb = new StringBuilder();
+        sb.Append($"<div class=\"tiles\" style=\"grid-template-columns:repeat(4,1fr)\"><div class=\"tile hi\"><div class=\"tl\">Vehicle No.</div><div class=\"tv\">{E(i.Plate)}</div><div class=\"ts\">{E($"{v?.Make} {v?.Model} {v?.Year}")}</div></div>" +
+            $"<div class=\"tile\"><div class=\"tl\">Inspection date</div><div class=\"tv\">{i.Date:dd/MM/yyyy}</div></div><div class=\"tile\"><div class=\"tl\">Next inspection</div><div class=\"tv\">{i.NextDate:dd/MM/yyyy}</div></div>" +
+            $"<div class=\"tile\"><div class=\"tl\">Odometer</div><div class=\"tv\">{(i.OdometerKm is double o ? $"{o:N0} km" : "—")}</div></div></div>");
+        sb.Append($"<h2 class=\"sec\">Vehicle Inspection &amp; Damage Responsibility Declaration</h2><p class=\"sum\">{E(Declaration)}</p>");
+        if (!string.IsNullOrWhiteSpace(i.AiSummary)) sb.Append($"<div class=\"check\">{E(i.AiSummary)}{(i.UsersBetween is null ? "" : $" Used since the last inspection by: {E(i.UsersBetween)}.")}</div>");
+        foreach (var side in Sides.Concat(photos.Select(p => p.Side)).Distinct())
+        {
+            var ps = photos.Where(p => p.Side == side).ToList(); if (ps.Count == 0) continue;
+            sb.Append($"<div class=\"sec\" style=\"page-break-inside:avoid\"><h2 class=\"sec\">{E(side == "AC" ? "AC" : side + " side")}</h2>");
+            foreach (var p in ps)
+            {
+                sb.Append($"<table style=\"width:100%\"><tr><td style=\"width:48%;vertical-align:top\">{await Img(p.PhotoPath, "width:100%;border-radius:8px")}</td><td style=\"vertical-align:top;padding-left:12px\">");
+                var list = p.DamagesJson is null ? new List<JsonElement>() : JsonDocument.Parse(p.DamagesJson).RootElement.EnumerateArray().Where(d => !d.TryGetProperty("confirmed", out var c) || c.ValueKind != JsonValueKind.False).ToList();
+                sb.Append(list.Count == 0 ? "<p>No damage.</p>" : "<ul class=\"pts\">" + string.Concat(list.Select(d => $"<li><b>{E(d.GetProperty("type").GetString())}</b> – {E(d.GetProperty("where").GetString())} ({E(d.GetProperty("severity").GetString())}){(d.TryGetProperty("isNew", out var n) && n.ValueKind == JsonValueKind.True ? " <b style=\"color:#dc2626\">NEW</b>" : "")}</li>")) + "</ul>");
+                if (!string.IsNullOrWhiteSpace(p.Note)) sb.Append($"<p class=\"snote\">{E(p.Note)}</p>");
+                sb.Append("</td></tr></table>");
+            }
+            sb.Append("</div>");
+        }
+        if (!string.IsNullOrWhiteSpace(i.Notes)) sb.Append($"<h2 class=\"sec\">Notes</h2><p>{E(i.Notes)}</p>");
+        sb.Append("<table style=\"width:100%;margin-top:18px;page-break-inside:avoid\"><tr>");
+        foreach (var (who, idv, sign, at) in new[] { ("1st Inspected By", i.Inspector1Id, i.Inspector1Sign, i.Inspector1SignedUtc), ("2nd Inspected By", i.Inspector2Id, i.Inspector2Sign, i.Inspector2SignedUtc) })
+            sb.Append($"<td style=\"width:50%;vertical-align:top\"><b>{who}:</b> {E(idv is Guid g ? names.GetValueOrDefault(g) : "")}<br>Signature:<br>{(sign is null ? "" : await Img(sign, "height:70px"))}<br><span class=\"snote\">{(at is DateTime t ? t.AddHours(4).ToString("dd MMM yyyy HH:mm") : "")}</span></td>");
+        sb.Append("</tr></table>");
+        var html = FleetReportService.Shell2(env.WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot"), false, $"VEHICLE INSPECTION REPORT ({i.Date.Year})",
+            $"{i.Plate} · {i.Date:dd MMM yyyy}", sb.ToString() + "<style>.pts{margin:4px 0;padding-left:18px}.snote{color:#64748B;font-size:8.5pt}</style>");
+        var name = DocRender.SafeName($"Vehicle inspection {i.Plate} {i.Date:yyyy-MM-dd}");
+        if (format != "pdf") return Content(html, "text/html; charset=utf-8");
+        var pdf = await PdfPrinter.HtmlToPdfAsync(html, null, ct);
+        return pdf is null ? Content(html, "text/html; charset=utf-8") : File(pdf, "application/pdf", name + ".pdf");
+    }
+
+    // ------------------------------------------------------------------ the weekly preventive-maintenance checklist
+    public record CheckItem(string Key, bool Ok, string? Note);
+    public record NewCheck(Guid VehicleId, string? Date, Guid? DriverId, List<CheckItem> Items, string? CorrectiveAction);
+
+    [HttpGet("checks/form")]
+    public async Task<IActionResult> CheckForm(CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var drivers = await db.Employees.AsNoTracking().Where(e => e.IsActive && (e.FleetRole == FleetRole.Driver || db.Vehicles.Any(v => v.EmployeeId == e.Id && v.Ownership != "Personal")))
+            .OrderBy(e => e.FullName).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
+        return Ok(new { items = CheckItems.Select(x => new { key = x.Key, label = x.Label, labelAr = x.LabelAr }), drivers });
+    }
+
+    [HttpPost("checks")]
+    public async Task<IActionResult> SaveCheck(NewCheck r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var v = (await VehiclesAsync(ct)).FirstOrDefault(x => x.Id == r.VehicleId);
+        if (v is null) return NotFound();
+        var date = D(r.Date) ?? Today();
+        var items = CheckItems.Select(ci =>
+        {
+            var got = r.Items.FirstOrDefault(x => x.Key == ci.Key);
+            return new Dictionary<string, object?> { ["key"] = ci.Key, ["label"] = ci.Label, ["ok"] = got?.Ok ?? false, ["note"] = got?.Note?.Trim(), ["photo"] = null, ["fixedUtc"] = null, ["fixedBy"] = null };
+        }).ToList();
+        var open = items.Count(x => x["ok"] is false);
+        if (open > 0 && string.IsNullOrWhiteSpace(r.CorrectiveAction)) return BadRequest(new { message = "Write the corrective action for the items that are not OK." });
+        var c = new VehicleCheck { VehicleId = v.Id, VehicleKind = v.Kind, Plate = v.Plate, Date = date, NextDate = date.AddDays(7), DriverId = r.DriverId, InspectorId = me.Id,
+            ItemsJson = JsonSerializer.Serialize(items), CorrectiveAction = r.CorrectiveAction?.Trim(), OpenIssues = open };
+        db.VehicleChecks.Add(c);
+        if (open > 0)
+        {
+            var body = $"{v.Plate}: {string.Join(", ", items.Where(x => x["ok"] is false).Select(x => x["label"]))} not OK on {date:dd MMM}. Action: {c.CorrectiveAction}";
+            foreach (var sid in await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor && e.Id != me.Id).Select(e => e.Id).ToListAsync(ct))
+                audit.Notify(sid, null, "Vehicle checklist: items to fix", body, $"care:check:{c.Id}");
+        }
+        audit.Log(me.Id, "VehicleChecked", nameof(VehicleCheck), c.Id, $"{v.Plate}: {open} not OK");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { c.Id, open });
+    }
+
+    [HttpPost("checks/{id:guid}/fix/{key}")]
+    public async Task<IActionResult> FixItem(Guid id, string key, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var c = await db.VehicleChecks.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (c is null) return NotFound();
+        var items = JsonSerializer.Deserialize<List<Dictionary<string, JsonElement>>>(c.ItemsJson) ?? new();
+        var list = items.Select(x => x.ToDictionary(k => k.Key, k => (object?)k.Value)).ToList();
+        var it = list.FirstOrDefault(x => x["key"]?.ToString() == key);
+        if (it is null) return NotFound();
+        it["fixedUtc"] = DateTime.UtcNow; it["fixedBy"] = me.FullName;
+        c.ItemsJson = JsonSerializer.Serialize(list);
+        c.OpenIssues = list.Count(x => x["ok"] is JsonElement ok && ok.ValueKind == JsonValueKind.False && (x["fixedUtc"] is null || x["fixedUtc"] is JsonElement f && f.ValueKind == JsonValueKind.Null));
+        await db.SaveChangesAsync(ct);
+        return Ok(new { c.OpenIssues });
+    }
+
+    [HttpPost("checks/{id:guid}/photo/{key}")]
+    [RequestSizeLimit(30_000_000)]
+    public async Task<IActionResult> CheckPhoto(Guid id, string key, IFormFile file, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var c = await db.VehicleChecks.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (c is null) return NotFound();
+        var rel = Path.Combine(c.VehicleId.ToString("N"), "checks", $"{id:N}-{Regex.Replace(key, "[^a-z]", "")}.jpg");
+        var full = files.Under("documents", "inspections", rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        await using (var f = System.IO.File.Create(full)) await file.CopyToAsync(f, ct);
+        var list = (JsonSerializer.Deserialize<List<Dictionary<string, JsonElement>>>(c.ItemsJson) ?? new()).Select(x => x.ToDictionary(k => k.Key, k => (object?)k.Value)).ToList();
+        if (list.FirstOrDefault(x => x["key"]?.ToString() == key) is { } it) it["photo"] = rel;
+        c.ItemsJson = JsonSerializer.Serialize(list);
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Everything overdue or open, for the Vehicle care page and the weekly reminder.</summary>
+    internal static async Task<List<string>> DueAsync(AppDbContext db, CancellationToken ct)
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+        var fleet = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => new { v.Id, Plate = v.PlateNo }).ToListAsync(ct);
+        var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).Select(v => new { v.Id, Plate = v.PlateNumber }).ToListAsync(ct);
+        var all = fleet.Concat(cars).ToList();
+        var ids = all.Select(v => v.Id).ToList();
+        var lastI = await db.VehicleInspections.AsNoTracking().Where(i => ids.Contains(i.VehicleId) && i.Status == "Done").GroupBy(i => i.VehicleId).Select(g => new { g.Key, Next = g.Max(i => i.NextDate) }).ToListAsync(ct);
+        var lastC = await db.VehicleChecks.AsNoTracking().Where(c => ids.Contains(c.VehicleId)).GroupBy(c => c.VehicleId).Select(g => new { g.Key, Next = g.Max(c => c.NextDate) }).ToListAsync(ct);
+        var due = new List<string>();
+        foreach (var v in all)
+        {
+            var ni = lastI.FirstOrDefault(x => x.Key == v.Id)?.Next; var nc = lastC.FirstOrDefault(x => x.Key == v.Id)?.Next;
+            if (ni is null || ni <= today) due.Add($"{v.Plate}: inspection");
+            if (nc is null || nc <= today) due.Add($"{v.Plate}: checklist");
+        }
+        return due;
+    }
+}
+
+/// <summary>v0.16.1: every Sunday morning the supervisors and inspectors are told which vehicles are due for the weekly
+/// inspection and checklist.</summary>
+public class VehicleCareReminder(IServiceScopeFactory scopes, ILogger<VehicleCareReminder> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        await Task.Delay(TimeSpan.FromMinutes(5), stop);
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                var now = DateTime.UtcNow.AddHours(4);
+                if (now.DayOfWeek == DayOfWeek.Sunday && now.Hour >= 8)
+                {
+                    using var scope = scopes.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    var key = "Care.Reminder." + now.ToString("yyyy-MM-dd");
+                    if (!await db.AppSettings.AnyAsync(x => x.Key == key, stop))
+                    {
+                        var due = await VehicleCareController.DueAsync(db, stop);
+                        if (due.Count > 0)
+                        {
+                            var audit = scope.ServiceProvider.GetRequiredService<AuditService>();
+                            foreach (var id in await db.Employees.AsNoTracking().Where(e => e.IsActive && (e.FleetRole == FleetRole.Supervisor || e.IsVehicleInspector)).Select(e => e.Id).ToListAsync(stop))
+                                audit.Notify(id, null, "Weekly vehicle inspections due", string.Join("; ", due.Take(30)) + (due.Count > 30 ? $" and {due.Count - 30} more" : ""), "care:due");
+                        }
+                        db.AppSettings.Add(new AppSetting { Key = key, Value = due.Count.ToString() });
+                        await db.SaveChangesAsync(stop);
+                    }
+                }
+            }
+            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogWarning(ex, "Vehicle care reminder"); }
+            await Task.Delay(TimeSpan.FromHours(1), stop);
+        }
+    }
+}

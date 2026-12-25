@@ -115,13 +115,15 @@ function openTarahumAi(ask) {
     $('#taiForm').onsubmit = (e) => { e.preventDefault(); const t = q.value.trim(); if (t) { q.value = ''; sendAi(t); } };
     drawAi();
   }
+  // v0.16.2: first questions made for this person (role, weakest part of the score)
+  if (!AI_CHAT.starters) api(`/api/assistant/starters?lang=${LANG}`).then((x) => { AI_CHAT.starters = x; drawAi(); }).catch(() => { AI_CHAT.starters = [tr('How am I doing this month?')]; drawAi(); });
   p.classList.add('open');
   if (ask) sendAi(ask); else setTimeout(() => $('#taiQ')?.focus(), 50);
 }
 function drawAi(busy = false) {
   const box = $('#taiMsgs'); if (!box) return;
   const start = !AI_CHAT.history.length ? `<div class="tai-hi"><b>${tr('Hello')} ${esc((S.me?.fullName || '').split(' ')[0])} 👋</b><div class="small muted">${tr('Try:')}</div>
-      ${['How am I doing this month?', 'How do I improve my score?', 'How do I claim fuel?', 'What is Tarahum Charity Foundation?'].map((x) => `<button class="tai-chip" data-q="${esc(tr(x))}">${esc(tr(x))}</button>`).join('')}</div>` : '';
+      ${(AI_CHAT.starters || []).map((x) => `<button class="tai-chip" data-q="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="spin"></span>'}</div>` : '';
   box.innerHTML = start + AI_CHAT.history.map((m) => `<div class="tai-m ${m.role}"><div class="tai-b">${m.role === 'ai' ? fmtAi(m.text) : esc(m.text)}</div>
       ${m.screens?.length ? `<div class="tai-acts">${m.screens.filter((s) => AI_SCREENS[s]).map((s) => `<a class="tai-go" href="${AI_SCREENS[s][0]}">${esc(tr(AI_SCREENS[s][1]))} →</a>`).join('')}</div>` : ''}
       ${m.followUps?.length ? `<div class="tai-acts">${m.followUps.map((f) => `<button class="tai-chip" data-q="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}</div>`).join('')
@@ -145,7 +147,7 @@ async function sendAi(text) {
 /** v0.16.0: Tarahum AI only for a signed-in person, never on the sign-in page; signing out (or another person signing in)
  *  removes the chat and its conversation from the screen and from memory. */
 function unmountTarahumAi() {
-  AI_CHAT.history = []; AI_CHAT.owner = null;
+  AI_CHAT.history = []; AI_CHAT.owner = null; AI_CHAT.starters = null;
   $('#taiBtn')?.remove(); $('#taiPanel')?.remove();
 }
 function aiGuard() {

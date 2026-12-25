@@ -251,7 +251,7 @@ public class SyncController(
             .Select(n => new NotificationDto(n.Id, n.Title, n.Body, n.Link, n.IsRead, n.CreatedUtc)).ToListAsync(ct);
 
         return new SyncPull(DateTime.UtcNow,
-            new MeDto(emp.Id, emp.EmployeeNo, emp.FullName, emp.Role, emp.Department, emp.MustChangePassword, emp.IsDriver, emp.IsSuperUser || emp.Role == UserRole.Developer, emp.LocationConsentUtc, emp.FleetRole),
+            new MeDto(emp.Id, emp.EmployeeNo, emp.FullName, emp.Role, emp.Department, emp.MustChangePassword, emp.IsDriver, emp.IsSuperUser || emp.Role == UserRole.Developer, emp.LocationConsentUtc, emp.FleetRole, emp.IsVehicleInspector),
             vehicles, cards, current, new AppConfigDto(s.IdleAlertMinutes, s.OdometerGpsTolerancePct, s.ServerAddresses),
             tripDtos, notes);
     }

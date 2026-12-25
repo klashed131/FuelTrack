@@ -110,6 +110,9 @@ class MorePage extends StatelessWidget {
         ],
         if (FleetService.I.office && !office)
           item(Icons.local_shipping_outlined, 'Fleet', 'Live vehicles, donors and daily logs', const PortalPage(route: 'fleet', title: 'Fleet')),
+        // v0.16.1: vehicle care (bills, inspections, weekly checklist) for office staff and vehicle inspectors
+        if (office || FleetService.I.office || AppState.I.me?['isVehicleInspector'] == true)
+          item(Icons.build_circle_outlined, 'Vehicle care', 'Bills, costs, weekly inspections and checklist', const PortalPage(route: 'care', title: 'Vehicle care')),
         if (FleetService.I.role == 'Driver')
           item(Icons.gavel_outlined, 'My road fines', 'Fines the office put on your record', const MyFinesPage()),
         item(Icons.settings_outlined, 'Settings', 'Language, home location, password, app version', const SettingsPage()),
@@ -156,6 +159,8 @@ class _FleetShellState extends State<FleetShell> {
             for (final (icon, title, sub, Widget p) in <(IconData, String, String, Widget)>[
               (Icons.auto_awesome, 'Tarahum AI', 'Ask anything: your work, the app, Tarahum', const AskAiPage()),   // v0.16
               (Icons.emoji_events_outlined, 'My performance', 'Your score, tips and Top of the month', const MyPerformancePage()),
+              if (AppState.I.me?['isVehicleInspector'] == true)
+                (Icons.build_circle_outlined, 'Vehicle care', 'Weekly inspections and checklist', const PortalPage(route: 'care', title: 'Vehicle care')),
               (Icons.notifications_outlined, 'Notifications', 'Updates and alerts', const NotificationsPage()),
               (Icons.settings_outlined, 'Settings', 'Language, password, app version', const SettingsPage()),
             ])

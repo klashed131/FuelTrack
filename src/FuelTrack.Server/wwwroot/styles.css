@@ -1242,3 +1242,19 @@ img.ph-loading { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f
 .lb-me { margin-top: 10px; font-size: 13px; color: #475569; }
 @media (max-width: 1000px) { .lb-grid { grid-template-columns: 1fr; } }
 @media print { .tai-btn, .tai-panel { display: none !important; } }
+
+/* v0.16.1: vehicle care */
+.drop { display: block; border: 2px dashed #c7d2fe; border-radius: 14px; padding: 22px; text-align: center; cursor: pointer; background: #f8faff; color: #4338ca; }
+.drop.on { background: #eef2ff; border-color: #6366f1; } .drop.sm { padding: 12px; font-weight: 700; margin-top: 8px; }
+.bill { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+.bill-g { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; } .bill-g label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #475569; }
+.ins-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; } .ins-side h3 { margin: 0 0 8px; }
+.ins-ph { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; } .ins-ph img { width: 100%; border-radius: 10px; cursor: zoom-in; min-height: 120px; background: #f1f5f9; object-fit: cover; }
+.dmg { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; padding: 3px 0; } .dmg.new { color: #b91c1c; }
+.sig-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } canvas.sig { width: 100%; height: 140px; border: 1px dashed #94a3b8; border-radius: 10px; background: #fff; display: block; margin: 6px 0; }
+.chk { border-bottom: 1px solid #f1f5f9; padding: 8px 0; } .chk-items { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.chk-row { display: grid; grid-template-columns: 1.2fr auto 1.5fr auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #f1f5f9; } .chk-row.bad b { color: #b91c1c; }
+.chk-row .seg button.on[data-ok="0"] { background: #fee2e2; color: #991b1b; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; } .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #475569; }
+.adv { margin-bottom: 8px; } .chip.big { font-size: 14px; padding: 4px 12px; }
+@media (max-width: 800px) { .bill-g, .sig-grid { grid-template-columns: 1fr 1fr; } .chk-row { grid-template-columns: 1fr auto; } }

@@ -94,6 +94,49 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
         return Ok(new { answer = a.Answer, followUps = a.FollowUps, screens = a.Screens });
     }
 
+    /// <summary>v0.16.2: first questions to offer, made for this person (role, weakest part of the score, open items).</summary>
+    [HttpGet("starters")]
+    public async Task<IActionResult> Starters([FromQuery] string? lang, CancellationToken ct)
+    {
+        var ar = lang == "ar";
+        var me = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
+        var perf = ActivatorUtilities.CreateInstance<PerformanceController>(sp);
+        perf.ControllerContext = ControllerContext;
+        var q = new List<string>();
+        try
+        {
+            var p = await perf.ForAsync(me, null, null, ct);
+            q.Add(ar ? "كيف أدائي هذا الشهر؟" : "How am I doing this month?");
+            var weak = p.Parts.Where(x => x.Points is not null).OrderBy(x => x.Points).FirstOrDefault();
+            if (weak is not null && weak.Points < 85)
+                q.Add(weak.Key switch
+                {
+                    "onTime" => ar ? "لماذا تأخرت عن بعض المتبرعين وكيف أصل في الوقت؟" : "Why was I late at donors, and how do I get there on time?",
+                    "driving" => ar ? "ما الذي خفّض درجة القيادة الآمنة لدي؟" : "What lowered my safe driving score?",
+                    "fuel" => ar ? "كيف أوفّر الوقود في المركبة؟" : "How can I use less fuel in the van?",
+                    "collected" => ar ? "لماذا لم يتم الاستلام من بعض المتبرعين؟" : "Why were some donors not collected?",
+                    "loading" => ar ? "أي زيارة استغرق تحميلها أطول وقت؟" : "Which visit took the longest to load, and why?",
+                    "effort" => ar ? "كيف أرفع حجم عمل التحميل لدي؟" : "How can I do more loading work?",
+                    "attendance" => ar ? "كم يوماً غبت هذا الشهر؟" : "How many days did I miss this month?",
+                    "rating" => ar ? "ماذا قال السائقون في تقييمي؟" : "What did the drivers say in my ratings?",
+                    "planning" => ar ? "كيف أخطط لليوم بشكل أفضل؟" : "How do I plan the drivers' day better?",
+                    "response" => ar ? "ما التنبيهات التي تأخرت في فتحها؟" : "Which alerts did I open late?",
+                    "followup" => ar ? "ما المهام المتابعة المفتوحة لدي؟" : "What follow-up is still open for me?",
+                    _ => ar ? $"كيف أحسّن {weak.Label}؟" : $"How do I improve {weak.Label.ToLowerInvariant()}?",
+                });
+            if (p.Role == "Supervisor") q.Add(ar ? "أي سائق يحتاج مساعدة هذا الأسبوع؟" : "Which driver needs help this week?");
+            if (p.Role == "Staff")
+            {
+                q.Add(ar ? "كم أدين لتراحم في الوقود؟" : "Do I owe Tarahum any fuel?");
+                q.Add(ar ? "كيف أطالب بوقود دفعته بنفسي؟" : "How do I claim fuel I paid myself?");
+            }
+            if (p.Role is "Driver" or "Helper") q.Add(ar ? "من هم الأفضل هذا الشهر؟" : "Who is in the top this month?");
+        }
+        catch { q.Add(ar ? "كيف أدائي هذا الشهر؟" : "How am I doing this month?"); }
+        q.Add(ar ? "ما هي مؤسسة تراحم الخيرية؟" : "What is Tarahum Charity Foundation?");
+        return Ok(q.Distinct().Take(4));
+    }
+
     private static string Line(PerformanceController.MyPerf p) =>
         $"score {(p.Score?.ToString() ?? "none")} ({p.Rating}){(p.Rank is int rk ? $", rank {rk} of {p.Of}" : "")}. Parts: " +
         string.Join("; ", p.Parts.Select(x => $"{x.Label} {x.Points?.ToString() ?? "no data"}/100 (weight {x.Weight}%, {x.Meaning})")) +

@@ -318,10 +318,16 @@ class _AskAiPageState extends State<AskAiPage> {
   final _scroll = ScrollController();
   bool _busy = false;
 
+  List<String> _starters = const [];
+
   @override
   void initState() {
     super.initState();
     if (widget.first != null) WidgetsBinding.instance.addPostFrameCallback((_) => _ask(widget.first!));
+    // v0.16.2: first questions made for this person (role, weakest part of the score)
+    Api.get('/api/assistant/starters?lang=${AppLang.isAr ? 'ar' : 'en'}').then((r) {
+      if (mounted) setState(() => _starters = ((r as List?) ?? const []).map((e) => '$e').toList());
+    }).catchError((_) {});
   }
 
   static const _screens = <String, (String, IconData)>{
@@ -374,8 +380,7 @@ class _AskAiPageState extends State<AskAiPage> {
                 style: TextStyle(color: Brand.ink2))),
             const SizedBox(height: 10),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final q in ['How am I doing this month?', 'How do I improve my score?', 'How do I claim fuel?', 'What is Tarahum Charity Foundation?'])
-                ActionChip(label: Text(q), onPressed: () => _ask(tr(q))),
+              for (final q in _starters) ActionChip(label: Text(q), onPressed: () => _ask(q)),
             ]),
           ],
           for (final m in _msgs)

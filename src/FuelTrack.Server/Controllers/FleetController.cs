@@ -49,7 +49,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             .OrderByDescending(d => d.StartUtc).FirstOrDefaultAsync(ct);
         return Ok(new
         {
-            fleetRole = me.FleetRole.ToString(), office = IsOffice(me),
+            fleetRole = me.FleetRole.ToString(), office = IsOffice(me), inspector = me.IsVehicleInspector || IsOffice(me),   // v0.16.1
             activeDay = active is null ? null : await DayDtoAsync(active, false, ct),
             duty = await DutyAsync(me, ct),
             // v0.15: drive reminders on the phone (motion sensor) - only after signing clause 7.1A
