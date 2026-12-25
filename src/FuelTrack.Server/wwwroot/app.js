@@ -2057,7 +2057,7 @@ async function pageSettings(el) {
       $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || ''; $('#aiVP').value = a.valuePercent ?? 100; $('#aiLP').value = a.livePrices || 'auto'; $('#aiQ').value = a.quality || 'smart';
       $('#aiK4').placeholder = a.geminiKey || 'not set';
       $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set'; $('#aiK5').placeholder = a.tomTomKey || 'not set';
-      $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'} · TomTom ${a.tomTomKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
+      $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓ (' + a.anthropicKey + ')' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'} · TomTom ${a.tomTomKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
     }).catch(() => ($('#aiState').textContent = ''));
     const voiceState = async () => {
       try {

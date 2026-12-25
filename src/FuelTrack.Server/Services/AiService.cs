@@ -999,12 +999,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     public static string? LastClaudeError { get; private set; }
     private static string Plain(string m)
     {
-        if (m.Contains("401") || m.Contains("authentication", StringComparison.OrdinalIgnoreCase) || m.Contains("invalid x-api-key", StringComparison.OrdinalIgnoreCase))
-            return "The Claude key is not accepted. Copy it again from console.anthropic.com > API Keys (it starts with sk-ant-) and paste it with no spaces.";
+        var raw = m.Length > 240 ? m[..240] : m;
+        if (m.Contains("invalid x-api-key", StringComparison.OrdinalIgnoreCase) || m.Contains("authentication_error", StringComparison.OrdinalIgnoreCase) || m.Contains("Unauthorized", StringComparison.OrdinalIgnoreCase))
+            return $"The Claude key is not accepted (Anthropic says: {raw}). Check the saved key's start and end shown above against the key in console.anthropic.com > API Keys.";
         if (m.Contains("credit balance", StringComparison.OrdinalIgnoreCase) || m.Contains("billing", StringComparison.OrdinalIgnoreCase))
-            return "The Claude account has no credit. Add credit at console.anthropic.com > Billing.";
+            return $"The Claude account has no credit. Add credit at console.anthropic.com > Billing. (Anthropic says: {raw})";
         if (m.Contains("model", StringComparison.OrdinalIgnoreCase) && (m.Contains("404") || m.Contains("not_found", StringComparison.OrdinalIgnoreCase)))
-            return "The Claude model in Settings is not available to this key. Leave the model as claude-opus-5-5 or choose another.";
+            return $"The Claude model in Settings is not available to this key (Anthropic says: {raw}).";
         if (m.Contains("429") || m.Contains("rate", StringComparison.OrdinalIgnoreCase)) return "Claude is busy or the limit is reached; it will work again shortly.";
         return "Claude answered with an error: " + (m.Length > 300 ? m[..300] : m);
     }

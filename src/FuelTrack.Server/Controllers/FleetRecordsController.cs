@@ -382,7 +382,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     public async Task<IActionResult> GetAi(CancellationToken ct)
     {
         var s = await ai.GetSettingsAsync(ct);
-        static string? Mask(string? k) => string.IsNullOrWhiteSpace(k) ? null : "••••" + k[^Math.Min(4, k.Length)..];
+        static string? Mask(string? k) => string.IsNullOrWhiteSpace(k) ? null : (k.Length > 20 ? k[..Math.Min(10, k.Length)] : "") + "••••" + k[^Math.Min(4, k.Length)..];
         return Ok(new { anthropicKey = Mask(s.AnthropicApiKey), s.Model, openAiKey = Mask(s.OpenAiApiKey), s.TranscribeModel, googleMapsKey = Mask(s.GoogleMapsApiKey), tomTomKey = Mask(s.TomTomApiKey), geminiKey = Mask(s.GeminiApiKey), s.GeminiModel, s.ValuePercent, s.LivePrices, s.Quality });
     }
 
@@ -403,6 +403,9 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> SaveAi([FromBody] AiUpdate r, CancellationToken ct)
     {
+        // v0.15.10: a Claude API key starts with sk-ant- and has no spaces (a wrong paste is caught here, not later)
+        if (!string.IsNullOrWhiteSpace(r.AnthropicApiKey) && (!r.AnthropicApiKey.Trim().StartsWith("sk-ant-") || r.AnthropicApiKey.Trim().Any(char.IsWhiteSpace) || r.AnthropicApiKey.Trim().Length < 60))
+            return BadRequest(new { message = $"That does not look like a Claude API key: it should start with sk-ant-, be about 100 characters long and have no spaces (this one starts with \"{new string(r.AnthropicApiKey.Trim().Take(7).ToArray())}\" and has {r.AnthropicApiKey.Trim().Length} characters). Use the Copy button in console.anthropic.com > API Keys." });
         if (!string.IsNullOrWhiteSpace(r.GeminiApiKey) && (r.GeminiApiKey.Trim().Length < 30 || r.GeminiApiKey.Trim().Any(char.IsWhiteSpace)))
             return BadRequest(new { message = "That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com." });
         var s = await ai.GetSettingsAsync(ct);
