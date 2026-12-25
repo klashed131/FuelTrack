@@ -930,7 +930,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         (byte[] Data, string Mime)[] files, bool fast, params BetaContentBlockParam[] attachments)
     {
         var s = await GetSettingsAsync(ct);
-        if (string.IsNullOrWhiteSpace(s.AnthropicApiKey))
+        async Task<JsonElement?> Gemini()
         {
             if (string.IsNullOrWhiteSpace(s.GeminiApiKey)) return null;
             // Gemini: the JSON shape goes in the prompt; the answer is read from the first { to the last }
@@ -942,37 +942,71 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             try { using var d = JsonDocument.Parse(text[a..(b + 1)]); return d.RootElement.Clone(); }
             catch (JsonException) { log.LogWarning("Gemini answer was not JSON"); return null; }
         }
-        try
+        if (string.IsNullOrWhiteSpace(s.AnthropicApiKey)) return await Gemini();
+        // v0.15.9: Claude first; when Claude fails (key, credit, model) Gemini answers instead, so Tarahum AI keeps working
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            AnthropicClient client = new() { ApiKey = s.AnthropicApiKey };
-            var content = new List<BetaContentBlockParam>(attachments) { new BetaTextBlockParam { Text = prompt } };
-            var p = new MessageCreateParams
+            try
             {
-                Model = s.Model,
-                MaxTokens = 16000,
-                // a declined request is answered by the recommended fallback model instead of failing
-                Betas = ["server-side-fallback-2026-07-01"],
-                Fallbacks = new Default(),
-                OutputConfig = new BetaOutputConfig { Effort = Effort.Medium, Format = new BetaJsonOutputFormat { Schema = schema } },
-                Messages = [new BetaUserMessageParam { Content = content }],
-                Tools = webSearch ? [new BetaToolUnion(new BetaWebSearchTool20260318 { MaxUses = 3 })] : null,
-            };
-            var r = await client.Beta.Messages.Create(p, ct);
-            if (r.StopReason == "refusal" || r.StopReason == "max_tokens") { log.LogWarning("AI answer stopped: {Reason}", r.StopReason); return null; }
-            var text = string.Concat(r.Content.Select(b => b.Value).OfType<BetaTextBlock>().Select(t => t.Text)).Trim();
-            var start = text.IndexOf('{');
-            var end = text.LastIndexOf('}');
-            if (start < 0 || end <= start) return null;
-            using var doc = JsonDocument.Parse(text[start..(end + 1)]);
-            ProblemLog.Current?.Resolve("ai-claude");
-            return doc.RootElement.Clone();
+                AnthropicClient client = new() { ApiKey = s.AnthropicApiKey.Trim() };
+                var content = new List<BetaContentBlockParam>(attachments) { new BetaTextBlockParam { Text = prompt } };
+                // a declined request is answered by the recommended fallback model instead of failing (dropped if the API refuses it)
+                var p = attempt == 0
+                    ? new MessageCreateParams
+                    {
+                        Model = s.Model,
+                        MaxTokens = 16000,
+                        Betas = ["server-side-fallback-2026-07-01"],
+                        Fallbacks = new Default(),
+                        OutputConfig = new BetaOutputConfig { Effort = Effort.Medium, Format = new BetaJsonOutputFormat { Schema = schema } },
+                        Messages = [new BetaUserMessageParam { Content = content }],
+                        Tools = webSearch ? [new BetaToolUnion(new BetaWebSearchTool20260318 { MaxUses = 3 })] : null,
+                    }
+                    : new MessageCreateParams
+                    {
+                        Model = s.Model,
+                        MaxTokens = 16000,
+                        OutputConfig = new BetaOutputConfig { Effort = Effort.Medium, Format = new BetaJsonOutputFormat { Schema = schema } },
+                        Messages = [new BetaUserMessageParam { Content = content }],
+                        Tools = webSearch ? [new BetaToolUnion(new BetaWebSearchTool20260318 { MaxUses = 3 })] : null,
+                    };
+                var r = await client.Beta.Messages.Create(p, ct);
+                if (r.StopReason == "refusal" || r.StopReason == "max_tokens") { log.LogWarning("AI answer stopped: {Reason}", r.StopReason); return null; }
+                var text = string.Concat(r.Content.Select(b => b.Value).OfType<BetaTextBlock>().Select(t => t.Text)).Trim();
+                var start = text.IndexOf('{');
+                var end = text.LastIndexOf('}');
+                if (start < 0 || end <= start) return null;
+                using var doc = JsonDocument.Parse(text[start..(end + 1)]);
+                ProblemLog.Current?.Resolve("ai-claude");
+                LastClaudeError = null;
+                return doc.RootElement.Clone();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var msg = ex.GetBaseException().Message;
+                LastClaudeError = Plain(msg);
+                log.LogWarning(ex, "AI request failed (try {N})", attempt + 1);
+                // the fallback setting itself refused: try once more without it
+                if (attempt == 0 && (msg.Contains("fallback", StringComparison.OrdinalIgnoreCase) || msg.Contains("beta", StringComparison.OrdinalIgnoreCase))) continue;
+                ProblemLog.Current?.Report("ai-claude", "AI", "Tarahum AI (Claude) is not answering", LastClaudeError + (string.IsNullOrWhiteSpace(s.GeminiApiKey) ? "" : " Google Gemini is answering instead."), "#/settings", "Error");
+                break;
+            }
         }
-        catch (Exception ex)
-        {
-            log.LogWarning(ex, "AI request failed");
-            ProblemLog.Current?.Report("ai-claude", "AI", "Tarahum AI (Claude) is not answering", ProblemLog.Detail(ex) + " - check the Claude key and credit in Settings.", "#/settings", "Error");   // v0.15
-            return null;
-        }
+        return await Gemini();
+    }
+
+    /// <summary>v0.15.9: why the last Claude request failed, in plain words (shown by Test Tarahum AI).</summary>
+    public static string? LastClaudeError { get; private set; }
+    private static string Plain(string m)
+    {
+        if (m.Contains("401") || m.Contains("authentication", StringComparison.OrdinalIgnoreCase) || m.Contains("invalid x-api-key", StringComparison.OrdinalIgnoreCase))
+            return "The Claude key is not accepted. Copy it again from console.anthropic.com > API Keys (it starts with sk-ant-) and paste it with no spaces.";
+        if (m.Contains("credit balance", StringComparison.OrdinalIgnoreCase) || m.Contains("billing", StringComparison.OrdinalIgnoreCase))
+            return "The Claude account has no credit. Add credit at console.anthropic.com > Billing.";
+        if (m.Contains("model", StringComparison.OrdinalIgnoreCase) && (m.Contains("404") || m.Contains("not_found", StringComparison.OrdinalIgnoreCase)))
+            return "The Claude model in Settings is not available to this key. Leave the model as claude-opus-5-5 or choose another.";
+        if (m.Contains("429") || m.Contains("rate", StringComparison.OrdinalIgnoreCase)) return "Claude is busy or the limit is reached; it will work again shortly.";
+        return "Claude answered with an error: " + (m.Length > 300 ? m[..300] : m);
     }
 
     /// <summary>Why the last Gemini request failed (for messages), or null.</summary>
@@ -1158,7 +1192,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         if (!string.IsNullOrWhiteSpace(s.AnthropicApiKey))
         {
             var j = await AskAsync("Reply with {\"ok\":true}.", Schema("""{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}"""), false, ct, []);
-            return j is null ? (false, "Claude did not answer (check the Claude key).") : (true, "Tarahum AI works (Claude).");
+            if (j is not null && LastClaudeError is null) return (true, "Tarahum AI works (Claude).");
+            if (j is not null) return (true, $"Claude is not working: {LastClaudeError} Google Gemini answered instead, so Tarahum AI still works.");
+            return (false, $"Claude is not working: {LastClaudeError ?? "no answer"}{(string.IsNullOrWhiteSpace(s.GeminiApiKey) ? "" : $" Gemini also failed: {LastGeminiError}")}");
         }
         var t = await GeminiAsync(s, "Reply with the single word OK.", false, ct, []);
         return t is null ? (false, $"Tarahum AI did not work: {LastGeminiError}") : (true, $"Tarahum AI works (Google Gemini, model {workingModel}).");
