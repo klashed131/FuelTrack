@@ -889,7 +889,7 @@ function tripsTable(items, showDriver = true) {
       <td class="nowrap">${fmtDate(t.startUtc)}<div class="small muted">${fmtTime(t.startUtc)}–${fmtTime(t.endUtc)}</div></td>
       ${showDriver ? `<td>${esc(t.employee)}</td>` : ''}<td class="nowrap">${esc(t.plate)}</td>
       <td>${t.isPersonal ? '<span class="chip warn">Personal</span>' : esc(t.purpose || '—')}<div class="small muted">${esc(t.destination || t.notes || t.clientOrProject || t.endPlace || '')}</div></td>
-      <td class="num">${n1(t.finalDistanceKm)}${!t.isPersonal && t.personalKm > 0.05 ? `<div class="small" style="color:var(--warn,#b45309)">${n1(t.personalKm)} ${tr('personal')}</div>` : ''}</td><td class="small muted">${t.distanceSource === 'Odometer' ? 'Odometer' : t.distanceSource === 'Gps' ? 'GPS' : '—'}</td>
+      <td class="num">${n1(t.finalDistanceKm)}${!t.isPersonal && t.personalKm > 0.05 ? `<div class="small" style="color:var(--warn,#b45309)">${n1(t.personalKm)} ${tr('personal')}</div>` : ''}</td><td class="small muted">${t.distanceSource === 'Odometer' ? 'Odometer' : t.distanceSource === 'Gps' ? 'GPS' : t.distanceSource === 'Route' ? tr('Road route') : '—'}</td>
       <td class="num">${n1(t.estimatedLitres)}</td><td class="num">${aed(t.estimatedCostAed)}</td>
       <td class="num nowrap">${t.maxSpeedKmh == null ? '—' : `${n0(t.maxSpeedKmh)} km/h${t.overSpeedMinutes > 0 ? ' <span class="chip bad">fast</span>' : ''}`}</td>
       <td>${t.openFlags ? `<span class="chip warn">${t.openFlags}</span>` : '—'}</td><td>${statusChip(t.reviewStatus)}</td></tr>`).join('')}
@@ -967,7 +967,7 @@ async function pageTrip(el, id) {
     ${t.isManual ? `<div class="notice ${t.status === 'PendingApproval' ? 'warn' : ''}" style="margin-bottom:14px"><b>Added later by the driver</b> — there is no GPS route, so the km were typed in.
       Reason given: “${esc(t.manualReason || '—')}”. ${t.status === 'PendingApproval' ? 'It does not count as work (fuel, top-ups) until you approve it.' : t.status === 'Cancelled' ? 'Rejected — not counted.' : 'Approved — counted as a work trip.'}</div>` : ''}
     <div class="tiles">
-      <div class="tile"><div class="label">Distance used</div><div class="value">${n1(t.finalDistanceKm)} km</div><div class="sub">from ${t.distanceSource === 'Odometer' ? 'odometer' : t.distanceSource === 'Gps' ? 'GPS' : '—'}</div></div>
+      <div class="tile"><div class="label">Distance used</div><div class="value">${n1(t.finalDistanceKm)} km</div><div class="sub">from ${t.distanceSource === 'Odometer' ? 'odometer' : t.distanceSource === 'Gps' ? 'GPS' : t.distanceSource === 'Route' ? tr('the road route (estimated)') : '—'}</div></div>
       <div class="tile"><div class="label">Odometer</div><div class="value">${n1(t.odometerDistanceKm)} km</div><div class="sub">${n0(t.startOdometerKm)} → ${n0(t.endOdometerKm)}</div></div>
       <div class="tile ${Math.abs(diff ?? 0) > 15 ? 'warn' : ''}"><div class="label">GPS track</div><div class="value">${n1(t.gpsDistanceKm)} km</div><div class="sub">${diff == null ? '' : (diff > 0 ? '+' : '') + diff.toFixed(0) + '% odometer vs GPS'}</div></div>
       <div class="tile"><div class="label">Fuel</div><div class="value">${n1(t.estimatedLitres)} L</div><div class="sub">at ${n1(t.lPer100KmUsed)} L/100 km</div></div>

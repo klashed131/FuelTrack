@@ -84,6 +84,18 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
             hours, gpsTracked: pts.Count >= 2 && !trip.IsManual, officeConfirmed: trip.ReviewStatus == ReviewStatus.Reviewed);
         if (trip.IsManual && decision.FinalKm is null && trip.ManualKm is double mk)
             decision = decision with { FinalKm = mk, Source = DistanceSource.None };   // km typed by the employee
+        // v0.17.1 (agreed 25 Dec 2026): no usable GPS or odometer, or a GPS track far shorter than the road between the start
+        // and the end (points lost on the way): the road distance is used and the office is asked to check it
+        string? routeWhy = null;
+        if (!trip.IsManual && trip.ExpectedRouteKm is double rk && rk >= 0.5)
+        {
+            if (decision.FinalKm is null)
+                routeWhy = pts.Count >= 2 ? $"The GPS points could not give a distance and there are no odometer photos"
+                                          : "No GPS track and no odometer photos were received";
+            else if (decision.Source == DistanceSource.Gps && trip.OdometerDistanceKm is null && decision.FinalKm < rk / 1.5 - 5)
+                routeWhy = $"The GPS track gives only {decision.FinalKm:0.#} km, but the road from the start to the end is {rk:0.#} km (GPS was lost on the way) and there are no odometer photos";
+            if (routeWhy is not null) decision = decision with { FinalKm = Math.Round(rk, 1), Source = DistanceSource.Route };
+        }
         trip.FinalDistanceKm = decision.FinalKm;
         trip.DistanceSource = decision.Source;
         var price = await prices.GetAsync(trip.StartUtc, vehicle.FuelGrade);
@@ -164,6 +176,9 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
                 : new FlagResult(FlagCode.ManualTrip, FlagSeverity.Info, $"Added later without GPS. Reason: {trip.ManualReason ?? "-"}."));
         }
 
+        if (routeWhy is not null)
+            results.Add(new FlagResult(FlagCode.DistanceFromRoute, FlagSeverity.Warning,
+                $"{routeWhy}. The road distance from {trip.StartPlace ?? "the start"} to {trip.EndPlace ?? "the end"} ({trip.FinalDistanceKm:0.#} km) is used. Please check it."));
         var flags = await ReplaceFlagsAsync(trip.EmployeeId, results, tripId: trip.Id, ct: ct);
 
         if (trip.ReviewStatus != ReviewStatus.Reviewed)

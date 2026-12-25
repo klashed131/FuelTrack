@@ -116,6 +116,14 @@ public class SyncController(
             }
         }
 
+        // v0.17.1: a finished trip whose GPS points (or stops) arrive in a later upload - long trips, weak signal, roaming - is
+        // calculated again now, instead of keeping the empty result it got when it arrived without them
+        var lateIds = (push.GpsPoints ?? new()).Select(p => p.TripId).Concat((push.Stops ?? new()).Select(x => x.TripId))
+            .Where(ownedTrips.Contains).Distinct().Where(id => finishedTrips.All(f => f.Id != id)).ToList();
+        if (lateIds.Count > 0)
+            finishedTrips.AddRange(await db.Trips.Where(t => lateIds.Contains(t.Id) && (t.Status == TripStatus.Completed || t.Status == TripStatus.AutoEnded)
+                && t.ReviewStatus != ReviewStatus.Reviewed).ToListAsync(ct));
+
         // 5. Receipts
         int receiptCount = 0;
         var newReceipts = new List<FuelReceipt>();

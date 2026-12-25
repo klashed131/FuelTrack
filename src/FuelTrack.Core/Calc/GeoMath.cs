@@ -80,18 +80,30 @@ public static class GeoMath
         int used = 0, rejected = 0;
         TrackPoint? last = null;
 
+        int fastInRow = 0;
         foreach (var p in ordered)
         {
-            if (p.AccuracyM is > 0 && p.AccuracyM > maxAccuracyM) { rejected++; continue; }
-            if (last is null) { last = p; used++; continue; }
+            // v0.17.1: on highways (and with the app in the background) phones often give 65-200 m accuracy. Such a point is
+            // still used when the car clearly moved much further than the error; only very poor points are dropped.
+            if (p.AccuracyM is > 0 && p.AccuracyM > 500) { rejected++; continue; }
+            if (last is null) { if (p.AccuracyM is > 0 && p.AccuracyM > maxAccuracyM) { rejected++; continue; } last = p; used++; continue; }
 
             var stepKm = HaversineKm(last.Value.Lat, last.Value.Lng, p.Lat, p.Lng);
             var hours = (p.Utc - last.Value.Utc).TotalHours;
             if (hours <= 0) { rejected++; continue; }
+            if (p.AccuracyM is > 0 && p.AccuracyM > maxAccuracyM && stepKm * 1000 < 3 * p.AccuracyM.Value) { rejected++; continue; }
 
-            if (stepKm / hours > maxSpeedKmh) { rejected++; continue; }
+            if (stepKm / hours > maxSpeedKmh)
+            {
+                // v0.17.1: one bad point must not block the rest of the trip: after 3 "too fast" points in a row the
+                // earlier point was the wrong one, so the track carries on from here (without counting the jump)
+                rejected++;
+                if (++fastInRow >= 3) { last = p; fastInRow = 0; }
+                continue;
+            }
+            fastInRow = 0;
 
-            var noiseM = Math.Max(minStepM, Math.Max(last.Value.AccuracyM ?? 0, p.AccuracyM ?? 0));
+            var noiseM = Math.Max(minStepM, Math.Max(Math.Min(last.Value.AccuracyM ?? 0, maxAccuracyM), Math.Min(p.AccuracyM ?? 0, maxAccuracyM)));
             if (stepKm * 1000 < noiseM) { used++; continue; } // parked / jitter — keep anchor point
 
             var minutes = hours * 60;

@@ -283,7 +283,7 @@ class _MyTripDetailState extends State<MyTripDetail> {
           const SizedBox(height: 4),
           w.Text([t['startPlace'], t['endPlace']].where((x) => (x ?? '').toString().isNotEmpty).join('  →  '), style: const TextStyle(color: Brand.ink2)),
           const SizedBox(height: 8),
-          w.Text('${km1(t['finalDistanceKm'] as num?)} km · ${t['plate'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          w.Text('${km1(t['finalDistanceKm'] as num?)} km · ${t['plate'] ?? ''}${t['distanceSource'] == 'Route' ? ' · ${tr('road route, estimated')}' : ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
         ])),
         const SizedBox(height: 10),
         OutlinedButton.icon(

@@ -10,7 +10,7 @@ public enum OdometerDisplayType { DigitalSegment = 0, DigitalTft = 1, Mechanical
 
 public enum TripStatus { Active = 0, Completed = 1, AutoEnded = 2, Cancelled = 3, PendingApproval = 4 }   // 4 = added later, waits for the manager
 
-public enum DistanceSource { None = 0, Gps = 1, Odometer = 2 }
+public enum DistanceSource { None = 0, Gps = 1, Odometer = 2, Route = 3 }   // v0.17.1: Route = road distance from start to end (no usable GPS or odometer)
 
 public enum ReviewStatus { Pending = 0, Ok = 1, Flagged = 2, Reviewed = 3 }
 
@@ -77,7 +77,9 @@ public enum FlagCode
     AiRegistrationDiffers,
     // added v0.14.0: odometer-based fuel statement (kept at the end)
     FuelNotExplainedByKm,
-    PersonalFuelOwed
+    PersonalFuelOwed,
+    // added v0.17.1 (kept at the end)
+    DistanceFromRoute
 }
 
 // ---------- Fleet (vans / pickups, v0.10) ----------

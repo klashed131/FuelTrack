@@ -431,7 +431,7 @@ class _ServerTripPageState extends State<ServerTripPage> {
     final rows = <(String, String)>[
       ('Odometer', n('startOdometerKm') == null ? '—' : '${NumberFormat('#,##0').format(n('startOdometerKm'))} → ${n('endOdometerKm') == null ? '—' : NumberFormat('#,##0').format(n('endOdometerKm'))} = ${f1(odoKm)} km'),
       ('GPS route', gpsKm == null ? 'not recorded' : '${f1(gpsKm)} km'),
-      ('Distance used', '${f1(n('finalDistanceKm'))} km (${src == 'Odometer' ? tr('from odometer') : src == 'Gps' ? tr('from GPS') : tr('not counted')})'),
+      ('Distance used', '${f1(n('finalDistanceKm'))} km (${src == 'Odometer' ? tr('from odometer') : src == 'Gps' ? tr('from GPS') : src == 'Route' ? tr('from the road route (estimated)') : tr('not counted')})'),
       ('Car', '${v['make'] ?? ''} ${v['model'] ?? ''} · ${v['fuelGrade'] ?? ''}'.trim()),
       ('Consumption', learned != null
           ? '${f1(used)} L/100 km (${tr('learned from this car\'s fuel bills')})'

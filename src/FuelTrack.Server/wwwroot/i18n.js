@@ -12,6 +12,9 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.17.1
+  'Road route': 'مسار الطريق',
+  'the road route (estimated)': 'مسار الطريق (تقديري)',
   // v0.17.0
   '3D model of the same make and model, made by Tarahum AI from a clean catalogue photo': 'نموذج ثلاثي الأبعاد لنفس الطراز صنعه ذكاء تراحم من صورة كتالوج نظيفة',
   'Found by Tarahum AI': 'وجدها ذكاء تراحم',

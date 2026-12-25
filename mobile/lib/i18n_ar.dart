@@ -947,6 +947,8 @@ const arDict = <String, String>{
   "Vehicle care": "العناية بالمركبات",
   "Bills, costs, weekly inspections and checklist": "الفواتير والتكاليف والفحوصات الأسبوعية وقائمة الفحص",
   "Weekly inspections and checklist": "الفحوصات الأسبوعية وقائمة الفحص",
+  "from the road route (estimated)": "من مسار الطريق (تقديري)",
+  "road route, estimated": "مسار الطريق، تقديري",
   "Map link saved: tap Navigate. Distance shows once the location is read.": "رابط الخريطة محفوظ: اضغط على التنقل. تظهر المسافة بعد قراءة الموقع.",
   'No map location for this donor: call to get it.': 'لا يوجد موقع لهذا المتبرع: اتصل به لأخذه.',
   'Nearest next': 'الأقرب التالي',
