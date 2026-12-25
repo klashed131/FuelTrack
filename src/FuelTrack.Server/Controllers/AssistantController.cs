@@ -36,6 +36,32 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
     {
         if (string.IsNullOrWhiteSpace(r.Question) || r.Question.Length > 2000) return BadRequest(new { message = "Type a question (up to 2000 characters)." });
         var ar = r.Lang == "ar";
+        var context = await ContextAsync(ar, ct);
+        var history = (r.History ?? new()).Where(x => !string.IsNullOrWhiteSpace(x.Text)).Select(x => new AiService.ChatTurn(x.Role, x.Text)).ToList();
+        var a = await ai.ChatAsync(context, history, r.Question.Trim(), ar, Screens, ct);
+        if (a is null) return Ok(new { answer = ar ? "تراحم AI غير متاح الآن. حاول بعد قليل." : "Tarahum AI is not available right now. Please try again in a moment.", followUps = Array.Empty<string>(), screens = Array.Empty<string>() });
+        return Ok(new { answer = a.Answer, followUps = a.FollowUps, screens = a.Screens });
+    }
+
+    // v0.17.2: the person's facts take several seconds to work out (performance this and last month, team figures), so they are
+    // kept for 10 minutes per person and language, and worked out already when the chat opens (starters) - questions then
+    // only wait for the AI itself
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Utc, Task<string> Text)> contexts = new();
+    async Task<string> ContextAsync(bool ar, CancellationToken ct)
+    {
+        var k = $"{User.UserId()}|{(ar ? "ar" : "en")}";
+        if (contexts.TryGetValue(k, out var c) && DateTime.UtcNow - c.Utc < TimeSpan.FromMinutes(10))
+        {
+            try { return await c.Text; } catch { contexts.TryRemove(k, out _); }
+        }
+        var t = BuildContextAsync(ar, ct);
+        contexts[k] = (DateTime.UtcNow, t);
+        foreach (var old in contexts.Where(x => DateTime.UtcNow - x.Value.Utc > TimeSpan.FromMinutes(30)).Select(x => x.Key).ToList()) contexts.TryRemove(old, out _);
+        try { return await t; } catch { contexts.TryRemove(k, out _); throw; }
+    }
+
+    async Task<string> BuildContextAsync(bool ar, CancellationToken ct)
+    {
         var me = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
         var perf = ActivatorUtilities.CreateInstance<PerformanceController>(sp);
         perf.ControllerContext = ControllerContext;
@@ -88,10 +114,7 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
             }
             catch (Exception) { }
         }
-        var history = (r.History ?? new()).Where(x => !string.IsNullOrWhiteSpace(x.Text)).Select(x => new AiService.ChatTurn(x.Role, x.Text)).ToList();
-        var a = await ai.ChatAsync(sb.ToString(), history, r.Question.Trim(), ar, Screens, ct);
-        if (a is null) return Ok(new { answer = ar ? "تراحم AI غير متاح الآن. حاول بعد قليل." : "Tarahum AI is not available right now. Please try again in a moment.", followUps = Array.Empty<string>(), screens = Array.Empty<string>() });
-        return Ok(new { answer = a.Answer, followUps = a.FollowUps, screens = a.Screens });
+        return sb.ToString();
     }
 
     /// <summary>v0.16.2: first questions to offer, made for this person (role, weakest part of the score, open items).</summary>
@@ -99,6 +122,7 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
     public async Task<IActionResult> Starters([FromQuery] string? lang, CancellationToken ct)
     {
         var ar = lang == "ar";
+        try { await ContextAsync(ar, ct); } catch { }   // v0.17.2: ready before the first question
         var me = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
         var perf = ActivatorUtilities.CreateInstance<PerformanceController>(sp);
         perf.ControllerContext = ControllerContext;

@@ -871,9 +871,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     public record ChatTurn(string Role, string Text);
     public record ChatAnswer(string Answer, List<string> FollowUps, List<string> Screens);
     private static readonly Dictionary<string, JsonElement> ChatSchema = Schema("""
-        {"type":"object","additionalProperties":false,"required":["answer","followUps","screens"],"properties":{
-          "answer":{"type":"string"},"followUps":{"type":"array","items":{"type":"string"}},"screens":{"type":"array","items":{"type":"string"}}}}
+        {"type":"object","additionalProperties":false,"required":["answer","followUps","screens","needWeb"],"properties":{
+          "answer":{"type":"string"},"followUps":{"type":"array","items":{"type":"string"}},"screens":{"type":"array","items":{"type":"string"}},
+          "needWeb":{"type":"boolean"}}}
         """);
+    // v0.17.2: words that show a question needs the internet straight away (news, prices, people, Tarahum facts)
+    static readonly string[] WebWords = { "news", "latest", "today's", "weather", "price", "cost of", "who is", "who are", "chairman", "ceo", "director general",
+        "website", "tarahum.ae", "search", "google", "internet", "law", "rule in uae", "رئيس", "مدير عام", "أخبار", "اخبار", "سعر", "من هو", "من هي", "الطقس", "موقع", "ابحث" };
 
     public async Task<ChatAnswer?> ChatAsync(string context, IReadOnlyList<ChatTurn> history, string question, bool arabic, IReadOnlyCollection<string> screens, CancellationToken ct = default)
     {
@@ -890,6 +894,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
               say so. Never invent names: give a person's name only when a source states it.
             - For any other question that needs current facts (news, prices, rules, places, how-to), search the web like a normal
               AI assistant and answer from what you find.
+            - needWeb: true ONLY if you cannot answer well without searching the web right now and you have no search results
+              (then keep "answer" to one short line); false for everything you can answer from the facts, the guide or your knowledge.
             - About the person's own work, performance, trips, fuel and allowance use ONLY the facts below. Explain scores in
               plain words and give practical, kind tips to improve. Never show other people's figures unless they are in the facts.
             - How to use the app or portal: use the GUIDE and the SCREENS list. You cannot do actions yourself: explain the steps
@@ -911,8 +917,19 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             STAFF: {question}
             Return only the JSON.
             """;
-        // v0.16.2: the chat searches the web (tarahum.ae first for questions about the foundation) like a normal AI
-        var json = await AskAsync(prompt, ChatSchema, webSearch: true, ct, []);
+        // v0.17.2: quicker answers - the fast model with a short "thinking" step, and the web is searched only when the question
+        // needs it (questions about the person's own work, scores and the app are answered from the facts in a few seconds)
+        var q = question.ToLowerInvariant();
+        var search = WebWords.Any(w => q.Contains(w)) || (context.Contains("ABOUT TARAHUM") && context.Contains("(not written yet)") && (q.Contains("tarahum") || q.Contains("تراحم")) && !q.Contains("app"));
+        JsonElement? json;
+        quick = true;
+        try
+        {
+            json = await AskAsync(prompt, ChatSchema, webSearch: search, ct, [], true);
+            if (!search && json is JsonElement first && first.TryGetProperty("needWeb", out var nw) && nw.ValueKind == JsonValueKind.True)
+                json = await AskAsync(prompt, ChatSchema, webSearch: true, ct, [], true) ?? json;
+        }
+        finally { quick = false; }
         if (json is not JsonElement j) return null;
         List<string> Arr(string n) => j.TryGetProperty(n, out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : new();
         var keys = screens.Select(x => x.Split(':')[0].Trim()).ToHashSet();
