@@ -12,6 +12,19 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.16.6: real 3D model
+  'A real 3D model of this vehicle is made by Tarahum AI from its photos once a Tripo3D key is added (Settings > AI services). The drawn model is shown until then.': 'يُنشئ ذكاء تراحم نموذجاً حقيقياً ثلاثي الأبعاد لهذه المركبة من صورها بعد إضافة مفتاح Tripo3D (الإعدادات > خدمات الذكاء الاصطناعي). يُعرض النموذج المرسوم حتى ذلك الحين.',
+  "Real 3D model made by Tarahum AI from this vehicle's photos": 'نموذج حقيقي ثلاثي الأبعاد صنعه ذكاء تراحم من صور هذه المركبة',
+  'Remake': 'إعادة الإنشاء',
+  'Try again': 'حاول مرة أخرى',
+  'Make it now': 'أنشئه الآن',
+  'Tarahum AI is making the real 3D model from the photos (a few minutes).': 'يقوم ذكاء تراحم بإنشاء النموذج الحقيقي ثلاثي الأبعاد من الصور (بضع دقائق).',
+  'The drawn model is shown until it is ready.': 'يُعرض النموذج المرسوم حتى يصبح جاهزاً.',
+  'The real 3D model could not be made.': 'تعذر إنشاء النموذج الحقيقي ثلاثي الأبعاد.',
+  'The real 3D model will be made when this inspection is finished.': 'سيُنشأ النموذج الحقيقي ثلاثي الأبعاد عند إنهاء هذا الفحص.',
+  'The real 3D model is made from the front photo and at least one more side.': 'يُنشأ النموذج الحقيقي ثلاثي الأبعاد من الصورة الأمامية وجانب آخر على الأقل.',
+  'Started – the real 3D model will appear here in a few minutes': 'بدأ الإنشاء – سيظهر النموذج الحقيقي هنا خلال دقائق',
+  'The real 3D model is ready': 'النموذج الحقيقي ثلاثي الأبعاد جاهز',
   // v0.16.5: 3D inspection
   '3D model': 'نموذج ثلاثي الأبعاد',
   'Front': 'الأمام',

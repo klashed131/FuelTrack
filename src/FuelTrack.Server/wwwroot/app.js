@@ -2030,6 +2030,7 @@ async function pageSettings(el) {
             ${field('OpenAI API key (voice notes to text)', '<input name="openAiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK2">', 'full')}
             ${field('Google Maps key (optional, road distances)', '<input name="googleMapsApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK3">', 'full')}
             ${field('TomTom key (free, live traffic for drivers: developer.tomtom.com)', '<input name="tomTomApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK5">', 'full')}
+            ${field('Tripo3D key (real 3D model of each vehicle from its inspection photos: platform.tripo3d.ai)', '<input name="tripo3dApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK6">', 'full')}
             <div class="full small muted" id="aiState">…</div>
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="aiSave">Save AI settings</button><button id="aiTest">Test Tarahum AI</button></div>
             <div class="full small" id="aiTestOut"></div>
@@ -2059,9 +2060,9 @@ async function pageSettings(el) {
     api('/api/fleet/ai-settings').then((a) => {
       $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || ''; $('#aiVP').value = a.valuePercent ?? 100; $('#aiLP').value = a.livePrices || 'auto'; $('#aiQ').value = a.quality || 'smart';
       $('#aiK4').placeholder = a.geminiKey || 'not set';
-      $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set'; $('#aiK5').placeholder = a.tomTomKey || 'not set';
+      $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set'; $('#aiK5').placeholder = a.tomTomKey || 'not set'; $('#aiK6').placeholder = a.tripoKey || 'not set';
       // v0.15.11: each saved key can be removed (e.g. Claude with no credit, so Gemini answers straight away)
-      const KEYS = [['Gemini', a.geminiKey, 'clearGemini'], ['Claude', a.anthropicKey, 'clearAnthropic'], ['OpenAI', a.openAiKey, 'clearOpenAi'], ['Google', a.googleMapsKey, 'clearGoogle'], ['TomTom', a.tomTomKey, 'clearTomTom']];
+      const KEYS = [['Gemini', a.geminiKey, 'clearGemini'], ['Claude', a.anthropicKey, 'clearAnthropic'], ['OpenAI', a.openAiKey, 'clearOpenAi'], ['Google', a.googleMapsKey, 'clearGoogle'], ['TomTom', a.tomTomKey, 'clearTomTom'], ['Tripo3D', a.tripoKey, 'clearTripo']];
       $('#aiState').innerHTML = `${tr('Saved keys')}: ${KEYS.map(([n, k, c]) => `${n} ${k ? `✓${n === 'Claude' ? ' (' + esc(k) + ')' : ''} <a href="#" class="small bad" data-clr="${c}" data-nm="${n}">${tr('Remove')}</a>` : '—'}`).join(' · ')}. ${tr('Leave a key empty to keep the saved one.')}`;
       $$('[data-clr]', $('#aiState')).forEach((x) => x.onclick = async (e) => {
         e.preventDefault();
@@ -2088,11 +2089,11 @@ async function pageSettings(el) {
       b.disabled = false; b.textContent = tr('Test Tarahum AI');
     };
     // keys are sent only when typed or pasted by the person (never a value the browser filled in by itself)
-    ['#aiK1', '#aiK2', '#aiK3', '#aiK4', '#aiK5'].forEach((k) => { const i = $(k); i.value = ''; i.dataset.typed = ''; i.addEventListener('input', () => (i.dataset.typed = '1')); });
+    ['#aiK1', '#aiK2', '#aiK3', '#aiK4', '#aiK5', '#aiK6'].forEach((k) => { const i = $(k); i.value = ''; i.dataset.typed = ''; i.addEventListener('input', () => (i.dataset.typed = '1')); });
     $('#aiSave').onclick = async () => {
       const body = readForm($('#aif'));
       body.valuePercent = body.valuePercent ? Number(body.valuePercent) : undefined;
-      for (const [k, n] of [['#aiK1', 'anthropicApiKey'], ['#aiK2', 'openAiApiKey'], ['#aiK3', 'googleMapsApiKey'], ['#aiK4', 'geminiApiKey'], ['#aiK5', 'tomTomApiKey']]) if (!$(k).dataset.typed) delete body[n];
+      for (const [k, n] of [['#aiK1', 'anthropicApiKey'], ['#aiK2', 'openAiApiKey'], ['#aiK3', 'googleMapsApiKey'], ['#aiK4', 'geminiApiKey'], ['#aiK5', 'tomTomApiKey'], ['#aiK6', 'tripo3dApiKey']]) if (!$(k).dataset.typed) delete body[n];
       if (body.geminiApiKey && (body.geminiApiKey.trim().length < 30 || /\s/.test(body.geminiApiKey.trim()))) { toast(tr('That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com.'), 'bad'); return; }
       try { await api('/api/fleet/ai-settings', { method: 'PUT', body }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
     };

@@ -39,6 +39,8 @@ public record AiSettings
     /// <summary>v0.13.25 (agreed: smart mix): which Gemini models are used - "smart" (quick, low-cost model for the live
     /// camera; the strongest Flash for kept photos, bills, odometers and prices), "economy", "balanced", "best".</summary>
     public string Quality { get; init; } = "smart";
+    /// <summary>v0.16.6: Tripo3D key (platform.tripo3d.ai): a real 3D model of each vehicle made from its inspection photos.</summary>
+    public string? Tripo3dApiKey { get; init; }
 }
 
 public record ItemGroup(string Category, string? CategoryAr, string? Description, string? DescriptionAr, string? Brand, string? Size,

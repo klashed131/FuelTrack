@@ -383,7 +383,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     {
         var s = await ai.GetSettingsAsync(ct);
         static string? Mask(string? k) => string.IsNullOrWhiteSpace(k) ? null : (k.Length > 20 ? k[..Math.Min(10, k.Length)] : "") + "••••" + k[^Math.Min(4, k.Length)..];
-        return Ok(new { anthropicKey = Mask(s.AnthropicApiKey), s.Model, openAiKey = Mask(s.OpenAiApiKey), s.TranscribeModel, googleMapsKey = Mask(s.GoogleMapsApiKey), tomTomKey = Mask(s.TomTomApiKey), geminiKey = Mask(s.GeminiApiKey), s.GeminiModel, s.ValuePercent, s.LivePrices, s.Quality });
+        return Ok(new { anthropicKey = Mask(s.AnthropicApiKey), s.Model, openAiKey = Mask(s.OpenAiApiKey), s.TranscribeModel, googleMapsKey = Mask(s.GoogleMapsApiKey), tomTomKey = Mask(s.TomTomApiKey), tripoKey = Mask(s.Tripo3dApiKey), geminiKey = Mask(s.GeminiApiKey), s.GeminiModel, s.ValuePercent, s.LivePrices, s.Quality });
     }
 
     /// <summary>Settings → AI services → Test: does the saved key work?</summary>
@@ -396,7 +396,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     }
 
     public record AiUpdate(string? AnthropicApiKey, string? Model, string? OpenAiApiKey, string? TranscribeModel, string? GoogleMapsApiKey, bool? ClearAnthropic, bool? ClearOpenAi, bool? ClearGoogle,
-        string? GeminiApiKey = null, string? GeminiModel = null, bool? ClearGemini = null, int? ValuePercent = null, string? LivePrices = null, string? Quality = null, string? TomTomApiKey = null, bool? ClearTomTom = null);
+        string? GeminiApiKey = null, string? GeminiModel = null, bool? ClearGemini = null, int? ValuePercent = null, string? LivePrices = null, string? Quality = null, string? TomTomApiKey = null, bool? ClearTomTom = null, string? Tripo3dApiKey = null, bool? ClearTripo = null);
 
     /// <summary>Keys stay on the server and are never sent back in full. An empty field keeps the saved key.</summary>
     [HttpPut("ai-settings")]
@@ -408,6 +408,8 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
             return BadRequest(new { message = $"That does not look like a Claude API key: it should start with sk-ant-, be about 100 characters long and have no spaces (this one starts with \"{new string(r.AnthropicApiKey.Trim().Take(7).ToArray())}\" and has {r.AnthropicApiKey.Trim().Length} characters). Use the Copy button in console.anthropic.com > API Keys." });
         if (!string.IsNullOrWhiteSpace(r.GeminiApiKey) && (r.GeminiApiKey.Trim().Length < 30 || r.GeminiApiKey.Trim().Any(char.IsWhiteSpace)))
             return BadRequest(new { message = "That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com." });
+        if (!string.IsNullOrWhiteSpace(r.Tripo3dApiKey) && (r.Tripo3dApiKey.Trim().Length < 20 || r.Tripo3dApiKey.Trim().Any(char.IsWhiteSpace)))
+            return BadRequest(new { message = "That does not look like a Tripo3D key (too short or has spaces). Copy it again from platform.tripo3d.ai > API Keys." });
         var s = await ai.GetSettingsAsync(ct);
         static string? Pick(string? input, string? saved, bool? clear) => clear == true ? null : string.IsNullOrWhiteSpace(input) ? saved : input.Trim();
         s = s with
@@ -416,6 +418,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
             OpenAiApiKey = Pick(r.OpenAiApiKey, s.OpenAiApiKey, r.ClearOpenAi),
             GoogleMapsApiKey = Pick(r.GoogleMapsApiKey, s.GoogleMapsApiKey, r.ClearGoogle),
             TomTomApiKey = Pick(r.TomTomApiKey, s.TomTomApiKey, r.ClearTomTom),
+            Tripo3dApiKey = Pick(r.Tripo3dApiKey, s.Tripo3dApiKey, r.ClearTripo),
             GeminiApiKey = Pick(r.GeminiApiKey, s.GeminiApiKey, r.ClearGemini),
             GeminiModel = string.IsNullOrWhiteSpace(r.GeminiModel) ? s.GeminiModel : r.GeminiModel.Trim(),
             ValuePercent = r.ValuePercent is int vp ? Math.Clamp(vp, 10, 200) : s.ValuePercent,

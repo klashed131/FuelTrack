@@ -52,6 +52,28 @@ async function pageCareBody(el, id, q) {
 }
 
 // ---------------------------------------------------------------- v0.16.5: investigations of new damage
+// v0.16.6: the real 3D model's state under the viewer, with Make / Remake
+function model3dLine(el, i, m3, done) {
+  const box = $('#c3dReal', el); if (!box || !m3) return;
+  const btn = (label) => `<button class="sm" id="c3dMake">${tr(label)}</button>`;
+  box.innerHTML = !m3.hasKey ? `<div class="notice info small">✦ ${tr('A real 3D model of this vehicle is made by Tarahum AI from its photos once a Tripo3D key is added (Settings > AI services). The drawn model is shown until then.')}</div>`
+    : m3.state === 'ready' ? `<div class="small muted">✦ ${tr('Real 3D model made by Tarahum AI from this vehicle\'s photos')}${m3.made ? ' · ' + fmtDate(m3.made) : ''} ${btn('Remake')}</div>`
+    : m3.state === 'making' || m3.state === 'queued' ? `<div class="notice info small"><span class="spin"></span> ${tr('Tarahum AI is making the real 3D model from the photos (a few minutes).')}${m3.progress ? ` ${m3.progress}%` : ''} ${tr('The drawn model is shown until it is ready.')}</div>`
+    : m3.state === 'failed' ? `<div class="notice warn small">${esc(tr(m3.message || 'The real 3D model could not be made.'))} ${btn('Try again')}</div>`
+    : `<div class="small muted">${m3.canMake ? tr('The real 3D model will be made when this inspection is finished.') : tr('The real 3D model is made from the front photo and at least one more side.')} ${m3.canMake ? btn('Make it now') : ''}</div>`;
+  const b = $('#c3dMake', box);
+  if (b) b.onclick = (e) => runBusy(e.currentTarget, async () => { await api(`/api/care/vehicles/${i.vehicleId}/model3d/remake`, { method: 'POST', body: { inspectionId: m3.state === 'ready' || m3.state === 'failed' ? null : i.id } }); toast(tr('Started – the real 3D model will appear here in a few minutes'), 'ok'); model3dLine(el, i, { ...m3, state: 'making', progress: 0 }, done); watch3d(el, i); });
+  if (m3.state === 'making' || m3.state === 'queued') watch3d(el, i);
+}
+function watch3d(el, i) {
+  clearTimeout(watch3d.t);
+  watch3d.t = setTimeout(async () => {
+    if (!document.body.contains(el)) return;
+    const m3 = await api(`/api/care/vehicles/${i.vehicleId}/model3d/state`).catch(() => null);
+    if (m3?.state === 'ready') { toast(tr('The real 3D model is ready'), 'ok'); route(); } else if (m3) model3dLine(el, i, m3);
+  }, 20000);
+}
+
 const OUTCOME = { responsible: 'Responsible', not: 'Not responsible', unknown: "Can't tell" };
 function careCases(box, r) {
   box.innerHTML = `<div class="card"><h2>🔎 ${tr('Damage investigations')} <span class="chip warn">${r.cases.length}</span></h2>
@@ -192,6 +214,7 @@ async function careInspection(el, id) {
         <div class="row" style="gap:4px">${['front', 'left', 'back', 'right'].map((x) => `<button class="sm" data-turn="${x}">${tr(x[0].toUpperCase() + x.slice(1))}</button>`).join('')}</div></div>
       <div id="car3d" class="car3d"><div class="fx-loading"><span class="spin"></span> ${tr('Making the 3D model of this vehicle…')}</div></div>
       <div class="small muted">${done ? '' : tr('Spin with one finger, zoom with two. Tap the body to mark damage; tap a mark to see or remove it.')} <span class="c3d-key"><i style="background:#f59e0b"></i>${tr('minor')} <i style="background:#ea580c"></i>${tr('medium')} <i style="background:#dc2626"></i>${tr('major')} · ${tr('blue ring = found by Tarahum AI')}</span></div>
+      <div id="c3dReal" style="margin-top:6px"></div>
       <div id="c3dList" class="chk-items" style="margin-top:6px"></div></div>
     <div class="ins-grid">${i.sides.map((s) => `<div class="card ins-side"><h3>${tr(s === 'AC' ? 'AC' : s + ' side')}</h3>
       ${bySide(s).map((p) => `<div class="ins-ph"><img data-ph="${p.id}" alt=""><div>${dmg(p)}${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}</div></div>`).join('')}
@@ -215,9 +238,10 @@ async function careInspection(el, id) {
   const saveMarks = async () => { viewer?.setMarks(allMarks()); drawList(); if (!done) await api(`/api/care/inspections/${id}/marks`, { method: 'PUT', body: { marksJson: JSON.stringify(manual.map(({ source, ...m }) => m)) } }).catch(fail); };
   (async () => {
     try {
-      const shape = await api(`/api/care/vehicles/${i.vehicleId}/shape`);
+      const [shape, m3] = await Promise.all([api(`/api/care/vehicles/${i.vehicleId}/shape`), api(`/api/care/vehicles/${i.vehicleId}/model3d/state`).catch(() => null)]);
       $('#c3dName', el).textContent = shape.note ? '· ' + shape.note : '';
-      viewer = await mountCar3D($('#car3d', el), shape, {
+      model3dLine(el, i, m3, done);
+      viewer = await mountCar3D($('#car3d', el), shape, { glbUrl: m3?.url,
         onPick: done ? null : (pt, zone) => {
           const m = modal(`${tr('Mark damage')} · ${tr(ZONE_LABEL[zone] || zone)}`, `<div class="form-grid">
               <label>${tr('What')}<select id="mkT">${['dent', 'scratch', 'crack', 'broken', 'missing', 'paint', 'rust', 'other'].map((x) => `<option value="${x}">${tr(x)}</option>`).join('')}</select></label>

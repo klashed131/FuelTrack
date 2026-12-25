@@ -7,7 +7,7 @@ function loadScriptOnce(src) {
   return new Promise((ok, no) => { if ($(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Could not load ' + src)); document.head.appendChild(s); });
 }
 async function loadThree() {
-  if (!CAR3D.loaded) CAR3D.loaded = (async () => { await loadScriptOnce('lib/three.min.js?v=128'); await loadScriptOnce('lib/OrbitControls.js?v=128'); })();
+  if (!CAR3D.loaded) CAR3D.loaded = (async () => { await loadScriptOnce('lib/three.min.js?v=128'); await Promise.all(['lib/OrbitControls.js?v=128', 'lib/GLTFLoader.js?v=128', 'lib/RoomEnvironment.js?v=128'].map(loadScriptOnce)); })();
   return CAR3D.loaded;
 }
 const SEV_COL = { minor: 0xf59e0b, medium: 0xea580c, major: 0xdc2626 };
@@ -128,7 +128,12 @@ function buildVehicle(sh) {
 }
 
 /** The 3D viewer: returns {addMark, setMarks, views(), dispose()}. onPick(point, zone) is called when a body part is tapped. */
-async function mountCar3D(host, shape, { onPick, onMarkTap } = {}) {
+/** v0.16.6: the real model made by AI from the vehicle's photos (GLB), sized to the vehicle's real length, standing on the floor. */
+function loadRealModel(url) {
+  return new Promise((ok, no) => new THREE.GLTFLoader().load(url, (g) => ok(g.scene), undefined, (e) => no(new Error('The 3D model file could not be opened'))));
+}
+
+async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
   await loadThree();
   if (CAR3D.current) { try { CAR3D.current.dispose(); } catch { } }
   const T = THREE;
@@ -140,8 +145,31 @@ async function mountCar3D(host, shape, { onPick, onMarkTap } = {}) {
   scene.add(new T.HemisphereLight(0xffffff, 0x64748b, 0.9));
   const sun = new T.DirectionalLight(0xffffff, 0.8); sun.position.set(5, 8, 6); scene.add(sun);
   const back = new T.DirectionalLight(0xffffff, 0.4); back.position.set(-6, 4, -5); scene.add(back);
+  renderer.outputEncoding = T.sRGBEncoding; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.85;
+  scene.children.forEach((l) => { if (l.isLight) l.intensity *= 0.45; });
+  try { const pm = new T.PMREMGenerator(renderer); scene.environment = pm.fromScene(new T.RoomEnvironment(), 0.04).texture; } catch { }
   const v = buildVehicle(shape);
-  scene.add(v.group);
+  let real = null;
+  if (glbUrl) {
+    try {
+      real = await loadRealModel(glbUrl);
+      const b0 = new T.Box3().setFromObject(real), sz = b0.getSize(new T.Vector3());
+      // the longest flat side is the length; Tripo sends it facing +x, but turn it if it came the other way round
+      if (sz.z > sz.x * 1.15) real.rotation.y = -Math.PI / 2;
+      let b = new T.Box3().setFromObject(real); const s1 = b.getSize(new T.Vector3());
+      const k = (shape.lengthM || s1.x) / s1.x; real.scale.multiplyScalar(k);
+      b = new T.Box3().setFromObject(real); const c = b.getCenter(new T.Vector3());
+      real.position.x -= c.x; real.position.z -= c.z; real.position.y -= b.min.y;
+      b = new T.Box3().setFromObject(real); const S = b.getSize(new T.Vector3());
+      v.size = { L: S.x, W: S.z, H: S.y };
+      // the drawn model's body-part positions, stretched to the real model's size
+      const kx = S.x / (shape.lengthM || S.x), ky = S.y / (shape.heightM || S.y), kz = S.z / (shape.widthM || S.z);
+      for (const k2 of Object.keys(v.anchors)) { const [x, y, z] = v.anchors[k2]; v.anchors[k2] = [(x + v.group.position.x) * kx - v.group.position.x, y * ky, z * kz]; }
+      v.meshes.length = 0; real.traverse((o) => { if (o.isMesh) v.meshes.push(o); });
+      scene.add(real);
+    } catch (e) { real = null; console.warn(e); }
+  }
+  if (!real) scene.add(v.group);
   const floor = new T.Mesh(new T.CircleGeometry(Math.max(v.size.L, 4) * 0.85, 48), new T.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 1 }));
   floor.rotation.x = -Math.PI / 2; floor.position.y = -0.001; scene.add(floor);
   const camera = new T.PerspectiveCamera(40, w / h, 0.1, 100);
@@ -153,11 +181,21 @@ async function mountCar3D(host, shape, { onPick, onMarkTap } = {}) {
   const markGroup = new T.Group(); scene.add(markGroup);
   const toWorld = (p) => new T.Vector3(p[0] + v.group.position.x, p[1], p[2]);
   let marks = [];
+  // on the real model, a body-part pin goes onto its surface: a ray from outside towards the part, first point hit
+  const snapRay = new T.Raycaster();
+  const snap = (p, zone) => {
+    if (!real || ['interior', 'ac', 'other'].includes(zone)) return p;
+    const dir = zone === 'roof' ? new T.Vector3(0, 1, 0) : p.clone().sub(new T.Vector3(0, v.size.H * 0.45, 0)).setY(0).normalize();
+    if (zone === 'roof' || zone === 'cargo') dir.set(0, 1, 0);
+    snapRay.set(p.clone().addScaledVector(dir, 6), dir.clone().negate());
+    const h = snapRay.intersectObjects(v.meshes, false)[0];
+    return h ? h.point.clone().addScaledVector(dir, 0.02) : p;
+  };
   const setMarks = (list) => {
     marks = list; markGroup.clear();
     const used = {};
     list.forEach((m, i) => {
-      let p = m.x != null ? new T.Vector3(m.x, m.y, m.z) : toWorld(v.anchors[m.zone] || v.anchors.other);
+      let p = m.x != null ? new T.Vector3(m.x, m.y, m.z) : snap(toWorld(v.anchors[m.zone] || v.anchors.other), m.zone);
       if (m.x == null) { const k = m.zone || 'other'; const n = (used[k] = (used[k] || 0) + 1) - 1; p = p.clone().add(new T.Vector3(n * 0.12, n * 0.06, 0)); }
       const s = new T.Mesh(new T.SphereGeometry(0.075, 18, 14), new T.MeshStandardMaterial({ color: SEV_COL[m.severity] || SEV_COL.minor, emissive: SEV_COL[m.severity] || SEV_COL.minor, emissiveIntensity: m.isNew ? 0.6 : 0.2 }));
       s.position.copy(p); s.userData.mark = i; markGroup.add(s);
@@ -200,7 +238,7 @@ async function mountCar3D(host, shape, { onPick, onMarkTap } = {}) {
     return out;
   };
   const turn = (side) => { const d = R * 1.1, y = v.size.H * 0.9; const p = { front: [d, y, 0], back: [-d, y, 0], left: [0, y, -d], right: [0, y, d] }[side]; if (p) { camera.position.set(...p); controls.update(); } };
-  const api3 = { setMarks, views, turn, dispose: () => { alive = false; ro.disconnect(); renderer.dispose(); } };
+  const api3 = { setMarks, views, turn, real: !!real, dispose: () => { alive = false; ro.disconnect(); renderer.dispose(); } };
   CAR3D.current = api3;
   return api3;
 }

@@ -1,0 +1,197 @@
+// v0.16.6 (agreed with Faraz Moula, 25 Dec 2026): a real 3D model of each vehicle, made by AI (Tripo3D) from the vehicle's
+// own inspection photos (front + left / back / right) - its true shape, colour, stickers and logo. Made once, automatically,
+// from the first inspection with a front photo and at least one more side; "Remake" makes it again (e.g. after repainting).
+// The finished model is kept on the server (Tripo keeps its files only 7 days). Until it is ready, the drawn model is shown.
+// (c) 2026 Faraz Moula. All rights reserved.
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Services;
+
+public record Model3DState(string State, string? TaskId = null, Guid? InspectionId = null, string? Message = null, DateTime? Utc = null, int Progress = 0);
+
+public static class Vehicle3D
+{
+    public static string Key(Guid vehicleId) => "Veh.Model3D." + vehicleId;
+    public static string FilePath(FileStorage files, Guid vehicleId) => files.Under("documents", "models3d", vehicleId + ".glb");
+    static readonly JsonSerializerOptions J = new(JsonSerializerDefaults.Web);
+
+    public static async Task<Model3DState?> GetAsync(AppDbContext db, Guid id, CancellationToken ct)
+    {
+        var v = await db.AppSettings.AsNoTracking().Where(x => x.Key == Key(id)).Select(x => x.Value).FirstOrDefaultAsync(ct);
+        try { return v is null ? null : JsonSerializer.Deserialize<Model3DState>(v, J); } catch { return null; }
+    }
+
+    public static async Task SetAsync(AppDbContext db, Guid id, Model3DState s, CancellationToken ct)
+    {
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == Key(id), ct);
+        var json = JsonSerializer.Serialize(s with { Utc = DateTime.UtcNow }, J);
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = Key(id), Value = json }); else row.Value = json;
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>The newest inspection of this vehicle that has a front photo and at least one more side (newest photo per side).</summary>
+    public static async Task<(Guid InspectionId, Dictionary<string, string> Photos)?> PhotosAsync(AppDbContext db, FileStorage files, Guid vehicleId, Guid? inspectionId, CancellationToken ct)
+    {
+        var ins = await db.VehicleInspections.AsNoTracking().Where(x => x.VehicleId == vehicleId && (inspectionId == null || x.Id == inspectionId))
+            .OrderByDescending(x => x.Date).ThenByDescending(x => x.CreatedUtc).Select(x => new { x.Id, x.Status }).Take(12).ToListAsync(ct);
+        foreach (var (iid, done) in ins.Select(x => (x.Id, x.Status == "Done")))
+        {
+            var ph = await db.InspectionPhotos.AsNoTracking().Where(p => p.InspectionId == iid && (p.Side == "Front" || p.Side == "Left" || p.Side == "Back" || p.Side == "Right"))
+                .OrderByDescending(p => p.CreatedUtc).ToListAsync(ct);
+            var map = new Dictionary<string, string>();
+            foreach (var p in ph)
+            {
+                var f = files.Under("documents", "inspections", p.PhotoPath);
+                if (!map.ContainsKey(p.Side) && File.Exists(f)) map[p.Side] = f;
+            }
+            // a finished inspection, or all four sides already taken (so a half-done inspection doesn't make a poorer model)
+            if (map.ContainsKey("Front") && map.Count >= 2 && (done || map.Count == 4 || inspectionId is not null)) return (iid, map);
+        }
+        return null;
+    }
+}
+
+public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http, ILogger<Vehicle3DMaker> log) : BackgroundService
+{
+    static string? baseUrl;   // the international site first, the other one if it can't be reached
+    static readonly string[] Bases = { "https://openapi.tripo3d.ai/v3", "https://openapi.tripo3d.com/v3" };
+    public static void Poke() => poke.TrySetResult();
+    static TaskCompletionSource poke = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(90), stop);
+        while (!stop.IsCancellationRequested)
+        {
+            try { await RoundAsync(stop); }
+            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogWarning(ex, "3D models"); }
+            poke = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(45), stop), poke.Task);
+        }
+    }
+
+    async Task<HttpResponseMessage> SendAsync(Func<string, HttpRequestMessage> make, CancellationToken ct)
+    {
+        var c = http.CreateClient("ai");
+        foreach (var b in baseUrl is null ? Bases : new[] { baseUrl }.Concat(Bases.Where(x => x != baseUrl)))
+        {
+            try { var r = await c.SendAsync(make(b), ct); baseUrl = b; return r; }
+            catch (HttpRequestException) { }
+        }
+        throw new HttpRequestException("Tripo3D can't be reached from the server (internet or firewall).");
+    }
+
+    static string Err(JsonNode? n, string fallback) => n?["message"]?.GetValue<string>() ?? n?["data"]?["error_message"]?.GetValue<string>() ?? fallback;
+
+    async Task RoundAsync(CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var files = scope.ServiceProvider.GetRequiredService<FileStorage>();
+        var ai = scope.ServiceProvider.GetRequiredService<AiService>();
+        var key = (await ai.GetSettingsAsync(ct)).Tripo3dApiKey?.Trim();
+        if (string.IsNullOrEmpty(key)) return;
+        var fleet = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => v.Id).ToListAsync(ct);
+        var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).Select(v => v.Id).ToListAsync(ct);
+        var started = 0;
+        foreach (var vid in fleet.Concat(cars))
+        {
+            if (ct.IsCancellationRequested) return;
+            var st = await Vehicle3D.GetAsync(db, vid, ct);
+            if (st?.State == "making" && st.TaskId is string task) { await PollAsync(db, files, key, vid, st, task, ct); continue; }
+            if (started >= 2 || !(st is null || st.State == "queued")) continue;   // made once; "Remake" asks again
+            var photos = await Vehicle3D.PhotosAsync(db, files, vid, st?.InspectionId, ct);
+            if (photos is null) { if (st?.State == "queued" && st.InspectionId is null) await Vehicle3D.SetAsync(db, vid, st with { Message = "Waiting for a front photo and one more side" }, ct); continue; }
+            started++;
+            await StartAsync(db, key, vid, photos.Value.InspectionId, photos.Value.Photos, ct);
+        }
+    }
+
+    async Task StartAsync(AppDbContext db, string key, Guid vid, Guid iid, Dictionary<string, string> photos, CancellationToken ct)
+    {
+        try
+        {
+            var inputs = new JsonArray();
+            foreach (var (side, f) in photos)
+            {
+                var big = f + ".l.jpg";   // up to 1600 px: sharp enough, quick to send
+                var path = await Thumbnails.MakeAsync(f, big, null, 1600) ? big : f;
+                var bytes = await File.ReadAllBytesAsync(path, ct);
+                using var up = await SendAsync(b =>
+                {
+                    var form = new MultipartFormDataContent();
+                    var fc = new ByteArrayContent(bytes); fc.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+                    form.Add(fc, "file", side.ToLowerInvariant() + ".jpg");
+                    var rq = new HttpRequestMessage(HttpMethod.Post, b + "/files") { Content = form };
+                    rq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                    return rq;
+                }, ct);
+                var uj = JsonNode.Parse(await up.Content.ReadAsStringAsync(ct));
+                var token = uj?["data"]?["file_token"]?.GetValue<string>();
+                if (!up.IsSuccessStatusCode || token is null) throw new InvalidOperationException(Fail((int)up.StatusCode, Err(uj, "photo upload failed")));
+                inputs.Add(new JsonObject { [side.ToLowerInvariant()] = token });
+            }
+            var body = new JsonObject
+            {
+                ["inputs"] = inputs, ["model"] = "v3.5-20261108", ["texture"] = true, ["pbr"] = true,
+                ["texture_quality"] = "detailed", ["geometry_quality"] = "standard", ["face_limit"] = 150000, ["export_orientation"] = "+x",
+            }.ToJsonString();
+            using var r = await SendAsync(b =>
+            {
+                var rq = new HttpRequestMessage(HttpMethod.Post, b + "/generation/multiview-to-model") { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+                rq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                return rq;
+            }, ct);
+            var j = JsonNode.Parse(await r.Content.ReadAsStringAsync(ct));
+            var task = j?["data"]?["task_id"]?.GetValue<string>();
+            if (!r.IsSuccessStatusCode || task is null) throw new InvalidOperationException(Fail((int)r.StatusCode, Err(j, "the 3D model could not be started")));
+            await Vehicle3D.SetAsync(db, vid, new Model3DState("making", task, iid, $"Made from {photos.Count} photos ({string.Join(", ", photos.Keys)})"), ct);
+            log.LogInformation("3D model started for {V}: {T}", vid, task);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            await Vehicle3D.SetAsync(db, vid, new Model3DState("failed", null, iid, ex.Message), ct);
+        }
+    }
+
+    static string Fail(int code, string msg) => code switch
+    {
+        401 or 403 => "The Tripo3D key was not accepted. Check it in Settings > AI services.",
+        402 => "The Tripo3D account has no credit left. Add credit at platform.tripo3d.ai.",
+        429 => "Tripo3D is busy (too many requests). It will be tried again with Remake.",
+        _ => $"Tripo3D: {msg} ({code})",
+    };
+
+    async Task PollAsync(AppDbContext db, FileStorage files, string key, Guid vid, Model3DState st, string task, CancellationToken ct)
+    {
+        using var r = await SendAsync(b => { var rq = new HttpRequestMessage(HttpMethod.Get, b + "/tasks/" + task); rq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key); return rq; }, ct);
+        var j = JsonNode.Parse(await r.Content.ReadAsStringAsync(ct));
+        var d = j?["data"];
+        var status = d?["status"]?.GetValue<string>();
+        if (status is "queued" or "running")
+        {
+            var pr = d?["progress"]?.GetValue<int>() ?? 0;
+            if (pr != st.Progress) await Vehicle3D.SetAsync(db, vid, st with { Progress = pr }, ct);
+            if (st.Utc is DateTime u && DateTime.UtcNow - u > TimeSpan.FromHours(3)) await Vehicle3D.SetAsync(db, vid, st with { State = "failed", Message = "Tripo3D took too long. Press Remake." }, ct);
+            return;
+        }
+        if (status == "success" && d?["output"]?["model_url"]?.GetValue<string>() is string url)
+        {
+            var bytes = await http.CreateClient("ai").GetByteArrayAsync(url, ct);
+            var path = Vehicle3D.FilePath(files, vid);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllBytesAsync(path + ".tmp", bytes, ct);
+            File.Move(path + ".tmp", path, true);
+            await Vehicle3D.SetAsync(db, vid, st with { State = "ready", Progress = 100 }, ct);
+            log.LogInformation("3D model ready for {V} ({K} KB)", vid, bytes.Length / 1024);
+            return;
+        }
+        if (!r.IsSuccessStatusCode && (int)r.StatusCode is 401 or 403 or 429 or >= 500) return;   // try again next round
+        await Vehicle3D.SetAsync(db, vid, st with { State = "failed", Message = "Tripo3D could not make the model: " + (d?["error_message"]?.GetValue<string>() ?? status ?? "unknown error") }, ct);
+    }
+}

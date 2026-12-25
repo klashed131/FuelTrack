@@ -604,6 +604,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         }
         audit.Log(me.Id, "VehicleInspected", nameof(VehicleInspection), i.Id, $"{i.Plate}: {i.AiSummary}");
         await db.SaveChangesAsync(ct);
+        Vehicle3DMaker.Poke();   // v0.16.6: the real 3D model, if this vehicle has none yet
         return Ok(new { i.NewDamages, i.AiSummary, i.UsersBetween });
     }
 
@@ -718,6 +719,48 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         if (row is null) db.AppSettings.Add(new AppSetting { Key = key, Value = json }); else row.Value = json;
         await db.SaveChangesAsync(ct);
         return Content(json, "application/json");
+    }
+
+    // v0.16.6: the real 3D model (Tripo3D, from the vehicle's own photos)
+    [HttpGet("vehicles/{id:guid}/model3d/state")]
+    public async Task<IActionResult> Model3DStateGet(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var hasKey = !string.IsNullOrWhiteSpace((await ai.GetSettingsAsync(ct)).Tripo3dApiKey);
+        var st = await Vehicle3D.GetAsync(db, id, ct);
+        var ready = st?.State == "ready" && System.IO.File.Exists(Vehicle3D.FilePath(files, id));
+        var photos = ready ? null : await Vehicle3D.PhotosAsync(db, files, id, null, ct);
+        return Ok(new { hasKey, state = ready ? "ready" : st?.State == "ready" ? "none" : st?.State ?? "none", st?.Message, st?.Progress, made = st?.Utc, office = IsOffice(me),
+            canMake = photos is not null, url = ready ? $"/api/care/vehicles/{id}/model3d?v={st!.Utc?.Ticks}" : null });
+    }
+
+    [HttpGet("vehicles/{id:guid}/model3d")]
+    public async Task<IActionResult> Model3DFile(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        var f = Vehicle3D.FilePath(files, id);
+        if (!System.IO.File.Exists(f)) return NotFound();
+        Response.Headers.CacheControl = "private, max-age=604800";
+        return PhysicalFile(f, "model/gltf-binary");
+    }
+
+    public record Remake(Guid? InspectionId);
+    [HttpPost("vehicles/{id:guid}/model3d/remake")]
+    public async Task<IActionResult> Model3DRemake(Guid id, Remake r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!CanCare(me)) return Forbid();
+        if (string.IsNullOrWhiteSpace((await ai.GetSettingsAsync(ct)).Tripo3dApiKey)) return BadRequest(new { message = "Add the Tripo3D key first: Settings > AI services." });
+        var st = await Vehicle3D.GetAsync(db, id, ct);
+        if (st?.State == "making") return BadRequest(new { message = "The 3D model is already being made." });
+        if (await Vehicle3D.PhotosAsync(db, files, id, r.InspectionId, ct) is null) return BadRequest(new { message = "Take the front photo and at least one more side (left, back or right) first." });
+        await Vehicle3D.SetAsync(db, id, new Model3DState("queued", null, r.InspectionId, "Waiting to start"), ct);
+        audit.Log(me.Id, "Vehicle3DRemake", "Vehicle", id, "3D model to be made again");
+        await db.SaveChangesAsync(ct);
+        Vehicle3DMaker.Poke();
+        return Ok(new { ok = true });
     }
 
     public record Marks(string MarksJson);
