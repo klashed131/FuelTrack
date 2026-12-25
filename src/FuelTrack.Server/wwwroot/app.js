@@ -742,9 +742,13 @@ async function toggleNotifications() {
   box.innerHTML = '<div class="loading"><span class="spin"></span></div>';
   $('.main').appendChild(box);
   const notes = await api('/api/notifications').catch(() => []);
-  box.innerHTML = notes.length ? notes.map((n) => `<div class="item ${n.isRead ? '' : 'unread'}" data-id="${n.id}" data-link="${esc(n.link || '')}">
+  // v0.15.6: mark all read / clear the list
+  const head = notes.length ? `<div class="nd-head"><b>${tr('Notifications')}</b><span style="flex:1"></span><button class="mini" id="ndRead">${tr('Mark all read')}</button><button class="mini" id="ndClear">${tr('Clear all')}</button></div>` : '';
+  box.innerHTML = head + (notes.length ? notes.map((n) => `<div class="item ${n.isRead ? '' : 'unread'}" data-id="${n.id}" data-link="${esc(n.link || '')}">
       <div style="font-weight:600">${esc(n.title)}</div><div class="small muted">${esc(n.body)}</div><div class="small muted">${fmtDT(n.createdUtc)}</div></div>`).join('')
-    : '<div class="empty">No notifications</div>';
+    : `<div class="empty">${tr('No notifications')}</div>`);
+  if ($('#ndRead', box)) $('#ndRead', box).onclick = async (e) => { e.stopPropagation(); await api('/api/notifications/read-all', { method: 'POST' }).catch(fail); $$('.item.unread', box).forEach((x) => x.classList.remove('unread')); refreshCounters(); };
+  if ($('#ndClear', box)) $('#ndClear', box).onclick = async (e) => { e.stopPropagation(); await api('/api/notifications/clear', { method: 'POST' }).catch(fail); box.innerHTML = `<div class="empty">${tr('No notifications')}</div>`; refreshCounters(); };
   $$('.item', box).forEach((it) => it.onclick = async () => {
     await api(`/api/notifications/${it.dataset.id}/read`, { method: 'POST' }).catch(() => {});
     box.remove();

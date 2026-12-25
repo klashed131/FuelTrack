@@ -1195,3 +1195,7 @@ img.ph-loading { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f
 .db-k { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 4px 0 10px; vertical-align: middle; }
 .mv-list { display: grid; gap: 6px; max-height: 320px; overflow: auto; padding: 4px; }
 .mv-list .check input { width: auto; }
+
+/* v0.15.6: the notifications list stays above maps (Leaflet uses up to 1000) */
+.dropdown { z-index: 3000 !important; }
+.nd-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line, #e5e7eb); position: sticky; top: 0; background: #fff; z-index: 1; }

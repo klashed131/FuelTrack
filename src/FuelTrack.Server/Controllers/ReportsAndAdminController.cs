@@ -451,15 +451,44 @@ public class NotificationsController(AppDbContext db) : ControllerBase
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken ct)
     {
-        var me = User.UserId();
-        var role = User.EffectiveRole();
-        var items = await db.Notifications.AsNoTracking()
-            .Where(n => n.RecipientId == me || (n.RecipientId == null && n.TargetRole == role) ||
-                        (n.RecipientId == null && role == UserRole.Developer && n.TargetRole == UserRole.Admin) ||
-                        (n.RecipientId == null && (role == UserRole.Admin || role == UserRole.Developer) && (n.TargetRole == UserRole.Finance || n.TargetRole == UserRole.Procurement || n.TargetRole == UserRole.ProcurementManager)))
+        var items = await (await MineAsync(ct)).AsNoTracking()
             .OrderByDescending(n => n.CreatedUtc).Take(100)
             .Select(n => new NotificationDto(n.Id, n.Title, n.Body, n.Link, n.IsRead, n.CreatedUtc)).ToListAsync(ct);
         return Ok(items);
+    }
+
+    /// <summary>v0.15.6: the notifications this person sees (less those they cleared).</summary>
+    private async Task<IQueryable<Notification>> MineAsync(CancellationToken ct)
+    {
+        var me = User.UserId();
+        var role = User.EffectiveRole();
+        var key = $"Notif.ClearedBefore.{me}";
+        var cleared = await db.AppSettings.AsNoTracking().Where(x => x.Key == key).Select(x => x.Value).FirstOrDefaultAsync(ct);
+        var before = DateTime.TryParse(cleared, null, System.Globalization.DateTimeStyles.RoundtripKind, out var c) ? c : DateTime.MinValue;
+        return db.Notifications.Where(n => n.CreatedUtc > before).Where(n => n.RecipientId == me || (n.RecipientId == null && n.TargetRole == role) ||
+                        (n.RecipientId == null && role == UserRole.Developer && n.TargetRole == UserRole.Admin) ||
+                        (n.RecipientId == null && (role == UserRole.Admin || role == UserRole.Developer) && (n.TargetRole == UserRole.Finance || n.TargetRole == UserRole.Procurement || n.TargetRole == UserRole.ProcurementManager)));
+    }
+
+    [HttpPost("read-all")]
+    public async Task<IActionResult> ReadAll(CancellationToken ct)
+    {
+        foreach (var n in await (await MineAsync(ct)).Where(n => !n.IsRead).ToListAsync(ct)) n.IsRead = true;
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Clears the list for this person only (others who get the same notices still see theirs).</summary>
+    [HttpPost("clear")]
+    public async Task<IActionResult> Clear(CancellationToken ct)
+    {
+        var key = $"Notif.ClearedBefore.{User.UserId()}";
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == key, ct);
+        var now = DateTime.UtcNow.ToString("o");
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = key, Value = now }); else row.Value = now;
+        foreach (var n in await db.Notifications.Where(n => n.RecipientId == User.UserId() && !n.IsRead).ToListAsync(ct)) n.IsRead = true;
+        await db.SaveChangesAsync(ct);
+        return NoContent();
     }
 
     [HttpPost("{id:guid}/read")]

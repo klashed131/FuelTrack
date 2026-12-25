@@ -13,6 +13,10 @@ document.documentElement.classList.add('notranslate');
 /* eslint-disable quote-props */
 const AR = {
   // v0.15.2
+  'Mark all read': 'تعليم الكل كمقروء',
+  'Clear all': 'مسح الكل',
+  'Notifications': 'الإشعارات',
+  'No notifications': 'لا توجد إشعارات',
   'Whole photo': 'الصورة كاملة',
   'This item': 'هذا الغرض',
   // v0.15
