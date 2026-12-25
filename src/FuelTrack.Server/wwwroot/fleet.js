@@ -13,21 +13,30 @@ const mins = (m) => { if (m == null) return '—'; m = Math.round(m); return m >
 const ymd = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const dubaiToday = () => new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10);
 
+/** v0.16.4: the Fleet tabs - Dashboard first; Vehicle care is part of Fleet */
+function fleetTabs() {
+  const office = isFleetOffice();
+  return office
+    ? [['dashboard', 'Dashboard'], ['today', 'Today'], ['drivers', 'Drivers'], ['schedule', 'Donors'], ['warehouse', 'Warehouse'], ['reports', 'Reports'], ['vehicles', 'Vehicles & costs'], ['care', 'Vehicle care']]
+    : S.me?.isVehicleInspector && !['Driver', 'Helper'].includes(S.me?.fleetRole) ? [['care', 'Vehicle care']]
+    : [['schedule', 'My schedule'], ['days', 'My working days'], ...(S.me?.isVehicleInspector ? [['care', 'Vehicle care']] : [])];
+}
+function fleetHeadHtml(tab) {
+  return `<div class="fx-head"><div class="fx-title"><h1>${tr('Fleet')}</h1>
+      <div class="fx-tabs" role="tablist">${fleetTabs().map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-t="${k}" class="${k === tab ? 'on' : ''}">${tr(l)}</button>`).join('')}</div></div></div>`;
+}
+function wireFleetTabs(el) { $$('.fx-tabs [data-t]', el).forEach((b) => b.onclick = () => (location.hash = b.dataset.t === 'care' ? '#/care' : '#/fleet?t=' + b.dataset.t)); }
+
 async function pageFleet(el, _id, q) {
   const office = isFleetOffice();
-  let tab = q.get('t') || (office ? 'today' : 'schedule');
+  let tab = q.get('t') || (office ? 'dashboard' : fleetTabs()[0][0]);
   if (tab === 'live') tab = 'today';
   if (tab === 'costs') tab = 'vehicles';
-  // v0.13.26 (agreed 21 Dec 2026, design C): five clear sections; working days now live under Drivers and Reports
-  const tabs = office
-    ? [['today', 'Today'], ['drivers', 'Drivers'], ['schedule', 'Donors'], ['warehouse', 'Warehouse'], ['dashboard', 'Dashboard'], ['reports', 'Reports'], ['vehicles', 'Vehicles & costs']]
-    : [['schedule', 'My schedule'], ['days', 'My working days']];
+  if (tab === 'care') { location.hash = '#/care'; return; }
   el.classList.add('fx');
-  el.innerHTML = `<div class="fx-head"><div class="fx-title"><h1>${tr('Fleet')}</h1>
-      <div class="fx-tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-t="${k}" class="${k === tab ? 'on' : ''}">${tr(l)}</button>`).join('')}</div></div>
-</div>
+  el.innerHTML = `${fleetHeadHtml(tab)}
     <div id="ftab"></div>`;
-  $$('[data-t]', el).forEach((b) => b.onclick = () => (location.hash = '#/fleet?t=' + b.dataset.t));
+  wireFleetTabs(el);
   const box = $('#ftab', el);
   if (tab === 'today' && office) return fleetToday(box);
   if (tab === 'drivers' && office) return q.get('v') === 'perf' ? fleetPerformance(box, q) : q.get('v') === 'fines' ? fleetFines(box, q) : fleetDrivers(box, q);

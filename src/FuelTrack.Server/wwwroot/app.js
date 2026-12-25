@@ -578,7 +578,7 @@ async function route() {
   const fn = ROUTES[page];
   const allowed = NAV.find((n) => n.id === page);
   if (!fn || (allowed && allowed.show && !allowed.show()) || (allowed && allowed.roles && !isRole(...allowed.roles) && !isDev())) { location.hash = '#/' + home; return; }
-  renderShell(page === 'driver' ? 'overview' : page === 'trip' ? 'trips' : page === 'fleetday' || page === 'fleetvehicle' ? 'fleet' : page);
+  renderShell(page === 'driver' ? 'overview' : page === 'trip' ? 'trips' : page === 'fleetday' || page === 'fleetvehicle' || page === 'care' ? 'fleet' : page);
   const content = $('#content');
   content.innerHTML = '<div class="loading"><span class="spin"></span> Loading…</div>';
   try { await fn(content, id, q); } catch (e) { content.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }

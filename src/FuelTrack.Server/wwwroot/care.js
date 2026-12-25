@@ -1,7 +1,8 @@
 // v0.16.1 (agreed with Faraz Moula, 25 Dec 2026): Vehicle care - bills read by Tarahum AI and filed to the right vehicle,
 // cost per vehicle, Tarahum AI advice, the weekly inspection (photos, damages, two signatures, PDF) and the weekly
 // preventive-maintenance checklist. Fleet vans and Tarahum cars. (c) 2026 Faraz Moula. All rights reserved.
-NAV.splice(NAV.findIndex((n) => n.id === 'fleet') + 1, 0, { id: 'care', label: 'Vehicle care', show: () => isFleetOffice() || !!S.me?.isVehicleInspector });
+// v0.16.4: Vehicle care is a tab inside Fleet (not its own menu item)
+{ const f = NAV.find((n) => n.id === 'fleet'); const s0 = f.show; f.show = () => s0() || !!S.me?.isVehicleInspector; }
 ROUTES.care = pageCare;
 ICON.care = '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>';
 
@@ -11,6 +12,15 @@ const SIDE_AR = { Front: 'الأمام', Back: 'الخلف', Left: 'اليسار
 const aedN = (v) => (v == null ? '—' : 'AED ' + n0(v));
 
 async function pageCare(el, id, q) {
+  // inside Fleet: the Fleet tabs on top, Vehicle care selected
+  el.classList.add('fx');
+  const inner = document.createElement('div');
+  el.innerHTML = fleetHeadHtml('care');
+  el.appendChild(inner);
+  wireFleetTabs(el);
+  return pageCareBody(inner, id, q);
+}
+async function pageCareBody(el, id, q) {
   if (q.get('ins')) return careInspection(el, q.get('ins'));
   if (q.get('check')) return careCheck(el, q.get('check'));
   if (id) return careVehicle(el, id);
