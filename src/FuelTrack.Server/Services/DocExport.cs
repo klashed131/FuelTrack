@@ -176,6 +176,9 @@ public static class DocRender
             sb.Append("</div>");
         }
         if (!string.IsNullOrWhiteSpace(m.Note)) sb.Append($"<div class=\"fine\">{E(m.Note)}</div>");
+        // v0.15.4: a wide table (many columns) makes the page on screen as wide as the table, so nothing sticks out of it
+        if (m.Sections.Any(x => (x.Columns?.Count ?? 0) > 8))
+            sb.Append("<script>document.body.classList.add('wide')</script><style>@media screen { body.wide { max-width: none !important; width: max-content; min-width: 780px; } }</style>");
         sb.Append("<style>.grp td{background:#EEF2FF;color:#3730A3;font-weight:800;font-size:9.5pt;padding:6px}.subtotal td{font-weight:700;background:#F8FAFC}.total td{font-weight:800;border-top:1.5px solid #0F172A}.muted td{color:#94A3B8}.pb{page-break-before:always}.sec{margin-top:6px}</style>");
         return FleetReportService.Shell2(webRoot, ar, m.Title, m.Subtitle ?? "", sb.ToString());
     }

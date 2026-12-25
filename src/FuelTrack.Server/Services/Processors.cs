@@ -37,7 +37,7 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         }
 
         // place names (named places, or "Home" when the person saved one)
-        var emp = await db.Employees.AsNoTracking().Where(e => e.Id == trip.EmployeeId).Select(e => new { e.HomeLat, e.HomeLng }).FirstAsync(ct);
+        var emp = await db.Employees.AsNoTracking().Where(e => e.Id == trip.EmployeeId).Select(e => new { e.HomeLat, e.HomeLng }).FirstOrDefaultAsync(ct) ?? new { HomeLat = (double?)null, HomeLng = (double?)null };
         // v0.14.5: a place-name lookup that fails never stops the fuel calculation
         try
         {
@@ -62,6 +62,10 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         var readings = await db.OdometerReadings.AsNoTracking().Where(r => readingIds.Contains(r.Id)).ToListAsync(ct);
         var startR = readings.FirstOrDefault(r => r.Id == trip.StartOdometerReadingId);
         var endR = readings.FirstOrDefault(r => r.Id == trip.EndOdometerReadingId);
+        // v0.15.4: an odometer reading that no longer exists (removed by a clean-up) is let go, so the trip is calculated from
+        // GPS instead of waiting for it forever
+        if (trip.StartOdometerReadingId is not null && startR is null) { trip.StartOdometerReadingId = null; trip.StartOdometerKm = null; }
+        if (trip.EndOdometerReadingId is not null && endR is null) { trip.EndOdometerReadingId = null; trip.EndOdometerKm = null; }
         if (startR is not null) trip.StartOdometerKm = startR.ConfirmedValueKm;
         if (endR is not null) trip.EndOdometerKm = endR.ConfirmedValueKm;
         trip.OdometerDistanceKm = trip.StartOdometerKm is double a && trip.EndOdometerKm is double b && b >= a ? b - a : null;

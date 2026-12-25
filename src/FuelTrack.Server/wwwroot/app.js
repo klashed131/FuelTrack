@@ -314,7 +314,7 @@ async function clientPdf(html) {
   try {
     const doc = frame.contentDocument;
     doc.open();
-    doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', '<style>@media screen{html{background:#fff!important}body{max-width:none!important;margin:0!important;padding:0 4px!important;box-shadow:none!important;border-radius:0!important}}.wm{display:none!important}tr,.tile,h2{page-break-inside:avoid}</style></head>'));
+    doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', '<style>@media screen{html{background:#fff!important}body{max-width:none!important;width:auto!important;min-width:0!important;margin:0!important;padding:0 4px!important;box-shadow:none!important;border-radius:0!important}}.wm{display:none!important}tr,.tile,h2{page-break-inside:avoid}</style></head>'));
     doc.close();
     const w = frame.contentWindow;
     // Arabic: each word gets its own box, so the PDF maker keeps the spaces the browser laid out between words
@@ -2002,7 +2002,7 @@ async function pageSettings(el) {
           <dl class="kv small"><dt>Last backup</dt><dd>${bk.lastOkUtc ? fmtDT(bk.lastOkUtc) : '<span class="chip warn">not yet</span>'}</dd>
             <dt>Result</dt><dd>${bk.lastResult ? esc(bk.lastResult) : '—'}</dd><dt>Saved in</dt><dd>${esc(bk.folder)}</dd></dl>
           <div class="form" style="margin-top:10px">
-            ${field('Off-site copy folder (OneDrive or Google Drive folder on this PC)', `<input id="bkFolder" placeholder="e.g. C:\\Users\\Faraz\\OneDrive - Tarahum\\FuelTrack backup" value="${esc(bk.copyFolder || '')}">`, 'full')}
+            ${field('Off-site copy folder (OneDrive or Google Drive folder on this PC)', `<input id="bkFolder" placeholder="e.g. C:\\Users\\Faraz\\OneDrive - Tarahum\\FuelTrack backup" value="${esc(bk.copyFolder || '')}"><div id="bkFound" class="small" style="margin-top:6px"></div>`, 'full')}
             <div class="full small muted">${tr('Choose a folder inside OneDrive or Google Drive on the server PC: the drive app then uploads each night\'s copy (database and photos) to the cloud. If the folder is missing, it shows on the Problems page.')}</div>
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button id="bkSave">Save folder</button><button class="primary" id="bkRun">Back up now</button></div></div>
           ${bk.files.length ? `<details style="margin-top:10px"><summary class="small">Backup files (${bk.files.length})</summary><ul class="small">${bk.files.map((f) => `<li>${esc(f.name)} · ${f.sizeMb} MB</li>`).join('')}</ul></details>` : ''}</div>` : ''}
@@ -2081,8 +2081,18 @@ async function pageSettings(el) {
       try { await api('/api/fleet/ai-settings', { method: 'PUT', body }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
     };
   }
+  // v0.15.4: OneDrive / Google Drive folders on the server PC, one tap to use
+  if ($('#bkFound')) api('/api/admin/backup/folders').then((list) => {
+    if (!list || !list.length) { $('#bkFound').innerHTML = `<span class="muted">${tr('No OneDrive or Google Drive folder found on the server PC. Sign in to OneDrive on that PC first.')}</span>`; return; }
+    $('#bkFound').innerHTML = `<span class="muted">${tr('Found on the server PC (tap to use):')}</span> ` + list.map((f) => `<button class="mini" data-bkf="${esc(f)}" style="margin:2px">${esc(f)}</button>`).join('');
+    $$('[data-bkf]', $('#bkFound')).forEach((x) => x.onclick = () => { $('#bkFolder').value = x.dataset.bkf; });
+  }).catch(() => {});
   if ($('#bkSave')) $('#bkSave').onclick = async () => {
-    try { await api('/api/admin/backup', { method: 'PUT', body: { copyFolder: $('#bkFolder').value } }); toast('Backup folder saved', 'ok'); } catch (e) { fail(e); }
+    // v0.15.4: saving makes a backup straight away into the folder, and says so
+    const b = $('#bkSave') || null; if (b) { b.disabled = true; }
+    toast(tr('Saving and making a backup now…'), 'info');
+    try { const r = await api('/api/admin/backup', { method: 'PUT', body: { copyFolder: $('#bkFolder').value } }); toast(r && r.message ? r.message : tr('Backup folder saved'), r && r.ok === false ? 'bad' : 'ok'); route(); }
+    catch (e) { alert(e.message || e); } finally { if (b) b.disabled = false; }
   };
   if ($('#bkRun')) $('#bkRun').onclick = async () => {
     const b = $('#bkRun'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Backing up…';

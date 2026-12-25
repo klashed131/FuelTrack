@@ -139,12 +139,32 @@ public class HealthMonitor(IServiceScopeFactory scopes, ProblemLog problems, ICo
             }
         }
         catch (Exception ex) { log.LogDebug(ex, "Pool car check"); }
-        // 5) trips that still could not be calculated after retries
-        var stuck = await db.Trips.AsNoTracking().CountAsync(x => (x.Status == TripStatus.Completed || x.Status == TripStatus.AutoEnded)
+        // 5) trips that still could not be calculated after retries (v0.15.4: reviewed trips don't count; the list names the
+        // trips and the reason; once marked resolved by hand it stays resolved until a NEW trip fails)
+        var stuckTrips = await db.Trips.AsNoTracking().Where(x => (x.Status == TripStatus.Completed || x.Status == TripStatus.AutoEnded)
+            && x.ReviewStatus != ReviewStatus.Reviewed
             && x.StartUtc > DateTime.UtcNow.AddDays(-60) && x.EndUtc < DateTime.UtcNow.AddHours(-1)
-            && x.StartOdometerReadingId != null && x.EndOdometerReadingId != null && (x.StartOdometerKm == null || x.EndOdometerKm == null), ct);
-        if (stuck > 0) await problems.ReportAsync("trips-stuck", "Trips", $"{stuck} trip{(stuck == 1 ? "" : "s")} could not be calculated",
-            "They are retried every 10 minutes. Open a trip to see the reason.", "#/trips", "Error");
-        else await problems.ResolveAsync("trips-stuck");
+            && x.StartOdometerReadingId != null && x.EndOdometerReadingId != null && (x.StartOdometerKm == null || x.EndOdometerKm == null))
+            .OrderBy(x => x.Id).Select(x => new { x.Id, x.StartUtc }).ToListAsync(ct);
+        var openStuck = await db.SystemProblems.Where(x => x.Key.StartsWith("trips-stuck") && x.ResolvedUtc == null).Select(x => x.Key).ToListAsync(ct);
+        if (stuckTrips.Count > 0)
+        {
+            var key = "trips-stuck:" + Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(
+                System.Text.Encoding.UTF8.GetBytes(string.Join(",", stuckTrips.Select(x => x.Id))))).Substring(0, 12);
+            foreach (var k in openStuck.Where(k => k != key)) await problems.ResolveAsync(k);
+            var byHand = await db.SystemProblems.AnyAsync(x => x.Key == key && x.ResolvedUtc != null && !x.AutoResolved, ct);
+            if (!byHand)
+            {
+                var ids = stuckTrips.Select(x => x.Id.ToString()).ToList();
+                var reasons = await db.SystemProblems.AsNoTracking().Where(x => x.Key.StartsWith("trip-calc:")).OrderByDescending(x => x.LastUtc)
+                    .Select(x => new { x.Key, x.Detail }).ToListAsync(ct);
+                var lines = stuckTrips.Select(x => $"{x.StartUtc.AddHours(4):dd MMM HH:mm}: " +
+                    (reasons.FirstOrDefault(r => r.Key == "trip-calc:" + x.Id)?.Detail ?? "no reason recorded yet")).ToList();
+                await problems.ReportAsync(key, "Trips", $"{stuckTrips.Count} trip{(stuckTrips.Count == 1 ? "" : "s")} could not be calculated",
+                    "Retried every 10 minutes. Mark resolved to hide it until another trip fails.\n" + string.Join("\n", lines),
+                    $"#/trips?id={stuckTrips[0].Id}", "Error");
+            }
+        }
+        else foreach (var k in openStuck) await problems.ResolveAsync(k);
     }
 }

@@ -896,7 +896,10 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     [Authorize(Policy = Policies.DeveloperOnly)]
     public async Task<IActionResult> SetBackup(BackupSettingsRequest req, CancellationToken ct)
     {
-        var folder = req.CopyFolder?.Trim() ?? "";
+        var folder = (req.CopyFolder?.Trim() ?? "").Trim('"');
+        // v0.15.4: a OneDrive / Google Drive web link can't be written to; the folder that app syncs on the server PC is needed
+        if (folder.StartsWith("http", StringComparison.OrdinalIgnoreCase) || folder.Contains("1drv.ms") || folder.Contains("onedrive.live") || folder.Contains("sharepoint.com") || folder.Contains("drive.google"))
+            return BadRequest(new { message = "That is a web link. The backup needs the OneDrive folder on the server PC itself, for example C:\\Users\\<name>\\OneDrive\\Tarahum Backup. Pick one of the OneDrive folders listed under the box, or open File Explorer on the server PC, right-click the OneDrive folder > Copy as path, and paste it here." });
         if (folder.Length > 0)
         {
             try
@@ -916,7 +919,46 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         else s.Value = folder;
         audit.Log(User.UserId(), "BackupFolderSet", "Backup", null, folder);
         await db.SaveChangesAsync(ct);
-        return NoContent();
+        if (folder.Length == 0) return NoContent();
+        // v0.15.4: a copy goes into the folder straight away, so it can be seen working (before, only at the nightly backup)
+        var backup = HttpContext.RequestServices.GetRequiredService<BackupService>();
+        var problems = HttpContext.RequestServices.GetRequiredService<ProblemLog>();
+        var (ok, msg) = await backup.RunAsync(ct);
+        if (ok) { await problems.ResolveAsync("backup-offsite"); await problems.ResolveAsync("backup-old"); }
+        return Ok(new { ok, message = ok ? $"Saved. A backup was made now and copied to {folder}." : msg });
+    }
+
+    /// <summary>v0.15.4: OneDrive / Google Drive folders found on the server PC, to pick from instead of typing a path.</summary>
+    [HttpGet("backup/folders")]
+    [Authorize(Policy = Policies.DeveloperOnly)]
+    public IActionResult BackupFolders()
+    {
+        var found = new List<string>();
+        try
+        {
+            var usersRoot = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\", "Users");
+            if (Directory.Exists(usersRoot))
+                foreach (var u in Directory.GetDirectories(usersRoot))
+                {
+                    try
+                    {
+                        foreach (var d in Directory.GetDirectories(u))
+                        {
+                            var n = Path.GetFileName(d);
+                            if (n.StartsWith("OneDrive", StringComparison.OrdinalIgnoreCase) || n.Equals("Google Drive", StringComparison.OrdinalIgnoreCase) || n.Equals("My Drive", StringComparison.OrdinalIgnoreCase))
+                                found.Add(Path.Combine(d, "Tarahum Logistics backup"));
+                        }
+                    }
+                    catch { }
+                }
+            foreach (var drv in DriveInfo.GetDrives().Where(x => x.IsReady && x.DriveType != DriveType.CDRom))
+            {
+                try { foreach (var d in Directory.GetDirectories(drv.RootDirectory.FullName, "My Drive")) found.Add(Path.Combine(d, "Tarahum Logistics backup")); }
+                catch { }
+            }
+        }
+        catch { }
+        return Ok(found.Distinct(StringComparer.OrdinalIgnoreCase));
     }
 
     [HttpPost("backup/run")]
