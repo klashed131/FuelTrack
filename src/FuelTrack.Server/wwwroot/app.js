@@ -191,7 +191,8 @@ const opt = (value, label, sel) => `<option value="${esc(value)}" ${String(sel) 
  *  so long lists also load inside the phone app. */
 const PHOTO_CACHE = new Map();
 let photoBusy = 0; const photoWait = [];
-function photoUrl(src) {
+/** v0.15.1: 6 at a time; first = jump the queue (the photo the person opened) */
+function photoUrl(src, first = false) {
   if (PHOTO_CACHE.has(src)) return PHOTO_CACHE.get(src);
   const p = new Promise((resolve, reject) => {
     const run = async () => {
@@ -203,18 +204,27 @@ function photoUrl(src) {
       } catch (e) { PHOTO_CACHE.delete(src); reject(e); }
       finally { photoBusy--; const nx = photoWait.shift(); if (nx) nx(); }
     };
-    if (photoBusy < 4) run(); else photoWait.push(run);
+    if (photoBusy < 6) run(); else if (first) photoWait.unshift(run); else photoWait.push(run);
   });
   PHOTO_CACHE.set(src, p);
   return p;
 }
+/** v0.15.1: a photo is fetched only when it comes near the screen, so a list of thousands stays fast */
+const photoSeen = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => {
+  if (!e.isIntersecting) return; photoSeen.unobserve(e.target); showPhoto(e.target);
+}), { rootMargin: '400px' }) : null;
+async function showPhoto(img) {
+  const src = img.dataset.full;
+  img.classList.add('ph-loading');
+  try { img.src = await photoUrl(src); }
+  catch { img.alt = 'No photo yet'; img.title = 'Photo not uploaded yet'; img.classList.add('ph-none'); }
+  finally { img.classList.remove('ph-loading'); }
+}
 function loadPhotos(root = document) {
-  $$('img[data-src]', root).forEach(async (img) => {
+  $$('img[data-src]', root).forEach((img) => {
     const src = img.dataset.src; img.removeAttribute('data-src'); img.dataset.full = src;
     img.classList.add('ph-loading');
-    try { img.src = await photoUrl(src); }
-    catch { img.alt = 'No photo yet'; img.title = 'Photo not uploaded yet'; img.classList.add('ph-none'); }
-    finally { img.classList.remove('ph-loading'); }
+    if (photoSeen) photoSeen.observe(img); else showPhoto(img);
   });
 }
 
@@ -228,7 +238,7 @@ function openGallery(list, start = 0) {
   g.innerHTML = `<div class="gal-top"><span class="gal-n"></span><button class="gal-x" aria-label="Close">✕</button></div>
     <div class="gal-stage"><button class="gal-nav prev" aria-label="Previous">‹</button><div class="gal-img"><img alt=""><span class="spin"></span></div><button class="gal-nav next" aria-label="Next">›</button></div>
     <div class="gal-cap"><b></b><div></div></div>
-    <div class="gal-strip">${list.map((x, k) => `<button data-k="${k}"><img data-src="${esc(x.src)}" alt=""></button>`).join('')}</div>`;
+    <div class="gal-strip">${list.map((x, k) => `<button data-k="${k}"><img data-src="${esc(x.src)}${x.src.includes('/photo/item/') ? '?thumb=1' : ''}" alt=""></button>`).join('')}</div>`;
   document.body.appendChild(g);
   const img = $('.gal-img img', g), spin = $('.gal-img .spin', g);
   loadPhotos($('.gal-strip', g));
@@ -241,7 +251,7 @@ function openGallery(list, start = 0) {
     $(`.gal-strip button[data-k="${i}"]`, g)?.scrollIntoView({ block: 'nearest', inline: 'center' });
     spin.style.display = ''; img.style.opacity = .25;
     const want = i;
-    try { const u = await photoUrl(x.src); if (want === i) { img.src = u; img.style.opacity = 1; } } catch { if (want === i) img.alt = tr('No photo yet'); }
+    try { const u = await photoUrl(x.src, true); if (want === i) { img.src = u; img.style.opacity = 1; } } catch { if (want === i) img.alt = tr('No photo yet'); }
     finally { if (want === i) spin.style.display = 'none'; }
     [i - 1, i + 1].filter((k) => k >= 0 && k < list.length).forEach((k) => photoUrl(list[k].src).catch(() => {}));   // next ones ready
   };

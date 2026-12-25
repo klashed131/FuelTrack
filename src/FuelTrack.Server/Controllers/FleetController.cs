@@ -817,7 +817,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     }
 
     [HttpGet("photo/{kind}/{id:guid}")]
-    public async Task<IActionResult> Photo(string kind, Guid id, CancellationToken ct, [FromQuery] bool thumb = false)
+    public async Task<IActionResult> Photo(string kind, Guid id, CancellationToken ct, [FromQuery(Name = "thumb")] string? thumbArg = null)
     {
         var me = await MeAsync(ct);
         string? path = null;
@@ -840,7 +840,9 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         }
         if (path is null) return NotFound();
         var full = files.FullPath(path);
-        if (thumb && System.IO.File.Exists(full + ".t.jpg")) full += ".t.jpg";   // v0.15: the small preview made on the phone
+        // v0.15.1: the small preview ("?thumb=1" or "?thumb=true"); made here for older photos that came without one
+        var thumb = thumbArg is "1" or "true" or "True";
+        if (thumb && System.IO.File.Exists(full) && Thumbnails.Ensure(full)) full = Thumbnails.PathFor(full);
         Response.Headers.CacheControl = "private, max-age=86400";
         return System.IO.File.Exists(full) ? PhysicalFile(full, "image/jpeg") : NotFound();
     }

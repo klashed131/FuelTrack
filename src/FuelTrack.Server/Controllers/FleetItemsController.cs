@@ -158,7 +158,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
         var items = await fleet.AnalysePhotoAsync(job, pid, ms.ToArray(), me.Id, ct, focus, live);
         // v0.15: the small preview made on the phone, kept next to the photo (lists load it instead of the full photo)
         if (thumb is { Length: > 0 and < 400_000 } && items.FirstOrDefault()?.PhotoPath is string pp)
-            try { await using var f = System.IO.File.Create(files.FullPath(pp) + ".t.jpg"); await thumb.CopyToAsync(f, ct); } catch { }
+            try { await using var f = System.IO.File.Create(Thumbnails.PathFor(files.FullPath(pp))); await thumb.CopyToAsync(f, ct); } catch { }
         await db.SaveChangesAsync(ct);
         await fleet.FlagDuplicatesAsync(job.Id, ct);
         await AfterChangeAsync(job.DayId, ct);

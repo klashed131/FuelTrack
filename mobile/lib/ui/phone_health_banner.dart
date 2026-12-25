@@ -74,20 +74,21 @@ class _PhoneHealthBannerState extends State<PhoneHealthBanner> with WidgetsBindi
           tr('Keep the app open with internet for a moment. Nothing is lost: it is sent by itself.'),
           action: tr('Send now'), onTap: () => SyncService.run(quiet: true)));
     }
-    final ok = Api.lastOkUtc, fail = Api.lastNetFailUtc;
-    if (fail != null && (ok == null || fail.isAfter(ok)) && DateTime.now().toUtc().difference(ok ?? DateTime(2000)).inMinutes >= 3) {
+    // v0.15.1: ask the server now (a quick question) instead of judging from older failed requests
+    Map? sum; var reached = false;
+    for (var i = 0; i < 2 && !reached; i++) {
+      try { final r = await Api.get('/api/problems/summary'); sum = r is Map ? r : null; reached = true; }
+      on ApiException catch (e) { if (e.status != null && e.status! > 0) reached = true; else await Future.delayed(const Duration(seconds: 3)); }
+      catch (_) { await Future.delayed(const Duration(seconds: 3)); }
+    }
+    if (!reached) {
       out.add(_Issue(Icons.cloud_off_outlined, Brand.bad, tr('The Tarahum server can\'t be reached'),
           tr('Check the internet. Your data is saved on the phone and sent when the server answers.')));
     }
-    if (AppState.I.me?['role'] == 'Admin' || AppState.I.me?['role'] == 'Developer') {
-      try {
-        final s = await Api.get('/api/problems/summary');
-        final n = (s is Map ? s['open'] as num? : null)?.toInt() ?? 0;
-        if (n > 0) {
-          out.add(_Issue(Icons.report_problem_outlined, (s['errors'] as num? ?? 0) > 0 ? Brand.bad : Brand.warn,
-              '$n ${tr(n == 1 ? 'problem on the server' : 'problems on the server')}', tr('Open the portal > Problems to see what failed.')));
-        }
-      } catch (_) {}
+    final n = (sum?['open'] as num?)?.toInt() ?? 0;
+    if (n > 0) {
+      out.add(_Issue(Icons.report_problem_outlined, (sum?['errors'] as num? ?? 0) > 0 ? Brand.bad : Brand.warn,
+          '$n ${tr(n == 1 ? 'problem on the server' : 'problems on the server')}', tr('Open the portal > Problems to see what failed.')));
     }
     if (mounted) setState(() => _issues = out);
   }

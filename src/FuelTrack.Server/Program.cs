@@ -63,6 +63,7 @@ builder.Services.AddSingleton<ProblemLog>();   // v0.15
 builder.Services.AddScoped<CarCustodyService>();   // v0.15
 builder.Services.AddSingleton<PushService>();   // v0.15
 builder.Services.AddScoped<RoutePlanner>();   // v0.15
+builder.Services.AddHostedService<ThumbnailBackfill>();   // v0.15.1: previews for older photos
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PushService>());
 builder.Services.AddHttpClient("push");
 builder.Services.AddHostedService<HealthMonitor>();   // v0.15
