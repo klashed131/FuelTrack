@@ -12,6 +12,11 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.17.0
+  '3D model of the same make and model, made by Tarahum AI from a clean catalogue photo': 'نموذج ثلاثي الأبعاد لنفس الطراز صنعه ذكاء تراحم من صورة كتالوج نظيفة',
+  'Found by Tarahum AI': 'وجدها ذكاء تراحم',
+  'Marked by the inspector': 'حددها المفتش',
+  'Download report (draft)': 'تنزيل التقرير (مسودة)',
   // v0.16.6: real 3D model
   'The real 3D model could not be shown, so the drawn one is shown.': 'تعذر عرض النموذج الحقيقي ثلاثي الأبعاد، لذلك يُعرض النموذج المرسوم.',
   'A real 3D model of this vehicle is made by Tarahum AI from its photos once a Tripo3D key is added (Settings > AI services). The drawn model is shown until then.': 'يُنشئ ذكاء تراحم نموذجاً حقيقياً ثلاثي الأبعاد لهذه المركبة من صورها بعد إضافة مفتاح Tripo3D (الإعدادات > خدمات الذكاء الاصطناعي). يُعرض النموذج المرسوم حتى ذلك الحين.',

@@ -57,7 +57,7 @@ function model3dLine(el, i, m3, done) {
   const box = $('#c3dReal', el); if (!box || !m3) return;
   const btn = (label) => m3.canRemake ? `<button class="sm" id="c3dMake">${tr(label)}</button>` : '';   // super users only
   box.innerHTML = !m3.hasKey ? `<div class="notice info small">✦ ${tr('A real 3D model of this vehicle is made by Tarahum AI from its photos once a Tripo3D key is added (Settings > AI services). The drawn model is shown until then.')}</div>`
-    : m3.state === 'ready' ? `<div class="small muted">✦ ${tr('Real 3D model made by Tarahum AI from this vehicle\'s photos')}${m3.made ? ' · ' + fmtDate(m3.made) : ''} ${btn('Remake')}</div>`
+    : m3.state === 'ready' ? `<div class="small muted">✦ ${(m3.message || '').startsWith('Catalogue') ? tr('3D model of the same make and model, made by Tarahum AI from a clean catalogue photo') : tr('Real 3D model made by Tarahum AI from this vehicle\'s photos')}${m3.made ? ' · ' + fmtDate(m3.made) : ''} ${btn('Remake')}</div>`
     : m3.state === 'making' || m3.state === 'queued' ? `<div class="notice info small"><span class="spin"></span> ${tr('Tarahum AI is making the real 3D model from the photos (a few minutes).')}${m3.progress ? ` ${m3.progress}%` : ''} ${tr('The drawn model is shown until it is ready.')}</div>`
     : m3.state === 'failed' ? `<div class="notice warn small">${esc(tr(m3.message || 'The real 3D model could not be made.'))} ${btn('Try again')}</div>`
     : `<div class="small muted">${m3.canMake ? tr('The real 3D model will be made when this inspection is finished.') : tr('The real 3D model is made from the front photo and at least one more side.')} ${m3.canMake ? btn('Make it now') : ''}</div>`;
@@ -222,17 +222,22 @@ async function careInspection(el, id) {
     <div class="card"><h3>${tr('Vehicle Inspection & Damage Responsibility Declaration')}</h3><p class="small">${esc(i.declaration)}</p>
       <div class="sig-grid">${[1, 2].map((n) => `<div><b>${n === 1 ? tr('1st inspected by') : tr('2nd inspected by')}:</b> ${esc((n === 1 ? i.inspector1 : i.inspector2) || '—')} ${(n === 1 ? i.signed1 : i.signed2) ? `<span class="chip ok">${tr('Signed')}</span>` : ''}
         ${done ? '' : `<canvas class="sig" data-sig="${n}" width="500" height="160"></canvas><div class="row" style="gap:6px"><button class="sm" data-clear="${n}">${tr('Clear')}</button><button class="sm primary" data-save="${n}">${tr('Save signature')}</button></div>`}</div>`).join('')}</div></div>
-    ${done ? `<div class="card"><div class="notice ${i.newDamages ? 'warn' : ''}">${esc(i.aiSummary || '')}${i.usersBetween ? ` ${tr('Used since the last inspection by')}: ${esc(i.usersBetween)}` : ''}</div><button class="primary" id="iPdf">${tr('Open the PDF')}</button></div>`
-      : `<div class="row" style="gap:8px;margin-bottom:30px"><button class="primary" id="iFinish">${tr('Finish inspection')}</button><button class="danger" id="iDel">${tr('Delete')}</button></div>`}`;
+    ${done ? `<div class="card"><div class="notice ${i.newDamages ? 'warn' : ''}">${esc(i.aiSummary || '')}${i.usersBetween ? ` ${tr('Used since the last inspection by')}: ${esc(i.usersBetween)}` : ''}</div><button class="primary" id="iPdf">📄 ${tr('Download report (PDF)')}</button></div>`
+      : `<div class="row" style="gap:8px;margin-bottom:30px"><button class="primary" id="iFinish">${tr('Finish inspection')}</button><button id="iDraft">📄 ${tr('Download report (draft)')}</button><button class="danger" id="iDel">${tr('Delete')}</button></div>`}`;
   $$('img[data-ph]', el).forEach(async (img) => { try { img.src = await photoUrl(`/api/care/photos/${img.dataset.ph}`); } catch { } });
   $$('img[data-ph]', el).forEach((img) => img.onclick = () => openGallery(i.photos.map((p) => ({ src: `/api/care/photos/${p.id}`, cap: p.side })), i.photos.findIndex((p) => p.id === img.dataset.ph)));
   // ---- the 3D model with the marks (AI ones from the photos, placed on the body part; manual ones where tapped)
   const manual = (i.marks || []).map((m) => ({ ...m, source: 'manual' }));
   const aiMarks = () => i.photos.flatMap((p) => (p.damages || []).filter((d) => d.confirmed !== false).map((d) => ({ type: d.type, zone: d.zone || 'other', severity: d.severity, isNew: d.isNew, note: d.where, source: 'ai' })));
   let viewer = null;
-  const allMarks = () => [...aiMarks(), ...manual];
+  const allMarks = () => [...aiMarks(), ...manual].map((m) => ({ ...m, label: `${tr(m.type)} · ${tr(ZONE_LABEL[m.zone] || m.zone)}` }));
   const drawList = () => {
-    $('#c3dList', el).innerHTML = allMarks().map((m, k) => `<span class="chip ${m.severity === 'major' ? 'bad' : m.severity === 'medium' ? 'warn' : 'info'}">${m.source === 'ai' ? '✦ ' : ''}${esc(tr(m.type))} · ${esc(tr(ZONE_LABEL[m.zone] || m.zone))}${m.isNew ? ' · ' + tr('NEW') : ''}${!done && m.source === 'manual' ? ` <a href="#" data-rm="${k - aiMarks().length}">✕</a>` : ''}</span>`).join('') || `<span class="small muted">${tr('No damage marked.')}</span>`;
+    const nAi = aiMarks().length;
+    $('#c3dList', el).innerHTML = allMarks().length ? `<div class="c3d-rows">${allMarks().map((m, k) => `<div class="c3d-row" data-k="${k}"><span class="c3d-n sev-${m.severity || 'minor'}">${k + 1}</span>
+        <div><b>${esc(tr(m.type))}</b> · ${esc(tr(ZONE_LABEL[m.zone] || m.zone))} · ${esc(tr(m.severity || ''))}${m.isNew ? ` <span class="chip bad">${tr('NEW')}</span>` : ''}
+        <div class="small muted">${m.source === 'ai' ? '✦ ' + tr('Found by Tarahum AI') : tr('Marked by the inspector')}${m.note ? ' – ' + esc(m.note) : ''}</div></div>
+        ${!done && m.source === 'manual' ? `<a href="#" data-rm="${k - nAi}" title="${esc(tr('Remove'))}">✕</a>` : ''}</div>`).join('')}</div>` : `<span class="small muted">${tr('No damage marked.')}</span>`;
+    $$('.c3d-row', el).forEach((r) => r.onclick = (e) => { if (e.target.closest('[data-rm]')) return; viewer?.highlight(+r.dataset.k); $$('.c3d-row', el).forEach((x) => x.classList.toggle('hl', x === r)); });
     $$('[data-rm]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); manual.splice(+a.dataset.rm, 1); saveMarks(); });
   };
   const saveMarks = async () => { viewer?.setMarks(allMarks()); drawList(); if (!done) await api(`/api/care/inspections/${id}/marks`, { method: 'PUT', body: { marksJson: JSON.stringify(manual.map(({ source, ...m }) => m)) } }).catch(fail); };
@@ -254,7 +259,7 @@ async function careInspection(el, id) {
               close(); await saveMarks();
             } }]);
         },
-        onMarkTap: (k) => { const m = allMarks()[k]; if (m) toast(`${tr(m.type)} · ${tr(ZONE_LABEL[m.zone] || m.zone)} · ${tr(m.severity)}${m.note ? ' – ' + m.note : ''}`, 'info'); },
+        onMarkTap: (k) => { viewer?.highlight(k); const row = $(`.c3d-row[data-k="${k}"]`, el); $$('.c3d-row', el).forEach((x) => x.classList.toggle('hl', x === row)); row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
       });
       viewer.setMarks(allMarks()); drawList();
       if (m3?.url && !viewer.real) $('#c3dReal', el).innerHTML = `<div class="notice warn small">${tr('The real 3D model could not be shown, so the drawn one is shown.')} ${esc(CAR3D.lastError || '')}</div>`;
@@ -262,6 +267,7 @@ async function careInspection(el, id) {
     } catch (e) { $('#car3d', el).innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
   })();
   if (done) { $('#iPdf').onclick = () => openDocument(`/api/care/inspections/${id}/report?format=pdf`, tr('Vehicle inspection')); return; }
+  $('#iDraft').onclick = (e) => runBusy(e.currentTarget, async () => { await saveHead(); if (viewer) await api(`/api/care/inspections/${id}/views`, { method: 'POST', body: viewer.views() }).catch(() => {}); openDocument(`/api/care/inspections/${id}/report?format=pdf`, tr('Vehicle inspection')); });
   const saveHead = () => api(`/api/care/inspections/${id}`, { method: 'PUT', body: { date: $('#iDate').value, nextDate: $('#iNext').value, odometerKm: $('#iOdo').value ? Number($('#iOdo').value) : null, notes: $('#iNotes').value, inspector2Id: $('#iIns2').value || null } }).catch(fail);
   ['#iDate', '#iNext', '#iOdo', '#iNotes', '#iIns2'].forEach((s) => $(s).onchange = saveHead);
   $$('input[data-side]', el).forEach((inp) => inp.onchange = async () => {

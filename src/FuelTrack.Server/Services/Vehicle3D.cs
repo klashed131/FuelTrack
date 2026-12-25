@@ -108,7 +108,10 @@ public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http
             var photos = await Vehicle3D.PhotosAsync(db, files, vid, st?.InspectionId, ct);
             if (photos is null) { if (st?.State == "queued" && st.InspectionId is null) await Vehicle3D.SetAsync(db, vid, st with { Message = "Waiting for a front photo and one more side" }, ct); continue; }
             started++;
-            await StartAsync(db, key, vid, photos.Value.InspectionId, photos.Value.Photos, ct);
+            // v0.17.0 (agreed 25 Dec 2026): a clean catalogue photo of the same make and model gives a smooth model (our own
+            // photos carry paint reflections that come out as bumps); our photos are used only if no catalogue photo is found
+            if (!await StartCatalogueAsync(db, files, ai, key, vid, photos.Value.InspectionId, ct))
+                await StartAsync(db, key, vid, photos.Value.InspectionId, photos.Value.Photos, ct);
         }
     }
 
@@ -139,7 +142,7 @@ public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http
             var body = new JsonObject
             {
                 ["inputs"] = inputs, ["model"] = "v3.5-20261108", ["texture"] = true, ["pbr"] = true,
-                ["texture_quality"] = "detailed", ["geometry_quality"] = "standard", ["face_limit"] = 150000, ["export_orientation"] = "+x",
+                ["texture_quality"] = "detailed", ["texture_version"] = "v3.5-20260815", ["delight"] = true, ["geometry_quality"] = "standard", ["face_limit"] = 150000, ["export_orientation"] = "+x",
             }.ToJsonString();
             using var r = await SendAsync(b =>
             {
@@ -157,6 +160,109 @@ public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http
         {
             await Vehicle3D.SetAsync(db, vid, new Model3DState("failed", null, iid, ex.Message), ct);
         }
+    }
+
+    /// <summary>Finds catalogue photos of the same make and model (Wikimedia Commons, free to use), lets Tarahum AI pick the cleanest,
+    /// and asks Tripo3D for a model from it. False when no usable photo is found.</summary>
+    async Task<bool> StartCatalogueAsync(AppDbContext db, FileStorage files, AiService ai, string key, Guid vid, Guid iid, CancellationToken ct)
+    {
+        string make = "", model = "", year = "";
+        var fv = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == vid, ct);
+        if (fv is not null) { make = fv.Make ?? ""; model = fv.Model ?? ""; year = fv.Year?.ToString() ?? ""; }
+        else if (await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == vid, ct) is { } car) { make = car.Make ?? ""; model = car.Model ?? ""; year = car.Year?.ToString() ?? ""; }
+        string? note = null, colour = "the vehicle's own colour";
+        var shapeJson = await db.AppSettings.AsNoTracking().Where(x => x.Key == "Veh.Shape." + vid).Select(x => x.Value).FirstOrDefaultAsync(ct);
+        if (shapeJson is not null) try { using var sd = JsonDocument.Parse(shapeJson); note = sd.RootElement.TryGetProperty("note", out var n) ? n.GetString() : null; colour = sd.RootElement.TryGetProperty("colorHex", out var c) ? c.GetString() ?? colour : colour; } catch { }
+        var name = note ?? $"{make} {model} {year}".Trim();
+        if (string.IsNullOrWhiteSpace(make) && string.IsNullOrWhiteSpace(note)) return false;
+        try
+        {
+            var c = http.CreateClient("ai");
+            var urls = new List<string>();
+            var cleanNote = note is null ? null : System.Text.RegularExpressions.Regex.Replace(note, @"\(.*?\)", " ");
+            foreach (var q in new[] { cleanNote, $"{make} {model} {year}", $"{make} {model}" }.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct())
+            {
+                if (urls.Count >= 10) break;
+                var api = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=15&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1600&gsrsearch="
+                    + Uri.EscapeDataString("filetype:bitmap " + q!.Trim());
+                using var rq = new HttpRequestMessage(HttpMethod.Get, api);
+                rq.Headers.UserAgent.ParseAdd("TarahumLogistics/0.17 (https://tarahumdrive.com; Tarahum Charity Foundation)");
+                using var r = await c.SendAsync(rq, ct);
+                if (!r.IsSuccessStatusCode) continue;
+                var pages = JsonNode.Parse(await r.Content.ReadAsStringAsync(ct))?["query"]?["pages"]?.AsObject();
+                if (pages is null) continue;
+                foreach (var (_, pg) in pages)
+                {
+                    var ii = pg?["imageinfo"]?[0];
+                    var w = ii?["width"]?.GetValue<int>() ?? 0; var h = ii?["height"]?.GetValue<int>() ?? 0;
+                    var mime = ii?["mime"]?.GetValue<string>() ?? "";
+                    var u = ii?["thumburl"]?.GetValue<string>() ?? ii?["url"]?.GetValue<string>();
+                    if (u is null || w < 800 || h < 400 || w < h || !(mime.Contains("jpeg") || mime.Contains("png"))) continue;   // landscape photos only
+                    if (!urls.Contains(u)) urls.Add(u);
+                    if (urls.Count >= 10) break;
+                }
+            }
+            if (urls.Count == 0) { log.LogInformation("No catalogue photo found for {N}", name); return false; }
+            var dir = files.Under("documents", "models3d", "catalogue", vid.ToString("N"));
+            Directory.CreateDirectory(dir);
+            var got = new List<(string Full, byte[] Small)>();
+            foreach (var (u, k) in urls.Select((u, k) => (u, k)))
+            {
+                try
+                {
+                    using var rq = new HttpRequestMessage(HttpMethod.Get, u);
+                    rq.Headers.UserAgent.ParseAdd("TarahumLogistics/0.17 (https://tarahumdrive.com; Tarahum Charity Foundation)");
+                    using var r = await c.SendAsync(rq, ct);
+                    if (!r.IsSuccessStatusCode) continue;
+                    var full = Path.Combine(dir, $"c{k}.jpg");
+                    await File.WriteAllBytesAsync(full, await r.Content.ReadAsByteArrayAsync(ct), ct);
+                    var small = full + ".p.jpg";
+                    if (!await Thumbnails.MakeAsync(full, small, null, 640)) continue;
+                    got.Add((full, await File.ReadAllBytesAsync(small, ct)));
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogDebug(ex, "catalogue photo"); }
+            }
+            var pick = await ai.PickCatalogueAsync(name, colour, got.Select(g => g.Small).ToList(), ct);
+            if (pick is null) { log.LogInformation("No usable catalogue photo for {N}", name); return false; }
+            var chosen = got[pick.Value.Index].Full;
+            File.Copy(chosen, Path.Combine(dir, "chosen.jpg"), true);
+            var bytes = await File.ReadAllBytesAsync(chosen, ct);
+            using var up = await SendAsync(b =>
+            {
+                var form = new MultipartFormDataContent();
+                var fc = new ByteArrayContent(bytes); fc.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+                form.Add(fc, "file", "catalogue.jpg");
+                var rq = new HttpRequestMessage(HttpMethod.Post, b + "/files") { Content = form };
+                rq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                return rq;
+            }, ct);
+            var uj = JsonNode.Parse(await up.Content.ReadAsStringAsync(ct));
+            var token = uj?["data"]?["file_token"]?.GetValue<string>();
+            if (!up.IsSuccessStatusCode || token is null) throw new InvalidOperationException(Fail((int)up.StatusCode, Err(uj, "photo upload failed")));
+            var body = new JsonObject
+            {
+                ["input"] = token, ["model"] = "v3.5-20261108", ["texture"] = true, ["pbr"] = true, ["texture_quality"] = "detailed",
+                ["texture_version"] = "v3.5-20260815", ["delight"] = true, ["geometry_quality"] = "detailed", ["face_limit"] = 200000, ["export_orientation"] = "+x",
+            }.ToJsonString();
+            using var cr = await SendAsync(b =>
+            {
+                var rq = new HttpRequestMessage(HttpMethod.Post, b + "/generation/image-to-model") { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+                rq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                return rq;
+            }, ct);
+            var j = JsonNode.Parse(await cr.Content.ReadAsStringAsync(ct));
+            var task = j?["data"]?["task_id"]?.GetValue<string>();
+            if (!cr.IsSuccessStatusCode || task is null) throw new InvalidOperationException(Fail((int)cr.StatusCode, Err(j, "the 3D model could not be started")));
+            await Vehicle3D.SetAsync(db, vid, new Model3DState("making", task, iid, $"Catalogue model of {name}"), ct);
+            log.LogInformation("3D catalogue model started for {V} ({N}): {T}", vid, name, task);
+            return true;
+        }
+        catch (InvalidOperationException ex)
+        {
+            await Vehicle3D.SetAsync(db, vid, new Model3DState("failed", null, iid, ex.Message), ct);
+            return true;   // a Tripo3D problem (key, credit): don't spend more on the photo route
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogWarning(ex, "Catalogue 3D model"); return false; }
     }
 
     static string Fail(int code, string msg) => code switch

@@ -188,6 +188,10 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
   controls.target.set(0, v.size.H * 0.45, 0); controls.enablePan = false; controls.enableDamping = true;
   controls.minDistance = 2; controls.maxDistance = R * 2; controls.maxPolarAngle = Math.PI * 0.49; controls.update();
   const markGroup = new T.Group(); scene.add(markGroup);
+  // v0.17.0: a numbered label beside each pin (number · damage · body part), placed on the screen each frame
+  host.style.position = 'relative';
+  const overlay = document.createElement('div'); overlay.className = 'c3d-labels'; host.appendChild(overlay);
+  let pins = [];   // {p: Vector3, el, n, sev}
   const toWorld = (p) => new T.Vector3(p[0] + v.group.position.x, p[1], p[2]);
   let marks = [];
   // on the real model, a body-part pin goes onto its surface: a ray from outside towards the part, first point hit
@@ -201,7 +205,7 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
     return h ? h.point.clone().addScaledVector(dir, 0.02) : p;
   };
   const setMarks = (list) => {
-    marks = list; markGroup.clear();
+    marks = list; markGroup.clear(); overlay.innerHTML = ''; pins = [];
     const used = {};
     list.forEach((m, i) => {
       let p = m.x != null ? new T.Vector3(m.x, m.y, m.z) : snap(toWorld(v.anchors[m.zone] || v.anchors.other), m.zone);
@@ -210,6 +214,10 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
       s.position.copy(p); s.userData.mark = i; markGroup.add(s);
       const ring = new T.Mesh(new T.TorusGeometry(0.11, 0.015, 8, 24), new T.MeshBasicMaterial({ color: m.source === 'ai' ? 0x4f46e5 : 0xffffff }));
       ring.position.copy(p); ring.lookAt(camera.position); ring.userData.mark = i; markGroup.add(ring);
+      const el = document.createElement('div'); el.className = 'c3d-label sev-' + (m.severity || 'minor') + (m.isNew ? ' new' : '');
+      el.innerHTML = `<b>${i + 1}</b><span>${m.label ? m.label.replace(/[<>&]/g, '') : ''}</span>`;
+      el.onclick = () => onMarkTap && onMarkTap(i);
+      overlay.appendChild(el); pins.push({ p: p.clone(), el, n: i + 1, sev: m.severity });
     });
   };
   // tap (not drag) = pick a body part or a mark
@@ -231,7 +239,19 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
     onPick({ x: +hit.point.x.toFixed(3), y: +hit.point.y.toFixed(3), z: +hit.point.z.toFixed(3) }, best);
   });
   let alive = true;
-  const loop = () => { if (!alive) return; controls.update(); markGroup.children.forEach((c) => { if (c.geometry.type === 'TorusGeometry') c.lookAt(camera.position); }); renderer.render(scene, camera); requestAnimationFrame(loop); };
+  const tmp = new T.Vector3(), mid = new T.Vector3(0, 0, 0);
+  const placeLabels = () => {
+    const w0 = renderer.domElement.clientWidth, h0 = renderer.domElement.clientHeight;
+    const toCam = camera.position.clone().sub(controls.target).normalize();
+    for (const q of pins) {
+      tmp.copy(q.p).project(camera);
+      const x = (tmp.x + 1) / 2 * w0, y = (1 - tmp.y) / 2 * h0;
+      mid.set(q.p.x, 0, q.p.z); const facing = mid.lengthSq() < 0.01 ? 1 : mid.normalize().dot(new T.Vector3(toCam.x, 0, toCam.z).normalize());
+      q.el.style.transform = `translate(${x + 10}px, ${y - 12}px)`;
+      q.el.style.opacity = facing < -0.25 ? '0.25' : '1';
+    }
+  };
+  const loop = () => { if (!alive) return; controls.update(); markGroup.children.forEach((c) => { if (c.geometry.type === 'TorusGeometry') c.lookAt(camera.position); }); renderer.render(scene, camera); placeLabels(); requestAnimationFrame(loop); };
   loop();
   const ro = new ResizeObserver(() => { const ww = host.clientWidth, hh = host.clientHeight; if (!ww || !hh) return; renderer.setSize(ww, hh); camera.aspect = ww / hh; camera.updateProjectionMatrix(); });
   ro.observe(host);
@@ -241,13 +261,27 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
     const d = R * 1.1, y = v.size.H * 0.9;
     for (const [name, p] of [['front', [d, y, 0]], ['back', [-d, y, 0]], ['left', [0, y, -d]], ['right', [0, y, d]]]) {
       camera.position.set(...p); camera.lookAt(controls.target); markGroup.children.forEach((c) => { if (c.geometry.type === 'TorusGeometry') c.lookAt(camera.position); });
-      renderer.render(scene, camera); out.push({ name, png: renderer.domElement.toDataURL('image/png') });
+      renderer.render(scene, camera);
+      // the numbers drawn on the picture too, so the PDF matches the list
+      const src = renderer.domElement, cv = document.createElement('canvas'); cv.width = src.width; cv.height = src.height;
+      const g2 = cv.getContext('2d'); g2.drawImage(src, 0, 0);
+      const k = src.width / (src.clientWidth || src.width), toCam = camera.position.clone().sub(controls.target).setY(0).normalize();
+      for (const q of pins) {
+        mid.set(q.p.x, 0, q.p.z); if (mid.lengthSq() > 0.01 && mid.normalize().dot(toCam) < -0.25) continue;   // on the far side
+        tmp.copy(q.p).project(camera);
+        const x = (tmp.x + 1) / 2 * cv.width, y = (1 - tmp.y) / 2 * cv.height, r = 13 * k;
+        g2.beginPath(); g2.arc(x + 16 * k, y - 16 * k, r, 0, Math.PI * 2); g2.fillStyle = q.sev === 'major' ? '#dc2626' : q.sev === 'medium' ? '#ea580c' : '#f59e0b'; g2.fill();
+        g2.lineWidth = 2 * k; g2.strokeStyle = '#fff'; g2.stroke();
+        g2.fillStyle = '#fff'; g2.font = `bold ${15 * k}px sans-serif`; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText(String(q.n), x + 16 * k, y - 15 * k);
+      }
+      out.push({ name, png: cv.toDataURL('image/png') });
     }
     camera.position.copy(keep); controls.update();
     return out;
   };
   const turn = (side) => { const d = R * 1.1, y = v.size.H * 0.9; const p = { front: [d, y, 0], back: [-d, y, 0], left: [0, y, -d], right: [0, y, d] }[side]; if (p) { camera.position.set(...p); controls.update(); } };
-  const api3 = { setMarks, views, turn, real: !!real, dispose: () => { alive = false; ro.disconnect(); renderer.dispose(); } };
+  const highlight = (i) => pins.forEach((q, k) => q.el.classList.toggle('hl', k === i));
+  const api3 = { setMarks, views, turn, highlight, real: !!real, dispose: () => { alive = false; ro.disconnect(); renderer.dispose(); } };
   CAR3D.current = api3;
   return api3;
 }

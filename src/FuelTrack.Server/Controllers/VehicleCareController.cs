@@ -623,6 +623,8 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
     }
 
     /// <summary>The inspection report (Tarahum logo top right, watermark), as a page or a PDF.</summary>
+    static string Cap(string s) => string.IsNullOrEmpty(s) ? s : char.ToUpper(s[0]) + s[1..];
+
     [HttpGet("inspections/{id:guid}/report")]
     public async Task<IActionResult> InspectionReport(Guid id, [FromQuery] string? format, [FromQuery] string? lang, CancellationToken ct)
     {
@@ -657,11 +659,31 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
                 sb.Append($"<td style=\"width:25%;text-align:center;vertical-align:top\"><img style=\"width:100%;border:1px solid #E2E8F0;border-radius:8px\" src=\"data:image/png;base64,{Convert.ToBase64String(await System.IO.File.ReadAllBytesAsync(f, ct))}\"><div class=\"snote\">{char.ToUpper(n[0]) + n[1..]}</div></td>");
             sb.Append("</tr></table>");
         }
+        // v0.17.0: every mark, numbered as on the 3D model (Tarahum AI's from the photos first, then the inspector's), with its comment
+        var all = new List<(string Type, string Zone, string Sev, bool New, string By, string Note)>();
+        static string P(JsonElement e, string n) => e.TryGetProperty(n, out var x) && x.ValueKind == JsonValueKind.String ? x.GetString() ?? "" : "";
+        static bool B(JsonElement e, string n) => e.TryGetProperty(n, out var x) && x.ValueKind == JsonValueKind.True;
+        foreach (var p in photos.OrderBy(p => p.CreatedUtc).Where(p => !string.IsNullOrWhiteSpace(p.DamagesJson)))
+            try
+            {
+                foreach (var d in JsonDocument.Parse(p.DamagesJson!).RootElement.EnumerateArray())
+                    if (!(d.TryGetProperty("confirmed", out var cf) && cf.ValueKind == JsonValueKind.False))
+                        all.Add((P(d, "type"), P(d, "zone") is { Length: > 0 } z ? z : "other", P(d, "severity"), B(d, "isNew"), "Tarahum AI (" + (p.Side == "Cabin" ? "cabin" : p.Side.ToLower()) + " photo)", P(d, "where")));
+            }
+            catch { }
         if (!string.IsNullOrWhiteSpace(i.MarksJson))
+            try { foreach (var m in JsonDocument.Parse(i.MarksJson).RootElement.EnumerateArray()) all.Add((P(m, "type"), P(m, "zone"), P(m, "severity"), B(m, "isNew"), "Inspector", P(m, "note"))); } catch { }
+        if (all.Count > 0)
         {
-            var ms = JsonDocument.Parse(i.MarksJson).RootElement.EnumerateArray().ToList();
-            if (ms.Count > 0) sb.Append("<h2 class=\"sec\">Marked on the 3D model</h2><ul class=\"pts\">" + string.Concat(ms.Select(m => $"<li><b>{E(m.TryGetProperty("type", out var t) ? t.GetString() : "")}</b> – {E((m.TryGetProperty("zone", out var z) ? z.GetString() : "")?.Replace('-', ' '))} ({E(m.TryGetProperty("severity", out var sv) ? sv.GetString() : "")}){(m.TryGetProperty("note", out var nt) && nt.GetString() is string ns && ns.Length > 0 ? " – " + E(ns) : "")}{(m.TryGetProperty("isNew", out var nw) && nw.ValueKind == JsonValueKind.True ? " <b style=\"color:#dc2626\">NEW</b>" : "")}</li>")) + "</ul>");
+            sb.Append("<h2 class=\"sec\">Damage found – numbers match the 3D model</h2><table class=\"grid\" style=\"width:100%;border-collapse:collapse;font-size:9pt\"><tr style=\"background:#F1F5F9\"><th style=\"padding:5px;text-align:left\">No.</th><th style=\"text-align:left\">Damage</th><th style=\"text-align:left\">Body part</th><th style=\"text-align:left\">Size</th><th style=\"text-align:left\">New</th><th style=\"text-align:left\">Found by</th><th style=\"text-align:left\">Comment</th></tr>");
+            foreach (var (m, k) in all.Select((m, k) => (m, k)))
+            {
+                var col = m.Sev == "major" ? "#DC2626" : m.Sev == "medium" ? "#EA580C" : "#F59E0B";
+                sb.Append($"<tr style=\"border-top:1px solid #E2E8F0\"><td style=\"padding:5px\"><span style=\"display:inline-block;width:20px;height:20px;line-height:20px;border-radius:50%;background:{col};color:#fff;text-align:center;font-weight:700\">{k + 1}</span></td><td><b>{E(Cap(m.Type))}</b></td><td>{E(Cap(m.Zone.Replace('-', ' ')))}</td><td>{E(m.Sev)}</td><td>{(m.New ? "<b style=\"color:#DC2626\">NEW</b>" : "earlier")}</td><td>{E(m.By)}</td><td>{E(m.Note)}</td></tr>");
+            }
+            sb.Append("</table>");
         }
+        else sb.Append("<div class=\"check\">No damage found.</div>");
         if (!string.IsNullOrWhiteSpace(i.AiSummary)) sb.Append($"<div class=\"check\">{E(i.AiSummary)}{(i.UsersBetween is null ? "" : $" Used since the last inspection by: {E(i.UsersBetween)}.")}</div>");
         foreach (var side in Sides.Concat(photos.Select(p => p.Side)).Distinct())
         {
@@ -682,7 +704,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         foreach (var (who, idv, sign, at) in new[] { ("1st Inspected By", i.Inspector1Id, i.Inspector1Sign, i.Inspector1SignedUtc), ("2nd Inspected By", i.Inspector2Id, i.Inspector2Sign, i.Inspector2SignedUtc) })
             sb.Append($"<td style=\"width:50%;vertical-align:top\"><b>{who}:</b> {E(idv is Guid g ? names.GetValueOrDefault(g) : "")}<br>Signature:<br>{(sign is null ? "" : await Img(sign, "height:70px"))}<br><span class=\"snote\">{(at is DateTime t ? t.AddHours(4).ToString("dd MMM yyyy HH:mm") : "")}</span></td>");
         sb.Append("</tr></table>");
-        var html = FleetReportService.Shell2(env.WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot"), false, $"VEHICLE INSPECTION REPORT ({i.Date.Year})",
+        var html = FleetReportService.Shell2(env.WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot"), false, $"VEHICLE INSPECTION REPORT ({i.Date.Year}){(i.Status == "Done" ? "" : " – DRAFT, NOT FINISHED")}",
             $"{i.Plate} · {i.Date:dd MMM yyyy}", sb.ToString() + "<style>.pts{margin:4px 0;padding-left:18px}.snote{color:#64748B;font-size:8.5pt}</style>");
         var name = DocRender.SafeName($"Vehicle inspection {i.Plate} {i.Date:yyyy-MM-dd}");
         if (format != "pdf") return Content(html, "text/html; charset=utf-8");

@@ -694,6 +694,27 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             N("wheelbaseM", 3.0, 2, 7), color, Str(j, "note"));
     }
 
+    // v0.17.0: picks the cleanest catalogue photo of the same make and model for the 3D model (whole vehicle, 3/4 front, no people)
+    private static readonly Dictionary<string, JsonElement> PickSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["index","ok","reason"],"properties":{
+          "index":{"type":"integer"},"ok":{"type":"boolean"},"reason":{"type":"string"}}}
+        """);
+    public async Task<(int Index, string Reason)?> PickCatalogueAsync(string vehicle, string colour, List<byte[]> photos, CancellationToken ct = default)
+    {
+        if (photos.Count == 0) return null;
+        var prompt = $"""
+            These {photos.Count} photos (numbered 0 to {photos.Count - 1} in order) are candidates to make a clean 3D model of this vehicle: {vehicle}.
+            Pick the best one: the SAME make, model and body (cab type) and a similar generation; the whole vehicle in view, not cut off;
+            ideally a front three-quarter view; one vehicle only; no people in front; not damaged, not heavily modified, no big stickers;
+            even light, few reflections. Prefer the colour {colour} when two are otherwise equal.
+            ok = false if none of them is the right vehicle in a usable view. reason: one short line. Return only the JSON.
+            """;
+        var json = await AskAsync(prompt, PickSchema, webSearch: false, ct, photos.Select(b => (b, "image/jpeg")).ToArray(), photos.Select(b => Image(b, "image/jpeg")).ToArray());
+        if (json is not JsonElement j || !(j.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True)) return null;
+        var i = j.TryGetProperty("index", out var ix) && ix.ValueKind == JsonValueKind.Number ? ix.GetInt32() : -1;
+        return i >= 0 && i < photos.Count ? (i, Str(j, "reason") ?? "") : null;
+    }
+
     public record Cause(string Issue, string LikelyCause, string Fix);
     public record VehicleAdvice(string Verdict, string Headline, List<string> Reasons, List<string> Patterns, List<Cause> Causes, List<string> InspectorChecks, string? FleetNote);
     private static readonly Dictionary<string, JsonElement> AdviceSchema = Schema("""
