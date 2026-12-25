@@ -8,7 +8,7 @@ ICON.care = '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4
 
 const KINDS = ['Service', 'Repair', 'Tyres', 'Accident', 'Registration', 'Insurance', 'Permit', 'Fine', 'Purchase', 'Other'];
 const VERDICT = { keep: ['good', 'Keep'], repair: ['warn', 'Repair'], watch: ['warn', 'Watch'], sell: ['bad', 'Sell'], replace: ['bad', 'Replace'] };
-const SIDE_AR = { Front: 'الأمام', Back: 'الخلف', Left: 'اليسار', Right: 'اليمين', AC: 'المكيف' };
+const SIDE_AR = { Front: 'الأمام', Back: 'الخلف', Left: 'اليسار', Right: 'اليمين', AC: 'المكيف', Cabin: 'داخل المقصورة' };
 const aedN = (v) => (v == null ? '—' : 'AED ' + n0(v));
 
 async function pageCare(el, id, q) {
@@ -203,7 +203,7 @@ async function careInspection(el, id) {
   const bySide = (s) => i.photos.filter((p) => p.side === s);
   const dmg = (p) => (p.damages || []).map((d, k) => `<label class="dmg ${d.isNew ? 'new' : ''}"><input type="checkbox" data-d="${p.id}|${k}" ${d.confirmed !== false ? 'checked' : ''} ${done ? 'disabled' : ''}>
       <b>${esc(tr(d.type))}</b> – ${esc(d.where)} <span class="muted">(${esc(tr(d.severity))})</span>${d.isNew ? ` <span class="chip bad">${tr('NEW')}</span>` : ''}</label>`).join('') || `<div class="small muted">${tr('No damage found.')}</div>`;
-  el.innerHTML = `<div class="page-head"><div><a href="#/care/${i.vehicleId}" class="small">‹ ${esc(i.plate)}</a><h1>${tr('Vehicle inspection')} · ${esc(i.plate)}</h1><div class="muted">${done ? tr('Finished') : tr('Take a photo of each side. Tarahum AI marks the damage; untick anything that is not damage.')}</div></div></div>
+  el.innerHTML = `<div class="page-head"><div><a href="#/care/${i.vehicleId}" class="small">‹ ${esc(i.plate)}</a><h1>${tr('Vehicle inspection')} · ${esc(i.plate)}</h1><div class="muted">${done ? tr('Finished') : tr('Take a photo of each side and inside the cabin. Tarahum AI marks the damage; untick anything that is not damage.')}</div></div></div>
     <div class="card"><div class="form-grid">
       <label>${tr('Inspection date')}<input type="date" id="iDate" value="${i.date}" ${done ? 'disabled' : ''}></label>
       <label>${tr('Next inspection')}<input type="date" id="iNext" value="${i.next || ''}" ${done ? 'disabled' : ''}></label>
@@ -216,7 +216,7 @@ async function careInspection(el, id) {
       <div class="small muted">${done ? '' : tr('Spin with one finger, zoom with two. Tap the body to mark damage; tap a mark to see or remove it.')} <span class="c3d-key"><i style="background:#f59e0b"></i>${tr('minor')} <i style="background:#ea580c"></i>${tr('medium')} <i style="background:#dc2626"></i>${tr('major')} · ${tr('blue ring = found by Tarahum AI')}</span></div>
       <div id="c3dReal" style="margin-top:6px"></div>
       <div id="c3dList" class="chk-items" style="margin-top:6px"></div></div>
-    <div class="ins-grid">${i.sides.map((s) => `<div class="card ins-side"><h3>${tr(s === 'AC' ? 'AC' : s + ' side')}</h3>
+    <div class="ins-grid">${i.sides.map((s) => `<div class="card ins-side"><h3>${tr(s === 'AC' ? 'AC' : s === 'Cabin' ? 'Inside the cabin' : s + ' side')}</h3>
       ${bySide(s).map((p) => `<div class="ins-ph"><img data-ph="${p.id}" alt=""><div>${dmg(p)}${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}</div></div>`).join('')}
       ${done ? '' : `<label class="drop sm"><input type="file" accept="image/*" capture="environment" data-side="${s}" hidden>📷 ${bySide(s).length ? tr('Add another photo') : tr('Take photo')}</label>`}</div>`).join('')}</div>
     <div class="card"><h3>${tr('Vehicle Inspection & Damage Responsibility Declaration')}</h3><p class="small">${esc(i.declaration)}</p>

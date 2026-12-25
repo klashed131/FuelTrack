@@ -193,7 +193,8 @@ const AR = {
   'By': 'بواسطة',
   'Preventive maintenance: tick each item. Anything not OK needs a corrective action and stays open until fixed.': 'الصيانة الوقائية: حدد كل بند. أي بند غير سليم يحتاج إجراءً تصحيحياً ويبقى مفتوحاً حتى يُصلح.',
   'Take a photo of each side and the AC. Tarahum AI marks the damage; untick anything that is not damage.': 'التقط صورة لكل جهة وللمكيف. يحدد ذكاء تراحم الأضرار؛ أزل التحديد عما ليس ضرراً.',
-  'Take a photo of each side. Tarahum AI marks the damage; untick anything that is not damage.': 'التقط صورة لكل جانب. يحدد ذكاء تراحم الأضرار؛ ألغِ تحديد أي شيء ليس ضرراً.',
+  'Take a photo of each side and inside the cabin. Tarahum AI marks the damage; untick anything that is not damage.': 'التقط صورة لكل جانب ولداخل المقصورة. يحدد ذكاء تراحم الأضرار؛ ألغِ تحديد أي شيء ليس ضرراً.',
+  'Inside the cabin': 'داخل المقصورة',
   // v0.16: performance and chat
   'My performance': 'أدائي',
   'Your score, what it is made of, and how to do better': 'درجتك ومكوناتها وكيف تتحسن',

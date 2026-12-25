@@ -2,7 +2,7 @@
 //  - bills, invoices and maintenance reports dropped in any number: Tarahum AI reads them, finds the vehicle and files them
 //  - cost per vehicle (fuel, maintenance, renewals, fines) and Tarahum AI advice (keep / repair / watch / sell / replace,
 //    likely causes for that make and model found online, what the next inspection should check)
-//  - the weekly inspection (photos of each side, damages found by Tarahum AI, two signatures, declaration, PDF)
+//  - the weekly inspection (photos of each side and inside the cabin, damages found by Tarahum AI, two signatures, declaration, PDF)
 //    with new damage alerts naming who had the vehicle in between
 //  - the weekly preventive-maintenance checklist with corrective actions that stay open until fixed
 // (c) 2026 Faraz Moula. All rights reserved.
@@ -33,7 +33,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         ("toolbox", "Toolbox", "صندوق العدة"), ("extinguisher", "Fire extinguisher", "طفاية الحريق"), ("firstaid", "First aid kit", "حقيبة الإسعافات الأولية"),
         ("triangle", "Warning triangle", "مثلث التحذير"), ("sticker", "Sticker", "الملصق"), ("cleaning", "Inside cleaning", "النظافة الداخلية"),
     };
-    public static readonly string[] Sides = { "Front", "Back", "Left", "Right" };   // v0.16.8: no AC photo (agreed 25 Dec 2026)
+    public static readonly string[] Sides = { "Front", "Back", "Left", "Right", "Cabin" };   // v0.16.8: inside the cabin instead of the AC photo (agreed 25 Dec 2026)
 
     private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
     private bool IsOffice(Employee me) => me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
@@ -666,7 +666,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         foreach (var side in Sides.Concat(photos.Select(p => p.Side)).Distinct())
         {
             var ps = photos.Where(p => p.Side == side).ToList(); if (ps.Count == 0) continue;
-            sb.Append($"<div class=\"sec\" style=\"page-break-inside:avoid\"><h2 class=\"sec\">{E(side == "AC" ? "AC" : side + " side")}</h2>");
+            sb.Append($"<div class=\"sec\" style=\"page-break-inside:avoid\"><h2 class=\"sec\">{E(side == "AC" ? "AC" : side == "Cabin" ? "Inside the cabin" : side + " side")}</h2>");
             foreach (var p in ps)
             {
                 sb.Append($"<table style=\"width:100%\"><tr><td style=\"width:48%;vertical-align:top\">{await Img(p.PhotoPath, "width:100%;border-radius:8px")}</td><td style=\"vertical-align:top;padding-left:12px\">");

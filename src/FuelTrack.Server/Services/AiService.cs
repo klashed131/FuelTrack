@@ -646,12 +646,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     public async Task<PhotoInspection?> InspectPhotoAsync(byte[] photo, string side, string vehicle, byte[]? previous, CancellationToken ct = default)
     {
         var prompt = $"""
-            Vehicle inspection for Tarahum Charity Foundation (UAE). Vehicle: {vehicle}. This photo shows the {side} {(side == "AC" ? "(air-conditioning: dashboard vents, display or the AC unit)" : "side")}.
+            Vehicle inspection for Tarahum Charity Foundation (UAE). Vehicle: {vehicle}. This photo shows {(side == "Cabin" ? "the INSIDE of the cabin (seats, dashboard, steering wheel, doors' inside panels, floor, roof lining, AC vents and controls)" : side == "AC" ? "the AC (air-conditioning: dashboard vents, display or the AC unit)" : "the " + side + " side")}.
             List every visible damage: dents, scratches, cracks, broken or missing parts (lights, mirrors, bumpers, trims), rust,
-            paint damage; inside: stains, tears. For each: type, where (short and exact, e.g. "rear bumper, left corner"), zone (the
+            paint damage; inside the cabin: torn or burnt seats, stains, cracked or broken dashboard and trims, missing knobs, damaged
+            AC vents or controls, warning lights on the dashboard, rubbish left inside (zone "interior", or "ac" for the AC). For each: type, where (short and exact, e.g. "rear bumper, left corner"), zone (the
             body part from the list; left/right as seen from the DRIVER's seat facing forward), severity.
             {(previous is null ? "There is no earlier photo: set isNew false for all." : "The FIRST image is from the last inspection, the SECOND is today. List damages in TODAY's photo; isNew = true only when that damage is clearly NOT in the earlier photo.")}
-            For the AC side: acWorking true/false if a display or reading shows it, else null. Other sides: acWorking null.
+            For the cabin (or AC) photo: acWorking true/false if a display or reading shows it, else null. Other sides: acWorking null.
             summary: one short English line. Do not invent damage you can't see; dirt and reflections are not damage. Return only the JSON.
             """;
         var imgs = previous is null ? new[] { photo } : new[] { previous, photo };
