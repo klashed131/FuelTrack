@@ -398,12 +398,21 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
     }
 
     // ================================================================== helpers (labourers)
-    // score (agreed 23 Dec 2026): attendance 25%, loading speed 30%, team result 20%, rating 25% (average of the driver's
-    // end-of-day ratings and the supervisor's monthly rating; either alone when the other is missing)
+    // v0.15.8 score (agreed 25 Dec 2026): loading speed against Tarahum AI's expected time 35%, effort (weight, big items,
+    // taking apart, hard places) 20%, attendance 20%, ratings 25% (driver's end-of-day and supervisor's monthly; either
+    // alone when the other is missing). Waiting for the donor is never counted.
     public record HelperPerf(Guid Id, string Name, int Days, int WorkingDays, double? AttendancePct, double? MinPerItem, double? CollectedPct,
-        int Donors, int Collected, int Items, double? DriverRating, double? SupervisorRating, int? Score, Dictionary<string, int?> Parts);
+        int Donors, int Collected, int Items, double? DriverRating, double? SupervisorRating, int? Score, Dictionary<string, int?> Parts,
+        double? SpeedPct = null, double ExpectedMin = 0, double ActualMin = 0, int VisitsMeasured = 0, int VisitsWaiting = 0, double EffortPerDay = 0,
+        double Kg = 0, int HeavyPieces = 0, int TakenApart = 0, int HardPlaces = 0, double WaitMin = 0, Dictionary<string, int>? Places = null);
 
     private static double RateScore(int r) => r switch { 3 => 100, 2 => 65, _ => 25 };
+
+    /// <summary>A helper can be put on two vans the same day by mistake: he is counted once, on the van that did the work.</summary>
+    private static List<FleetDay> OnePerDate(IEnumerable<FleetDay> days, List<FleetJob> jobs) => days
+        .GroupBy(d => DateOnly.FromDateTime(d.StartUtc.AddHours(4)))
+        .Select(g => g.OrderByDescending(d => jobs.Count(j => j.DayId == d.Id && j.Status == FleetJobStatus.Collected))
+            .ThenByDescending(d => jobs.Count(j => j.DayId == d.Id)).ThenBy(d => d.StartUtc).First()).ToList();
 
     private async Task<List<HelperPerf>> HelpersAsync(DateOnly from, DateOnly to, CancellationToken ct)
     {
@@ -414,45 +423,61 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         var dayIds = days.Select(d => d.Id).ToList();
         var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId != null && dayIds.Contains(j.DayId.Value)).ToListAsync(ct);
         var jobIds = jobs.Select(j => j.Id).ToList();
-        var items = await db.FleetItems.AsNoTracking().Where(i => jobIds.Contains(i.JobId) && i.Condition != ItemCondition.Rejected).Select(i => new { i.JobId, i.Count }).ToListAsync(ct);
+        var items = await db.FleetItems.AsNoTracking().Where(i => jobIds.Contains(i.JobId) && i.Condition != ItemCondition.Rejected).ToListAsync(ct);
         var hIds = helpers.Select(h => h.Id).ToList();
         var months = Enumerable.Range(0, 1 + (to.Year - from.Year) * 12 + to.Month - from.Month).Select(k => new DateOnly(from.Year, from.Month, 1).AddMonths(k).ToString("yyyy-MM")).ToList();
         var ratings = await db.FleetHelperRatings.AsNoTracking().Where(r => hIds.Contains(r.HelperId) && ((r.DayId != null && dayIds.Contains(r.DayId.Value)) || (r.Month != null && months.Contains(r.Month)))).ToListAsync(ct);
-        // minutes of loading per item, on each day
-        double? PerItem(IEnumerable<FleetJob> js)
-        {
-            var w = js.Where(j => j.Status == FleetJobStatus.Collected && j.DoneUtc != null && (j.LoadingUtc ?? j.ArrivedUtc) != null).ToList();
-            var n = w.Sum(j => items.Where(i => i.JobId == j.Id).Sum(i => i.Count));
-            var m = w.Sum(j => Math.Clamp((j.DoneUtc!.Value - (j.LoadingUtc ?? j.ArrivedUtc)!.Value).TotalMinutes, 0, 240));
-            return n > 0 ? m / n : null;
-        }
         var raw = helpers.Select(h =>
         {
-            var hd = days.Where(d => d.Helper1Id == h.Id || d.Helper2Id == h.Id).ToList();
+            var hd = OnePerDate(days.Where(d => d.Helper1Id == h.Id || d.Helper2Id == h.Id), jobs);
             var ids = hd.Select(d => d.Id).ToHashSet();
             var hj = jobs.Where(j => ids.Contains(j.DayId!.Value)).ToList();
-            return (h, hd, hj, perItem: PerItem(hj));
+            var collectedJobs = hj.Where(j => j.Status == FleetJobStatus.Collected).ToList();
+            double exp = 0, act = 0; int measured = 0, waiting = 0;
+            foreach (var j in collectedJobs)
+            {
+                var e = LoadingEffort.Expected(j, items); var a = LoadingEffort.Actual(j);
+                if (e is null) { waiting++; continue; }
+                if (a is null || e <= 0) continue;
+                exp += e.Value; act += a.Value; measured++;
+            }
+            var cj = collectedJobs.Select(j => j.Id).ToHashSet();
+            var mine = items.Where(i => cj.Contains(i.JobId)).ToList();
+            var effort = collectedJobs.Sum(j => LoadingEffort.Expected(j, items) ?? 0);
+            var wait = collectedJobs.Where(j => j.ArrivedUtc != null && j.LoadingUtc != null && j.LoadingUtc > j.ArrivedUtc).Sum(j => Math.Min(120, (j.LoadingUtc!.Value - j.ArrivedUtc!.Value).TotalMinutes));
+            return (h, hd, hj, exp, act, measured, waiting, effortPerDay: hd.Count > 0 ? effort / hd.Count : 0, mine, wait,
+                places: collectedJobs.Where(j => j.SiteKind != null).GroupBy(j => j.SiteKind!).ToDictionary(g => g.Key, g => g.Count()));
         }).ToList();
-        var avgPerItem = raw.Where(x => x.perItem != null).Select(x => x.perItem!.Value).DefaultIfEmpty().Average();
+        var effAvg = raw.Where(x => x.effortPerDay > 0).Select(x => x.effortPerDay).DefaultIfEmpty().Average();
         return raw.Select(x =>
         {
             var outcome = x.hj.Where(j => j.Status is FleetJobStatus.Collected or FleetJobStatus.Rejected or FleetJobStatus.NotAvailable or FleetJobStatus.Rescheduled).ToList();
             var col = x.hj.Count(j => j.Status == FleetJobStatus.Collected);
             double? colPct = outcome.Count > 0 ? 100.0 * col / outcome.Count : null;
-            var dates = x.hd.Select(d => DateOnly.FromDateTime(d.StartUtc.AddHours(4))).Distinct().Count();
-            double? att = workDates > 0 ? 100.0 * dates / workDates : null;
-            double? load = x.perItem is double pi && pi > 0 && avgPerItem > 0 ? Math.Clamp(avgPerItem / pi * 85, 0, 100) : null;
+            var dates = x.hd.Count;
+            double? att = workDates > 0 ? Math.Min(100, 100.0 * dates / workDates) : null;
+            double? speedPct = x.measured > 0 && x.act > 0 ? x.exp / x.act * 100 : null;
+            double? load = speedPct is double sp ? Math.Clamp(sp, 0, 100) : null;
+            double? eff = x.effortPerDay > 0 && effAvg > 0 ? Math.Clamp(x.effortPerDay / effAvg * 75, 0, 100) : null;
             var dr = ratings.Where(r => r.HelperId == x.h.Id && r.Source == "Driver").Select(r => RateScore(r.Rating)).ToList();
             var sr = ratings.Where(r => r.HelperId == x.h.Id && r.Source == "Supervisor").Select(r => RateScore(r.Rating)).ToList();
             double? drv = dr.Count > 0 ? dr.Average() : null, sup = sr.Count > 0 ? sr.Average() : null;
             double? rating = drv is not null && sup is not null ? (drv + sup) / 2 : drv ?? sup;
-            var parts = new (double? v, double w, string k)[] { (att, .25, "attendance"), (load, .30, "loading"), (colPct, .20, "team"), (rating, .25, "rating") };
+            var parts = new (double? v, double w, string k)[] { (load, .35, "loading"), (eff, .20, "effort"), (att, .20, "attendance"), (rating, .25, "rating") };
             var ws = parts.Where(p => p.v != null).Sum(p => p.w);
             int? score = x.hd.Count > 0 && ws > 0 ? (int)Math.Round(parts.Where(p => p.v != null).Sum(p => p.v!.Value * p.w) / ws) : null;
-            return new HelperPerf(x.h.Id, x.h.FullName, dates, workDates, att is null ? null : Math.Round(att.Value), x.perItem is null ? null : Math.Round(x.perItem.Value, 1),
-                colPct is null ? null : Math.Round(colPct.Value), x.hj.Count, col, x.hj.Where(j => j.Status == FleetJobStatus.Collected).Sum(j => items.Where(i => i.JobId == j.Id).Sum(i => i.Count)),
+            var pieces = x.mine.Sum(i => i.Count);
+            var loadMin = x.hj.Where(j => j.Status == FleetJobStatus.Collected).Sum(j => LoadingEffort.Actual(j) ?? 0);
+            return new HelperPerf(x.h.Id, x.h.FullName, dates, workDates, att is null ? null : Math.Round(att.Value), pieces > 0 && loadMin > 0 ? Math.Round(loadMin / pieces, 1) : null,
+                colPct is null ? null : Math.Round(colPct.Value), x.hj.Count, col, pieces,
                 drv is null ? null : Math.Round(drv.Value), sup is null ? null : Math.Round(sup.Value), score,
-                parts.ToDictionary(p => p.k, p => p.v is null ? (int?)null : (int)Math.Round(p.v.Value)));
+                parts.ToDictionary(p => p.k, p => p.v is null ? (int?)null : (int)Math.Round(p.v.Value)))
+            {
+                SpeedPct = speedPct is null ? null : Math.Round(speedPct.Value), ExpectedMin = Math.Round(x.exp), ActualMin = Math.Round(x.act), VisitsMeasured = x.measured,
+                VisitsWaiting = x.waiting, EffortPerDay = Math.Round(x.effortPerDay), Kg = Math.Round(x.mine.Sum(i => (i.WeightKg ?? 0) * i.Count)),
+                HeavyPieces = x.mine.Where(i => i.WeightKg >= 40 || i.Carriers >= 2).Sum(i => i.Count), TakenApart = x.mine.Where(i => i.Dismantle == "yes").Sum(i => i.Count),
+                HardPlaces = x.hj.Count(j => j.Status == FleetJobStatus.Collected && LoadingEffort.HardPlace(j.SiteKind)), WaitMin = Math.Round(x.wait), Places = x.places,
+            };
         }).ToList();
     }
 
@@ -482,9 +507,14 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
             trend.Add(new { month = m0.ToString("yyyy-MM"), score = p?.Score, days = p?.Days ?? 0 });
         }
         var fu = f.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = t.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
-        var days = await db.FleetDays.AsNoTracking().Where(d => (d.Helper1Id == id || d.Helper2Id == id) && d.StartUtc >= fu && d.StartUtc < tu).OrderByDescending(d => d.StartUtc).ToListAsync(ct);
+        var days0 = await db.FleetDays.AsNoTracking().Where(d => (d.Helper1Id == id || d.Helper2Id == id) && d.StartUtc >= fu && d.StartUtc < tu).ToListAsync(ct);
+        var d0 = days0.Select(d => d.Id).ToList();
+        var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId != null && d0.Contains(j.DayId.Value)).ToListAsync(ct);
+        var days = OnePerDate(days0, jobs).OrderByDescending(d => d.StartUtc).ToList();
         var dIds = days.Select(d => d.Id).ToList();
-        var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId != null && dIds.Contains(j.DayId.Value)).ToListAsync(ct);
+        jobs = jobs.Where(j => dIds.Contains(j.DayId!.Value)).ToList();
+        var jIds = jobs.Select(j => j.Id).ToList();
+        var its = await db.FleetItems.AsNoTracking().Where(i => jIds.Contains(i.JobId) && i.Condition != ItemCondition.Rejected).ToListAsync(ct);
         var rates = await db.FleetHelperRatings.AsNoTracking().Where(r => r.HelperId == id && ((r.DayId != null && dIds.Contains(r.DayId.Value)) || r.Source == "Supervisor")).ToListAsync(ct);
         var people = days.Select(d => d.DriverId).Distinct().ToList();
         var names = await db.Employees.AsNoTracking().Where(e => people.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
@@ -494,20 +524,46 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         {
             d.Id, date = DateOnly.FromDateTime(d.StartUtc.AddHours(4)).ToString("yyyy-MM-dd"), van = plates.GetValueOrDefault(d.VehicleId), driver = names.GetValueOrDefault(d.DriverId),
             donors = jobs.Count(j => j.DayId == d.Id), collected = jobs.Count(j => j.DayId == d.Id && j.Status == FleetJobStatus.Collected),
+            items = its.Where(i => jobs.Any(j => j.Id == i.JobId && j.DayId == d.Id)).Sum(i => i.Count),
+            kg = Math.Round(its.Where(i => jobs.Any(j => j.Id == i.JobId && j.DayId == d.Id)).Sum(i => (i.WeightKg ?? 0) * i.Count)),
+            expectedMin = jobs.Where(j => j.DayId == d.Id && j.Status == FleetJobStatus.Collected && LoadingEffort.Actual(j) != null).Sum(j => LoadingEffort.Expected(j, its) ?? 0),
+            actualMin = jobs.Where(j => j.DayId == d.Id && j.Status == FleetJobStatus.Collected && LoadingEffort.Expected(j, its) != null).Sum(j => LoadingEffort.Actual(j) ?? 0),
             driverRating = rates.FirstOrDefault(r => r.DayId == d.Id && r.Source == "Driver")?.Rating, note = rates.FirstOrDefault(r => r.DayId == d.Id && r.Source == "Driver")?.Note,
         });
         var monthly = rates.Where(r => r.Source == "Supervisor").OrderByDescending(r => r.Month).Take(12).Select(r => new { r.Month, r.Rating, r.Note });
         var avg = all.Where(p => p.MinPerItem != null).Select(p => p.MinPerItem!.Value).DefaultIfEmpty().Average();
+        var effAvg = all.Where(p => p.EffortPerDay > 0).Select(p => p.EffortPerDay).DefaultIfEmpty().Average();
+        // the visits behind the loading measure (for the appraisal: what was loaded, where, expected and actual time)
+        var visits = jobs.Where(j => j.Status == FleetJobStatus.Collected).OrderByDescending(j => j.DoneUtc).Select(j => new
+        {
+            j.Id, j.DonorName, date = j.DoneUtc, j.SiteKind, j.SiteNote, expectedMin = LoadingEffort.Expected(j, its), actualMin = LoadingEffort.Actual(j),
+            waitMin = j.ArrivedUtc != null && j.LoadingUtc != null && j.LoadingUtc > j.ArrivedUtc ? Math.Round((j.LoadingUtc.Value - j.ArrivedUtc.Value).TotalMinutes) : (double?)null,
+            items = its.Where(i => i.JobId == j.Id).Sum(i => i.Count), kg = Math.Round(its.Where(i => i.JobId == j.Id).Sum(i => (i.WeightKg ?? 0) * i.Count)),
+            takenApart = its.Where(i => i.JobId == j.Id && i.Dismantle == "yes").Sum(i => i.Count),
+            big = its.Where(i => i.JobId == j.Id && (i.WeightKg >= 40 || i.Carriers >= 2)).Select(i => $"{i.Count} x {i.Category}").Take(4),
+        }).ToList();
+        string Pl(int n, string one, string many) => $"{n} {(n == 1 ? one : many)}";
         var sum = new List<string>();
         if (me.Days == 0) sum.Add("No working days in this period.");
         else
         {
-            sum.Add($"Worked {me.Days} of {me.WorkingDays} fleet working days ({me.AttendancePct}%), {me.Collected} donors collected with {me.Items} items.");
-            if (me.MinPerItem is double mp && avg > 0) sum.Add(mp <= avg ? $"Loads quickly: {mp} min per item (helpers' average {avg:0.0})." : $"Loading is slower than average: {mp} min per item (helpers' average {avg:0.0}).");
+            sum.Add($"Worked {Pl(me.Days, "day", "days")} of {me.WorkingDays} fleet working days. The team collected from {Pl(me.Collected, "donor", "donors")}: {Pl(me.Items, "item", "items")}, about {me.Kg:N0} kg.");
+            if (me.SpeedPct is double sp)
+                sum.Add(sp >= 95 ? $"Loads in the time Tarahum AI expects for the work or faster ({me.ActualMin:0} min for work expected to take {me.ExpectedMin:0} min)."
+                    : sp >= 75 ? $"Loading is a little slower than expected: {me.ActualMin:0} min for work expected to take {me.ExpectedMin:0} min."
+                    : $"Loading is slow for the work: {me.ActualMin:0} min for work expected to take {me.ExpectedMin:0} min – worth a talk.");
+            else if (me.VisitsWaiting > 0) sum.Add("Tarahum AI is still estimating the loading work of these visits; the loading measure shows when it is done.");
+            var hard = new List<string>();
+            if (me.HeavyPieces > 0) hard.Add(Pl(me.HeavyPieces, "heavy or two-person item", "heavy or two-person items"));
+            if (me.TakenApart > 0) hard.Add(Pl(me.TakenApart, "item taken apart", "items taken apart"));
+            if (me.HardPlaces > 0) hard.Add(Pl(me.HardPlaces, "visit in a hard place (basement, stairs, corridor or cluttered storage)", "visits in hard places (basement, stairs, corridors or cluttered storage)"));
+            if (hard.Count > 0) sum.Add("Hard work: " + string.Join(", ", hard) + ".");
+            if (effAvg > 0 && me.EffortPerDay > 0) sum.Add(me.EffortPerDay >= effAvg * 1.15 ? "Does more loading work per day than most helpers." : me.EffortPerDay <= effAvg * 0.85 ? "Does less loading work per day than most helpers." : "Does about as much loading work per day as other helpers.");
+            if (me.WaitMin >= 30) sum.Add($"About {me.WaitMin:0} min were spent waiting for donors; this is not counted against him.");
             if (me.DriverRating is double dr) sum.Add(dr >= 85 ? "Drivers rate him well." : dr >= 60 ? "Drivers rate him OK." : "Drivers often rate him poor – worth a talk.");
             if (me.SupervisorRating is null) sum.Add("No supervisor rating for this period yet.");
         }
-        return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), helper = me, avgMinPerItem = Math.Round(avg, 1), trend, history, monthly, summary = sum });
+        return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), helper = me, avgMinPerItem = Math.Round(avg, 1), avgEffortPerDay = Math.Round(effAvg), trend, history, monthly, summary = sum, visits });
     }
 
     /// <summary>Short appraisal notes from the numbers, in plain words (v0.15.7: no rates per 100 km).</summary>

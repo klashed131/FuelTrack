@@ -65,7 +65,8 @@ builder.Services.AddSingleton<PushService>();   // v0.15
 builder.Services.AddScoped<RoutePlanner>();   // v0.15
 builder.Services.AddHostedService<ThumbnailBackfill>();
 builder.Services.AddScoped<SpeedService>();   // v0.15.7
-builder.Services.AddHostedService<SpeedLimitFiller>();   // v0.15.1: previews for older photos
+builder.Services.AddHostedService<SpeedLimitFiller>();
+builder.Services.AddHostedService<LoadingEffortFiller>();   // v0.15.8   // v0.15.1: previews for older photos
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PushService>());
 builder.Services.AddHttpClient("push");
 builder.Services.AddHostedService<HealthMonitor>();   // v0.15

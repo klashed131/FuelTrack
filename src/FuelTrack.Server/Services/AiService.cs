@@ -242,6 +242,63 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         return d;
     }
 
+    // ================================================================== v0.15.8: loading work (helpers' appraisal)
+    public record ItemEffort(int N, double? WeightKg, string? SizeClass, int? Carriers, string? Dismantle, double? DismantleMin, double? LoadMin);
+    public record VisitEffort(List<ItemEffort> Items, string? SiteKind, double? SiteExtraMin, string? SiteNote);
+
+    private static readonly Dictionary<string, JsonElement> EffortSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["items","siteKind","siteExtraMin","siteNote"],"properties":{
+          "items":{"type":"array","items":{"type":"object","additionalProperties":false,
+            "required":["n","weightKg","sizeClass","carriers","dismantle","dismantleMin","loadMin"],
+            "properties":{"n":{"type":"integer"},"weightKg":{"type":"number"},"sizeClass":{"type":"string","enum":["small","medium","large","very large"]},
+              "carriers":{"type":"integer"},"dismantle":{"type":"string","enum":["no","maybe","yes"]},"dismantleMin":{"type":"number"},"loadMin":{"type":"number"}}}},
+          "siteKind":{"type":"string","enum":["villa / open area","building","corridor","basement / storage","stairs","cluttered room"]},
+          "siteExtraMin":{"type":"number"},"siteNote":{"type":"string"}}}
+        """);
+
+    /// <summary>For one donor visit: how heavy and big each item is, whether it must be taken apart and how long that takes,
+    /// how long carrying and loading one piece takes for a team of two helpers, and what the place adds (from the photo
+    /// backgrounds: basement, corridor, stairs, cluttered storage...). Null when Tarahum AI can't be reached.</summary>
+    public async Task<VisitEffort?> EstimateEffortAsync(IReadOnlyList<byte[]> photos, IReadOnlyList<string> items, CancellationToken ct = default)
+    {
+        var prompt = """
+            Tarahum Charity Foundation (UAE) collects donated household items from donors' homes with a van, a driver and two
+            helpers. The photos were taken by the team at one donor's place. For an appraisal of the helpers, estimate the WORK of
+            loading each listed item, realistically for a team of two trained helpers:
+            - weightKg: the weight of ONE piece in kg
+            - sizeClass: small (carried in one hand), medium (one person, both arms), large (two people), very large (two or more
+              people, hard to turn in doors)
+            - carriers: people needed to carry one piece
+            - dismantle: yes when this kind of item normally has to be taken apart to get it out and into a van (e.g. a large
+              wardrobe or cupboard, a bed frame, a bunk bed, a big dining table with fixed legs, a sectional sofa); maybe when it
+              depends on the doors and stairs; no otherwise. Never yes for items that are carried whole (fridge, washing machine,
+              TV, mattress, chairs, small tables, boxes, bags)
+            - dismantleMin: minutes to take ONE piece apart when needed (0 when dismantle is no)
+            - loadMin: minutes to carry ONE piece from where it stands to the van at the door and load it, without the place
+              difficulty (e.g. a bag of clothes 0.3, a chair 0.7, a TV 2, a fridge 6, a 3-seater sofa 5, a wardrobe in parts 10)
+            Then look at the BACKGROUND of the photos to judge the place:
+            - siteKind: villa / open area (easy access, ground floor, garden, majlis), building (apartment, lift), corridor (long
+              corridors), basement / storage (basement or storeroom), stairs (stairs with no lift seen), cluttered room (things must
+              be moved first to reach the items)
+            - siteExtraMin: extra minutes the place adds to the WHOLE visit (0 for an open villa ground floor; lifts, corridors,
+              basements, stairs and clearing space add time - be realistic, at most 60)
+            - siteNote: a few words on what you saw about the place
+            n = the item's number in the list. Return only the JSON.
+
+            Items:
+            """ + "\n" + string.Join("\n", items.Select((x, k) => $"{k + 1}. {x.Replace("\"", "'")}"));
+        var files = photos.Take(4).Select(b => (b, "image/jpeg")).ToArray();
+        var json = await AskAsync(prompt, EffortSchema, webSearch: false, ct, files, fast: true, photos.Take(4).Select(b => Image(b, "image/jpeg")).ToArray());
+        if (json is not JsonElement j || !j.TryGetProperty("items", out var arr)) return null;
+        var list = new List<ItemEffort>();
+        foreach (var x in arr.EnumerateArray())
+            if (Int(x, "n") is int n && n >= 1 && n <= items.Count)
+                list.Add(new ItemEffort(n - 1, Dec(x, "weightKg") is decimal w ? Math.Clamp((double)w, 0, 500) : null, Str(x, "sizeClass"),
+                    Int(x, "carriers") is int c ? Math.Clamp(c, 1, 6) : null, Str(x, "dismantle"),
+                    Dec(x, "dismantleMin") is decimal dm ? Math.Clamp((double)dm, 0, 120) : null, Dec(x, "loadMin") is decimal lm ? Math.Clamp((double)lm, 0.1, 60) : null));
+        return new VisitEffort(list, Str(j, "siteKind"), Dec(j, "siteExtraMin") is decimal se ? Math.Clamp((double)se, 0, 60) : null, Str(j, "siteNote"));
+    }
+
     // ================================================================== v0.13.13: live item camera
     private bool liteFirst;
     private bool quick;

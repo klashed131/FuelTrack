@@ -652,6 +652,13 @@ public class VoiceNote : Entity
 /// <summary>v0.12: a group of items collected (or rejected) at a stop, from one photo. Counts are confirmed by the driver.</summary>
 public class FleetItem : Entity
 {
+    // v0.15.8 (agreed 25 Dec 2026): Tarahum AI's estimate of the work to load one piece, for the helpers' appraisal
+    public double? WeightKg { get; set; }
+    public string? SizeClass { get; set; }          // small | medium | large | very large
+    public int? Carriers { get; set; }              // people needed to carry one piece
+    public string? Dismantle { get; set; }          // no | maybe | yes
+    public double? DismantleMin { get; set; }       // minutes to take one piece apart (when needed)
+    public double? LoadMin { get; set; }            // minutes to carry one piece to the van and load it (place not included)
     // v0.15 (agreed 24 Dec 2026): warehouse receiving and the donated stock
     /// <summary>Received | Missing | Damaged (null = not checked in yet)</summary>
     public string? ReceiveStatus { get; set; }
@@ -886,6 +893,12 @@ public class FleetStop
 /// <summary>A donor collection planned for a day (uploaded by the supervisor) and what happened there.</summary>
 public class FleetJob : Entity
 {
+    // v0.15.8 (agreed 25 Dec 2026): where the team loaded, read by Tarahum AI from the photos, and the loading time it expects
+    public string? SiteKind { get; set; }           // villa / open area | building | corridor | basement / storage | stairs | cluttered
+    public double? SiteExtraMin { get; set; }       // extra minutes for the place (stairs, long corridors, clearing space)
+    public string? SiteNote { get; set; }
+    public double? ExpectedLoadMin { get; set; }    // the whole visit: items + taking apart + the place
+    public int EffortTries { get; set; }
     public DateOnly Date { get; set; }
     public Guid? DriverId { get; set; }
     public Guid? VehicleId { get; set; }

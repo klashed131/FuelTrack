@@ -188,7 +188,7 @@ public class ThumbnailBackfill(IServiceScopeFactory scopes, ILogger<ThumbnailBac
                     foreach (var f in Directory.EnumerateFiles(dir, "*.jpg", SearchOption.AllDirectories))
                     {
                         if (stop.IsCancellationRequested || made >= 60) break;
-                        if (f.EndsWith(".t.jpg", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(f).Contains(".c") || File.Exists(Thumbnails.PathFor(f))) continue;
+                        if (f.EndsWith(".t.jpg", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(f).Contains(".jpg.", StringComparison.OrdinalIgnoreCase) || File.Exists(Thumbnails.PathFor(f))) continue;
                         if (await Thumbnails.MakeAsync(f, Thumbnails.PathFor(f), null, Thumbnails.Side)) { made++; await Task.Delay(300, stop); }   // gently, in between the team's own requests
                     }
                 }

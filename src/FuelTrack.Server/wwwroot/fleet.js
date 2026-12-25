@@ -1922,29 +1922,90 @@ async function fleetFines(box, q) {
 }
 
 /** A helper's page (same layout as a driver's): attendance, loading speed, team result, ratings, history. */
+/** v0.15.7/8: one appraisal section, drawn the same way for drivers and helpers */
+function apSecHtml(s) {
+  const tone = (t) => (t === 'good' ? '#16a34a' : t === 'ok' ? '#d97706' : t === 'bad' ? '#dc2626' : '#4f46e5');
+  return `<div class="pf-sec"><h4>${esc(s.heading)}</h4>
+    ${s.points ? `<ul class="pf-sum">${s.points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${s.bars ? `<div class="ap-bars">${s.bars.map((b) => `<div class="ap-bar"><div class="ap-l"><b>${esc(b.label)}</b>${b.note ? `<small>${esc(b.note)}</small>` : ''}</div>
+        <div class="ap-t"><i style="width:${Math.max(0, Math.min(100, b.pct))}%;background:${tone(b.tone)}"></i>${b.avgPct != null ? `<em style="inset-inline-start:${Math.max(0, Math.min(100, b.avgPct))}%"></em>` : ''}</div>
+        <div class="ap-v"><b>${esc(b.value)}</b>${b.avg ? `<small>${esc(b.avg)}</small>` : ''}</div><div class="ap-c">${b.verdict ? `<span class="ap-vd ${b.tone}">${esc(b.verdict)}</span>` : ''}</div></div>`).join('')}</div>` : ''}
+    ${s.columns ? `<div class="table-wrap"><table><thead><tr>${s.columns.map((c) => `<th class="${c.fmt && c.fmt !== 'text' ? 'num' : ''}">${esc(c.h)}</th>`).join('')}</tr></thead><tbody>${s.rows.map((x, k) => `<tr ${s.dayIds ? `class="click" data-day="${s.dayIds[k]}"` : ''}>${x.cells.map((v, i) => `<td class="${s.columns[i].fmt && s.columns[i].fmt !== 'text' ? 'num' : ''}">${esc(v == null ? '' : String(typeof v === 'number' ? n0(v) : v))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${s.columns.length}" class="empty">${esc(s.empty || tr('Nothing in this period.'))}</td></tr>`}</tbody></table></div>` : ''}
+    ${s.note ? `<div class="small muted" style="margin-top:6px">${esc(s.note)}</div>` : ''}</div>`;
+}
+const apDocSection = (s) => ({ heading: s.heading, points: s.points || null, note: s.note || null,
+  bars: s.bars ? s.bars.map((b) => ({ label: b.label, value: b.value, pct: Math.max(0, Math.min(100, b.pct)), avgPct: b.avgPct, tone: b.tone, verdict: b.verdict || null, note: b.note || null, avg: b.avg || null })) : null,
+  columns: s.columns || null, rows: s.rows || null });
+
+/** v0.15.8 (agreed 25 Dec 2026): a helper's appraisal - loading measured against Tarahum AI's expected time for the work
+ *  (weight, size, taking big items apart, the place), effort, attendance and ratings. Waiting for the donor never counts. */
+function helperAppraisal(r) {
+  const p = r.helper;
+  const pl = (n, one, many) => `${n} ${n === 1 ? tr(one) : tr(many)}`;
+  const word = { 3: tr('Good'), 2: tr('OK'), 1: tr('Poor') };
+  const rateTxt = (x) => (x == null ? tr('no rating yet') : x >= 85 ? tr('Good') : x >= 55 ? tr('OK') : tr('Poor'));
+  const rating = p.score == null ? tr('No score yet') : p.score >= 85 ? tr('Excellent') : p.score >= 75 ? tr('Good') : p.score >= 60 ? tr('Fair – can improve') : tr('Needs improvement');
+  const sections = [{ heading: tr('Summary'), points: r.summary }];
+  const PARTS = [['loading', 'Loading speed for the work', 35, 'Actual time against the time Tarahum AI expects'], ['effort', 'Loading work done', 20, 'Weight, big items, taking apart, hard places'],
+    ['attendance', 'Attendance', 20, 'Days worked out of fleet working days'], ['rating', 'Ratings', 25, "Driver's and supervisor's ratings"]];
+  sections.push({ heading: tr('How the score is made'), note: tr('Each part is out of 100. A part with no data this period is left out and the others count more.'),
+    bars: PARTS.map(([k, l, w, n]) => { const v = p.parts?.[k]; return { label: tr(l), note: `${w}% · ${tr(n)}`, value: v == null ? tr('no data') : `${v} / 100`, pct: v || 0,
+      tone: v == null ? 'info' : v >= 85 ? 'good' : v >= 60 ? 'ok' : 'bad', verdict: v == null ? '' : v >= 85 ? tr('Good') : v >= 60 ? tr('Fair') : tr('Low') }; }) });
+  // the loading measure in plain words
+  const sp = p.speedPct;
+  const lb = [];
+  if (sp != null) lb.push({ label: tr('Loading time'), note: tr('Only from "Loading" to "Done"; waiting for the donor is not counted'), value: `${n0(p.actualMin)} min`,
+    avg: `${tr('expected')} ${n0(p.expectedMin)} min`, pct: Math.min(100, p.actualMin / Math.max(p.actualMin, p.expectedMin) / 1.2 * 100), avgPct: Math.min(100, p.expectedMin / Math.max(p.actualMin, p.expectedMin) / 1.2 * 100),
+    tone: sp >= 95 ? 'good' : sp >= 75 ? 'ok' : 'bad', verdict: sp >= 105 ? tr('Faster than expected') : sp >= 95 ? tr('As expected') : sp >= 75 ? tr('A bit slow') : tr('Slow') });
+  lb.push({ label: tr('Loading work per day'), note: tr('Minutes of work Tarahum AI expects per day'), value: `${n0(p.effortPerDay)} min`, avg: r.avgEffortPerDay ? `${tr('helpers')}: ${n0(r.avgEffortPerDay)} min` : '',
+    ...(() => { const m = Math.max(p.effortPerDay, r.avgEffortPerDay || 0) * 1.3 || 1; return { pct: p.effortPerDay / m * 100, avgPct: r.avgEffortPerDay ? r.avgEffortPerDay / m * 100 : null }; })(),
+    tone: !r.avgEffortPerDay ? 'info' : p.effortPerDay >= r.avgEffortPerDay * 0.95 ? 'good' : p.effortPerDay >= r.avgEffortPerDay * 0.75 ? 'ok' : 'bad',
+    verdict: !r.avgEffortPerDay ? '' : p.effortPerDay >= r.avgEffortPerDay * 1.15 ? tr('More than most') : p.effortPerDay >= r.avgEffortPerDay * 0.85 ? tr('Like the others') : tr('Less than most') });
+  sections.push({ heading: tr('Loading'), bars: lb, note: p.visitsWaiting ? `${tr('Tarahum AI is still estimating')} ${pl(p.visitsWaiting, 'visit', 'visits')}.` : tr("Grey mark = expected time / helpers' average.") });
+  sections.push({ heading: tr('What the work was'), columns: [{ h: tr('What') }, { h: tr('Count') }, { h: tr('Meaning') }], rows: [
+    [tr('Weight loaded'), `${n0(p.kg)} kg`, pl(p.items, 'item', 'items')],
+    [tr('Heavy or two-person items'), p.heavyPieces, tr('40 kg or more, or carried by two')],
+    [tr('Items taken apart'), p.takenApart, tr('Beds, wardrobes, cupboards that had to be dismantled')],
+    [tr('Visits in hard places'), p.hardPlaces, tr('Basement, stairs, corridors or cluttered storage')],
+    [tr('Waiting for donors'), `${n0(p.waitMin)} min`, tr('Not counted against him')]].map((c) => ({ cells: c })) });
+  sections.push({ heading: tr('Attendance and ratings'), columns: [{ h: tr('What') }, { h: tr('Result') }, { h: tr('Meaning') }], rows: [
+    [tr('Days worked'), `${p.days} / ${p.workingDays}`, tr('Days on a van out of fleet working days')],
+    [tr("Driver's rating"), rateTxt(p.driverRating), tr('From the driver at the end of each day')],
+    [tr("Supervisor's rating"), rateTxt(p.supervisorRating), tr('Monthly, from the supervisor')]].map((c) => ({ cells: c })) });
+  // the visits behind it
+  const PLACE = { 'villa / open area': tr('Villa / open area'), building: tr('Building'), corridor: tr('Long corridor'), 'basement / storage': tr('Basement / storage'), stairs: tr('Stairs'), 'cluttered room': tr('Cluttered room') };
+  sections.push({ heading: tr('Donor visits'), empty: tr('No donors collected in this period.'),
+    columns: [{ h: tr('Date') }, { h: tr('Donor') }, { h: tr('Place') }, { h: tr('Items'), fmt: 'int' }, { h: 'kg', fmt: 'int' }, { h: tr('Taken apart'), fmt: 'int' }, { h: tr('Expected') }, { h: tr('Took') }, { h: tr('Waited') }],
+    rows: (r.visits || []).map((v) => ({ cells: [v.date ? fmtDate(v.date) : '', v.donorName || '', v.siteKind ? PLACE[v.siteKind] || v.siteKind : '…', v.items, v.kg, v.takenApart,
+      v.expectedMin != null ? `${n0(v.expectedMin)} min` : '…', v.actualMin != null ? `${n0(v.actualMin)} min` : '—', v.waitMin ? `${n0(v.waitMin)} min` : '—'] })) });
+  sections.push({ heading: tr('Score, last 6 months'), bars: r.trend.map((t) => ({ label: new Date(t.month + '-15T00:00:00Z').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'long', year: 'numeric' }),
+    value: t.score != null ? `${t.score}` : '—', avg: t.days ? pl(t.days, 'day', 'days') : tr('not working'), pct: t.score || 0, tone: t.score == null ? 'info' : t.score >= 85 ? 'good' : t.score >= 60 ? 'ok' : 'bad' })) });
+  sections.push({ heading: tr('Day by day'), dayIds: r.history.map((h) => h.id), empty: tr('No working days in this period.'),
+    columns: [{ h: tr('Date') }, { h: tr('Van') }, { h: tr('Driver') }, { h: tr('Collected'), fmt: 'int' }, { h: tr('Items'), fmt: 'int' }, { h: 'kg', fmt: 'int' }, { h: tr('Loading') }, { h: tr("Driver's rating") }],
+    rows: r.history.map((h) => ({ cells: [fmtDate(h.date + 'T08:00:00Z'), h.van || '', h.driver || '', h.collected, h.items, h.kg,
+      h.expectedMin ? `${n0(h.actualMin)} / ${n0(h.expectedMin)} min` : '—', h.driverRating ? word[h.driverRating] : '—'] })) });
+  const tiles = [{ label: tr('Attendance'), value: `${p.days} / ${p.workingDays}`, sub: tr('days') },
+    { label: tr('Loading speed'), value: sp != null ? `${n0(sp)}%` : '…', sub: sp != null ? tr('of the expected pace') : tr('being estimated') },
+    { label: tr('Weight loaded'), value: `${n0(p.kg)} kg`, sub: pl(p.items, 'item', 'items') },
+    { label: tr('Donors collected'), value: `${p.collected}`, sub: p.takenApart ? `${p.takenApart} ${tr('taken apart')}` : '' }];
+  return { rating, tiles, sections, word };
+}
+
 async function helperDetail(d, id, from, to, scoreCol, ini) {
   d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
   const r = await api(`/api/fleet/helpers-performance/${id}?from=${from}&to=${to}`);
   const p = r.helper;
-  const kc = (l, v, sub) => `<div class="pf-k"><span>${esc(tr(l))}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
-  const rateTxt = (x) => x == null ? '—' : x >= 85 ? tr('Good') : x >= 55 ? tr('OK') : tr('Poor');
-  const word = { 3: tr('Good'), 2: tr('OK'), 1: tr('Poor') };
+  const A = helperAppraisal(r), word = A.word;
   const month = to.slice(0, 7);
-  const maxT = 100;
   d.innerHTML = `<div class="pf-h"><span class="pf-av lg">${esc(ini(p.name))}</span><div style="flex:1"><h3>${esc(p.name)}</h3><div class="small muted">${tr('Helper')} · ${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}</div></div>
-      <div class="pf-score" style="--c:${scoreCol(p.score)}"><b>${p.score ?? '—'}</b><span>${tr('score')} / 100</span></div></div>
-    <div class="pf-sec"><div class="row" style="justify-content:space-between"><h4>${tr('Summary')}</h4><span id="pExp"><button>${tr('Appraisal')}</button></span></div><ul class="pf-sum">${r.summary.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></div>
-    <div class="pf-sec"><h4>${tr('Work')}</h4><div class="pf-ks">
-      ${kc('Attendance', p.attendancePct != null ? p.attendancePct + '%' : '—', `${p.days} / ${p.workingDays} ${tr('days')}`)}${kc('Loading speed', p.minPerItem != null ? p.minPerItem + ' ' + tr('min / item') : '—', `${tr('helpers')} ${r.avgMinPerItem || '—'}`)}
-      ${kc('Team result', p.collectedPct != null ? p.collectedPct + '%' : '—', `${p.collected} ${tr('collected')}`)}${kc('Items loaded', n0(p.items))}
-      ${kc("Driver's rating", rateTxt(p.driverRating))}${kc("Supervisor's rating", rateTxt(p.supervisorRating))}</div></div>
+      <span id="pExp"><button>${tr('Appraisal')}</button></span>
+      <div class="pf-score" style="--c:${scoreCol(p.score)}"><b>${p.score ?? '—'}</b><span>${esc(A.rating)}</span></div></div>
+    <div class="pf-sec"><div class="pf-ks">${A.tiles.map((t) => `<div class="pf-k"><span>${esc(t.label)}</span><b>${esc(t.value)}</b>${t.sub ? `<small>${esc(t.sub)}</small>` : ''}</div>`).join('')}</div></div>
+    ${A.sections.slice(0, 5).map(apSecHtml).join('')}
     <div class="pf-sec"><h4>${tr("Supervisor's rating for")} ${esc(new Date(month + '-01T00:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'long', year: 'numeric' }))}</h4>
       <div class="row" style="gap:8px;flex-wrap:wrap">${[3, 2, 1].map((n) => `<button data-rate="${n}" class="${r.monthly.find((m) => m.month === month)?.rating === n ? 'primary' : ''}">${word[n]}</button>`).join('')}
         <input id="rateNote" placeholder="${esc(tr('Note (optional)'))}" value="${esc(r.monthly.find((m) => m.month === month)?.note || '')}" style="flex:1;min-width:180px"></div></div>
-    <div class="pf-sec"><h4>${tr('Score, last 6 months')}</h4><div class="pf-cols">${r.trend.map((t) => `<div><span>${t.score ?? '—'}</span><i style="height:${t.score ? Math.max(4, t.score / maxT * 80) : 2}px;background:${scoreCol(t.score)}"></i>${esc(new Date(t.month + '-01T00:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'short' }))}</div>`).join('')}</div>
-      <div class="small muted">${tr('Score')} = ${tr('attendance')} 25% · ${tr('loading speed')} 30% · ${tr('team result')} 20% · ${tr('rating (driver and supervisor)')} 25%</div></div>
-    <div class="pf-sec"><h4>${tr('History')}</h4>${r.history.length ? `<div class="table-wrap"><table><thead><tr><th>${tr('Date')}</th><th>${tr('Van')}</th><th>${tr('Driver')}</th><th>${tr('Donors')}</th><th>${tr('Collected')}</th><th>${tr("Driver's rating")}</th></tr></thead>
-      <tbody>${r.history.map((h) => `<tr class="click" data-day="${h.id}"><td>${fmtDate(h.date + 'T08:00:00Z')}</td><td>${esc(h.van || '')}</td><td>${esc(h.driver || '')}</td><td>${h.donors}</td><td>${h.collected}</td><td>${h.driverRating ? word[h.driverRating] : '—'}${h.note ? ` <span class="small muted">${esc(h.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No working days in this period.')}</div>`}</div>`;
+    ${A.sections.slice(5).map(apSecHtml).join('')}`;
   $$('tr[data-day]', d).forEach((x) => x.onclick = () => (location.hash = `#/fleet?t=drivers&day=${x.dataset.day}`));
   $$('[data-rate]', d).forEach((b) => b.onclick = () => runBusy(b, async () => {
     await api(`/api/fleet/helpers/${id}/monthly-rating`, { method: 'POST', body: { month, rating: +b.dataset.rate, note: $('#rateNote', d).value || null } });
@@ -1952,10 +2013,7 @@ async function helperDetail(d, id, from, to, scoreCol, ini) {
   }));
   exportButtons($('#pExp button', d), async () => ({
     title: `${tr('Helper appraisal')} – ${p.name}`, subtitle: `${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}`, lang: LANG, fileName: `Appraisal ${p.name} ${r.from} to ${r.to}`,
-    tiles: [{ label: tr('Score'), value: `${p.score ?? '—'} / 100`, hi: true }, { label: tr('Attendance'), value: p.attendancePct != null ? p.attendancePct + '%' : '—' },
-      { label: tr('Loading speed'), value: p.minPerItem != null ? p.minPerItem + ' ' + tr('min / item') : '—' }, { label: tr('Team result'), value: p.collectedPct != null ? p.collectedPct + '%' : '—' }],
-    sections: [{ heading: tr('Summary'), text: r.summary.join('\n') },
-      { heading: tr('History'), columns: [{ h: tr('Date') }, { h: tr('Van') }, { h: tr('Driver') }, { h: tr('Donors'), fmt: 'int' }, { h: tr('Collected'), fmt: 'int' }, { h: tr("Driver's rating") }],
-        rows: r.history.map((h) => ({ cells: [h.date, h.van || '', h.driver || '', h.donors, h.collected, h.driverRating ? word[h.driverRating] : ''] })) }],
+    tiles: [{ label: tr('Score'), value: `${p.score ?? '—'} / 100`, sub: A.rating, hi: true }, ...A.tiles],
+    sections: A.sections.map(apDocSection),
   }));
 }
