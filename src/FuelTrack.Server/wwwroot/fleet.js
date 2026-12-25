@@ -1318,7 +1318,7 @@ async function pageFleetVehicle(el, id) {
   const [sc, sl] = V_STATUS[v.status] || ['info', v.status];
   el.innerHTML = `<div class="page-head"><div><a href="#/fleet?t=vehicles" class="small">‹ Vehicles</a><h1>${esc(v.plateNo)} · ${esc(v.name || ((v.make || '') + ' ' + (v.model || '')))}</h1>
       <div class="muted">${esc(v.type)} · ${esc(v.fuel)} · ${v.year || ''} <span class="chip ${sc}">${esc(sl)}</span></div></div><div class="spacer"></div>
-      <button id="rep">Cost and history report</button><button id="repAr">التقرير بالعربية</button></div>
+      <a class="btn primary" href="#/care/${v.id}">📷 ${tr('Inspection and checklist')}</a><button id="rep">Cost and history report</button><button id="repAr">التقرير بالعربية</button></div>
     <div class="tiles">
       <div class="tile"><div class="label">Last 12 months spend</div><div class="value">${aed(c.total)}</div><div class="sub">AED · fuel ${aed(c.fuel)} · maintenance ${aed(c.maintenance)}</div></div>
       <div class="tile"><div class="label">Cost per km</div><div class="value">${c.perKm != null ? aed(c.perKm) : '—'}</div><div class="sub">AED · ${n0(c.km)} km · ${c.collections} collections</div></div>

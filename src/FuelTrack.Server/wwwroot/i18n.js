@@ -13,6 +13,7 @@ document.documentElement.classList.add('notranslate');
 /* eslint-disable quote-props */
 const AR = {
   // v0.16.1: vehicle care
+  'Inspection and checklist': 'الفحص وقائمة الفحص',
   'Vehicle care': 'العناية بالمركبات',
   'Costs, bills, weekly inspections and checklists for the fleet vans and Tarahum cars': 'التكاليف والفواتير والفحوصات الأسبوعية وقوائم الفحص لمركبات الأسطول وسيارات تراحم',
   'Vehicles': 'المركبات',
