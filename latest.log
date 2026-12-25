@@ -161,8 +161,8 @@ warning • Unused import: 'package:ft_vision/ft_vision.dart'. Try removing the 
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:128:53 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:184:28 • deprecated_member_use
 
-104 issues found. (ran in 13.8s)
+104 issues found. (ran in 43.9s)
 == Build
 == Package .ipa
--rw-r--r--  1 runner  staff  11937094 Dec 25 09:43 build/FuelTrack.ipa
+-rw-r--r--  1 runner  staff  11938167 Dec 25 10:25 build/FuelTrack.ipa
 == BUILD OK
