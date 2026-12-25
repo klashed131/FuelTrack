@@ -257,6 +257,7 @@ async function careInspection(el, id) {
         onMarkTap: (k) => { const m = allMarks()[k]; if (m) toast(`${tr(m.type)} · ${tr(ZONE_LABEL[m.zone] || m.zone)} · ${tr(m.severity)}${m.note ? ' – ' + m.note : ''}`, 'info'); },
       });
       viewer.setMarks(allMarks()); drawList();
+      if (m3?.url && !viewer.real) $('#c3dReal', el).innerHTML = `<div class="notice warn small">${tr('The real 3D model could not be shown, so the drawn one is shown.')} ${esc(CAR3D.lastError || '')}</div>`;
       $$('[data-turn]', el).forEach((b) => b.onclick = () => viewer.turn(b.dataset.turn));
     } catch (e) { $('#car3d', el).innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
   })();

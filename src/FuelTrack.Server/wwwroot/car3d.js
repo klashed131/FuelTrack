@@ -129,11 +129,20 @@ function buildVehicle(sh) {
 
 /** The 3D viewer: returns {addMark, setMarks, views(), dispose()}. onPick(point, zone) is called when a body part is tapped. */
 /** v0.16.6: the real model made by AI from the vehicle's photos (GLB), sized to the vehicle's real length, standing on the floor. */
-function loadRealModel(url) {
-  return new Promise((ok, no) => new THREE.GLTFLoader().load(url, (g) => ok(g.scene), undefined, (e) => no(new Error('The 3D model file could not be opened'))));
+async function loadRealModel(url) {
+  // v0.16.9: the file needs the signed-in user's key (a plain loader can't send it), and Tripo's files may be compressed (Draco / meshopt)
+  await Promise.all(['lib/DRACOLoader.js?v=128', 'lib/meshopt_decoder.js?v=128'].map(loadScriptOnce));
+  const r = await api(url, { raw: true });
+  const buf = await r.arrayBuffer();
+  if (buf.byteLength < 1000) throw new Error('The 3D model file is empty');
+  const loader = new THREE.GLTFLoader();
+  const draco = new THREE.DRACOLoader(); draco.setDecoderPath('lib/draco/'); loader.setDRACOLoader(draco);
+  if (window.MeshoptDecoder) loader.setMeshoptDecoder(window.MeshoptDecoder);
+  return new Promise((ok, no) => loader.parse(buf, '', (g) => ok(g.scene), (e) => no(new Error('The 3D model file could not be opened: ' + (e?.message || e)))));
 }
 
 async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
+  CAR3D.lastError = null;
   await loadThree();
   if (CAR3D.current) { try { CAR3D.current.dispose(); } catch { } }
   const T = THREE;
@@ -167,7 +176,7 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
       for (const k2 of Object.keys(v.anchors)) { const [x, y, z] = v.anchors[k2]; v.anchors[k2] = [(x + v.group.position.x) * kx - v.group.position.x, y * ky, z * kz]; }
       v.meshes.length = 0; real.traverse((o) => { if (o.isMesh) v.meshes.push(o); });
       scene.add(real);
-    } catch (e) { real = null; console.warn(e); }
+    } catch (e) { real = null; CAR3D.lastError = e.message; console.warn(e); }
   }
   if (!real) scene.add(v.group);
   const floor = new T.Mesh(new T.CircleGeometry(Math.max(v.size.L, 4) * 0.85, 48), new T.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 1 }));
