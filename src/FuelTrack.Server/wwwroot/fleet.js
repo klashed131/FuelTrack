@@ -876,7 +876,7 @@ async function jobRecord(j) {
   const row = (k, v) => v ? `<tr><th style="width:34%">${tr(k)}</th><td>${v}</td></tr>` : '';
   const itemRows = items.map((i) => {
     const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
-    return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}?thumb=1" class="thumb" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}">` : ''}</td>
+    return `<tr data-row="${i.id}"><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}?thumb=1" class="thumb" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}">` : ''}</td>
       <td><b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? '<span class="ai-chip">✦ Tarahum AI</span>' : ''}<div class="small muted">${esc(i.description || '')}</div></td>
       <td>${i.condition === 'Rejected' ? `<span class="chip bad">${tr('Rejected')}</span><div class="small">${esc(REJECT[i.rejectReason] || '')}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}</td>
       <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}</td></tr>`;
@@ -1065,14 +1065,16 @@ async function pageFleetDay(el, id) {
       <td class="num">${j.legFuelAed != null ? aed(j.legFuelAed) : '—'}</td>
       <td class="small">${j.voiceId && noteOf(j) ? `<span class="ai-chip" title="${esc(tr('Spoken note turned into text and translated by Tarahum AI'))}">✦ Tarahum AI</span> ` : ''}${esc(noteOf(j) || '')}${j.voiceId ? ` <a href="#" data-voice="${j.voiceId}">▶ recording</a>` : ''}${j.hasPhoto ? ` <a href="#" data-ph="${j.id}">Photo</a>` : ''}</td></tr>`).join('');
   const items = d.items || [];
-  const itemRows = items.map((i) => {
+  // v0.15.2: one row can be drawn again by itself (after "Tested: works") without reloading the page
+  const dayRow = (i) => {
     const job = d.jobs.find((j) => j.id === i.jobId);
     const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
     return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}?thumb=1" class="thumb" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}">` : ''}</td><td>${i.category === 'Item' && i.aiScore == null ? `<b>${n0(i.count)} ×</b> <span class="chip ${i.aiGaveUp ? 'bad' : 'warn'}">${i.aiGaveUp ? tr('Could not be recognised') : `✦ ${tr('Waiting for Tarahum AI')}${i.aiTries ? ` (${i.aiTries}/3)` : ''}`}</span>` : `<b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? `<span class="ai-chip" title="${esc(tr('Recognised by Tarahum AI'))}${i.aiModel ? ' · ' + esc(i.aiModel) : ''}">✦ Tarahum AI</span>` : ''}`}${i.size ? `<div class="small muted">${esc(i.size)}</div>` : ''}${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
       <td>${esc(job?.donorName || '')}</td>
       <td>${i.condition === 'Rejected' ? `<span class="chip bad">Rejected</span><div class="small">${esc(REJECT[i.rejectReason] || '')}${i.rejectNote ? ' – ' + esc(LANG === 'ar' && i.rejectNoteAr ? i.rejectNoteAr : i.rejectNote) : ''}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}${i.aiScore != null ? `<div class="small muted">score ${i.aiScore}/100</div>` : ''}${workCell(i, d.status !== 'Active')}</td>
       <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}<div class="small muted">${i.unitValueLowAed != null && i.condition !== 'Rejected' ? `${aed(i.unitValueLowAed)}–${aed(i.unitValueHighAed)} each` : ''}</div>${i.newPriceAed ? `<div class="small muted">${tr('New price')} ~${aed(i.newPriceAed)}</div>` : ''}${i.priceChecked ? `<div><span class="ai-chip" title="${esc(i.priceNote || '')}">✦ ${tr('Price checked online')}</span></div>` : ''}</td></tr>`;
-  }).join('');
+  };
+  const itemRows = items.map(dayRow).join('');
   el.classList.add('fleetday');
   el.innerHTML = `<div class="page-head"><div><a href="#/fleet?t=days" class="small">‹ Working days</a><h1>${esc(d.driverName)} · ${fmtDate(d.startUtc)}</h1>
       <div class="muted">${esc(d.vehicle?.plateNo || '')} ${esc(d.vehicle?.name || '')} · helpers: ${d.helpers.map((h) => esc(h.name)).join(', ') || 'none'}</div></div>
@@ -1113,11 +1115,26 @@ async function pageFleetDay(el, id) {
   if ($('#viewRep')) $('#viewRep').onclick = () => openReport(id, undefined, repName);
   if ($('#dlRep')) $('#dlRep').onclick = (e) => downloadReport(id, LANG === 'ar' ? 'ar' : 'en', repName, e.currentTarget);
   if ($('#xlRep')) $('#xlRep').onclick = (e) => downloadReport(id, LANG === 'ar' ? 'ar' : 'en', repName, e.currentTarget, 'xlsx');
-  $$('[data-work]', el).forEach((b) => b.onclick = async () => {
+  // v0.15.2: saves at once and redraws only that item (no page reload); the buttons are locked while it saves
+  const wireWork = (root) => $$('[data-work]', root).forEach((b) => b.onclick = async () => {
     const [itemId, st] = b.dataset.work.split('|');
     if (st === 'NotWorking' && !confirm(tr('Mark this item as not working? Its value becomes 0 and it is counted as rejected (reason: not working).'))) return;
-    try { await api(`/api/fleet/items/${itemId}`, { method: 'PUT', body: { workingStatus: st, foundLater: st === 'NotWorking' } }); toast(tr('Saved'), 'ok'); route(); } catch (e) { fail(e); }
+    const pair = $$(`[data-work^="${itemId}|"]`, el); pair.forEach((x) => { x.disabled = true; });
+    const txt = b.textContent; b.innerHTML = '<span class="spin"></span> ' + esc(txt);
+    try {
+      const u = await api(`/api/fleet/items/${itemId}`, { method: 'PUT', body: { workingStatus: st, foundLater: st === 'NotWorking' } });
+      const k = items.findIndex((x) => x.id === itemId);
+      const row = $(`tr[data-row="${itemId}"]`, el);
+      if (k >= 0 && row && u && u.id) {
+        items[k] = { ...items[k], ...u };
+        row.outerHTML = dayRow(items[k]);
+        const nr = $(`tr[data-row="${itemId}"]`, el);
+        loadPhotos(nr); wireGallery(el); wireWork(nr);
+      }
+      toast(tr('Saved'), 'ok');
+    } catch (e) { fail(e); pair.forEach((x) => { x.disabled = false; }); b.textContent = txt; }
   });
+  wireWork(el);
   if ($('#recogAll')) $('#recogAll').onclick = async () => {
     const b = $('#recogAll'); b.disabled = true; b.innerHTML = '<span class="spin"></span> ' + tr('Reading the photos…');
     try { const r = await api(`/api/fleet/days/${id}/items/recognise?all=true`, { method: 'POST' }); toast(r.message, r.done ? 'ok' : 'info'); route(); }

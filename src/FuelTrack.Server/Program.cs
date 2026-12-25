@@ -241,6 +241,18 @@ app.Use(async (ctx, next) =>
     }
 });
 
+// v0.15.2: a portal or app request that takes more than 5 seconds is listed on the Problems page, so slow screens can be found
+app.Use(async (ctx, next) =>
+{
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    await next();
+    var path = ctx.Request.Path.Value ?? "";
+    if (sw.ElapsedMilliseconds > 5000 && path.StartsWith("/api/") && !path.Contains("/photo/") && !path.Contains("/report") && ctx.Request.Method == "GET")
+    {
+        var key = System.Text.RegularExpressions.Regex.Replace(path, "[0-9a-fA-F-]{32,36}", "{id}");
+        ProblemLog.Current?.Report("slow:" + key, "Speed", $"Slow screen: {key}", $"Took {sw.ElapsedMilliseconds / 1000.0:0.0} s to answer", severity: "Info");
+    }
+});
 app.UseSwagger();
 app.UseSwaggerUI(c => c.DocumentTitle = "FuelTrack API");
 app.UseCors();

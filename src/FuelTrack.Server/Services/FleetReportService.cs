@@ -377,6 +377,28 @@ document.querySelectorAll('img.ph').forEach(function (im) {
 
     /// <summary>The day's one report, made (or made again after a change) automatically. Earlier copies are replaced,
     /// so there is always exactly one current report per working day.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> later = new();
+    /// <summary>v0.15.2: an item changed on a finished day: the day report is made again in the background, once, 20 seconds
+    /// after the last change (before, every click waited for Tarahum AI's summary and the whole report).</summary>
+    public static void RefreshLater(IServiceScopeFactory scopes, Guid dayId)
+    {
+        var due = DateTime.UtcNow.AddSeconds(20);
+        var first = !later.ContainsKey(dayId);
+        later[dayId] = due;
+        if (!first) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (later.TryGetValue(dayId, out var at) && at > DateTime.UtcNow) await Task.Delay(at - DateTime.UtcNow + TimeSpan.FromMilliseconds(200));
+                later.TryRemove(dayId, out _);
+                using var scope = scopes.CreateScope();
+                await scope.ServiceProvider.GetRequiredService<FleetReportService>().RefreshAsync(dayId);
+            }
+            catch { later.TryRemove(dayId, out _); }
+        });
+    }
+
     public async Task<FleetReport?> RefreshAsync(Guid dayId, CancellationToken ct = default, string lang = "en")
     {
         try

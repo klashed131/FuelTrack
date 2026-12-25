@@ -44,9 +44,16 @@ public static class Thumbnails
     }
 
     /// <summary>Draws the photo (or the boxed part of it, with a small margin) into a JPEG whose long side is at most maxSide.</summary>
+    private static readonly SemaphoreSlim Busy = new(2);   // at most 2 pictures made at once, so the server stays quick
     private static bool Render(string full, string target, int[]? box, int maxSide)
     {
         if (_failed || !OperatingSystem.IsWindows() || !File.Exists(full)) return false;
+        Busy.Wait();
+        try { return RenderNow(full, target, box, maxSide); } finally { Busy.Release(); }
+    }
+
+    private static bool RenderNow(string full, string target, int[]? box, int maxSide)
+    {
         try
         {
             lock (Gate)
@@ -137,9 +144,9 @@ public class ThumbnailBackfill(IServiceScopeFactory scopes, ILogger<ThumbnailBac
                     if (!Directory.Exists(dir)) continue;
                     foreach (var f in Directory.EnumerateFiles(dir, "*.jpg", SearchOption.AllDirectories))
                     {
-                        if (stop.IsCancellationRequested || made >= 300) break;
+                        if (stop.IsCancellationRequested || made >= 60) break;
                         if (f.EndsWith(".t.jpg", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(f).Contains(".c") || File.Exists(Thumbnails.PathFor(f))) continue;
-                        if (Thumbnails.Ensure(f)) made++;
+                        if (Thumbnails.Ensure(f)) { made++; await Task.Delay(150, stop); }   // gently, in between the team's own requests
                     }
                 }
             }
@@ -148,8 +155,8 @@ public class ThumbnailBackfill(IServiceScopeFactory scopes, ILogger<ThumbnailBac
             var placed = 0;
             try { placed = await PlaceOldItemsAsync(stop); }
             catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogWarning(ex, "Item crops for older photos"); }
-            if (placed > 0) { log.LogInformation("Placed the items on {N} older shared photos", placed); made = Math.Max(made, 300); }
-            await Task.Delay(made >= 300 ? TimeSpan.FromSeconds(20) : TimeSpan.FromMinutes(30), stop);
+            if (placed > 0) { log.LogInformation("Placed the items on {N} older shared photos", placed); made = Math.Max(made, 60); }
+            await Task.Delay(made >= 60 ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(30), stop);
         }
     }
 

@@ -38,7 +38,7 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
     private async Task AfterChangeAsync(Guid? dayId, CancellationToken ct)
     {
         if (dayId is Guid d && await db.FleetDays.AsNoTracking().AnyAsync(x => x.Id == d && x.Status == FleetDayStatus.Completed, ct))
-            await reports.RefreshAsync(d, ct);
+            FleetReportService.RefreshLater(scopes, d);
     }
 
     /// <summary>Categories the driver picks from (no typing), with Arabic.</summary>
