@@ -943,6 +943,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             catch (JsonException) { log.LogWarning("Gemini answer was not JSON"); return null; }
         }
         if (string.IsNullOrWhiteSpace(s.AnthropicApiKey)) return await Gemini();
+        // v0.15.11: after Claude refused the key or had no credit, Gemini answers straight away for 30 minutes (no wasted wait)
+        if (claudePausedUntil > DateTime.UtcNow && !string.IsNullOrWhiteSpace(s.GeminiApiKey)) return await Gemini();
         // v0.15.9: Claude first; when Claude fails (key, credit, model) Gemini answers instead, so Tarahum AI keeps working
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -988,6 +990,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 log.LogWarning(ex, "AI request failed (try {N})", attempt + 1);
                 // the fallback setting itself refused: try once more without it
                 if (attempt == 0 && (msg.Contains("fallback", StringComparison.OrdinalIgnoreCase) || msg.Contains("beta", StringComparison.OrdinalIgnoreCase))) continue;
+                if (msg.Contains("credit balance", StringComparison.OrdinalIgnoreCase) || msg.Contains("authentication_error", StringComparison.OrdinalIgnoreCase))
+                    claudePausedUntil = DateTime.UtcNow.AddMinutes(30);
                 ProblemLog.Current?.Report("ai-claude", "AI", "Tarahum AI (Claude) is not answering", LastClaudeError + (string.IsNullOrWhiteSpace(s.GeminiApiKey) ? "" : " Google Gemini is answering instead."), "#/settings", "Error");
                 break;
             }
@@ -997,6 +1001,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
 
     /// <summary>v0.15.9: why the last Claude request failed, in plain words (shown by Test Tarahum AI).</summary>
     public static string? LastClaudeError { get; private set; }
+    private static DateTime claudePausedUntil;
+    /// <summary>Test Tarahum AI and a newly saved key always try Claude again.</summary>
+    public static void RetryClaudeNow() => claudePausedUntil = DateTime.MinValue;
     private static string Plain(string m)
     {
         var raw = m.Length > 240 ? m[..240] : m;
@@ -1192,6 +1199,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             return (false, "No AI key is saved yet.");
         if (!string.IsNullOrWhiteSpace(s.AnthropicApiKey))
         {
+            RetryClaudeNow();
             var j = await AskAsync("Reply with {\"ok\":true}.", Schema("""{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}"""), false, ct, []);
             if (j is not null && LastClaudeError is null) return (true, "Tarahum AI works (Claude).");
             if (j is not null) return (true, $"Claude is not working: {LastClaudeError} Google Gemini answered instead, so Tarahum AI still works.");

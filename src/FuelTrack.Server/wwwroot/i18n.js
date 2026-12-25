@@ -12,6 +12,10 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.15.11
+  'Remove': 'إزالة',
+  'Remove the saved key': 'إزالة المفتاح المحفوظ',
+  'Removed': 'تمت الإزالة',
   // v0.15.8: helpers' appraisal
   'no rating yet': 'لا تقييم بعد',
   'Loading speed for the work': 'سرعة التحميل مقارنة بالعمل',

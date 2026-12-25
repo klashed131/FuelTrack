@@ -425,6 +425,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
             TranscribeModel = string.IsNullOrWhiteSpace(r.TranscribeModel) ? s.TranscribeModel : r.TranscribeModel.Trim(),
         };
         await ai.SaveSettingsAsync(s, ct);
+        AiService.RetryClaudeNow();
         audit.Log(User.UserId(), "AiSettingsSaved", "Settings", null, "AI service settings changed");
         await db.SaveChangesAsync(ct);
         return NoContent();

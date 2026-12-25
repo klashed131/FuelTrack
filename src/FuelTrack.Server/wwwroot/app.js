@@ -2057,7 +2057,14 @@ async function pageSettings(el) {
       $('#aiM').value = a.model || ''; $('#aiT').value = a.transcribeModel || ''; $('#aiGM').value = a.geminiModel || ''; $('#aiVP').value = a.valuePercent ?? 100; $('#aiLP').value = a.livePrices || 'auto'; $('#aiQ').value = a.quality || 'smart';
       $('#aiK4').placeholder = a.geminiKey || 'not set';
       $('#aiK1').placeholder = a.anthropicKey || 'not set'; $('#aiK2').placeholder = a.openAiKey || 'not set'; $('#aiK3').placeholder = a.googleMapsKey || 'not set'; $('#aiK5').placeholder = a.tomTomKey || 'not set';
-      $('#aiState').textContent = `${tr('Saved keys')}: Gemini ${a.geminiKey ? '✓' : '—'} · Claude ${a.anthropicKey ? '✓ (' + a.anthropicKey + ')' : '—'} · OpenAI ${a.openAiKey ? '✓' : '—'} · Google ${a.googleMapsKey ? '✓' : '—'} · TomTom ${a.tomTomKey ? '✓' : '—'}. ${tr('Leave a key empty to keep the saved one.')}`;
+      // v0.15.11: each saved key can be removed (e.g. Claude with no credit, so Gemini answers straight away)
+      const KEYS = [['Gemini', a.geminiKey, 'clearGemini'], ['Claude', a.anthropicKey, 'clearAnthropic'], ['OpenAI', a.openAiKey, 'clearOpenAi'], ['Google', a.googleMapsKey, 'clearGoogle'], ['TomTom', a.tomTomKey, 'clearTomTom']];
+      $('#aiState').innerHTML = `${tr('Saved keys')}: ${KEYS.map(([n, k, c]) => `${n} ${k ? `✓${n === 'Claude' ? ' (' + esc(k) + ')' : ''} <a href="#" class="small bad" data-clr="${c}" data-nm="${n}">${tr('Remove')}</a>` : '—'}`).join(' · ')}. ${tr('Leave a key empty to keep the saved one.')}`;
+      $$('[data-clr]', $('#aiState')).forEach((x) => x.onclick = async (e) => {
+        e.preventDefault();
+        if (!confirm(`${tr('Remove the saved key')}: ${x.dataset.nm}?`)) return;
+        try { await api('/api/fleet/ai-settings', { method: 'PUT', body: { [x.dataset.clr]: true } }); toast(tr('Removed'), 'ok'); route(); } catch (err) { fail(err); }
+      });
     }).catch(() => ($('#aiState').textContent = ''));
     const voiceState = async () => {
       try {
