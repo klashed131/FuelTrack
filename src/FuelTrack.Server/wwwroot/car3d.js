@@ -231,9 +231,10 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
     const b = renderer.domElement.getBoundingClientRect();
     ndc.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const hm = ray.intersectObjects(markGroup.children, false)[0];
-    if (hm && onMarkTap) return onMarkTap(hm.object.userData.mark);
+    // v0.17.7: a pin on the far side (behind the body) can't be tapped through the vehicle: the body in front wins
     const hit = ray.intersectObjects(v.meshes, false)[0];
+    const hm = ray.intersectObjects(markGroup.children, false)[0];
+    if (hm && onMarkTap && (!hit || hm.distance <= hit.distance + 0.12)) return onMarkTap(hm.object.userData.mark);
     if (!hit || !onPick) return;
     // the nearest body part to the tapped point
     let best = 'other', bd = 1e9;
@@ -265,7 +266,7 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
       mid.set(q.p.x, 0, q.p.z);
       const facing = mid.lengthSq() < 0.01 ? 1 : mid.normalize().dot(flat);
       return { q, x: (tmp.x + 1) / 2 * w0, y: (1 - tmp.y) / 2 * h0, facing: q.hidden ? -1 : facing, w: q.el.offsetWidth || 120, h: q.el.offsetHeight || 22 };
-    }).sort((a, b) => a.y - b.y || a.x - b.x);
+    }).sort((a, b) => (a.facing < -0.25) - (b.facing < -0.25) || a.y - b.y || a.x - b.x);
     const placed = [];
     let lines = '';
     for (const it of items) {
@@ -274,7 +275,10 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
       for (let guard = 0; guard < 30 && placed.some((r) => lx < r.x + r.w + 4 && lx + it.w + 4 > r.x && ly < r.y + r.h + 3 && ly + it.h + 3 > r.y); guard++) ly += it.h + 4;
       placed.push({ x: lx, y: ly, w: it.w, h: it.h });
       it.q.el.style.transform = `translate(${lx}px, ${ly}px)`;
-      it.q.el.style.opacity = it.facing < -0.25 ? '0.25' : '1';
+      const far = it.facing < -0.25;
+      it.q.el.style.opacity = far ? '0.25' : '1';
+      it.q.el.style.pointerEvents = far ? 'none' : 'auto';
+      it.q.el.classList.toggle('far', far);   // on the far side only the number shows, so it doesn't cover the side you are working on   // v0.17.7: a faded label never catches the tap meant for the body
       if (Math.abs(ly + it.h / 2 - it.y) > 4) lines += `<line x1="${it.x}" y1="${it.y}" x2="${lx < it.x ? lx + it.w : lx}" y2="${ly + it.h / 2}" opacity="${it.facing < -0.25 ? 0.25 : 1}"/>`;
     }
     leaders.innerHTML = lines;

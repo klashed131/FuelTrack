@@ -1310,3 +1310,6 @@ img.ph-loading { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f
 .c3d-leaders { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .c3d-leaders line { stroke: rgba(15,23,42,.55); stroke-width: 1.2; }
 .c3d-row { cursor: pointer; } .c3d-row:hover { border-color: #a5b4fc; }
+
+/* v0.17.7 */
+.c3d-label.far span { display: none; } .c3d-label.far { padding: 2px; }
