@@ -581,7 +581,8 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         var missing = Sides.Where(s => !photos.Any(p => p.Side == s)).ToList();
         if (missing.Count > 0) return BadRequest(new { message = "Add a photo of: " + string.Join(", ", missing) + "." });
         if (i.Inspector1Sign is null) return BadRequest(new { message = "The first inspector has to sign." });
-        if (i.Inspector2Id is null || i.Inspector2Sign is null) return BadRequest(new { message = "Choose the second inspector and let him sign." });
+        if (i.Inspector2Id is null) return BadRequest(new { message = "Choose the 2nd inspector." });
+        if (i.Inspector2Sign is null) return BadRequest(new { message = "The 2nd inspector has not signed yet: let him sign in his box." });
         var damages = new List<(string side, string type, string where, string sev, bool isNew)>();
         foreach (var p in photos.Where(p => p.DamagesJson != null))
             foreach (var d in JsonDocument.Parse(p.DamagesJson!).RootElement.EnumerateArray())

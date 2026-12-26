@@ -1313,3 +1313,8 @@ img.ph-loading { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f
 
 /* v0.17.7 */
 .c3d-label.far span { display: none; } .c3d-label.far { padding: 2px; }
+
+/* v0.17.10: the Tarahum AI button keeps its colour on hover, and messages (toasts) sit above it, never behind it */
+.tai-btn:hover, .tai-btn:focus { background: linear-gradient(135deg, #4338ca, #0284c7); color: #fff; border: 0; filter: brightness(1.05); }
+#toasts { bottom: 84px; z-index: 2700; }
+.fx-alerts { bottom: 84px; }

@@ -308,7 +308,16 @@ async function careInspection(el, id) {
     await api(`/api/care/inspections/${id}/sign`, { method: 'POST', body: { who: n, png: cv.toDataURL('image/png') } });
     toast(tr('Signature saved'), 'ok'); route();
   }));
-  $('#iFinish').onclick = (e) => runBusy(e.currentTarget, async () => { await saveHead(); if (viewer) await api(`/api/care/inspections/${id}/views`, { method: 'POST', body: viewer.views() }).catch(() => {}); const r = await api(`/api/care/inspections/${id}/finish`, { method: 'POST' }); toast(r.newDamages ? `${r.newDamages} ${tr('new damage – supervisors told')}` : tr('Inspection finished'), r.newDamages ? 'bad' : 'ok'); route(); });
+  $('#iFinish').onclick = (e) => runBusy(e.currentTarget, async () => { await saveHead();
+    // v0.17.10: a signature drawn but not saved yet is saved now (no need to press "Save signature" first)
+    for (const n of [1, 2]) {
+      const cv = $(`canvas[data-sig="${n}"]`, el);
+      if (cv && cv.dataset.ink) {
+        if (n === 2 && !$('#iIns2').value) { toast(tr('Choose the 2nd inspector first.'), 'bad'); return; }
+        await api(`/api/care/inspections/${id}/sign`, { method: 'POST', body: { who: n, png: cv.toDataURL('image/png') } });
+        cv.dataset.ink = '';
+      }
+    } if (viewer) await api(`/api/care/inspections/${id}/views`, { method: 'POST', body: viewer.views() }).catch(() => {}); const r = await api(`/api/care/inspections/${id}/finish`, { method: 'POST' }); toast(r.newDamages ? `${r.newDamages} ${tr('new damage – supervisors told')}` : tr('Inspection finished'), r.newDamages ? 'bad' : 'ok'); route(); });
   $('#iDel').onclick = async () => { if (!confirm(tr('Delete this inspection?'))) return; await api(`/api/care/inspections/${id}`, { method: 'DELETE' }); location.hash = '#/care/' + i.vehicleId; };
 }
 
