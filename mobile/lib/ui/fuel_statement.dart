@@ -56,50 +56,107 @@ class KmBar extends StatelessWidget {
   static Widget _dot(Color c) => Container(width: 10, height: 10, decoration: BoxDecoration(color: c, shape: BoxShape.circle));
 }
 
-/// Home screen card: one clear result, the km split, and a way to see how it is worked out.
+/// v0.17.4 (agreed 26 Dec 2026): ONE fuel card (home and My trips), the same as the portal: how far you drove (odometer),
+/// who pays for which km, the fuel for your personal km, and one plain sentence anyone can read out.
 class FuelStatementCard extends StatelessWidget {
   final Map<String, dynamic> s;
   final VoidCallback? onChanged;
   const FuelStatementCard({super.key, required this.s, this.onChanged});
 
+  static String monthName(Map s) {
+    final m = s['month'] as String?;
+    if (m == null) return tr('So far');
+    return DateFormat('MMMM', AppLang.isAr ? 'ar' : 'en').format(DateTime.parse('$m-01'));
+  }
+
   @override
   Widget build(BuildContext context) {
     final r = Map<String, dynamic>.from(s['result'] as Map);
-    final (title, color, icon) = statementStatus(r);
     final started = r['started'] == true;
-    return Panel(child: InkWell(
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FuelStatementPage(initial: s))),
+    final owes = _n(r, 'owedLitres') > 0.5, review = r['needsReview'] == true;
+    final brought = _n(s, 'broughtLitres');
+    final (title, color, icon) = review ? ('Needs an explanation', Brand.bad, Icons.help_outline)
+        : owes ? ('You owe Tarahum', Brand.warn, Icons.payments_outlined)
+        : (started || brought != 0) ? ('All settled', Brand.ok, Icons.check_circle_outline)
+        : ('Not started', Brand.ink2, Icons.schedule);
+    Widget head(String t) => Padding(padding: const EdgeInsets.only(top: 14, bottom: 6),
+        child: Text(t, style: const TextStyle(color: Brand.ink2, fontSize: 12.5, fontWeight: FontWeight.w700)));
+    Widget line(String a, String b, {bool bold = false, Color? c}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(children: [
+        Expanded(child: Text(a, style: TextStyle(color: c ?? (bold ? null : Brand.ink2), fontWeight: bold ? FontWeight.w800 : FontWeight.w400, fontSize: 13.5))),
+        Text(b, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600, color: c, fontSize: 13.5)),
+      ]),
+    );
+    Widget box(String label, double km, String who, Color c) => Expanded(child: Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: c.withOpacity(.08), borderRadius: BorderRadius.circular(12)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          const Icon(Icons.local_gas_station_outlined, color: Brand.primary),
-          const SizedBox(width: 8),
-          const Expanded(child: Text('My fuel', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
-          IconButton(visualDensity: VisualDensity.compact, tooltip: tr('Help'), icon: const Icon(Icons.help_outline, color: Brand.ink2),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpPage()))),
-        ]),
-        const SizedBox(height: 6),
-        Row(children: [
-          Icon(icon, color: color, size: 22), const SizedBox(width: 8),
-          Expanded(child: Text(title, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 17))),
-          if ('${r['status']}' == 'Owes')
-            Text('${_l(_n(r, 'owedLitres'))} L · ${aed(r['owedAed'])} AED', style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 16)),
-        ]),
-        if (started) ...[
-          const SizedBox(height: 12),
-          KmBar(work: _n(r, 'workKm'), personal: _n(r, 'personalKm')),
-          const SizedBox(height: 8),
-          Text('${tr('Since')} ${s['fromUtc'] == null ? '' : DateFormat('d MMM').format(DateTime.parse('${s['fromUtc']}').toLocal())} · '
-              '${tr('odometer')} ${_km(_n(s, 'startOdometerKm'))} → ${_km(_n(s, 'latestOdometerKm'))}',
-              style: const TextStyle(color: Brand.ink2, fontSize: 12.5)),
-        ],
-        const SizedBox(height: 6),
-        Row(children: [
-          const Spacer(),
-          Text('How it is worked out', style: TextStyle(color: Brand.primary, fontWeight: FontWeight.w700, fontSize: 13)),
-          const Icon(Icons.chevron_right, color: Brand.primary, size: 18),
-        ]),
+        Text(label, style: TextStyle(color: c, fontWeight: FontWeight.w700, fontSize: 12.5)),
+        Text('${_km(km)} km', style: TextStyle(color: c, fontWeight: FontWeight.w800, fontSize: 18)),
+        Text(who, style: TextStyle(color: c, fontSize: 11.5)),
       ]),
     ));
+    final sentence = '${(AppLang.isAr ? s['sentenceAr'] : s['sentenceEn']) ?? s['sentenceEn'] ?? ''}';
+    return Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        const Icon(Icons.local_gas_station_outlined, color: Brand.primary),
+        const SizedBox(width: 8),
+        Expanded(child: Text('${tr('My fuel')} · ${monthName(s)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+        IconButton(visualDensity: VisualDensity.compact, tooltip: tr('Help'), icon: const Icon(Icons.help_outline, color: Brand.ink2),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpPage()))),
+      ]),
+      const SizedBox(height: 8),
+      Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: color.withOpacity(.10), borderRadius: BorderRadius.circular(14)),
+        child: Row(children: [
+          Icon(icon, color: color, size: 26), const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 13)),
+            Text(review ? '${_l(_n(r, 'unexplainedLitres'))} L ${tr('bought that the km cannot explain')}'
+                : owes ? '${_l(_n(r, 'owedLitres'))} L · ${aed(r['owedAed'])} AED'
+                : _n(r, 'creditLitres') > 0.5 ? '+${_l(_n(r, 'creditLitres'))} L ${tr('of your own fuel')}' : (started ? '✓' : tr('Take an odometer photo to start')),
+                style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 19)),
+          ])),
+        ]),
+      ),
+      if (started) ...[
+        head('1 · ${tr('How far you drove (odometer)')}'),
+        line('${_km(_n(s, 'startOdometerKm'))} → ${_km(_n(s, 'latestOdometerKm'))}', '${_km(_n(r, 'drivenKm'))} km', bold: true),
+        const SizedBox(height: 6),
+        KmBar(work: _n(r, 'workKm'), personal: _n(r, 'personalKm')),
+        head('2 · ${tr('Who pays for which km')}'),
+        Row(children: [
+          box(tr('Tarahum work'), _n(r, 'workKm'), tr('Tarahum pays'), Brand.primary),
+          const SizedBox(width: 8),
+          box(tr('Personal'), _n(r, 'personalKm'), tr('You pay'), const Color(0xFFD97706)),
+        ]),
+        if (((s['workPending'] as num?) ?? 0) > 0)
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text('⏳ ${s['workPending']} ${tr('work trip(s) still being calculated')}', style: const TextStyle(color: Brand.ink2, fontSize: 12))),
+      ],
+      head('${started ? '3 · ' : ''}${tr('Fuel for your personal km')}'),
+      if (started) line('${_km(_n(r, 'personalKm'))} km × ${_l(_n(r, 'lPer100Km'))} L/100 km', '${_l(_n(r, 'personalLitres'))} L'),
+      line(tr('Brought from last month'), '${brought < 0 ? '− ' : ''}${_l(brought.abs())} L'),
+      line('− ${tr('Your own fuel bills')}', '${_l(_n(r, 'ownLitres'))} L'),
+      line('− ${tr('Already paid back')}', '${_l(_n(r, 'settledLitres'))} L'),
+      const Divider(height: 14),
+      line(owes ? tr('You owe') : tr('Balance'), owes ? '${_l(_n(r, 'owedLitres'))} L · ${aed(r['owedAed'])} AED' : (_n(r, 'creditLitres') > 0.5 ? '+${_l(_n(r, 'creditLitres'))} L' : '0 L'),
+          bold: true, c: owes ? Brand.warn : Brand.ok),
+      if (started)
+        Text('${r['rateSource']}' == 'provisional' ? tr('The fuel rate is temporary (maker\'s figure) until there are 2 full-tank bills.') : tr('The fuel rate is measured from your full-tank bills.'),
+            style: const TextStyle(color: Brand.ink2, fontSize: 11.5)),
+      if (sentence.isNotEmpty)
+        Container(
+          margin: const EdgeInsets.only(top: 12),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: Brand.soft, borderRadius: BorderRadius.circular(12)),
+          child: Text('💬 $sentence', style: const TextStyle(fontSize: 13.5, height: 1.45)),
+        ),
+      const SizedBox(height: 8),
+      Text('🧾 ${tr('Bought on the Tarahum card this month')}: ${_l(_n(r, 'cardLitres'))} L · ${aed(s['cardAed'])} AED',
+          style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+    ]));
   }
 }
 
@@ -137,7 +194,7 @@ class _FuelStatementPageState extends State<FuelStatementPage> {
       ]),
       body: s == null
           ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(onRefresh: _load, child: ListView(padding: const EdgeInsets.all(16), children: StatementSteps.build(s))),
+          : RefreshIndicator(onRefresh: _load, child: ListView(padding: const EdgeInsets.all(16), children: [FuelStatementCard(s: s)])),   // v0.17.4: one card
     );
   }
 }

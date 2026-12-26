@@ -896,36 +896,58 @@ function tripsTable(items, showDriver = true) {
       <td>${t.openFlags ? `<span class="chip warn">${t.openFlags}</span>` : '—'}</td><td>${statusChip(t.reviewStatus)}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
-// ---------- official vs personal (v0.9.7) ----------
+// ---------- v0.17.4 (agreed 26 Dec 2026): ONE fuel card, same as the app: odometer → work / personal → fuel → result ----------
+function fuelCard(s, opts = {}) {
+  const r = s.result || {}; const ar = (S.lang || 'en') === 'ar';
+  const owes = r.owedLitres > 0.5, review = r.needsReview;
+  const mLabel = s.month ? monthLabel(s.month) : tr('So far');
+  const head = review ? ['bad', tr('Needs an explanation'), `${n1(r.unexplainedLitres)} L ${tr('bought that the km cannot explain')}`]
+    : owes ? ['warn', tr('You owe Tarahum'), `${n1(r.owedLitres)} L · ${aed(r.owedAed)} AED`]
+    : r.started || s.broughtLitres ? ['ok', tr('All settled'), r.creditLitres > 0.5 ? `${n1(r.creditLitres)} L ${tr('of your own fuel not used yet')}` : '✓']
+    : ['', tr('Not started'), tr('Take an odometer photo (a trip or a fuel bill) to start this month.')];
+  const tot = (r.workKm || 0) + (r.personalKm || 0);
+  const row = (a, b, cls = '') => `<tr class="${cls}"><td>${a}</td><td class="num">${b}</td></tr>`;
+  return `<div class="card fcard" style="margin-top:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2 style="margin:0">⛽ ${opts.title || tr('My fuel')} · ${esc(mLabel)}</h2>${s.plate ? `<span class="small muted">${esc(s.plate)}</span>` : ''}</div>
+    <div class="fc-res ${head[0]}"><div class="small">${head[1]}</div><div class="big">${head[2]}</div>${owes && !review ? `<div class="small">${tr('Taken off your next top-up, or fill with your own fuel')}</div>` : ''}</div>
+    ${r.started ? `<div class="fc-step"><div class="fc-h">1 · ${tr('How far you drove (odometer)')}</div>
+      <div style="display:flex;justify-content:space-between"><span>${n0(s.startOdometerKm)} → ${n0(s.latestOdometerKm)}</span><b>${n0(r.drivenKm)} km</b></div>
+      <div class="fc-bar"><i style="flex:${tot ? r.workKm : 0}"></i><b style="flex:${tot ? r.personalKm : 1}"></b></div></div>
+    <div class="fc-step"><div class="fc-h">2 · ${tr('Who pays for which km')}</div>
+      <div class="grid two" style="gap:8px"><div class="fc-box w"><div class="small">${tr('Tarahum work')}</div><b>${n0(r.workKm)} km</b><div class="small">${tr('Tarahum pays')}</div></div>
+      <div class="fc-box p"><div class="small">${tr('Personal')}</div><b>${n0(r.personalKm)} km</b><div class="small">${tr('You pay')}</div></div></div>
+      ${s.workPending ? `<div class="small muted">⏳ ${s.workPending} ${tr('work trip(s) still being calculated')}</div>` : ''}</div>` : ''}
+    <div class="fc-step"><div class="fc-h">${r.started ? '3 · ' : ''}${tr('Fuel for your personal km')}</div><table class="fc-t">
+      ${r.started ? row(`${n0(r.personalKm)} km × ${n1(r.lPer100Km)} L/100 km`, `${n1(r.personalLitres)} L`) : ''}
+      ${row(tr('Brought from last month'), `${s.broughtLitres < 0 ? '− ' : ''}${n1(Math.abs(s.broughtLitres || 0))} L`, 'muted')}
+      ${row('− ' + tr('Your own fuel bills'), `${n1(r.ownLitres)} L`, 'muted')}
+      ${row('− ' + tr('Already paid back'), `${n1(r.settledLitres)} L`, 'muted')}
+      ${row(`<b>${owes ? tr('You owe') : tr('Balance')}</b>`, `<b>${owes ? n1(r.owedLitres) + ' L · ' + aed(r.owedAed) + ' AED' : r.creditLitres > 0.5 ? '+' + n1(r.creditLitres) + ' L' : '0 L'}</b>`, 'tot')}</table>
+      ${r.started ? `<div class="small muted">${r.rateSource === 'provisional' ? tr('The fuel rate is temporary (maker\'s figure) until there are 2 full-tank bills.') : tr('The fuel rate is measured from your full-tank bills.')}</div>` : ''}</div>
+    <div class="fc-say">💬 ${esc(ar ? s.sentenceAr || s.sentenceEn || '' : s.sentenceEn || '')}</div>
+    <div class="small muted" style="margin-top:8px">🧾 ${tr('Bought on the Tarahum card this month')}: ${n1(r.cardLitres)} L · ${aed(s.cardAed)} AED</div></div>`;
+}
+
 async function usageBlock(month, employeeId) {
-  const r = await api(`/api/usage/monthly?month=${month}${employeeId ? '&employeeId=' + employeeId : ''}`).catch(() => null);
-  const rows = r?.rows || [];
-  if (!rows.length) return '';
-  const src = (x) => x.figureSource === 'measured' ? `<span class="chip ok">${tr('measured')}</span>` : `<span class="chip">${tr('provisional')}</span>`;
-  if (rows.length === 1 && employeeId) {
-    const x = rows[0];
-    return `<div class="card" style="margin-top:16px"><h2>${tr('Tarahum work vs personal')} · ${monthLabel(month)}</h2>
-      <div class="tiles">
-        <div class="tile"><div class="label">${tr('Tarahum work')}</div><div class="value">${n1(x.officialKm)} km</div><div class="sub">${n1(x.officialLitres)} L · ${aed(x.officialAed)} AED</div></div>
-        <div class="tile warn"><div class="label">${tr('Personal')}</div><div class="value">${n1(x.personalKm)} km</div><div class="sub">${n1(x.personalLitres)} L · ${aed(x.personalAed)} AED${x.unloggedKm > 0 ? ` · ${tr('incl.')} ${n1(x.unloggedKm)} km ${tr('without a trip')}` : ''}</div></div>
-        <div class="tile"><div class="label">${tr('Fuel bills')}</div><div class="value">${n1(x.billsLitres)} L</div><div class="sub">${aed(x.billsAed)} AED · ${x.bills} ${tr('bills')}${x.personalBillsLitres ? ` · ${n1(x.personalBillsLitres)} L ${tr('paid from own pocket')}` : ''}</div></div>
-        <div class="tile"><div class="label">${tr('Car consumption')}</div><div class="value">${n1(x.lPer100Km)}</div><div class="sub">L/100 km ${src(x)}</div></div>
-        ${x.ownFuel ? (() => { const o = x.ownFuel; const ok = o.balanceAed >= 0; return `<div class="tile ${ok ? 'ok' : 'warn'}"><div class="label">${tr('Your own fuel')}</div>
-          <div class="value">${ok ? '✓ ' + tr('Covered') : aed(-o.balanceAed) + ' <small>AED</small>'}</div>
-          <div class="sub">${tr('Paid')} ${aed(o.paidAed)} · ${tr('personal use')} ${aed(o.usedAed)}${o.carriedAed ? ` · ${o.carriedAed > 0 ? tr('credit from earlier') : tr('not covered earlier')} ${aed(Math.abs(o.carriedAed))}` : ''} AED</div>
-          <div class="sub">${ok ? `${tr('Fuel credit')}: ${n1(o.balanceLitres)} L · ${aed(o.balanceAed)} AED` : tr('Still to cover')}</div></div>`; })() : ''}
-      </div></div>`;
+  if (employeeId) {
+    const s = await api(`/api/fuel/statement/${employeeId}?month=${month}`).catch(() => null);
+    if (!s || !s.vehicleId) return '';
+    return fuelCard(s, { title: employeeId === S.me?.id ? tr('My fuel') : tr('Fuel') });
   }
-  return `<div class="card" style="margin-top:16px"><h2>${tr('Tarahum work vs personal')} · ${monthLabel(month)}</h2>
-    <div class="table-wrap"><table><thead><tr><th>${tr('Driver')}</th><th class="num">${tr('Trips')}</th>
-      <th class="num">${tr('Work km')}</th><th class="num">${tr('Work AED')}</th><th class="num">${tr('Personal km')}</th><th class="num">${tr('Personal AED')}</th>
-      <th class="num">${tr('No-trip km')}</th><th class="num">${tr('Bills L')}</th><th class="num">${tr('Bills AED')}</th><th>L/100 km</th></tr></thead><tbody>
-    ${rows.map((x) => `<tr><td>${esc(x.employee)}<div class="small muted">${esc(x.plate || '')}</div></td><td class="num">${x.trips}</td>
-      <td class="num">${n1(x.officialKm)}</td><td class="num">${aed(x.officialAed)}</td>
-      <td class="num">${n1(x.personalKm)}</td><td class="num">${aed(x.personalAed)}</td><td class="num">${n1(x.unloggedKm)}</td>
-      <td class="num">${n1(x.billsLitres)}${x.personalBillsLitres ? `<div class="small muted">+${n1(x.personalBillsLitres)} ${tr('own')}</div>` : ''}</td><td class="num">${aed(x.billsAed)}</td><td class="nowrap">${n1(x.lPer100Km)} ${src(x)}</td></tr>`).join('')}
+  const rows = await api(`/api/fuel/statements?month=${month}`).catch(() => []);
+  if (!rows.length) return '';
+  return `<div class="card" style="margin-top:16px"><h2>⛽ ${tr('Fuel per person')} · ${monthLabel(month)}</h2>
+    <div class="table-wrap"><table><thead><tr><th>${tr('Driver')}</th><th class="num">${tr('Odometer km')}</th><th class="num">${tr('Work km')}</th><th class="num">${tr('Personal km')}</th>
+      <th class="num">L/100 km</th><th class="num">${tr('Personal L')}</th><th class="num">${tr('Brought')}</th><th class="num">${tr('Own + paid back')}</th><th class="num">${tr('Owes')}</th><th class="num">${tr('Tarahum card')}</th><th></th></tr></thead><tbody>
+    ${rows.map((x) => { const r = x.result || {}; return `<tr><td>${esc(x.employee)}<div class="small muted">${esc(x.plate || '')}</div></td>
+      <td class="num">${r.started ? n0(r.drivenKm) : '—'}</td><td class="num">${n0(r.workKm)}${x.workPending ? ' ⏳' : ''}</td><td class="num">${n0(r.personalKm)}</td>
+      <td class="num nowrap">${n1(r.lPer100Km)} ${r.rateSource === 'provisional' ? `<span class="chip">${tr('temporary')}</span>` : `<span class="chip ok">${tr('measured')}</span>`}</td>
+      <td class="num">${n1(r.personalLitres)}</td><td class="num">${n1(x.broughtLitres)}</td><td class="num">${n1((r.ownLitres || 0) + (r.settledLitres || 0))}</td>
+      <td class="num">${r.owedLitres > 0.5 ? `<b>${n1(r.owedLitres)} L</b><div class="small">${aed(r.owedAed)} AED</div>` : '✓'}</td>
+      <td class="num">${n1(r.cardLitres)} L<div class="small muted">${aed(x.cardAed)} AED</div></td>
+      <td>${r.needsReview ? `<span class="chip bad">${tr('Review')}</span>` : ''}</td></tr>`; }).join('')}
     </tbody></table></div>
-    <div class="small muted" style="margin-top:8px">${tr('Personal = trips marked personal, the extra part of drives to/from home, and km driven without a trip (gaps between odometer readings).')}</div></div>`;
+    <div class="small muted" style="margin-top:8px">${tr('Odometer km − recorded work trips = personal km. Personal km × the car\'s fuel rate − own fuel − paid back (+ last month\'s balance) = what is owed.')}</div></div>`;
 }
 const wireTrips = (el) => $$('tr[data-trip]', el).forEach((tr) => tr.onclick = () => (location.hash = '#/trip/' + tr.dataset.trip));
 

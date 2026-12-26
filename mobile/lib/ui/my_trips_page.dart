@@ -8,6 +8,7 @@ import '../api.dart';
 import '../app_state.dart';
 import '../i18n.dart';
 import 'team_page.dart';
+import 'fuel_statement.dart';
 import 'theme.dart';
 
 class MyTripsPage extends StatefulWidget {
@@ -409,8 +410,16 @@ class MonthUsageCard extends StatefulWidget {
 
 class _MonthUsageCardState extends State<MonthUsageCard> {
   late Future<dynamic> _f = _fetch();
-  Future<dynamic> _fetch() {
-    final q = widget.employeeId == null || widget.employeeId!.isEmpty ? '' : '&employeeId=${widget.employeeId}';
+  Map<String, dynamic>? _st;   // v0.17.4: the one fuel card (odometer based) for this month
+  Future<dynamic> _fetch() async {
+    final me = AppState.I.me?['id'];
+    final id = widget.employeeId == null || widget.employeeId!.isEmpty ? null : widget.employeeId;
+    try {
+      final st = await Api.get(id == null || id == me ? '/api/fuel/statement?month=${widget.month}' : '/api/fuel/statement/$id?month=${widget.month}');
+      _st = st is Map && st['vehicleId'] != null ? Map<String, dynamic>.from(st) : null;
+    } catch (_) { _st = null; }
+    if (_st != null) return const {'rows': []};
+    final q = id == null ? '' : '&employeeId=$id';
     return Api.get('/api/usage/monthly?month=${widget.month}$q');
   }
 
@@ -426,6 +435,7 @@ class _MonthUsageCardState extends State<MonthUsageCard> {
     return FutureBuilder<dynamic>(
       future: _f,
       builder: (context, snap) {
+        if (snap.hasData && _st != null) return FuelStatementCard(s: _st!);
         final rows = snap.hasData ? ((snap.data as Map)['rows'] as List? ?? const []) : const [];
         if (rows.isEmpty) return const SizedBox.shrink();
         final r = Map<String, dynamic>.from(rows.first as Map);

@@ -1293,3 +1293,15 @@ img.ph-loading { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f
 .nb { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px; border: 1px solid #e2e8f0; border-radius: 10px; margin-top: 8px; }
 .nb > div { flex: 1; min-width: 0; }
 .fx-tabs .todo-n { color: #fff !important; font-size: 11px; }
+
+/* v0.17.4: one fuel card */
+.fcard .fc-res { margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: #f1f5f9; }
+.fcard .fc-res .big { font-size: 22px; font-weight: 800; }
+.fcard .fc-res.warn { background: #fef3c7; color: #92400e; } .fcard .fc-res.ok { background: #dcfce7; color: #166534; } .fcard .fc-res.bad { background: #fee2e2; color: #991b1b; }
+.fcard .fc-step { margin-top: 12px; } .fcard .fc-h { font-size: 12px; color: #64748b; margin-bottom: 4px; font-weight: 600; }
+.fcard .fc-bar { display: flex; height: 10px; border-radius: 99px; overflow: hidden; background: #e2e8f0; margin-top: 6px; }
+.fcard .fc-bar i { background: #2563eb; } .fcard .fc-bar b { background: #d97706; }
+.fcard .fc-box { padding: 8px 10px; border-radius: 10px; } .fcard .fc-box b { font-size: 17px; }
+.fcard .fc-box.w { background: #eff6ff; color: #1e40af; } .fcard .fc-box.p { background: #fff7ed; color: #9a3412; }
+.fcard .fc-t { width: 100%; font-size: 14px; } .fcard .fc-t td { padding: 3px 0; } .fcard .fc-t tr.muted td { color: #64748b; } .fcard .fc-t tr.tot td { border-top: 1px solid #e2e8f0; padding-top: 6px; }
+.fcard .fc-say { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f8fafc; font-size: 14px; line-height: 1.6; }

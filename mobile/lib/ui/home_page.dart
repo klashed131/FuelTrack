@@ -254,15 +254,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const PhoneHealthBanner(),   // v0.15
           const DetectedDrivesCard(),   // v0.15: drives with no trip recorded
           const FleetHomeCard(),
-          if (!t.running) ...[
+          // v0.17.4: one fuel card (odometer based); the old month card only for someone with no statement
+          if (!t.running && _fuel == null) ...[
             MonthUsageCard(month: DateFormat('yyyy-MM').format(DateTime.now()), employeeId: '${s.me?['id'] ?? ''}'),
             const SizedBox(height: 14),
           ],
+          if (!t.running && _fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: FuelStatementCard(s: _fuel!)), const SizedBox(height: 14)],
           const PlaceSuggestCard(),
           TarahumCarCard(onChanged: _loadExtras),   // v0.15: take / return a Tarahum car
           KeyedSubtree(key: AppTour.keys['start'], child: t.running ? _runningCard(t) : _startCard()),
           const SizedBox(height: 14),
-          if (_fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: FuelStatementCard(s: _fuel!)), const SizedBox(height: 14)],
+          if (t.running && _fuel != null) ...[FuelStatementCard(s: _fuel!), const SizedBox(height: 14)],
           if (status != null) ...[_usageCard(s, status), const SizedBox(height: 14)],
           Row(children: [
             Expanded(child: KeyedSubtree(key: AppTour.keys['card'], child: _tile(Icons.credit_card, 'Card & top-ups', card == null ? '—' : '${aed(s.balance(status) ?? (card['estimatedBalanceAed'] as num?))} AED',

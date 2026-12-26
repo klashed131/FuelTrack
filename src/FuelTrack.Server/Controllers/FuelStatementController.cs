@@ -16,19 +16,19 @@ public class FuelStatementController(AppDbContext db, FuelStatementService state
 {
     /// <summary>My fuel statement (app and staff portal).</summary>
     [HttpGet("fuel/statement")]
-    public async Task<IActionResult> Mine(CancellationToken ct) => Ok(Dto(await statements.ForEmployeeAsync(User.UserId(), ct)));
+    public async Task<IActionResult> Mine([FromQuery] string? month, CancellationToken ct) => Ok(Dto(await statements.MonthAsync(User.UserId(), month, ct)));
 
     /// <summary>A staff member's statement (managers, procurement, admin).</summary>
     [HttpGet("fuel/statement/{employeeId:guid}")]
-    public async Task<IActionResult> Of(Guid employeeId, CancellationToken ct)
+    public async Task<IActionResult> Of(Guid employeeId, [FromQuery] string? month, CancellationToken ct)
     {
         if (employeeId != User.UserId() && !await access.CanViewAsync(User, employeeId)) return Forbid();
-        return Ok(Dto(await statements.ForEmployeeAsync(employeeId, ct)));
+        return Ok(Dto(await statements.MonthAsync(employeeId, month, ct)));
     }
 
     /// <summary>Everyone the user may see, one line each (portal list).</summary>
     [HttpGet("fuel/statements")]
-    public async Task<IActionResult> All(CancellationToken ct)
+    public async Task<IActionResult> All([FromQuery] string? month, CancellationToken ct)
     {
         var ids = await access.VisibleEmployeeIds(User).ToListAsync(ct);
         var people = await db.Employees.AsNoTracking().Where(e => ids.Contains(e.Id) && e.IsActive && db.Vehicles.Any(v => v.EmployeeId == e.Id && v.IsActive))
@@ -36,8 +36,8 @@ public class FuelStatementController(AppDbContext db, FuelStatementService state
         var rows = new List<object>();
         foreach (var p in people)
         {
-            var st = await statements.ForEmployeeAsync(p.Id, ct);
-            rows.Add(new { employeeId = p.Id, employee = p.FullName, p.EmployeeNo, p.Department, st.Plate, st.Result });
+            var st = await statements.MonthAsync(p.Id, month, ct);
+            rows.Add(new { employeeId = p.Id, employee = p.FullName, p.EmployeeNo, p.Department, st.Plate, st.Result, st.BroughtLitres, st.CardAed, st.StartOdometerKm, st.LatestOdometerKm, st.WorkPending });
         }
         return Ok(rows);
     }
@@ -45,6 +45,7 @@ public class FuelStatementController(AppDbContext db, FuelStatementService state
     private static object Dto(FuelStatementService.Statement s) => new
     {
         s.Result, s.Lines, s.Plate, s.VehicleId, s.RulesStartUtc, s.FromUtc, s.StartOdometerKm, s.LatestOdometerKm, s.LatestUtc,
+        s.Month, s.BroughtLitres, s.CardAed, s.WorkPending, s.SentenceEn, s.SentenceAr,   // v0.17.4
     };
 
     // ------------------------------------------------------------------ Help
