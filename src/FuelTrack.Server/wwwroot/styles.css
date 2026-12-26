@@ -1305,3 +1305,8 @@ img.ph-loading { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f
 .fcard .fc-box.w { background: #eff6ff; color: #1e40af; } .fcard .fc-box.p { background: #fff7ed; color: #9a3412; }
 .fcard .fc-t { width: 100%; font-size: 14px; } .fcard .fc-t td { padding: 3px 0; } .fcard .fc-t tr.muted td { color: #64748b; } .fcard .fc-t tr.tot td { border-top: 1px solid #e2e8f0; padding-top: 6px; }
 .fcard .fc-say { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f8fafc; font-size: 14px; line-height: 1.6; }
+
+/* v0.17.5: leader lines from a moved label back to its pin */
+.c3d-leaders { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.c3d-leaders line { stroke: rgba(15,23,42,.55); stroke-width: 1.2; }
+.c3d-row { cursor: pointer; } .c3d-row:hover { border-color: #a5b4fc; }

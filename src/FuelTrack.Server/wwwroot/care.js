@@ -237,7 +237,11 @@ async function careInspection(el, id) {
         <div><b>${esc(tr(m.type))}</b> · ${esc(tr(ZONE_LABEL[m.zone] || m.zone))} · ${esc(tr(m.severity || ''))}${m.isNew ? ` <span class="chip bad">${tr('NEW')}</span>` : ''}
         <div class="small muted">${m.source === 'ai' ? '✦ ' + tr('Found by Tarahum AI') : tr('Marked by the inspector')}${m.note ? ' – ' + esc(m.note) : ''}</div></div>
         ${!done && m.source === 'manual' ? `<a href="#" data-rm="${k - nAi}" title="${esc(tr('Remove'))}">✕</a>` : ''}</div>`).join('')}</div>` : `<span class="small muted">${tr('No damage marked.')}</span>`;
-    $$('.c3d-row', el).forEach((r) => r.onclick = (e) => { if (e.target.closest('[data-rm]')) return; viewer?.highlight(+r.dataset.k); $$('.c3d-row', el).forEach((x) => x.classList.toggle('hl', x === r)); });
+    // v0.17.5: tapping a mark in the list turns the vehicle to it, zooms in and brings the 3D view on screen
+    $$('.c3d-row', el).forEach((r) => r.onclick = (e) => { if (e.target.closest('[data-rm]')) return;
+      $$('.c3d-row', el).forEach((x) => x.classList.toggle('hl', x === r));
+      $('#car3d', el)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      viewer?.focus(+r.dataset.k); });
     $$('[data-rm]', el).forEach((a) => a.onclick = (e) => { e.preventDefault(); manual.splice(+a.dataset.rm, 1); saveMarks(); });
   };
   const saveMarks = async () => { viewer?.setMarks(allMarks()); drawList(); if (!done) await api(`/api/care/inspections/${id}/marks`, { method: 'PUT', body: { marksJson: JSON.stringify(manual.map(({ source, ...m }) => m)) } }).catch(fail); };
@@ -259,7 +263,7 @@ async function careInspection(el, id) {
               close(); await saveMarks();
             } }]);
         },
-        onMarkTap: (k) => { viewer?.highlight(k); const row = $(`.c3d-row[data-k="${k}"]`, el); $$('.c3d-row', el).forEach((x) => x.classList.toggle('hl', x === row)); row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
+        onMarkTap: (k) => { viewer?.focus(k); const row = $(`.c3d-row[data-k="${k}"]`, el); $$('.c3d-row', el).forEach((x) => x.classList.toggle('hl', x === row)); row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
       });
       viewer.setMarks(allMarks()); drawList();
       if (m3?.url && !viewer.real) $('#c3dReal', el).innerHTML = `<div class="notice warn small">${tr('The real 3D model could not be shown, so the drawn one is shown.')} ${esc(CAR3D.lastError || '')}</div>`;

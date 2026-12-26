@@ -205,11 +205,13 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
     return h ? h.point.clone().addScaledVector(dir, 0.02) : p;
   };
   const setMarks = (list) => {
-    marks = list; markGroup.clear(); overlay.innerHTML = ''; pins = [];
+    marks = list; markGroup.clear(); overlay.querySelectorAll('.c3d-label').forEach((x) => x.remove()); pins = [];
     const used = {};
     list.forEach((m, i) => {
       let p = m.x != null ? new T.Vector3(m.x, m.y, m.z) : snap(toWorld(v.anchors[m.zone] || v.anchors.other), m.zone);
       if (m.x == null) { const k = m.zone || 'other'; const n = (used[k] = (used[k] || 0) + 1) - 1; p = p.clone().add(new T.Vector3(n * 0.12, n * 0.06, 0)); }
+      // v0.17.5: two marks on (almost) the same spot are set a little apart so both pins can be seen and tapped
+      for (let k = 0; k < 6 && pins.some((o) => o.p.distanceTo(p) < 0.12); k++) p = p.clone().add(new T.Vector3(0, 0.13, 0));
       const s = new T.Mesh(new T.SphereGeometry(0.075, 18, 14), new T.MeshStandardMaterial({ color: SEV_COL[m.severity] || SEV_COL.minor, emissive: SEV_COL[m.severity] || SEV_COL.minor, emissiveIntensity: m.isNew ? 0.6 : 0.2 }));
       s.position.copy(p); s.userData.mark = i; markGroup.add(s);
       const ring = new T.Mesh(new T.TorusGeometry(0.11, 0.015, 8, 24), new T.MeshBasicMaterial({ color: m.source === 'ai' ? 0x4f46e5 : 0xffffff }));
@@ -240,16 +242,42 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
   });
   let alive = true;
   const tmp = new T.Vector3(), mid = new T.Vector3(0, 0, 0);
+  // v0.17.5: labels never sit on top of each other: each is placed beside its pin, and pushed down (with a thin line back to
+  // its pin) when another label is already there; labels on the far side fade
+  const leaders = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  leaders.setAttribute('class', 'c3d-leaders'); overlay.appendChild(leaders);
+  // a pin hidden behind the body (checked a few times a second) is faded, so only the marks you can see stand out
+  const occRay = new T.Raycaster(); let occTick = 0;
+  const checkHidden = () => {
+    for (const q of pins) {
+      const dir = q.p.clone().sub(camera.position); const d = dir.length(); occRay.set(camera.position, dir.normalize());
+      const h = occRay.intersectObjects(v.meshes, false)[0];
+      q.hidden = !!h && h.distance < d - 0.08;
+    }
+  };
   const placeLabels = () => {
+    if (occTick++ % 8 === 0) checkHidden();
     const w0 = renderer.domElement.clientWidth, h0 = renderer.domElement.clientHeight;
     const toCam = camera.position.clone().sub(controls.target).normalize();
-    for (const q of pins) {
+    const flat = new T.Vector3(toCam.x, 0, toCam.z).normalize();
+    const items = pins.map((q) => {
       tmp.copy(q.p).project(camera);
-      const x = (tmp.x + 1) / 2 * w0, y = (1 - tmp.y) / 2 * h0;
-      mid.set(q.p.x, 0, q.p.z); const facing = mid.lengthSq() < 0.01 ? 1 : mid.normalize().dot(new T.Vector3(toCam.x, 0, toCam.z).normalize());
-      q.el.style.transform = `translate(${x + 10}px, ${y - 12}px)`;
-      q.el.style.opacity = facing < -0.25 ? '0.25' : '1';
+      mid.set(q.p.x, 0, q.p.z);
+      const facing = mid.lengthSq() < 0.01 ? 1 : mid.normalize().dot(flat);
+      return { q, x: (tmp.x + 1) / 2 * w0, y: (1 - tmp.y) / 2 * h0, facing: q.hidden ? -1 : facing, w: q.el.offsetWidth || 120, h: q.el.offsetHeight || 22 };
+    }).sort((a, b) => a.y - b.y || a.x - b.x);
+    const placed = [];
+    let lines = '';
+    for (const it of items) {
+      let lx = it.x + 12, ly = it.y - it.h / 2;
+      if (lx + it.w > w0 - 4) lx = it.x - 12 - it.w;   // no room on the right: put it on the left
+      for (let guard = 0; guard < 30 && placed.some((r) => lx < r.x + r.w + 4 && lx + it.w + 4 > r.x && ly < r.y + r.h + 3 && ly + it.h + 3 > r.y); guard++) ly += it.h + 4;
+      placed.push({ x: lx, y: ly, w: it.w, h: it.h });
+      it.q.el.style.transform = `translate(${lx}px, ${ly}px)`;
+      it.q.el.style.opacity = it.facing < -0.25 ? '0.25' : '1';
+      if (Math.abs(ly + it.h / 2 - it.y) > 4) lines += `<line x1="${it.x}" y1="${it.y}" x2="${lx < it.x ? lx + it.w : lx}" y2="${ly + it.h / 2}" opacity="${it.facing < -0.25 ? 0.25 : 1}"/>`;
     }
+    leaders.innerHTML = lines;
   };
   const loop = () => { if (!alive) return; controls.update(); markGroup.children.forEach((c) => { if (c.geometry.type === 'TorusGeometry') c.lookAt(camera.position); }); renderer.render(scene, camera); placeLabels(); requestAnimationFrame(loop); };
   loop();
@@ -257,7 +285,8 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
   ro.observe(host);
   /** Pictures of the model from four sides, for the report. */
   const views = () => {
-    const keep = camera.position.clone(); const out = [];
+    const keep = camera.position.clone(), keepT = controls.target.clone(); const out = [];
+    controls.target.copy(home);
     const d = R * 1.1, y = v.size.H * 0.9;
     for (const [name, p] of [['front', [d, y, 0]], ['back', [-d, y, 0]], ['left', [0, y, -d]], ['right', [0, y, d]]]) {
       camera.position.set(...p); camera.lookAt(controls.target); markGroup.children.forEach((c) => { if (c.geometry.type === 'TorusGeometry') c.lookAt(camera.position); });
@@ -276,12 +305,38 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
       }
       out.push({ name, png: cv.toDataURL('image/png') });
     }
-    camera.position.copy(keep); controls.update();
+    camera.position.copy(keep); controls.target.copy(keepT); controls.update();
     return out;
   };
-  const turn = (side) => { const d = R * 1.1, y = v.size.H * 0.9; const p = { front: [d, y, 0], back: [-d, y, 0], left: [0, y, -d], right: [0, y, d] }[side]; if (p) { camera.position.set(...p); controls.update(); } };
-  const highlight = (i) => pins.forEach((q, k) => q.el.classList.toggle('hl', k === i));
-  const api3 = { setMarks, views, turn, highlight, real: !!real, dispose: () => { alive = false; ro.disconnect(); renderer.dispose(); } };
+  const home = new T.Vector3(0, v.size.H * 0.45, 0);
+  // v0.17.5: smooth camera moves (to a side, or to a mark)
+  let anim = null;
+  const fly = (toPos, toTarget, ms = 650) => {
+    const p0 = camera.position.clone(), t0 = controls.target.clone(), st = performance.now();
+    const reduce = document.documentElement.hasAttribute('data-reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    cancelAnimationFrame(anim);
+    const step = (now) => {
+      const k = reduce ? 1 : Math.min(1, (now - st) / ms), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      camera.position.lerpVectors(p0, toPos, e); controls.target.lerpVectors(t0, toTarget, e); controls.update();
+      if (k < 1) anim = requestAnimationFrame(step);
+    };
+    anim = requestAnimationFrame(step);
+  };
+  const turn = (side) => { const d = R * 1.1, y = v.size.H * 0.9; const p = { front: [d, y, 0], back: [-d, y, 0], left: [0, y, -d], right: [0, y, d] }[side]; if (p) fly(new T.Vector3(...p), home); };
+  /** Turns the vehicle to face a mark and zooms in on it. */
+  const focus = (i) => {
+    const q = pins[i]; if (!q) return;
+    const out = q.p.clone().sub(home); out.y *= 0.35;
+    if (out.lengthSq() < 0.0001) out.set(1, 0.3, 0);
+    out.normalize();
+    const dist = Math.max(1.4, Math.max(v.size.L, 4) * 0.38);
+    fly(q.p.clone().addScaledVector(out, dist).add(new T.Vector3(0, 0.35, 0)), q.p.clone());
+    highlight(i);
+    const s3 = markGroup.children.find((c) => c.userData.mark === i && c.geometry.type === 'SphereGeometry');
+    if (s3) { const t1 = performance.now(); const pulse = (now) => { const k = (now - t1) / 900; s3.scale.setScalar(1 + 0.6 * Math.sin(Math.min(1, k) * Math.PI * 3) * (1 - Math.min(1, k))); if (k < 1) requestAnimationFrame(pulse); else s3.scale.setScalar(1); }; requestAnimationFrame(pulse); }
+  };
+  function highlight(i) { pins.forEach((q, k) => q.el.classList.toggle('hl', k === i)); }
+  const api3 = { setMarks, views, turn, highlight, focus, real: !!real, dispose: () => { alive = false; ro.disconnect(); renderer.dispose(); } };
   CAR3D.current = api3;
   return api3;
 }
