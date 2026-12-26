@@ -176,7 +176,7 @@ try {
     $bk = Join-Path $Backups $Stamp
     New-Item -ItemType Directory -Force -Path $bk | Out-Null
     if (Test-Path $Src) { Copy-Tree $Src (Join-Path $bk 'source') @('/XD', 'bin', 'obj') ; Ok 'Code backed up' }
-    # v0.17.13: the program only (not the photos and documents in 'data', which an upgrade never changes) - this was the slow part
+    # v0.17.13: the program only (not the photos and documents in 'data', which an upgrade never changes)
     if (Test-Path $App) { Copy-Tree $App (Join-Path $bk 'app') @('/XD', 'data', 'logs') ; Ok 'Installed program backed up (photos and documents stay where they are)' }
     if ($dbExists) {
         $bakName = "${DbName}_$Stamp.bak"
