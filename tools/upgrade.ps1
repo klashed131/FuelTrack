@@ -166,16 +166,18 @@ try {
     Ok "Database: $DbName on $SqlServer $(if ($dbExists) { '(exists)' } else { '(will be created)' })"
 
     # ---------------------------------------------------------------
-    Step '4/9' 'Stopping the server'
-    Stop-FuelTrack
-    Ok 'Server stopped'
+    Step '4/9' 'Preparing (the server keeps running meanwhile)'
+    # v0.17.13: the server is only stopped for the last minute (install + start), not during backup and building
+    $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'; $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'; $env:DOTNET_NOLOGO = '1'
+    Ok 'Ready'
 
     # ---------------------------------------------------------------
     Step '5/9' 'Backing up'
     $bk = Join-Path $Backups $Stamp
     New-Item -ItemType Directory -Force -Path $bk | Out-Null
     if (Test-Path $Src) { Copy-Tree $Src (Join-Path $bk 'source') @('/XD', 'bin', 'obj') ; Ok 'Code backed up' }
-    if (Test-Path $App) { Copy-Tree $App (Join-Path $bk 'app') @() ; Ok 'Installed app backed up' }
+    # v0.17.13: the program only (not the photos and documents in 'data', which an upgrade never changes) - this was the slow part
+    if (Test-Path $App) { Copy-Tree $App (Join-Path $bk 'app') @('/XD', 'data', 'logs') ; Ok 'Installed program backed up (photos and documents stay where they are)' }
     if ($dbExists) {
         $bakName = "${DbName}_$Stamp.bak"
         Sql "BACKUP DATABASE [$DbName] TO DISK = N'$bakName' WITH INIT, COPY_ONLY" | Out-Null
@@ -201,22 +203,27 @@ try {
     Ok "Code updated in $Src"
 
     # ---------------------------------------------------------------
-    Step '7/9' 'Updating the database structure'
+    Step '7/9' 'Building and updating the database structure'
+    # v0.17.13: one build (Release) used by the database tool and the publish, instead of three separate builds
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $rb = Run 'dotnet' @('build', $ServerProj, '-c', 'Release', '--nologo', '-v', 'q') $Src
+    if ($rb.Code -ne 0) { throw "Building the new version failed. See log: $LogFile" }
+    Ok "New version built ($([int]$sw.Elapsed.TotalSeconds) s)"
     $migDir = Join-Path $ServerProj 'Migrations'
     if (-not (Test-Path $migDir)) {
         $tables = if ($dbExists) { Sql "SELECT COUNT(*) FROM [$DbName].sys.tables" } else { 0 }
         if ($tables -gt 0) { throw "The database '$DbName' already has tables but the database history (Migrations folder) was not found. Copy your old FuelTrack folder to the Desktop and run this again, or contact support." }
-        $r = Run $efExe @('migrations', 'add', 'Initial') $ServerProj
+        $r = Run $efExe @('migrations', 'add', 'Initial', '--no-build', '--configuration', 'Release') $ServerProj
         if ($r.Code -ne 0) { throw "Creating the database setup failed. See log: $LogFile" }
         Ok 'Database setup created'
     } else {
-        $r = Run $efExe @('migrations', 'has-pending-model-changes') $ServerProj
+        $r = Run $efExe @('migrations', 'has-pending-model-changes', '--no-build', '--configuration', 'Release') $ServerProj
         if ($r.Code -eq 0 -and $r.Out -notmatch 'Changes have been made') {
             Ok 'No database changes needed'
         } else {
             # New version changes the database (or the check is not available): prepare the update.
             $name = ("Upgrade_v" + ($Version -replace '[^0-9]', '_') + "_" + $Stamp) -replace '-', '_'
-            $r2 = Run $efExe @('migrations', 'add', $name) $ServerProj
+            $r2 = Run $efExe @('migrations', 'add', $name, '--no-build', '--configuration', 'Release') $ServerProj
             if ($r2.Code -ne 0) { throw "Preparing the database update failed (the new version may not have built). See log: $LogFile" }
             Ok "Database update prepared ($name) - it is applied when the server starts"
         }
@@ -231,9 +238,12 @@ try {
     # ---------------------------------------------------------------
     Step '8/9' 'Building and installing'
     $stage = Join-Path $Work 'publish'
-    $r = Run 'dotnet' @('publish', $ServerProj, '-c', 'Release', '-o', $stage, '--nologo') $Src
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $r = Run 'dotnet' @('publish', $ServerProj, '-c', 'Release', '-o', $stage, '--nologo', '--no-restore', '-v', 'q') $Src
+    if ($r.Code -ne 0) { $r = Run 'dotnet' @('publish', $ServerProj, '-c', 'Release', '-o', $stage, '--nologo') $Src }   # safety: full publish
     if ($r.Code -ne 0) { throw "Building the new version failed. See log: $LogFile" }
-    Ok 'New version built'
+    Ok "Ready to install ($([int]$sw.Elapsed.TotalSeconds) s)"
+    Info 'Stopping the server for the switch-over (about a minute)...'
     Stop-FuelTrack
     $appBackup = Join-Path $bk 'app'
     $rollbackPossible = Test-Path (Join-Path $appBackup 'FuelTrack.Server.exe')
