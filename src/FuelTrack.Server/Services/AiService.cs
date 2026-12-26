@@ -589,7 +589,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         {"type":"object","additionalProperties":false,"required":["plateNo","chassisNo","date","supplier","invoiceNo","odometerKm","totalAed","kind","title","notes","expiryDate","lines","oilChange","nextServiceKm","nextServiceDate"],
          "properties":{"plateNo":{"type":["string","null"]},"chassisNo":{"type":["string","null"]},"date":{"type":["string","null"]},"supplier":{"type":["string","null"]},
            "invoiceNo":{"type":["string","null"]},"odometerKm":{"type":["number","null"]},"totalAed":{"type":["number","null"]},
-           "kind":{"type":"string","enum":["Service","Repair","Registration","Insurance","Permit","Purchase","Fine","Tyres","Accident","Other"]},
+           "kind":{"type":"string","enum":["Service","Repair","Registration","Insurance","Permit","Purchase","Fine","Tyres","Accident","CarWash","Fuel","Other"]},
            "title":{"type":"string"},"notes":{"type":["string","null"]},"expiryDate":{"type":["string","null"]},
            "oilChange":{"type":"boolean"},"nextServiceKm":{"type":["number","null"]},"nextServiceDate":{"type":["string","null"]},
            "lines":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["description","category","amountAed"],
@@ -602,7 +602,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     {
         var prompt = $"""
             This is a document about one of Tarahum Charity Foundation's vehicles (UAE): a workshop invoice, a parts or tyre bill, a
-            service or maintenance report, an insurance or registration paper, a fine, or a quotation. Read it carefully.
+            service or maintenance report, an insurance or registration paper, a fine, a car wash bill, a petrol station receipt, or a quotation. Read it carefully.
             - plateNo: the vehicle plate as written (e.g. "Dubai P 44291"), null if not shown. Tarahum's plates include: {string.Join(", ", knownPlates.Take(80))}
             - chassisNo: VIN / chassis number if shown
             - date: the document date YYYY-MM-DD; expiryDate for insurance/registration (YYYY-MM-DD) else null
@@ -610,7 +610,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             - odometerKm: the vehicle km written on it, if any
             - totalAed: the total paid including VAT (AED); lines: each item with its amount and a category
             - kind: Service (routine service, oil, filters), Repair, Tyres, Accident (body repair after an accident), Registration,
-              Insurance, Permit, Fine, Purchase, Other
+              Insurance, Permit, Fine, Purchase, CarWash (car wash, cleaning, polishing), Fuel (a petrol or diesel station receipt), Other
             - title: a short English title (e.g. "Brake pads and discs, front"); notes: anything important the workshop wrote
               (recommendations, faults found, warranty)
             - oilChange: true if the engine oil was changed on this bill (engine oil / oil filter / oil service)

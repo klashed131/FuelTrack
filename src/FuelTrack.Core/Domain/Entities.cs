@@ -52,7 +52,27 @@ public class Employee : Entity
     public List<Vehicle> Vehicles { get; set; } = new();
 }
 
-public class Vehicle : Entity
+/// <summary>v0.17.15 (agreed with Faraz Moula, 26 Dec 2026): what fleet vans and Tarahum cars share for papers, oil and service,
+/// so the same bills, reminders and to-do items work for both.</summary>
+public interface IServicedVehicle
+{
+    Guid Id { get; }
+    DateOnly? RegistrationExpiry { get; set; }
+    DateOnly? InsuranceExpiry { get; set; }
+    double? OilLastKm { get; set; }
+    DateOnly? OilLastDate { get; set; }
+    double? OilNextKm { get; set; }
+    DateOnly? OilNextDate { get; set; }
+    string? OilNextSource { get; set; }
+    int? ServiceIntervalKm { get; set; }
+    int? ServiceIntervalMonths { get; set; }
+    DateOnly? NextServiceDate { get; set; }
+    double? NextServiceKm { get; set; }
+    double? LastOdometerKm { get; set; }
+    DateTime UpdatedUtc { get; set; }
+}
+
+public class Vehicle : Entity, IServicedVehicle
 {
     /// <summary>v0.15 (agreed 24 Dec 2026): Personal (the employee's own car) | TarahumAssigned (a Tarahum car with a main user,
     /// e.g. a VIP car, also shared) | TarahumPool (a Tarahum car anyone takes). For Tarahum cars EmployeeId is the main user.</summary>
@@ -100,6 +120,18 @@ public class Vehicle : Entity
     /// <summary>Photo of the registration card (Mulkiya), relative to the storage root.</summary>
     public string? RegistrationCardPath { get; set; }
     public DateTime? RegistrationCardUtc { get; set; }
+    // v0.17.15: papers, oil and service for Tarahum cars (same as the fleet vans), from Vehicle care bills or typed in
+    public DateOnly? RegistrationExpiry { get; set; }
+    public DateOnly? InsuranceExpiry { get; set; }
+    public double? OilLastKm { get; set; }
+    public DateOnly? OilLastDate { get; set; }
+    public double? OilNextKm { get; set; }
+    public DateOnly? OilNextDate { get; set; }
+    public string? OilNextSource { get; set; }
+    public int? ServiceIntervalKm { get; set; }
+    public int? ServiceIntervalMonths { get; set; }
+    public DateOnly? NextServiceDate { get; set; }
+    public double? NextServiceKm { get; set; }
     public bool IsActive { get; set; } = true;
 }
 
@@ -528,7 +560,7 @@ public class AppSetting
 // ===================== Fleet: vans and pickups (v0.10) =====================
 
 /// <summary>A Tarahum van / pickup / truck. Fuel through an ENOC VIP tag.</summary>
-public class FleetVehicle : Entity
+public class FleetVehicle : Entity, IServicedVehicle
 {
     public string PlateNo { get; set; } = "";
     public string Name { get; set; } = "";              // e.g. "Isuzu 3-ton pickup"

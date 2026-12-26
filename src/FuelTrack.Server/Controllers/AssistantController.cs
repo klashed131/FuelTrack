@@ -113,6 +113,19 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
                         sb.AppendLine($"- Supervisor {s.Name}: score {s.Score}; " + string.Join(", ", s.Parts.Select(p => $"{p.Label} {p.Points?.ToString() ?? "-"}")));
             }
             catch (Exception) { }
+            // v0.17.15 (agreed 26 Dec 2026): the supervisors' open to-do items, so "what is pending?" can be answered
+            try
+            {
+                var open = await db.SupervisorTasks.AsNoTracking().Where(t => !t.Done).OrderBy(t => t.DueDate).Take(60).ToListAsync(ct);
+                var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+                sb.AppendLine($"OPEN TO-DO ITEMS ({open.Count}; papers, licences, oil, service, inspections, checklist fixes, ENOC statement, fines check, planning):");
+                foreach (var t in open)
+                    sb.AppendLine($"- [{t.Kind}] {t.Title}" + (t.DueDate is DateOnly d ? (d < today ? $" — overdue since {d:d MMM}" : $" — due {d:d MMM}") : "") +
+                        (t.DueKm is double km ? $" — due at {km:N0} km (now {t.NowKm:N0} km)" : "") + (t.EscalatedUtc is not null ? " — admin told" : ""));
+                var missed = await db.SupervisorTasks.AsNoTracking().Where(t => t.Done && t.DoneNote != null && t.DoneNote.StartsWith("Missed") && t.DoneUtc > DateTime.UtcNow.AddDays(-14)).ToListAsync(ct);
+                foreach (var t in missed) sb.AppendLine($"- MISSED: {t.Title}");
+            }
+            catch (Exception) { }
         }
         return sb.ToString();
     }

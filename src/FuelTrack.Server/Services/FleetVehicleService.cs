@@ -94,7 +94,7 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
 
     // ------------------------------------------------------------------ records and renewals
     /// <summary>A confirmed record moves the vehicle's renewal dates and next service forward (points 23, 24).</summary>
-    public static void ApplyRecord(FleetVehicle v, FleetVehicleRecord r)
+    public static void ApplyRecord(IServicedVehicle v, FleetVehicleRecord r)
     {
         if (!r.Confirmed) return;
         if (r.ExpiryDate is DateOnly exp)
@@ -108,17 +108,17 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
             if (v.ServiceIntervalKm is int ikm && r.OdometerKm is double km) { var next = km + ikm; if (v.NextServiceKm is null || next > v.NextServiceKm) v.NextServiceKm = next; }
         }
         if (r.OdometerKm is double o && o > (v.LastOdometerKm ?? 0)) v.LastOdometerKm = o;
-        if (r.Kind == VehicleRecordKind.Purchase)
+        if (r.Kind == VehicleRecordKind.Purchase && v is FleetVehicle fv)
         {
-            v.AcquiredDate ??= r.Date;
-            if (r.CostAed is decimal c && v.PurchasePriceAed is null) v.PurchasePriceAed = c;
+            fv.AcquiredDate ??= r.Date;
+            if (r.CostAed is decimal c && fv.PurchasePriceAed is null) fv.PurchasePriceAed = c;
         }
     }
 
     /// <summary>v0.17.3 (agreed 26 Dec 2026): a confirmed workshop bill with an oil change sets the next oil change. The km written
     /// on the bill or sticker is used; when none is written, the gap between the last two oil changes (Tarahum uses 5,000 or
     /// 10,000 km), else 5,000 km to be safe.</summary>
-    public static void ApplyOil(FleetVehicle v, FleetVehicleRecord r, AiService.BillRead? read, double? prevOilKm)
+    public static void ApplyOil(IServicedVehicle v, FleetVehicleRecord r, AiService.BillRead? read, double? prevOilKm)
     {
         if (!r.Confirmed || read is null || !read.OilChange) return;
         if (v.OilLastDate is DateOnly ld && r.Date < ld) return;   // an older bill does not move it back
@@ -140,27 +140,33 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
         var until = today.AddDays(days);
         var list = new List<Renewal>();
-        foreach (var v in await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).ToListAsync(ct))
+        // v0.17.15: Tarahum cars too
+        var all = (await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).ToListAsync(ct)).Select(v => ((IServicedVehicle)v, v.PlateNo, "fleet"))
+            .Concat((await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).ToListAsync(ct))
+                .Select(v => ((IServicedVehicle)v, v.PlateNumber, "car")));
+        foreach (var (v, plateNo, kind) in all)
         {
-            if (v.RegistrationExpiry is DateOnly r && r <= until) list.Add(new Renewal(v.Id, v.PlateNo, "Registration", r, null, r < today));
-            if (v.InsuranceExpiry is DateOnly i && i <= until) list.Add(new Renewal(v.Id, v.PlateNo, "Insurance", i, null, i < today));
-            if (v.NextServiceDate is DateOnly s && s <= until) list.Add(new Renewal(v.Id, v.PlateNo, "Service", s, null, s < today));
+            if (v.RegistrationExpiry is DateOnly r && r <= until) list.Add(new Renewal(v.Id, plateNo, "Registration", r, null, r < today, kind));
+            if (v.InsuranceExpiry is DateOnly i && i <= until) list.Add(new Renewal(v.Id, plateNo, "Insurance", i, null, i < today, kind));
+            if (v.NextServiceDate is DateOnly s && s <= until) list.Add(new Renewal(v.Id, plateNo, "Service", s, null, s < today, kind));
             if (v.NextServiceKm is double nk && v.LastOdometerKm is double lk && lk >= nk - 1000)
-                list.Add(new Renewal(v.Id, v.PlateNo, "Service", null, nk, lk >= nk));
+                list.Add(new Renewal(v.Id, plateNo, "Service", null, nk, lk >= nk, kind));
         }
         var permits = await db.FleetVehicleRecords.AsNoTracking()
             .Where(r => r.Kind == VehicleRecordKind.Permit && r.Confirmed && r.ExpiryDate != null && r.ExpiryDate <= until).ToListAsync(ct);
         var plates = await db.FleetVehicles.AsNoTracking().ToDictionaryAsync(v => v.Id, v => v.PlateNo, ct);
+        var carIds = new HashSet<Guid>();
+        foreach (var c in await db.Vehicles.AsNoTracking().Where(v => v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool").Select(v => new { v.Id, v.PlateNumber }).ToListAsync(ct)) { plates.TryAdd(c.Id, c.PlateNumber); carIds.Add(c.Id); }
         foreach (var p in permits.GroupBy(p => (p.VehicleId, p.Title)).Select(g => g.MaxBy(x => x.ExpiryDate)!))
         {
             // a later permit with the same title means it was renewed
             if (await db.FleetVehicleRecords.AsNoTracking().AnyAsync(x => x.VehicleId == p.VehicleId && x.Kind == VehicleRecordKind.Permit && x.Title == p.Title && x.ExpiryDate > until, ct)) continue;
-            list.Add(new Renewal(p.VehicleId, plates.GetValueOrDefault(p.VehicleId) ?? "", "Permit: " + p.Title, p.ExpiryDate, null, p.ExpiryDate < today));
+            list.Add(new Renewal(p.VehicleId, plates.GetValueOrDefault(p.VehicleId) ?? "", "Permit: " + p.Title, p.ExpiryDate, null, p.ExpiryDate < today, carIds.Contains(p.VehicleId) ? "car" : "fleet"));
         }
         return list.OrderBy(r => r.Due ?? DateOnly.MinValue).ToList();
     }
 
-    public record Renewal(Guid VehicleId, string PlateNo, string What, DateOnly? Due, double? DueKm, bool Overdue);
+    public record Renewal(Guid VehicleId, string PlateNo, string What, DateOnly? Due, double? DueKm, bool Overdue, string Kind = "fleet");   // v0.17.15: Kind car = Tarahum car
 
     // ------------------------------------------------------------------ cost and history (points 26, 27, 29)
     public record Costs(decimal Fuel, double Litres, decimal Maintenance, decimal Renewals, decimal Other, double Km, int Collections, int Days)
@@ -178,12 +184,15 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
         var recs = await db.FleetVehicleRecords.AsNoTracking().Where(r => r.VehicleId == v.Id && r.Confirmed && r.Date >= from && r.Date <= to && r.CostAed != null).ToListAsync(ct);
         // real fuel spend from VIP statements when uploaded for the period, otherwise the working days' estimate
         var fuel = fills.Count > 0 ? fills.Sum(f => f.AmountAed) : days.Sum(d => d.FuelCostAed ?? 0);
+        // v0.17.15: petrol bills paid another way (not on the ENOC statement: no fill that day for the same amount) are added
+        foreach (var b in recs.Where(r => r.Kind == VehicleRecordKind.Fuel && r.CostAed is decimal))
+            if (!fills.Any(f => DateOnly.FromDateTime(f.Utc.AddHours(4)) == b.Date && Math.Abs(f.AmountAed - b.CostAed!.Value) <= 1)) fuel += b.CostAed!.Value;
         var litres = fills.Count > 0 ? fills.Sum(f => f.Litres) : days.Sum(d => d.Litres ?? 0);
         decimal Sum(params VehicleRecordKind[] k) => recs.Where(r => k.Contains(r.Kind)).Sum(r => r.CostAed ?? 0);
         var km = days.Sum(d => FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km);
         var dayIds = days.Select(d => d.Id).ToList();
         var collections = await db.FleetJobs.AsNoTracking().CountAsync(j => j.DayId != null && dayIds.Contains(j.DayId.Value) && j.Status == FleetJobStatus.Collected, ct);
-        return new Costs(fuel, Math.Round(litres, 1), Sum(VehicleRecordKind.Service, VehicleRecordKind.Repair, VehicleRecordKind.Tyres, VehicleRecordKind.Accident),
+        return new Costs(fuel, Math.Round(litres, 1), Sum(VehicleRecordKind.Service, VehicleRecordKind.Repair, VehicleRecordKind.Tyres, VehicleRecordKind.Accident, VehicleRecordKind.CarWash),
             Sum(VehicleRecordKind.Registration, VehicleRecordKind.Insurance, VehicleRecordKind.Permit), Sum(VehicleRecordKind.Fine, VehicleRecordKind.Other),
             Math.Round(km, 0), collections, days.Count);
     }

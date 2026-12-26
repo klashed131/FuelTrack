@@ -375,7 +375,7 @@ async function fleetToday(box) {
   if (resch.length) att.push({ lvl: 'warn', t: tr('Rescheduled'), s: `${resch.length} ${tr('donor(s) need a new date')}`, go: '#/fleet?t=schedule' });
   const unassigned = (sched.jobs || []).filter((j) => !j.driverId && j.status === 'Pending');
   if (unassigned.length) att.push({ lvl: 'warn', t: tr('No driver'), s: `${unassigned.length} ${tr('donor(s) today have no driver yet')}`, go: '#/fleet?t=schedule' });
-  renewals.slice(0, 4).forEach((r) => att.push({ lvl: r.overdue ? 'bad' : 'info', t: r.what, s: `${r.plateNo} · ${r.due ? fmtDate(r.due) : n0(r.dueKm) + ' km'}${r.overdue ? ' · ' + tr('overdue') : ''}`, go: '#/fleetvehicle/' + r.vehicleId }));
+  renewals.slice(0, 4).forEach((r) => att.push({ lvl: r.overdue ? 'bad' : 'info', t: r.what, s: `${r.plateNo} · ${r.due ? fmtDate(r.due) : n0(r.dueKm) + ' km'}${r.overdue ? ' · ' + tr('overdue') : ''}`, go: (r.kind === 'car' ? '#/care/' : '#/fleetvehicle/') + r.vehicleId }));   // v0.17.15: Tarahum cars open in Vehicle care
 
   // every van today
   const vehRow = (v) => {
@@ -1419,7 +1419,7 @@ async function fleetCosts(box, q) {
   const go = (a, b) => (location.hash = `#/fleet?t=costs&from=${a}&to=${b}`);
   const months = r.fuelByMonth[0]?.months.map((m) => m.month) || [];
   box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">From <input type="date" id="f1" value="${f}"> to <input type="date" id="f2" value="${t}"></div></div>
-    ${r.renewals.length ? `<div class="card"><h2>Renewals and services (next 60 days)</h2><table><tbody>${r.renewals.map((x) => `<tr class="click" data-veh="${x.vehicleId}"><td><b>${esc(x.plateNo)}</b></td><td>${esc(x.what)}</td><td>${x.due ? esc(x.due) : n0(x.dueKm) + ' km'}</td><td>${x.overdue ? '<span class="chip bad">Overdue</span>' : '<span class="chip warn">Due</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${r.renewals.length ? `<div class="card"><h2>Renewals and services (next 60 days)</h2><table><tbody>${r.renewals.map((x) => `<tr class="click" data-veh="${x.vehicleId}" data-vk="${x.kind || 'fleet'}"><td><b>${esc(x.plateNo)}</b></td><td>${esc(x.what)}</td><td>${x.due ? esc(x.due) : n0(x.dueKm) + ' km'}</td><td>${x.overdue ? '<span class="chip bad">Overdue</span>' : '<span class="chip warn">Due</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <div class="card"><h2>Spend per vehicle (costliest first)</h2><div class="table-wrap"><table><thead><tr><th>Vehicle</th><th class="num">Fuel</th><th class="num">Maintenance</th><th class="num">Registration / insurance</th><th class="num">Other</th><th class="num">Total AED</th><th class="num">km</th><th class="num">AED / km</th><th class="num">Collections</th></tr></thead><tbody>
       ${[...r.vehicles].map((v) => `<tr class="click" data-veh="${v.id}"><td><b>${esc(v.plateNo)}</b><div class="small muted">${esc(v.name)} · ${esc((V_STATUS[v.status] || [, v.status])[1])}</div></td><td class="num">${aed(v.fuel)}</td><td class="num">${aed(v.maintenance)}</td><td class="num">${aed(v.renewals)}</td><td class="num">${aed(v.other)}</td><td class="num"><b>${aed(v.total)}</b></td><td class="num">${n0(v.km)}</td><td class="num">${v.perKm != null ? aed(v.perKm) : '—'}</td><td class="num">${v.collections}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">No vehicles.</td></tr>'}</tbody></table></div></div>
     <div class="card"><h2>Fuel cost by month (AED)</h2><div class="table-wrap"><table><thead><tr><th>Vehicle</th>${months.map((m) => `<th class="num">${esc(monthLabel(m))}</th>`).join('')}</tr></thead><tbody>
@@ -1427,7 +1427,7 @@ async function fleetCosts(box, q) {
       <div class="small muted">From ENOC VIP statements where uploaded, otherwise estimated from the working days.</div></div>`;
   $('#f1', box).onchange = (e) => go(e.target.value, t);
   $('#f2', box).onchange = (e) => go(f, e.target.value);
-  $$('[data-veh]', box).forEach((row) => row.onclick = () => (location.hash = '#/fleetvehicle/' + row.dataset.veh));
+  $$('[data-veh]', box).forEach((row) => row.onclick = () => (location.hash = (row.dataset.vk === 'car' ? '#/care/' : '#/fleetvehicle/') + row.dataset.veh));
 }
 
 // ================================================================ v0.13.40 (agreed 23 Dec 2026)
@@ -1873,8 +1873,11 @@ const wireDriversSwitch = (box) => $$('.pf-switch [data-v]', box).forEach((b) =>
 
 // ================================================================ v0.13.41 (agreed 23 Dec 2026): road fines, helper scores
 async function fleetFines(box, q) {
-  const [crew, vans] = await Promise.all([api('/api/fleet/crew'), api('/api/fleet/vehicles').catch(() => [])]);
-  const drivers = crew.filter((c) => c.fleetRole === 'Driver');
+  // v0.17.15: Tarahum cars too, and any staff member as the driver of a Tarahum car
+  const ops = await api('/api/fleet/fines/options').catch(() => ({ vehicles: [], people: [] }));
+  const vans = ops.vehicles, drivers = ops.people.filter((p) => p.fleetRole === 'Driver'), staff = ops.people.filter((p) => p.fleetRole !== 'Driver');
+  const vehOpts = (sel) => ['fleet', 'car'].map((k) => { const l = vans.filter((v) => v.kind === k); return l.length ? `<optgroup label="${esc(tr(k === 'fleet' ? 'Fleet vans' : 'Tarahum cars'))}">${l.map((v) => opt(v.id, v.plateNo + (v.name ? ' · ' + v.name : ''), sel)).join('')}</optgroup>` : ''; }).join('');
+  const drvOpts = (sel) => `<optgroup label="${esc(tr('Fleet drivers'))}">${drivers.map((d) => opt(d.id, d.fullName, sel)).join('')}</optgroup><optgroup label="${esc(tr('Other staff'))}">${staff.map((d) => opt(d.id, d.fullName, sel)).join('')}</optgroup>`;
   let view = q.get('s') || 'ToCheck';
   box.innerHTML = `${driversSwitch('fines')}
     <div class="card fn-up" id="fnDrop"><div><b>${tr('Upload fine screenshots')}</b><div class="small muted">${tr('From the Dubai Police or RTA app / website – one or many at once. Tarahum AI reads every fine, finds who had the van at that time and suggests the driver. You confirm before it goes on his record.')}</div></div>
@@ -1891,7 +1894,7 @@ async function fleetFines(box, q) {
     const list = await api('/api/fleet/fines?status=' + view);
     if (!list.length) { $('#fnList', box).innerHTML = `<div class="card"><div class="empty">${tr(view === 'ToCheck' ? 'No fines waiting. Upload screenshots above.' : 'Nothing here.')}</div></div>`; return; }
     if (view !== 'ToCheck') {
-      $('#fnList', box).innerHTML = `<div class="card"><div class="table-wrap"><table><thead><tr><th>${tr('Date')}</th><th>${tr('Van')}</th><th>${tr('Driver')}</th><th>${tr('Violation')}</th><th>${tr('Place')}</th><th>AED</th><th>${tr('Black points')}</th><th>${tr('Fine no.')}</th><th></th></tr></thead>
+      $('#fnList', box).innerHTML = `<div class="card"><div class="table-wrap"><table><thead><tr><th>${tr('Date')}</th><th>${tr('Vehicle')}</th><th>${tr('Driver')}</th><th>${tr('Violation')}</th><th>${tr('Place')}</th><th>AED</th><th>${tr('Black points')}</th><th>${tr('Fine no.')}</th><th></th></tr></thead>
         <tbody>${list.map((f) => `<tr><td>${when(f)}</td><td>${esc(f.van || f.plateText || '')}</td><td>${esc(f.driverName || '—')}</td><td>${esc(f.violation || '')}</td><td class="small">${esc(f.place || '')}</td><td>${n0(f.amountAed)}</td><td>${f.blackPoints || 0}</td><td class="small">${esc(f.fineNo || '')}</td>
           <td>${f.hasPhoto ? `<a href="#" data-ph="${f.id}">${tr('Screenshot')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
     } else {
@@ -1899,14 +1902,14 @@ async function fleetFines(box, q) {
         <div class="fn-img">${f.hasPhoto ? `<img data-src="/api/fleet/fines/${f.id}/photo" alt="" data-ph="${f.id}">` : ''}</div>
         <div class="fn-body"><div class="form">
           ${field('Date and time', `<input type="datetime-local" name="occurred" value="${f.occurred ? new Date(new Date(f.occurred).getTime() + 4 * 3600e3).toISOString().slice(0, 16) : ''}">`)}
-          ${field('Van', `<select name="vehicleId" data-type="nullable"><option value="">${esc(f.plateText || tr('— choose —'))}</option>${vans.map((v) => opt(v.id, v.plateNo + (v.make ? ' · ' + v.make : ''), f.vehicleId)).join('')}</select>`)}
+          ${field('Vehicle', `<select name="vehicleId" data-type="nullable"><option value="">${esc(f.plateText || tr('— choose —'))}</option>${vehOpts(f.vehicleId)}</select>`)}
           ${field('Violation', `<input name="violation" value="${esc(f.violation || '')}">`, 'full')}
           ${field('Place', `<input name="place" value="${esc(f.place || '')}">`)}
           ${field('Amount (AED)', `<input name="amountAed" data-type="number" type="number" value="${f.amountAed ?? ''}">`)}
           ${field('Black points', `<input name="blackPoints" data-type="number" type="number" min="0" value="${f.blackPoints ?? 0}">`)}
           ${field('Fine no.', `<input name="fineNo" value="${esc(f.fineNo || '')}">`)}</div>
           <div class="fn-sug ${f.suggestedDriverId ? 'ok' : 'warn'}">${f.suggestedDriverId ? '✦ ' : ''}${esc(f.suggestionNote || '')}</div>
-          <div class="row fn-act"><label class="small muted">${tr('Driver')}</label><select class="fn-drv"><option value="">${tr('— choose —')}</option>${drivers.map((d) => opt(d.id, d.fullName, f.suggestedDriverId)).join('')}</select>
+          <div class="row fn-act"><label class="small muted">${tr('Driver')}</label><select class="fn-drv"><option value="">${tr('— choose —')}</option>${drvOpts(f.suggestedDriverId)}</select>
             <button class="primary" data-ok>${tr('Confirm and save on his record')}</button><button data-save>${tr('Save details')}</button><button class="danger" data-no>${tr('Dismiss')}</button></div></div></div>`).join('');
       loadPhotos($('#fnList', box));
       $$('.fn-card', box).forEach((c) => {

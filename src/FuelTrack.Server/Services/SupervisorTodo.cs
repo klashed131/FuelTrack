@@ -55,22 +55,55 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
             var what = r.What == "Registration" ? "Registration (Mulkiya)" : r.What;
             var when = r.Due is DateOnly d ? (d < today ? $"ran out on {d:dd MMM yyyy}" : $"runs out on {d:dd MMM yyyy}") : $"is due at {r.DueKm:N0} km";
             if (isService) when = r.Due is DateOnly d2 ? $"is due on {d2:dd MMM yyyy}" : $"is due at {r.DueKm:N0} km";
-            var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == r.VehicleId, ct);
+            var nowKm = await db.FleetVehicles.AsNoTracking().Where(x => x.Id == r.VehicleId).Select(x => x.LastOdometerKm).FirstOrDefaultAsync(ct)
+                ?? await db.Vehicles.AsNoTracking().Where(x => x.Id == r.VehicleId).Select(x => x.LastOdometerKm).FirstOrDefaultAsync(ct);   // v0.17.15: Tarahum cars too
             want.Add(new Want(key, isService ? "Service" : "Document", $"{r.PlateNo}: {what}", $"{what} for {r.PlateNo} {when}. " +
-                (isService ? "Book the service and upload the workshop bill in Vehicle care." : "Renew it and upload the new paper in Vehicle care (Bills)."),
-                $"#/care/{r.VehicleId}", r.VehicleId, null, r.Due, r.DueKm, v?.LastOdometerKm));
+                (isService ? "Book the service and upload the workshop bill in Vehicle care." : "Renew it and upload the new paper in Vehicle care (Upload bills)."),
+                $"#/care/{r.VehicleId}", r.VehicleId, null, r.Due, r.DueKm, nowKm));
         }
         // 2. oil change (km read from the bill)
-        foreach (var v in await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive && (v.OilNextKm != null || v.OilNextDate != null)).ToListAsync(ct))
+        // v0.17.15: fleet vans and Tarahum cars
+        var oilCars = (await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive && (v.OilNextKm != null || v.OilNextDate != null)).ToListAsync(ct)).Select(v => ((IServicedVehicle)v, v.PlateNo))
+            .Concat((await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool") && (v.OilNextKm != null || v.OilNextDate != null)).ToListAsync(ct))
+                .Select(v => ((IServicedVehicle)v, v.PlateNumber)));
+        foreach (var (v, plateNo) in oilCars)
         {
             var byKm = v.OilNextKm is double nk && v.LastOdometerKm is double lk && lk >= nk - 500;
             var byDate = v.OilNextDate is DateOnly nd && nd <= today.AddDays(14);
             if (!byKm && !byDate) continue;
             var key = $"oil:{v.Id}:{v.OilNextKm?.ToString("0") ?? v.OilNextDate?.ToString("yyyy-MM-dd")}";
             var left = v.OilNextKm is double n2 && v.LastOdometerKm is double l2 ? n2 - l2 : (double?)null;
-            want.Add(new Want(key, "Oil", $"{v.PlateNo}: oil change", $"Oil change for {v.PlateNo} " +
+            want.Add(new Want(key, "Oil", $"{plateNo}: oil change", $"Oil change for {plateNo} " +
                 (left is double kmLeft ? (kmLeft <= 0 ? $"is {-kmLeft:N0} km overdue (due at {v.OilNextKm:N0} km, now {v.LastOdometerKm:N0} km)." : $"is due in {kmLeft:N0} km (at {v.OilNextKm:N0} km).") : $"is due on {v.OilNextDate:dd MMM yyyy}.") +
                 $" Taken from: {v.OilNextSource ?? "the last bill"}. Upload the workshop bill in Vehicle care afterwards.", $"#/care/{v.Id}", v.Id, null, v.OilNextDate, v.OilNextKm, v.LastOdometerKm));
+        }
+        // 2b. v0.17.15 (agreed 26 Dec 2026): weekly inspection and checklist due, and checklist issues not fixed yet (vans and Tarahum cars)
+        var fleetRefs = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => new { v.Id, Plate = v.PlateNo }).ToListAsync(ct);
+        var carRefs = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).Select(v => new { v.Id, Plate = v.PlateNumber }).ToListAsync(ct);
+        var careAll = fleetRefs.Concat(carRefs).ToList();
+        var careIds = careAll.Select(v => v.Id).ToList();
+        var nextI = await db.VehicleInspections.AsNoTracking().Where(i => careIds.Contains(i.VehicleId) && i.Status == "Done").GroupBy(i => i.VehicleId).Select(g => new { g.Key, Next = g.Max(i => i.NextDate) }).ToDictionaryAsync(x => x.Key, x => x.Next, ct);
+        var nextC = await db.VehicleChecks.AsNoTracking().Where(c => careIds.Contains(c.VehicleId)).GroupBy(c => c.VehicleId).Select(g => new { g.Key, Next = g.Max(c => c.NextDate) }).ToDictionaryAsync(x => x.Key, x => x.Next, ct);
+        foreach (var v in careAll)
+        {
+            var ni = nextI.GetValueOrDefault(v.Id); var nc = nextC.GetValueOrDefault(v.Id);
+            var iDue = ni is null || ni <= today; var cDue = nc is null || nc <= today;
+            if (!iDue && !cDue) continue;
+            var dues = new[] { iDue ? ni : null, cDue ? nc : null }.Where(d => d is not null).Select(d => d!.Value).ToList();
+            DateOnly? first = dues.Count > 0 ? dues.Min() : null;
+            var what = iDue && cDue ? "weekly inspection and checklist" : iDue ? "weekly inspection" : "weekly checklist";
+            want.Add(new Want($"insp:{v.Id}:{first?.ToString("yyyy-MM-dd") ?? "never"}", "Inspection", $"{v.Plate}: {what}",
+                $"The {what} for {v.Plate} {(first is DateOnly f ? (f < today ? $"was due on {f:dd MMM}" : "is due today") : "has never been done")}. Open the vehicle in Vehicle care and start it.",
+                $"#/care/{v.Id}", v.Id, null, first ?? today));
+        }
+        var plateOf = careAll.ToDictionary(v => v.Id, v => v.Plate);
+        foreach (var c in await db.VehicleChecks.AsNoTracking().Where(c => c.OpenIssues > 0 && careIds.Contains(c.VehicleId)).ToListAsync(ct))
+        {
+            var plate = plateOf.GetValueOrDefault(c.VehicleId) ?? c.Plate;
+            want.Add(new Want($"fix:{c.Id}", "Fix", $"{plate}: {c.OpenIssues} checklist {(c.OpenIssues == 1 ? "item" : "items")} to fix",
+                $"The checklist of {c.Date:dd MMM} for {plate} found {c.OpenIssues} {(c.OpenIssues == 1 ? "item" : "items")} missing or not OK" +
+                (string.IsNullOrWhiteSpace(c.CorrectiveAction) ? "." : $". Corrective action: {c.CorrectiveAction}.") + " Mark each one fixed on the vehicle in Vehicle care.",
+                $"#/care/{c.VehicleId}", c.VehicleId, null, c.Date.AddDays(7)));
         }
         // 3. drivers' licences
         foreach (var e in await db.Employees.AsNoTracking().Where(e => e.IsActive && e.LicenceExpiry != null && e.LicenceExpiry <= today.AddDays(30)).ToListAsync(ct))
@@ -113,8 +146,9 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
             string? why = null;
             switch (t.Kind)
             {
-                case "Document" or "Service" or "Licence" or "Oil":
-                    if (!keys.Contains(t.Key)) why = t.Kind switch { "Licence" => "New licence date entered", "Oil" => "Oil change bill uploaded", "Service" => "Service bill uploaded", _ => "Renewed: new paper uploaded" };
+                case "Document" or "Service" or "Licence" or "Oil" or "Inspection" or "Fix":
+                    if (!keys.Contains(t.Key)) why = t.Kind switch { "Licence" => "New licence date entered", "Oil" => "Oil change bill uploaded", "Service" => "Service bill uploaded",
+                        "Inspection" => "Inspection / checklist done", "Fix" => "Fixed", _ => "Renewed: new paper uploaded" };
                     break;
                 case "Enoc":
                     var m = DateOnly.ParseExact(t.Key[5..] + "-01", "yyyy-MM-dd");
@@ -128,7 +162,12 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
                 case "Plan":
                     var day = DateOnly.ParseExact(t.Key[5..], "yyyy-MM-dd");
                     if (await db.FleetJobs.AnyAsync(j => j.Date == day && j.Status != FleetJobStatus.Cancelled, ct)) why = "Donors planned";
-                    else if (day <= today) why = "Day passed";
+                    else if (day <= today)
+                    {
+                        // v0.17.15 (agreed 26 Dec 2026): kept as Missed, and the admin is told, instead of looking done
+                        why = "Missed: the day came with no donors planned";
+                        audit.Notify(null, UserRole.Admin, "Missed: " + t.Title, $"Nobody planned the donors for {day:dddd d MMM}. The day started with no donors planned.", "#/todo");
+                    }
                     break;
             }
             if (why is not null) { t.Done = true; t.DoneUtc = DateTime.UtcNow; t.DoneNote = why; t.UpdatedUtc = DateTime.UtcNow; }
@@ -148,6 +187,7 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
                 overdueDays = Math.Max(0, -left);
                 stage = left < 0 ? "od:" + today.ToString("yyyy-MM-dd") : left == 0 ? "0" : left <= 1 ? "1" : left <= 7 ? "7" : left <= 30 ? "30" : null;
                 if (t.Kind == "Plan") stage = "plan";
+                if (t.Kind is "Inspection" or "Fix" && stage is not null) stage = stage.StartsWith("od:") || stage == "0" ? "due" : null;   // v0.17.15: told once, not every day
             }
             else if (t.DueKm is not null)
             {

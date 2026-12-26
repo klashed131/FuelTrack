@@ -1,7 +1,7 @@
 // v0.17.3 (agreed with Faraz Moula, 26 Dec 2026): the fleet supervisors' to-do list and "Nearby donors" for planning a day.
 // (c) 2026 Faraz Moula. All rights reserved.
 ROUTES.todo = (el) => { location.hash = '#/fleet?t=todo'; };
-const TODO_ICON = { Document: '📄', Licence: '🪪', Oil: '🛢️', Service: '🔧', Enoc: '⛽', Fines: '🚦', Plan: '🗓️' };
+const TODO_ICON = { Document: '📄', Licence: '🪪', Oil: '🛢️', Service: '🔧', Enoc: '⛽', Fines: '🚦', Plan: '🗓️', Inspection: '📷', Fix: '🧰' };
 
 async function fleetTodo(box) {
   box.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
@@ -11,7 +11,7 @@ async function fleetTodo(box) {
     : t.daysLeft === 0 ? `<span class="chip bad">${tr('Today')}</span>` : `<span class="chip ${t.daysLeft <= 7 ? 'warn' : 'info'}">${tr('in')} ${t.daysLeft} ${tr(t.daysLeft === 1 ? 'day' : 'days')}</span>`;
   const row = (t) => `<div class="todo ${t.overdue ? 'late' : ''} ${t.done ? 'done' : ''}" data-id="${t.id}">
       <div class="todo-ic">${TODO_ICON[t.kind] || '•'}</div>
-      <div class="todo-main"><div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap"><b>${esc(t.title)}</b>${t.done ? `<span class="chip ok">✓ ${esc(tr(t.doneNote || 'Done'))}</span>` : due(t)}</div>
+      <div class="todo-main"><div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap"><b>${esc(t.title)}</b>${t.done ? ((t.doneNote || '').startsWith('Missed') ? `<span class="chip bad">✗ ${esc(tr(t.doneNote))}</span>` : `<span class="chip ok">✓ ${esc(tr(t.doneNote || 'Done'))}</span>`) : due(t)}</div>
         <div class="small muted">${esc(t.body || '')}</div>
         ${t.done ? `<div class="small muted">${t.doneUtc ? fmtDate(t.doneUtc) : ''}${t.doneBy ? ' · ' + esc(t.doneBy) : ''}</div>` : `<div class="row" style="gap:6px;margin-top:6px">
           ${t.link ? `<button class="sm primary" data-go="${esc(t.link)}">${tr('Open')}</button>` : ''}

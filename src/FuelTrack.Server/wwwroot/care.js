@@ -6,7 +6,8 @@
 ROUTES.care = pageCare;
 ICON.care = '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>';
 
-const KINDS = ['Service', 'Repair', 'Tyres', 'Accident', 'Registration', 'Insurance', 'Permit', 'Fine', 'Purchase', 'Other'];
+const KINDS = ['Service', 'Repair', 'Tyres', 'Accident', 'Registration', 'Insurance', 'Permit', 'Fine', 'CarWash', 'Fuel', 'Purchase', 'Other'];
+const KIND_LABEL = { CarWash: 'Car wash', Fuel: 'Petrol' };   // v0.17.15
 const VERDICT = { keep: ['good', 'Keep'], repair: ['warn', 'Repair'], watch: ['warn', 'Watch'], sell: ['bad', 'Sell'], replace: ['bad', 'Replace'] };
 const SIDE_AR = { Front: 'الأمام', Back: 'الخلف', Left: 'اليسار', Right: 'اليمين', AC: 'المكيف', Cabin: 'داخل المقصورة' };
 const aedN = (v) => (v == null ? '—' : 'AED ' + n0(v));
@@ -133,7 +134,7 @@ async function careBills(box, vehicles) {
     if (!w.length) { el.innerHTML = `<div class="empty">${tr('Nothing waiting.')}</div>`; return; }
     el.innerHTML = w.map((b) => `<div class="bill" data-b="${b.id}">
         <div class="bill-g"><label>${tr('Vehicle')}<select data-f="vehicleId">${vOpt(b.vehicleId === '00000000-0000-0000-0000-000000000000' ? '' : b.vehicleId)}</select>${b.plateOnDocument ? `<small class="muted">${tr('on the document')}: ${esc(b.plateOnDocument)}</small>` : ''}</label>
-        <label>${tr('What')}<select data-f="kind">${KINDS.map((k) => `<option ${k === b.kind ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+        <label>${tr('What')}<select data-f="kind">${KINDS.map((k) => `<option value="${k}" ${k === b.kind ? 'selected' : ''}>${esc(tr(KIND_LABEL[k] || k))}</option>`).join('')}</select></label>
         <label>${tr('Date')}<input type="date" data-f="date" value="${b.date}"></label>
         <label>${tr('Cost (AED)')}<input type="number" step="0.01" data-f="costAed" value="${b.costAed ?? ''}"></label>
         <label style="grid-column:1/-1">${tr('Title')}<input data-f="title" value="${esc(b.title)}"></label></div>
@@ -164,10 +165,11 @@ async function careVehicle(el, id) {
       <button class="primary" id="cvIns">📷 ${tr('New inspection')}</button><button id="cvChk">☑ ${tr('Weekly checklist')}</button></div>
     <div class="tiles"><div class="tile hi"><div class="label">${tr('Cost, last 12 months')}</div><div class="value">${aedN(c.total)}</div><div class="sub">${c.perKm != null ? c.perKm.toFixed(2) + ' ' + tr('AED per km') : ''}</div></div>
       <div class="tile"><div class="label">${tr('Fuel')}</div><div class="value">${aedN(c.fuel)}</div><div class="sub">${n0(c.km)} km</div></div>
-      <div class="tile"><div class="label">${tr('Repairs and service')}</div><div class="value">${aedN(c.maintenance + c.tyres + c.accident)}</div><div class="sub">${tr('tyres')} ${n0(c.tyres)} · ${tr('accident')} ${n0(c.accident)}</div></div>
+      <div class="tile"><div class="label">${tr('Repairs and service')}</div><div class="value">${aedN(c.maintenance + c.tyres + c.accident + (c.wash || 0))}</div><div class="sub">${tr('tyres')} ${n0(c.tyres)} · ${tr('accident')} ${n0(c.accident)}${c.wash ? ` · ${tr('car wash')} ${n0(c.wash)}` : ''}</div></div>
       <div class="tile"><div class="label">${tr('Renewals and fines')}</div><div class="value">${aedN(c.renewals + c.fines)}</div><div class="sub">${tr('since bought')}: ${aedN(r.costsAll.total)}</div></div></div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>✦ ${tr('Tarahum AI advice')}</h2><button class="sm" id="cvAdv">${a ? tr('Ask again') : tr('Ask Tarahum AI')}</button></div><div id="cvAdvBox">${adviceHtml(a)}</div></div>
     ${cats.length ? `<div class="card"><h2>${tr('Where the repair money went')}</h2><div class="ap-bars">${cats.map(([k, x]) => `<div class="ap-bar"><div class="ap-l"><b>${esc(tr(k))}</b></div><div class="ap-t"><i style="width:${x / catMax * 100}%;background:#4f46e5"></i></div><div class="ap-v"><b>${aedN(x)}</b></div><div class="ap-c"></div></div>`).join('')}</div></div>` : ''}
+    ${serviceCard(r)}
     <div class="card"><h2>${tr('Weekly inspections')}</h2>${r.inspections.length ? `<div class="table-wrap"><table><tbody>${r.inspections.map((i) => `<tr><td>${fmtDate(i.date + 'T08:00:00Z')}</td>
         <td>${i.status === 'Done' ? (i.newDamages ? `<span class="chip bad">${i.newDamages} ${tr('new damage')}</span>` : `<span class="chip ok">${tr('No new damage')}</span>`) : `<span class="chip warn">${tr('Not finished')}</span>`}</td>
         <td class="small">${esc(i.aiSummary || '')}${i.usersBetween ? `<div class="muted">${tr('Used by')}: ${esc(i.usersBetween)}</div>` : ''}</td><td class="small">${esc([i.inspector1, i.inspector2].filter(Boolean).join(', '))}</td>
@@ -175,14 +177,51 @@ async function careVehicle(el, id) {
     <div class="card"><h2>${tr('Weekly checklist')}</h2>${r.checks.length ? r.checks.map((k) => `<div class="chk"><div class="row" style="justify-content:space-between"><b>${fmtDate(k.date + 'T08:00:00Z')}</b><span class="small muted">${esc([k.driver && tr('Driver') + ': ' + k.driver, k.inspector && tr('By') + ': ' + k.inspector].filter(Boolean).join(' · '))}</span></div>
         <div class="chk-items">${k.items.map((it) => `<span class="chip ${it.ok ? 'ok' : it.fixedUtc ? 'info' : 'bad'}">${it.ok ? '✓' : it.fixedUtc ? '✓ ' + tr('fixed') : '✗'} ${esc(tr(it.label))}${it.note ? ' – ' + esc(it.note) : ''}${!it.ok && !it.fixedUtc ? ` <a href="#" data-fix="${k.id}|${it.key}">${tr('Mark fixed')}</a>` : ''}</span>`).join(' ')}</div>
         ${k.correctiveAction ? `<div class="small"><b>${tr('Corrective action')}:</b> ${esc(k.correctiveAction)}</div>` : ''}</div>`).join('') : `<div class="empty">${tr('No checklist yet.')}</div>`}</div>
-    <div class="card"><h2>${tr('Bills and records')}</h2>${r.records.length ? `<div class="table-wrap"><table><tbody>${r.records.map((x) => `<tr><td>${fmtDate(x.date + 'T08:00:00Z')}</td><td><span class="chip info">${esc(x.kind)}</span>${x.confirmed ? '' : ` <span class="chip warn">${tr('to check')}</span>`}</td>
+    <div class="card"><h2>${tr('Bills and records')}</h2>${r.records.length ? `<div class="table-wrap"><table><tbody>${r.records.map((x) => `<tr><td>${fmtDate(x.date + 'T08:00:00Z')}</td><td><span class="chip info">${esc(tr(KIND_LABEL[x.kind] || x.kind))}</span>${x.confirmed ? '' : ` <span class="chip warn">${tr('to check')}</span>`}</td>
         <td><b>${esc(x.title)}</b><div class="small muted">${esc(x.workshop || '')}${x.odometerKm ? ` · ${n0(x.odometerKm)} km` : ''}</div></td><td class="num">${aedN(x.costAed)}</td><td>${x.hasFile ? `<a href="#" data-file="${x.id}">${tr('File')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No bills yet. Upload them on the Vehicle care page.')}</div>`}</div>`;
   $('#cvIns').onclick = (e) => runBusy(e.currentTarget, async () => { const x = await api('/api/care/inspections', { method: 'POST', body: { vehicleId: id, odometerKm: v.km || null } }); location.hash = '#/care?ins=' + x.id; });
   $('#cvChk').onclick = () => (location.hash = `#/care?check=${id}`);
+  if ($('#cvDates')) $('#cvDates').onclick = () => editDates(id, r.service);   // v0.17.15
   $('#cvAdv').onclick = (e) => runBusy(e.currentTarget, async () => { $('#cvAdvBox').innerHTML = `<div class="notice"><span class="spin"></span> ${tr('Tarahum AI is looking at the costs, repairs and known problems of this model…')}</div>`; $('#cvAdvBox').innerHTML = adviceHtml(await api(`/api/care/vehicles/${id}/advice`, { method: 'POST' })); });
   $$('[data-pdf]', el).forEach((x) => x.onclick = (e) => { e.preventDefault(); openDocument(`/api/care/inspections/${x.dataset.pdf}/report?format=pdf`, tr('Vehicle inspection')); });
   $$('[data-file]', el).forEach((x) => x.onclick = (e) => { e.preventDefault(); openDocument(`/api/care/records/${x.dataset.file}/file`, tr('Bill')); });
   $$('[data-fix]', el).forEach((x) => x.onclick = async (e) => { e.preventDefault(); const [cid, key] = x.dataset.fix.split('|'); await api(`/api/care/checks/${cid}/fix/${key}`, { method: 'POST' }); toast(tr('Saved'), 'ok'); route(); });
+}
+
+// ---------------------------------------------------------------- v0.17.15: papers, oil and service (vans and Tarahum cars)
+function serviceCard(r) {
+  const s = r.service; if (!s) return '';
+  const today = new Date().toISOString().slice(0, 10);
+  const soon = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  const dt = (d) => !d ? `<span class="muted">${tr('not entered')}</span>` : `<span class="chip ${d < today ? 'bad' : d <= soon ? 'warn' : 'ok'}">${fmtDate(d + 'T08:00:00Z')}</span>`;
+  const km = (k) => k == null ? '' : (s.km != null && s.km >= k ? `<span class="chip bad">${n0(k)} km</span>` : s.km != null && s.km >= k - 1000 ? `<span class="chip warn">${n0(k)} km</span>` : `${n0(k)} km`);
+  const row = (label, val) => `<tr><td>${tr(label)}</td><td>${val}</td></tr>`;
+  return `<div class="card"><div class="row" style="justify-content:space-between"><h2>${tr('Papers, oil and service')}</h2>${r.canEditDates ? `<button class="sm" id="cvDates">${tr('Edit')}</button>` : ''}</div>
+    <div class="table-wrap"><table><tbody>
+      ${row('Registration (Mulkiya) valid until', dt(s.registrationExpiry))}
+      ${row('Insurance valid until', dt(s.insuranceExpiry))}
+      ${row('Next oil change', s.oilNextKm != null || s.oilNextDate ? `${km(s.oilNextKm)}${s.oilNextDate ? ' · ' + dt(s.oilNextDate) : ''} <span class="small muted">${esc(tr('from'))} ${esc(s.oilNextSource || '')}</span>` : `<span class="muted">${tr('not entered')}</span>`)}
+      ${row('Next service', s.nextServiceDate || s.nextServiceKm != null ? `${s.nextServiceDate ? dt(s.nextServiceDate) : ''} ${km(s.nextServiceKm)}` : `<span class="muted">${tr('not entered')}</span>`)}
+      ${row('Odometer now', s.km != null ? n0(s.km) + ' km' : '—')}
+    </tbody></table></div>
+    <div class="small muted">${tr('Filled automatically when the registration, insurance and workshop bills are uploaded in Upload bills and confirmed. The To-do list reminds 30 days before.')}</div></div>`;
+}
+
+function editDates(id, s) {
+  s = s || {};
+  const num = (n, v, ph = '') => `<input type="number" name="${n}" data-type="number" value="${v ?? ''}" placeholder="${ph}">`;
+  const date = (n, v) => `<input type="date" name="${n}" data-type="nullable" value="${v || ''}">`;
+  modal(tr('Papers, oil and service'), `<div class="grid two" style="gap:10px">
+      ${field(tr('Registration (Mulkiya) valid until'), date('registrationExpiry', s.registrationExpiry))}
+      ${field(tr('Insurance valid until'), date('insuranceExpiry', s.insuranceExpiry))}
+      ${field(tr('Next oil change at (km)'), num('oilNextKm', s.oilNextKm))}
+      ${field(tr('Next service date'), date('nextServiceDate', s.nextServiceDate))}
+      ${field(tr('Next service at (km)'), num('nextServiceKm', s.nextServiceKm))}
+      ${field(tr('Service every (km)'), num('serviceIntervalKm', s.serviceIntervalKm, '10000'))}
+      ${field(tr('Service every (months)'), num('serviceIntervalMonths', s.serviceIntervalMonths, '6'))}</div>`,
+  [{ label: tr('Cancel') }, { label: tr('Save'), cls: 'primary', onClick: async (m, close) => {
+    await api(`/api/care/vehicles/${id}/dates`, { method: 'PUT', body: readForm(m) }); close(); toast(tr('Saved'), 'ok'); route();
+  } }]);
 }
 
 function adviceHtml(a) {

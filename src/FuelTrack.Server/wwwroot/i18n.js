@@ -12,6 +12,21 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.17.15
+  "car wash": "غسيل السيارة",
+  "Car wash": "غسيل السيارة",
+  "not entered": "غير مُدخل",
+  "Papers, oil and service": "الأوراق والزيت والصيانة",
+  "Filled automatically when the registration, insurance and workshop bills are uploaded in Upload bills and confirmed. The To-do list reminds 30 days before.": "تُعبّأ تلقائياً عند رفع فواتير الملكية والتأمين والورشة في رفع الفواتير وتأكيدها. تذكّر قائمة المهام قبل 30 يوماً.",
+  "Registration (Mulkiya) valid until": "الملكية (المُلكية) سارية حتى",
+  "Insurance valid until": "التأمين ساري حتى",
+  "Fleet drivers": "سائقو الأسطول",
+  "Other staff": "موظفون آخرون",
+  "Fleet vans": "مركبات الأسطول",
+  "Tarahum cars": "سيارات تراحم",
+  "Missed: the day came with no donors planned": "فائت: جاء اليوم دون تخطيط أي متبرعين",
+  "Inspection / checklist done": "تم الفحص / القائمة",
+  "Fixed": "تم الإصلاح",
   // v0.17.14 (audit): texts that had no Arabic
   ".p8 key text": "نص مفتاح ‎.p8",
   "Checked every hour: disk space, database size, daily backup and its off-site copy, trips that could not be calculated, pool cars driven with nobody holding them, Tarahum AI and push. Many problems mark themselves fixed when the cause is gone.": "يُفحص كل ساعة: مساحة القرص، حجم قاعدة البيانات، النسخة الاحتياطية اليومية ونسختها خارج الموقع، الرحلات التي تعذّر حسابها، سيارات المجموعة التي قُيدت دون أن يستلمها أحد، تراحم AI والإشعارات. كثير من المشكلات تُغلق تلقائياً عند زوال السبب.",

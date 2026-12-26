@@ -26,7 +26,7 @@ namespace FuelTrack.Server.Controllers;
 [Authorize]
 [Route("api/care")]
 public class VehicleCareController(AppDbContext db, AiService ai, FileStorage files, AuditService audit, FleetVehicleService fleetVehicles,
-    IWebHostEnvironment env, ILogger<VehicleCareController> log) : ControllerBase
+    IWebHostEnvironment env, ILogger<VehicleCareController> log, IServiceScopeFactory scopes) : ControllerBase
 {
     public static readonly (string Key, string Label, string LabelAr)[] CheckItems =
     {
@@ -96,7 +96,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
     }
 
     // ------------------------------------------------------------------ costs (last 12 months unless asked)
-    public record CostLine(decimal Fuel, decimal Maintenance, decimal Tyres, decimal Accident, decimal Renewals, decimal Fines, decimal Other, double Km, decimal Total, decimal? PerKm, Dictionary<string, decimal> ByCategory);
+    public record CostLine(decimal Fuel, decimal Maintenance, decimal Tyres, decimal Accident, decimal Renewals, decimal Fines, decimal Other, double Km, decimal Total, decimal? PerKm, Dictionary<string, decimal> ByCategory, decimal Wash = 0);
 
     private async Task<CostLine> CostsAsync(Ref v, DateOnly from, DateOnly to, CancellationToken ct)
     {
@@ -105,7 +105,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         if (v.Kind == "fleet")
         {
             var fv = await db.FleetVehicles.AsNoTracking().FirstAsync(x => x.Id == v.Id, ct);
-            var c = await fleetVehicles.CostsAsync(fv, from, to, ct);
+            var c = await fleetVehicles.CostsAsync(fv, from, to, ct);   // ENOC statement + petrol bills not already on it (v0.17.15)
             fuel = c.Fuel; km = c.Km;
         }
         else
@@ -113,13 +113,17 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
             var fu = from.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = to.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
             var trips = await db.Trips.AsNoTracking().Where(t => t.VehicleId == v.Id && t.StartUtc >= fu && t.StartUtc < tu && t.Status != TripStatus.Cancelled)
                 .Select(t => new { t.EstimatedCostAed, t.FinalDistanceKm }).ToListAsync(ct);
-            fuel = trips.Sum(t => t.EstimatedCostAed ?? 0); km = trips.Sum(t => t.FinalDistanceKm ?? 0);
+            km = trips.Sum(t => t.FinalDistanceKm ?? 0);
+            // v0.17.15: petrol bills uploaded for the car are the real cost; without any, the trips' estimate is used
+            var bills = recs.Where(r => r.Kind == VehicleRecordKind.Fuel).Sum(r => r.CostAed ?? 0);
+            fuel = bills > 0 ? bills : trips.Sum(t => t.EstimatedCostAed ?? 0);
         }
         decimal Sum(params VehicleRecordKind[] k) => recs.Where(r => k.Contains(r.Kind)).Sum(r => r.CostAed ?? 0);
         var maint = Sum(VehicleRecordKind.Service, VehicleRecordKind.Repair); var tyres = Sum(VehicleRecordKind.Tyres); var acc = Sum(VehicleRecordKind.Accident);
         var ren = Sum(VehicleRecordKind.Registration, VehicleRecordKind.Insurance, VehicleRecordKind.Permit); var fines = Sum(VehicleRecordKind.Fine);
         var other = Sum(VehicleRecordKind.Other, VehicleRecordKind.Purchase);
-        var total = fuel + maint + tyres + acc + ren + fines + other;
+        var wash = Sum(VehicleRecordKind.CarWash);
+        var total = fuel + maint + tyres + acc + ren + fines + other + wash;
         // parts of the bills by category (from what Tarahum AI read on each line)
         var cats = new Dictionary<string, decimal>();
         foreach (var r in recs.Where(r => r.AiJson != null))
@@ -130,7 +134,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
             }
             catch { }
         return new CostLine(Math.Round(fuel), Math.Round(maint), Math.Round(tyres), Math.Round(acc), Math.Round(ren), Math.Round(fines), Math.Round(other),
-            Math.Round(km), Math.Round(total), km > 0 ? Math.Round(total / (decimal)km, 2) : null, cats.ToDictionary(x => x.Key, x => Math.Round(x.Value)));
+            Math.Round(km), Math.Round(total), km > 0 ? Math.Round(total / (decimal)km, 2) : null, cats.ToDictionary(x => x.Key, x => Math.Round(x.Value)), Math.Round(wash));
     }
 
     // ------------------------------------------------------------------ bills dropped in any number
@@ -264,7 +268,10 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         if (r.CostAed is decimal c) rec.CostAed = c;
         if (r.OdometerKm is double o) rec.OdometerKm = o;
         rec.Confirmed = true; rec.UpdatedUtc = DateTime.UtcNow;
-        if (rec.VehicleKind == "fleet" && await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == rec.VehicleId, ct) is { } fv)
+        // v0.17.15: Tarahum cars too (registration, insurance, service and oil from their bills)
+        IServicedVehicle? fv = rec.VehicleKind == "fleet" ? await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == rec.VehicleId, ct)
+            : await db.Vehicles.FirstOrDefaultAsync(x => x.Id == rec.VehicleId, ct);
+        if (fv is not null)
         {
             FleetVehicleService.ApplyRecord(fv, rec);
             // v0.17.3: oil change from the bill (the km on it), for the oil-change reminder
@@ -321,7 +328,44 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
             checks = checks.Select(c => new { c.Id, date = c.Date.ToString("yyyy-MM-dd"), next = c.NextDate?.ToString("yyyy-MM-dd"), c.OpenIssues, c.CorrectiveAction,
                 driver = c.DriverId is Guid a ? names.GetValueOrDefault(a) : null, inspector = c.InspectorId is Guid b ? names.GetValueOrDefault(b) : null, items = JsonDocument.Parse(c.ItemsJson).RootElement }),
             advice = await AdviceCachedAsync(id, ct),
+            service = await ServiceOfAsync(id, ct),   // v0.17.15
+            canEditDates = IsOffice(me),
         });
+    }
+
+    // ------------------------------------------------------------------ v0.17.15: papers, oil and service dates (vans and Tarahum cars)
+    private async Task<IServicedVehicle?> ServicedAsync(Guid id, CancellationToken ct) =>
+        (IServicedVehicle?)await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == id, ct)
+        ?? await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id && (x.Ownership == "TarahumAssigned" || x.Ownership == "TarahumPool"), ct);
+
+    private async Task<object?> ServiceOfAsync(Guid id, CancellationToken ct)
+    {
+        var v = await ServicedAsync(id, ct);
+        if (v is null) return null;
+        string? S(DateOnly? d) => d?.ToString("yyyy-MM-dd");
+        return new { registrationExpiry = S(v.RegistrationExpiry), insuranceExpiry = S(v.InsuranceExpiry), nextServiceDate = S(v.NextServiceDate), v.NextServiceKm,
+            v.ServiceIntervalKm, v.ServiceIntervalMonths, v.OilNextKm, oilNextDate = S(v.OilNextDate), v.OilNextSource, oilLastDate = S(v.OilLastDate), v.OilLastKm, km = v.LastOdometerKm };
+    }
+
+    public record DatesUpsert(string? RegistrationExpiry, string? InsuranceExpiry, string? NextServiceDate, double? NextServiceKm,
+        int? ServiceIntervalKm, int? ServiceIntervalMonths, double? OilNextKm);
+
+    [HttpPut("vehicles/{id:guid}/dates")]
+    public async Task<IActionResult> SaveDates(Guid id, [FromBody] DatesUpsert r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var v = await ServicedAsync(id, ct);
+        if (v is null) return NotFound();
+        v.RegistrationExpiry = D(r.RegistrationExpiry); v.InsuranceExpiry = D(r.InsuranceExpiry);
+        v.NextServiceDate = D(r.NextServiceDate); v.NextServiceKm = r.NextServiceKm is > 0 ? r.NextServiceKm : null;
+        v.ServiceIntervalKm = r.ServiceIntervalKm is > 0 ? r.ServiceIntervalKm : null; v.ServiceIntervalMonths = r.ServiceIntervalMonths is > 0 ? r.ServiceIntervalMonths : null;
+        if (r.OilNextKm != v.OilNextKm) { v.OilNextKm = r.OilNextKm is > 0 ? r.OilNextKm : null; v.OilNextSource = "entered by hand"; }
+        v.UpdatedUtc = DateTime.UtcNow;
+        audit.Log(me.Id, "VehicleDatesChanged", "Vehicle", id, $"reg {v.RegistrationExpiry} ins {v.InsuranceExpiry} service {v.NextServiceDate}/{v.NextServiceKm} oil {v.OilNextKm}");
+        await db.SaveChangesAsync(ct);
+        await SupervisorTodo.RefreshAsync(scopes, ct);   // the to-do list follows the new dates straight away
+        return NoContent();
     }
 
     private async Task<Dictionary<Guid, string>> Names(IEnumerable<Guid?> ids, CancellationToken ct)
@@ -1126,7 +1170,8 @@ public class VehicleCareReminder(IServiceScopeFactory scopes, ILogger<VehicleCar
                         if (due.Count > 0)
                         {
                             var audit = scope.ServiceProvider.GetRequiredService<AuditService>();
-                            foreach (var id in await db.Employees.AsNoTracking().Where(e => e.IsActive && (e.FleetRole == FleetRole.Supervisor || e.IsVehicleInspector)).Select(e => e.Id).ToListAsync(stop))
+                            // v0.17.15: supervisors now get these on their To-do list; this Sunday summary is for the other inspectors
+                            foreach (var id in await db.Employees.AsNoTracking().Where(e => e.IsActive && e.IsVehicleInspector && e.FleetRole != FleetRole.Supervisor).Select(e => e.Id).ToListAsync(stop))
                                 audit.Notify(id, null, "Weekly vehicle inspections due", string.Join("; ", due.Take(30)) + (due.Count > 30 ? $" and {due.Count - 30} more" : ""), "care:due");
                         }
                         db.AppSettings.Add(new AppSetting { Key = key, Value = due.Count.ToString() });

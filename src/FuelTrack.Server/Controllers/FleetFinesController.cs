@@ -33,7 +33,7 @@ public class FleetFinesController(AppDbContext db, FileStorage files, AiService 
         if (!IsOffice(me)) return Forbid();
         var list = Request.Form.Files.ToList();
         if (list.Count == 0) return BadRequest(new { message = "Choose the fine screenshots." });
-        var vans = await db.FleetVehicles.AsNoTracking().ToListAsync(ct);
+        var vans = await PlatesAsync(ct);   // v0.17.15: fleet vans and Tarahum cars
         var added = new List<FleetFine>(); var problems = new List<string>(); var dupes = 0;
         foreach (var file in list.Take(30))
         {
@@ -78,7 +78,15 @@ public class FleetFinesController(AppDbContext db, FileStorage files, AiService 
         return DateTime.TryParseExact(s.Trim(), f, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? DateTime.SpecifyKind(d.AddHours(-4), DateTimeKind.Utc) : null;
     }
 
-    private static FleetVehicle? MatchVan(List<FleetVehicle> vans, string? plate)
+    /// <summary>v0.17.15: a plate to match against: a fleet van, or a Tarahum car (pool or assigned to one person).</summary>
+    public record PlateRef(Guid Id, string PlateNo, string Kind, string Name, Guid? AssignedTo);
+
+    private async Task<List<PlateRef>> PlatesAsync(CancellationToken ct) =>
+        (await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => new PlateRef(v.Id, v.PlateNo, "fleet", v.Make ?? v.Type, null)).ToListAsync(ct))
+        .Concat(await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool"))
+            .Select(v => new PlateRef(v.Id, v.PlateNumber, "car", v.Make + " " + v.Model, v.Ownership == "TarahumAssigned" ? v.EmployeeId : null)).ToListAsync(ct)).ToList();
+
+    private static PlateRef? MatchVan(List<PlateRef> vans, string? plate)
     {
         var d = Digits(plate);
         if (d.Length < 3) return null;
@@ -86,14 +94,49 @@ public class FleetFinesController(AppDbContext db, FileStorage files, AiService 
         return hits.Count == 1 ? hits[0] : hits.FirstOrDefault(v => Norm(plate).EndsWith(Norm(v.PlateNo)));
     }
 
+    /// <summary>v0.17.15: vehicles and people the fine form can choose from (vans and Tarahum cars; fleet drivers and all staff).</summary>
+    [HttpGet("fines/options")]
+    public async Task<IActionResult> Options(CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var people = await db.Employees.AsNoTracking().Where(e => e.IsActive).OrderBy(e => e.FullName)
+            .Select(e => new { e.Id, e.FullName, fleetRole = e.FleetRole.ToString() }).ToListAsync(ct);
+        return Ok(new { vehicles = (await PlatesAsync(ct)).OrderBy(v => v.Kind).ThenBy(v => v.PlateNo), people });
+    }
+
     /// <summary>Who had the van then: the working day that covers the fine's time (or the only one that date).</summary>
     private async Task SuggestAsync(FleetFine f, string? raw, CancellationToken ct)
     {
         f.SuggestedDriverId = null; f.SuggestedDayId = null;
-        if (f.VehicleId is null) { f.SuggestionNote = $"Plate \"{f.PlateText}\" is not one of the fleet vans. Choose the van and driver."; return; }
+        if (f.VehicleId is null) { f.SuggestionNote = $"Plate \"{f.PlateText}\" is not one of Tarahum's vans or cars. Choose the vehicle and the driver."; return; }
         var hasTime = raw is not null && raw.Trim().Length > 10;
         DateOnly? date = f.OccurredUtc is DateTime u ? DateOnly.FromDateTime(u.AddHours(4)) : null;
         if (date is null) { f.SuggestionNote = "The date could not be read. Type it to find the driver."; return; }
+        // v0.17.15 (agreed 26 Dec 2026): a Tarahum car: who held it then (take / return in the app), or the person it is assigned to
+        if (await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(v => v.Id == f.VehicleId, ct) is { } car)
+        {
+            var c0 = date.Value.ToDateTime(TimeOnly.MinValue).AddHours(-4); var c1 = c0.AddDays(1);
+            var held = await db.VehicleCustodies.AsNoTracking().Where(c => c.VehicleId == car.Id && c.TakenUtc < c1 && (c.ReturnedUtc == null || c.ReturnedUtc > c0)).OrderBy(c => c.TakenUtc).ToListAsync(ct);
+            var who = await db.Employees.AsNoTracking().Where(e => held.Select(h => h.EmployeeId).Contains(e.Id) || e.Id == car.EmployeeId).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+            VehicleCustody? h = null;
+            if (hasTime) h = held.FirstOrDefault(c => c.TakenUtc.AddMinutes(-30) <= f.OccurredUtc && (c.ReturnedUtc ?? DateTime.UtcNow).AddMinutes(30) >= f.OccurredUtc);
+            if (h is null && held.Select(c => c.EmployeeId).Distinct().Count() == 1) h = held[0];
+            if (h is not null)
+            {
+                f.SuggestedDriverId = h.EmployeeId;
+                f.SuggestionNote = $"{who.GetValueOrDefault(h.EmployeeId)} had this Tarahum car on {date:d MMM} (taken {h.TakenUtc.AddHours(4):HH:mm}" +
+                    (h.ReturnedUtc is DateTime rt ? $", returned {rt.AddHours(4):HH:mm})" : ", not returned yet)") + (hasTime ? $"; the fine was at {f.OccurredUtc!.Value.AddHours(4):HH:mm}." : "; the fine shows no time.");
+            }
+            else if (held.Count > 1) f.SuggestionNote = $"Several people had this Tarahum car on {date:d MMM}: " + string.Join(", ", held.Select(c => who.GetValueOrDefault(c.EmployeeId))) + ". Choose the driver.";
+            else if (car.Ownership == "TarahumAssigned" && who.ContainsKey(car.EmployeeId))
+            {
+                f.SuggestedDriverId = car.EmployeeId;
+                f.SuggestionNote = $"This Tarahum car is assigned to {who[car.EmployeeId]}. Nobody else took it in the app that day.";
+            }
+            else f.SuggestionNote = $"Nobody took this Tarahum car in the app on {date:d MMM}. Choose the driver.";
+            return;
+        }
         var d0 = date.Value.ToDateTime(TimeOnly.MinValue).AddHours(-4); var d1 = d0.AddDays(1);
         var days = await db.FleetDays.AsNoTracking().Where(d => d.VehicleId == f.VehicleId && d.StartUtc < d1 && (d.EndUtc == null || d.EndUtc > d0)).OrderBy(d => d.StartUtc).ToListAsync(ct);
         var names = await db.Employees.AsNoTracking().Where(e => days.Select(d => d.DriverId).Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
@@ -117,6 +160,7 @@ public class FleetFinesController(AppDbContext db, FileStorage files, AiService 
         var names = await db.Employees.AsNoTracking().Where(e => ids.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
         var vids = l.Select(f => f.VehicleId).OfType<Guid>().Distinct().ToList();
         var plates = await db.FleetVehicles.AsNoTracking().Where(v => vids.Contains(v.Id)).ToDictionaryAsync(v => v.Id, v => v.PlateNo, ct);
+        foreach (var c in await db.Vehicles.AsNoTracking().Where(v => vids.Contains(v.Id)).Select(v => new { v.Id, v.PlateNumber }).ToListAsync(ct)) plates.TryAdd(c.Id, c.PlateNumber);
         return l.Select(f => (object)new
         {
             f.Id, f.FineNo, occurred = f.OccurredUtc, f.Place, f.Violation, f.AmountAed, f.BlackPoints, f.PlateText, f.Source, f.Status, f.Notes,
@@ -179,7 +223,8 @@ public class FleetFinesController(AppDbContext db, FileStorage files, AiService 
         {
             var refNo = f.FineNo ?? f.Id.ToString("N")[..10];
             var rec = await db.FleetVehicleRecords.FirstOrDefaultAsync(x => x.VehicleId == v && x.Kind == VehicleRecordKind.Fine && x.ReferenceNo == refNo, ct);
-            if (rec is null) db.FleetVehicleRecords.Add(rec = new FleetVehicleRecord { VehicleId = v, Kind = VehicleRecordKind.Fine, ReferenceNo = refNo, CreatedById = me.Id });
+            if (rec is null) db.FleetVehicleRecords.Add(rec = new FleetVehicleRecord { VehicleId = v, Kind = VehicleRecordKind.Fine, ReferenceNo = refNo, CreatedById = me.Id,
+                VehicleKind = await db.Vehicles.AnyAsync(x => x.Id == v, ct) ? "car" : "fleet" });   // v0.17.15
             rec.Date = DateOnly.FromDateTime((f.OccurredUtc ?? f.CreatedUtc).AddHours(4)); rec.CostAed = amt; rec.Confirmed = true;
             rec.Title = $"Fine: {f.Violation ?? "traffic fine"}"; rec.Details = $"{f.Source} · {f.Place} · {f.BlackPoints} black points";
         }
