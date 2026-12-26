@@ -12,6 +12,24 @@ document.documentElement.classList.add('notranslate');
 
 /* eslint-disable quote-props */
 const AR = {
+  // v0.17.14 (audit): texts that had no Arabic
+  ".p8 key text": "نص مفتاح ‎.p8",
+  "Checked every hour: disk space, database size, daily backup and its off-site copy, trips that could not be calculated, pool cars driven with nobody holding them, Tarahum AI and push. Many problems mark themselves fixed when the cause is gone.": "يُفحص كل ساعة: مساحة القرص، حجم قاعدة البيانات، النسخة الاحتياطية اليومية ونسختها خارج الموقع، الرحلات التي تعذّر حسابها، سيارات المجموعة التي قُيدت دون أن يستلمها أحد، تراحم AI والإشعارات. كثير من المشكلات تُغلق تلقائياً عند زوال السبب.",
+  "Choose a folder inside OneDrive or Google Drive on the server PC: the drive app then uploads each night's copy (database and photos) to the cloud. If the folder is missing, it shows on the Problems page.": "اختر مجلداً داخل OneDrive أو Google Drive على جهاز الخادم: يرفع تطبيق التخزين نسخة كل ليلة (قاعدة البيانات والصور) إلى السحابة. إذا كان المجلد غير موجود يظهر ذلك في صفحة المشكلات.",
+  "Found on the server PC (tap to use):": "وُجد على جهاز الخادم (اضغط للاستخدام):",
+  "Needs the Apple Developer account. In developer.apple.com > Keys, make a key with “Apple Push Notifications service (APNs)”, download the .p8 file once, and paste its text here. The app must be installed from TestFlight (signed for push). Phones registered": "يحتاج إلى حساب Apple Developer. في developer.apple.com > Keys أنشئ مفتاحاً مع “Apple Push Notifications service (APNs)”، ونزّل ملف ‎.p8 مرة واحدة والصق نصه هنا. يجب تثبيت التطبيق من TestFlight (موقّع للإشعارات). الهواتف المسجّلة",
+  "New damage was found. Check who had the vehicle, investigate, and choose for each person. A supervisor or admin then confirms; a confirmed \"responsible\" lowers that person's Vehicle care score.": "تم العثور على ضرر جديد. تحقّق ممن كانت معه المركبة، وحقّق، واختر لكل شخص. ثم يؤكد المشرف أو المدير؛ وتأكيد \"مسؤول\" يخفض درجة العناية بالمركبة لذلك الشخص.",
+  "No OneDrive or Google Drive folder found on the server PC. Sign in to OneDrive on that PC first.": "لم يُعثر على مجلد OneDrive أو Google Drive على جهاز الخادم. سجّل الدخول إلى OneDrive على ذلك الجهاز أولاً.",
+  "Saved. Paste again only to replace it.": "تم الحفظ. الصق مرة أخرى فقط لاستبداله.",
+  "Saving and making a backup now…": "جارٍ الحفظ وعمل نسخة احتياطية الآن…",
+  "Tarahum AI answers questions about the foundation ONLY from this text: who we are, our purpose, the GM and Chairman, services, departments, contacts, working hours and rules. Write it once; staff can then ask the chat.": "يجيب تراحم AI عن أسئلة المؤسسة من هذا النص فقط: من نحن، هدفنا، المدير العام ورئيس مجلس الإدارة، الخدمات، الأقسام، جهات الاتصال، ساعات العمل والقواعد. اكتبه مرة واحدة، ثم يمكن للموظفين سؤال المحادثة.",
+  "Tarahum AI is looking at the costs, repairs and known problems of this model…": "يراجع تراحم AI التكاليف والإصلاحات والمشكلات المعروفة لهذا الطراز…",
+  "Tarahum AI looks at this vehicle's costs, repairs and inspections, searches online for known problems of the model, and says whether to keep, repair or sell it and what inspectors should check.": "يراجع تراحم AI تكاليف هذه المركبة وإصلاحاتها وفحوصاتها، ويبحث عبر الإنترنت عن المشكلات المعروفة لطرازها، ويقول هل نحتفظ بها أم نصلحها أم نبيعها وما الذي يجب على المفتشين فحصه.",
+  "Tarahum cars (location in work hours while someone has the car) and drive reminders from the motion sensor need clause 7.1A and its statement. Add them, read them, then publish. They only start for each person after they sign.": "سيارات تراحم (الموقع خلال ساعات العمل أثناء استلام أحدهم للسيارة) وتذكيرات القيادة من مستشعر الحركة تحتاج إلى البند 7.1A وبيانه. أضفهما واقرأهما ثم انشر. ولا تبدأ لكل شخص إلا بعد توقيعه.",
+  "Team results 30% · planning 25% · response 20% · follow-up 15% · data quality 10%": "نتائج الفريق 30% · التخطيط 25% · الاستجابة 20% · المتابعة 15% · جودة البيانات 10%",
+  "Team results 40% · planning 25% · response 15% · follow-up 10% · data quality 10%": "نتائج الفريق 40% · التخطيط 25% · الاستجابة 15% · المتابعة 10% · جودة البيانات 10%",
+  "To check a fine there: Services → Traffic Services → Fines Inquiry and Payment, then search by the van's plate (sign in with UAE PASS). The Dubai Police app works the same way.": "للتحقق من مخالفة: الخدمات ← خدمات المرور ← الاستعلام عن المخالفات ودفعها، ثم ابحث برقم لوحة المركبة (سجّل الدخول عبر الهوية الرقمية UAE PASS). تطبيق شرطة دبي يعمل بالطريقة نفسها.",
+  "e.g. Tarahum Charity Foundation is a UAE charity based in Dubai. Our purpose is ... Chairman: ... General Manager: ... Services: ... Contact: ...": "مثال: مؤسسة تراحم الخيرية مؤسسة خيرية إماراتية مقرها دبي. هدفنا ... رئيس مجلس الإدارة: ... المدير العام: ... الخدمات: ... التواصل: ...",
   // v0.17.4
   'Why there are no km yet': 'لماذا لا توجد كيلومترات بعد',
   'So far': 'حتى الآن',

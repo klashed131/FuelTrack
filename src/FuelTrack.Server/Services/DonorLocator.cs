@@ -24,7 +24,7 @@ public class DonorLocator(IServiceScopeFactory scopes, IHttpClientFactory http, 
         while (!stop.IsCancellationRequested)
         {
             try { await RunOnceAsync(stop); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Donor locator failed"); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Donor locator failed"); ProblemLog.Current?.Report("donor-locator", "Donors", "Donor map positions could not be worked out", ProblemLog.Detail(ex), "#/fleet?t=schedule"); }   // v0.17.14 (audit)
             await wake.WaitAsync(TimeSpan.FromMinutes(1), stop);
         }
     }

@@ -425,8 +425,9 @@ public class FleetItemsController(AppDbContext db, FileStorage files, FleetColle
     [HttpGet("voice/{id:guid}")]
     public async Task<IActionResult> GetVoice(Guid id, CancellationToken ct)
     {
+        var me = await MeAsync(ct);   // v0.17.14 (audit): same check as the recording itself
         var note = await db.VoiceNotes.AsNoTracking().FirstOrDefaultAsync(v => v.Id == id, ct);
-        return note is null ? NotFound() : Ok(VoiceDto(note));
+        return note is null || (note.ByEmployeeId != me.Id && !IsOffice(me)) ? NotFound() : Ok(VoiceDto(note));
     }
 
     /// <summary>The original recording (kept with the record).</summary>

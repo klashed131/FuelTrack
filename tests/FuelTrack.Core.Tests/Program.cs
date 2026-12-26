@@ -254,10 +254,10 @@ Console.WriteLine("Fleet collections (v0.12)");
     Check("donor key from phone", FleetCalc.DonorKey("+971 50 123 4567", "X") == "tel:501234567" && FleetCalc.DonorKey("050-1234567", null) == "tel:501234567");
     Check("donor key from name", FleetCalc.DonorKey(null, "  Ahmed  Ali ") == "name:ahmed ali");
 
-    Check("score 64 suggests Rejected, 65 Good", FleetCalc.SuggestCondition(64) == ItemCondition.Rejected && FleetCalc.SuggestCondition(65) == ItemCondition.Good);
+    Check("score 40 never auto-rejects (v0.13.50), 65 Good", FleetCalc.SuggestCondition(40) == ItemCondition.Good && FleetCalc.SuggestCondition(65) == ItemCondition.Good);
     Check("score 95 New, 80 Excellent", FleetCalc.SuggestCondition(95) == ItemCondition.New && FleetCalc.SuggestCondition(80) == ItemCondition.Excellent);
     var v = FleetCalc.UnitValue(400, 600, ItemCondition.Excellent);
-    Check($"excellent sofa 400-600 → {v.Low}-{v.High} AED", v.Low == 280 && v.High == 540);
+    Check($"excellent sofa 400-600 → {v.Low}-{v.High} AED", v.Low == 300 && v.High == 540);
     Check("report value = low end × count, rejected 0",
         FleetCalc.ReportValue(ItemCondition.Good, 100, 2) == 200 && FleetCalc.ReportValue(ItemCondition.Rejected, 5, 50) == 0);
 

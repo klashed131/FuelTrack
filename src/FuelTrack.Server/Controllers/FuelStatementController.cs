@@ -135,6 +135,27 @@ public static class HelpGuide
             "When does my statement start?", "متى يبدأ كشفي؟",
             "From your first odometer photo after the new rules started (a trip or a fuel bill). Older months are not recalculated.",
             "من أول صورة عداد بعد بدء القواعد الجديدة (رحلة أو فاتورة وقود). الأشهر السابقة لا يُعاد حسابها."),
+        // v0.17.14 (audit): newer parts of the system, so the Help page and Tarahum AI can explain them too
+        new("My statement", "كشفي",
+            "Why does my month start with litres 'brought from last month'?", "لماذا يبدأ شهري بلترات 'مرحّلة من الشهر الماضي'؟",
+            "Each calendar month has its own statement. Whatever was still owed (or still in your favour) at the end of last month is carried into this month, so nothing is lost or counted twice.",
+            "لكل شهر ميلادي كشفه الخاص. ما بقي مستحقاً عليك (أو لصالحك) في نهاية الشهر الماضي يُرحّل إلى هذا الشهر، فلا يضيع شيء ولا يُحسب مرتين."),
+        new("Fleet drivers", "سائقو الأسطول",
+            "How is a fleet driver's score made?", "كيف تُحسب درجة سائق الأسطول؟",
+            "Out of 100: reaching donors on time 25, collecting from donors 25, safe driving 25 (speeding, harsh braking, sudden starts, engine left running), fuel use 10, no road fines 5, vehicle care 10 (no damage found to be his fault). A part with no data is left out and the rest re-weighted.",
+            "من 100: الوصول للمتبرعين في الوقت 25، الاستلام من المتبرعين 25، القيادة الآمنة 25 (السرعة، الفرملة القوية، الانطلاق المفاجئ، ترك المحرك يعمل)، استهلاك الوقود 10، عدم وجود مخالفات 5، العناية بالمركبة 10 (عدم ثبوت ضرر بسببه). الجزء بلا بيانات يُستبعد ويُعاد توزيع الباقي."),
+        new("Vehicle care", "العناية بالمركبات",
+            "What is the weekly vehicle inspection?", "ما هو الفحص الأسبوعي للمركبة؟",
+            "Every week two inspectors photograph the vehicle (front, back, left, right and inside the cabin), mark any dent or scratch on the 3D model, and both sign. New damage opens an investigation: who had the vehicle is checked, a supervisor or admin confirms, and a confirmed 'responsible' lowers that person's vehicle care score. The report PDF has the details, photos and Tarahum AI's summary.",
+            "كل أسبوع يصوّر مفتشان المركبة (الأمام والخلف واليسار واليمين وداخل المقصورة)، ويحددان أي صدمة أو خدش على النموذج ثلاثي الأبعاد، ويوقّع الاثنان. الضرر الجديد يفتح تحقيقاً: يُراجع من كانت معه المركبة، ويؤكد المشرف أو المدير، وتأكيد 'مسؤول' يخفض درجة العناية بالمركبة لذلك الشخص. تقرير PDF فيه التفاصيل والصور وملخص تراحم AI."),
+        new("Supervisors", "المشرفون",
+            "What is on the supervisors' to-do list?", "ما الذي في قائمة مهام المشرفين؟",
+            "Vehicle papers running out (registration, insurance, permits), driving licences running out, oil change and service due (the km is read from the workshop bills), the monthly ENOC statement (by the 5th), the weekly fines and Salik check (Wednesday) and planning tomorrow's donors (by 3 pm). Each item closes by itself when the upload or record is made; the admin is told when one is 3 days overdue.",
+            "أوراق المركبات التي تقترب من الانتهاء (الملكية، التأمين، التصاريح)، رخص القيادة التي تقترب من الانتهاء، تغيير الزيت والصيانة المستحقة (تُقرأ الكيلومترات من فواتير الورشة)، كشف إينوك الشهري (قبل يوم 5)، فحص المخالفات وسالك الأسبوعي (الأربعاء)، وتخطيط متبرعي الغد (قبل الساعة 3 عصراً). كل مهمة تُغلق تلقائياً عند الرفع أو التسجيل، ويُبلّغ المدير إذا تأخرت 3 أيام."),
+        new("Supervisors", "المشرفون",
+            "How are road fines given to a driver?", "كيف تُنسب المخالفات المرورية إلى السائق؟",
+            "Upload the fine; Tarahum AI reads the plate, date and time, and the system suggests the driver who had that van then (from the working days). A supervisor confirms the driver. Only confirmed fines count in the driver's score.",
+            "ارفع المخالفة؛ يقرأ تراحم AI اللوحة والتاريخ والوقت، ويقترح النظام السائق الذي كانت معه المركبة حينها (من أيام العمل). يؤكد المشرف السائق. المخالفات المؤكدة فقط تُحتسب في درجة السائق."),
     };
 
     public static readonly string Text = string.Join("\n", Faq.Select(f => $"[{f.Topic}] Q: {f.Q} A: {f.A}")) + """

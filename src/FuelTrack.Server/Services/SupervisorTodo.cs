@@ -24,8 +24,13 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
         await Task.Delay(TimeSpan.FromMinutes(1), stop);
         while (!stop.IsCancellationRequested)
         {
-            try { await RefreshAsync(scopes, stop); }
-            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogWarning(ex, "Supervisor to-do"); }
+            try { await RefreshAsync(scopes, stop); ProblemLog.Current?.Resolve("todo-refresh"); }
+            catch (Exception ex) when (!stop.IsCancellationRequested)
+            {
+                log.LogWarning(ex, "Supervisor to-do");
+                // v0.17.14 (audit): shown on the Problems page, so a to-do list that stopped updating is noticed
+                ProblemLog.Current?.Report("todo-refresh", "To-do", "The supervisors' to-do list could not be updated", ProblemLog.Detail(ex), "#/fleet?t=todo");
+            }
             await Task.Delay(TimeSpan.FromMinutes(15), stop);
         }
     }
@@ -53,7 +58,7 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
             var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == r.VehicleId, ct);
             want.Add(new Want(key, isService ? "Service" : "Document", $"{r.PlateNo}: {what}", $"{what} for {r.PlateNo} {when}. " +
                 (isService ? "Book the service and upload the workshop bill in Vehicle care." : "Renew it and upload the new paper in Vehicle care (Bills)."),
-                "#/care", r.VehicleId, null, r.Due, r.DueKm, v?.LastOdometerKm));
+                $"#/care/{r.VehicleId}", r.VehicleId, null, r.Due, r.DueKm, v?.LastOdometerKm));
         }
         // 2. oil change (km read from the bill)
         foreach (var v in await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive && (v.OilNextKm != null || v.OilNextDate != null)).ToListAsync(ct))
@@ -65,7 +70,7 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
             var left = v.OilNextKm is double n2 && v.LastOdometerKm is double l2 ? n2 - l2 : (double?)null;
             want.Add(new Want(key, "Oil", $"{v.PlateNo}: oil change", $"Oil change for {v.PlateNo} " +
                 (left is double kmLeft ? (kmLeft <= 0 ? $"is {-kmLeft:N0} km overdue (due at {v.OilNextKm:N0} km, now {v.LastOdometerKm:N0} km)." : $"is due in {kmLeft:N0} km (at {v.OilNextKm:N0} km).") : $"is due on {v.OilNextDate:dd MMM yyyy}.") +
-                $" Taken from: {v.OilNextSource ?? "the last bill"}. Upload the workshop bill in Vehicle care afterwards.", "#/care", v.Id, null, v.OilNextDate, v.OilNextKm, v.LastOdometerKm));
+                $" Taken from: {v.OilNextSource ?? "the last bill"}. Upload the workshop bill in Vehicle care afterwards.", $"#/care/{v.Id}", v.Id, null, v.OilNextDate, v.OilNextKm, v.LastOdometerKm));
         }
         // 3. drivers' licences
         foreach (var e in await db.Employees.AsNoTracking().Where(e => e.IsActive && e.LicenceExpiry != null && e.LicenceExpiry <= today.AddDays(30)).ToListAsync(ct))

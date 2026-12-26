@@ -20,7 +20,7 @@ public class FleetHousekeeping(IServiceScopeFactory scopes, ILogger<FleetHouseke
                 if (tick % 24 == 0) await RunOnceAsync(stop);   // everything, every 6 hours
                 else await VoiceOnlyAsync(stop);                // voice notes still without text, every 15 minutes
             }
-            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Fleet housekeeping failed"); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Fleet housekeeping failed"); ProblemLog.Current?.Report("fleet-housekeeping", "Fleet", "Fleet housekeeping (auto-closing days, clean-up) failed", ProblemLog.Detail(ex), "#/problems"); }   // v0.17.14 (audit)
             tick++;
             await Task.Delay(TimeSpan.FromMinutes(15), stop);
         }

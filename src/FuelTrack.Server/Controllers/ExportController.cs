@@ -24,13 +24,6 @@ public class ExportController(IWebHostEnvironment env, ILogger<ExportController>
         return pdf is null ? StatusCode(503, new { message = "The PDF could not be made on the server. " + (PdfPrinter.LastError ?? "") }) : File(pdf, "application/pdf", name + ".pdf");
     }
 
-    /// <summary>Prints any HTML page the portal already shows (e.g. a vehicle report) to PDF.</summary>
-    [HttpPost("pdf")]
-    [RequestSizeLimit(60_000_000)]
-    public async Task<IActionResult> Pdf([FromForm] string html, [FromForm] string? name, CancellationToken ct)
-    {
-        var pdf = await PdfPrinter.HtmlToPdfAsync(html, log, ct);
-        return pdf is null ? StatusCode(503, new { message = "The PDF could not be made on the server. " + (PdfPrinter.LastError ?? "") })
-            : File(pdf, "application/pdf", DocRender.SafeName(name ?? "Tarahum report") + ".pdf");
-    }
+    // v0.17.14 (audit): the old "print any HTML to PDF" endpoint was removed: nothing used it, and it let any signed-in user
+    // have the server's browser open pages of their choice.
 }

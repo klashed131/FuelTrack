@@ -758,6 +758,7 @@ async function toggleNotifications() {
     else if (link.startsWith('fleet:')) location.hash = '#/fleet';
     else if (link === '#/todo' || link === 'todo') location.hash = '#/fleet?t=todo';   // v0.17.3
     else if (link.startsWith('care:inspection:')) location.hash = '#/care?ins=' + link.slice(16);   // v0.16.5
+    else if (link.startsWith('care:check:')) location.hash = '#/care?check=' + link.slice(11);   // v0.17.14
     else if (link.startsWith('care:')) location.hash = '#/care';
     else if (link) location.hash = '#' + link;
     refreshCounters();

@@ -179,7 +179,7 @@ public static class DocRender
                 foreach (var r in s.Rows ?? new())
                 {
                     if (r.Style == "group") { sb.Append($"<tr class=\"grp\"><td colspan=\"{cols.Count}\">{E(Text(r.Cells.FirstOrDefault()))}</td></tr>"); continue; }
-                    sb.Append($"<tr class=\"{r.Style ?? ""}\">");
+                    sb.Append($"<tr class=\"{E(r.Style)}\">");   // v0.17.14: escaped (audit)
                     for (var i = 0; i < cols.Count; i++)
                     {
                         var cell = i < r.Cells.Count ? r.Cells[i] : null;

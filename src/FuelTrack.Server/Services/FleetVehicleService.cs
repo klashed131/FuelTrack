@@ -58,6 +58,13 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
         int added = 0, skipped = 0;
         var unmatched = new HashSet<string>();
         var touched = new HashSet<Guid>();
+        FleetVehicle? Match(string tag, string plate) =>
+            vehicles.FirstOrDefault(x => tag.Length > 0 && Key(x.VipTagNo) == Key(tag))
+            ?? vehicles.FirstOrDefault(x => plate.Length > 0 && (Key(x.PlateNo) == Key(plate) || Key(plate).EndsWith(Key(x.PlateNo)) && Key(x.PlateNo).Length >= 4));
+        // v0.17.14 (audit): fills from earlier statements that matched no vehicle are linked now if the vehicle's tag or plate was added since
+        var relinked = 0;
+        foreach (var old in await db.FleetFuelFills.Where(f => f.VehicleId == null).ToListAsync(ct))
+            if (Match(old.TagNo ?? "", old.PlateNo ?? "") is FleetVehicle ov) { old.VehicleId = ov.Id; touched.Add(ov.Id); relinked++; }
         for (var i = 1; i < rows.Count; i++)
         {
             string Cell(int c) => c >= 0 && c < rows[i].Length ? rows[i][c].Trim() : "";
@@ -69,8 +76,7 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
             if (!double.TryParse(Cell(cLitres).Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out var litres) || litres <= 0) { skipped++; continue; }
             decimal.TryParse(Cell(cAmount).Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out var amount);
             var tag = Cell(cTag); var plate = Cell(cPlate);
-            var v = vehicles.FirstOrDefault(x => tag.Length > 0 && Key(x.VipTagNo) == Key(tag))
-                    ?? vehicles.FirstOrDefault(x => plate.Length > 0 && (Key(x.PlateNo) == Key(plate) || Key(plate).EndsWith(Key(x.PlateNo)) && Key(x.PlateNo).Length >= 4));
+            var v = Match(tag, plate);
             if (v is null) unmatched.Add(tag.Length > 0 ? tag : plate);
             var utc = DateTime.SpecifyKind(local.AddHours(-4), DateTimeKind.Utc);
             var key = $"{Key(tag)}|{Key(plate)}|{utc:yyyyMMddHHmm}|{litres:0.00}|{amount:0.00}";
@@ -81,9 +87,9 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
         }
         await db.SaveChangesAsync(ct);
         foreach (var v in vehicles.Where(x => touched.Contains(x.Id))) await RemeasureAsync(v, ct);
-        audit.Log(byId, "VipStatementImported", nameof(FleetFuelFill), null, $"{added} fills added, {skipped} skipped");
+        audit.Log(byId, "VipStatementImported", nameof(FleetFuelFill), null, $"{added} fills added, {skipped} skipped, {relinked} earlier fills linked");
         await db.SaveChangesAsync(ct);
-        return new { added, skipped, unmatched = unmatched.Where(u => u.Length > 0).ToList() };
+        return new { added, skipped, relinked, unmatched = unmatched.Where(u => u.Length > 0).ToList() };
     }
 
     // ------------------------------------------------------------------ records and renewals
