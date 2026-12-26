@@ -13,6 +13,7 @@ document.documentElement.classList.add('notranslate');
 /* eslint-disable quote-props */
 const AR = {
   // v0.17.4
+  'Why there are no km yet': 'لماذا لا توجد كيلومترات بعد',
   'So far': 'حتى الآن',
   'Not started': 'لم يبدأ',
   'How far you drove (odometer)': 'كم قدت (العداد)',

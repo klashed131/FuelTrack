@@ -1013,6 +1013,7 @@ async function pageTrip(el, id) {
       <div class="tile ${t.over120Count ? 'warn' : ''}"><div class="label">Over 120 km/h</div><div class="value">${t.over120Count}</div><div class="sub">${hm(t.over120Minutes)}</div></div>
       <div class="tile ${t.harshBrakeCount ? 'warn' : ''}"><div class="label">Harsh braking</div><div class="value">${t.harshBrakeCount}</div><div class="sub">${t.harshAccelCount} ${tr('harsh acceleration')}</div></div>
       <div class="tile ${t.longIdleCount ? 'warn' : ''}"><div class="label">Idling over 5 minutes</div><div class="value">${t.longIdleCount}</div><div class="sub">${t.nightMinutes ? hm(t.nightMinutes) + ' ' + tr('after 10 pm') : '&nbsp;'}</div></div></div>` : ''}
+    ${d.noKm || d.calcError ? `<div class="notice warn" style="margin-top:10px"><b>⚠️ ${tr(t.finalDistanceKm == null ? 'Why there are no km yet' : 'Note')}:</b> ${esc(d.calcError ? d.calcError + (d.noKm ? ' · ' : '') : '')}${esc(d.noKm || '')}</div>` : ''}
     <div class="notice" style="margin-top:10px"><b>${tr('How it was calculated')}:</b>
       ${n1(t.finalDistanceKm)} km × ${t.vehicle.measuredLPer100Km != null
         ? `${n1(t.vehicle.measuredLPer100Km)} L/100 km (${tr('measured from this car\'s bills')}: ${n1(t.vehicle.measuredLitres)} L ${tr('over')} ${n0(t.vehicle.measuredKm)} km)`

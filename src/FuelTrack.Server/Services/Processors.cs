@@ -9,6 +9,10 @@ namespace FuelTrack.Server.Services;
 /// <summary>Calculates distance, fuel and cost for a finished trip and raises its flags.</summary>
 public class TripProcessor(AppDbContext db, PriceService prices, SettingsService settings, RouteService routes, AuditService audit, ConsumptionService consumption, PlacesService places)
 {
+    /// <summary>v0.17.8: parts that could not be worked out in the last run (the km and fuel were still saved).</summary>
+    public List<string> Warnings { get; } = new();
+    private void Soft(string what, Exception ex) => Warnings.Add($"{what}: {ex.GetBaseException().Message} ({ex.GetBaseException().GetType().Name} at {ex.StackTrace?.Split('\n').FirstOrDefault()?.Trim()})");
+
     public async Task<List<Flag>> ProcessAsync(Trip trip, CancellationToken ct = default)
     {
         if (trip.Status is TripStatus.Active or TripStatus.Cancelled) return new();
@@ -18,23 +22,39 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         // 1. GPS track
         var pts = await db.GpsPoints.AsNoTracking().Where(p => p.TripId == trip.Id)
             .Select(p => new TrackPoint(p.TimestampUtc, p.Lat, p.Lng, p.AccuracyM, p.IsMock)).ToListAsync(ct);
-        var track = GeoMath.AnalyseTrack(pts, s.GpsGapMinutes);
+        Warnings.Clear();
+        TrackAnalysis track;
+        try { track = GeoMath.AnalyseTrack(pts, s.GpsGapMinutes); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Soft("GPS distance", ex);
+            // plain distance along the points as a fallback
+            var o = pts.OrderBy(p => p.Utc).ToList(); double k = 0;
+            for (int i = 1; i < o.Count; i++) k += GeoMath.HaversineKm(o[i - 1].Lat, o[i - 1].Lng, o[i].Lat, o[i].Lng);
+            track = new TrackAnalysis(Math.Round(k, 2), 0, 0, o.Count, 0, false);
+        }
         trip.GpsDistanceKm = pts.Count >= 2 ? track.DistanceKm : null;
         trip.GpsGapMinutes = track.GapMinutes;
         trip.MockLocationDetected = trip.MockLocationDetected || track.MockDetected;
         var speedRows = await db.GpsPoints.AsNoTracking().Where(p => p.TripId == trip.Id)
             .Select(p => new { p.TimestampUtc, p.SpeedKmh, p.AccuracyM }).ToListAsync(ct);
-        var sp = GeoMath.Speeds(speedRows.Select(p => (p.TimestampUtc, p.SpeedKmh, p.AccuracyM)), s.SpeedLimitKmh);
-        trip.MaxSpeedKmh = sp.MaxKmh;
-        trip.AvgSpeedKmh = sp.AvgMovingKmh;
-        trip.OverSpeedMinutes = sp.OverLimitMinutes;
-        if (speedRows.Count >= 2 && !trip.IsManual)
+        // v0.17.8: the extras (speed, driving style, fuel figure, findings) can never stop the km and fuel from being worked out;
+        // a problem in one of them is noted (Problems page) and the rest carries on
+        try
         {
-            var dv = DrivingBehaviour.Analyse(speedRows.Select(p => (p.TimestampUtc, p.SpeedKmh, p.AccuracyM)));
-            trip.DrivingMinutes = dv.DrivingMinutes; trip.IdleMinutes = dv.IdleMinutes; trip.LongIdleCount = dv.LongIdles;
-            trip.HarshBrakeCount = dv.HarshBrakes; trip.HarshAccelCount = dv.HarshAccels; trip.Over120Count = dv.Over120Count;
-            trip.Over120Minutes = dv.Over120Minutes; trip.NightMinutes = dv.NightMinutes; trip.DrivingScore = dv.Score;
+            var sp = GeoMath.Speeds(speedRows.Select(p => (p.TimestampUtc, p.SpeedKmh, p.AccuracyM)), s.SpeedLimitKmh);
+            trip.MaxSpeedKmh = sp.MaxKmh;
+            trip.AvgSpeedKmh = sp.AvgMovingKmh;
+            trip.OverSpeedMinutes = sp.OverLimitMinutes;
+            if (speedRows.Count >= 2 && !trip.IsManual)
+            {
+                var dv = DrivingBehaviour.Analyse(speedRows.Select(p => (p.TimestampUtc, p.SpeedKmh, p.AccuracyM)));
+                trip.DrivingMinutes = dv.DrivingMinutes; trip.IdleMinutes = dv.IdleMinutes; trip.LongIdleCount = dv.LongIdles;
+                trip.HarshBrakeCount = dv.HarshBrakes; trip.HarshAccelCount = dv.HarshAccels; trip.Over120Count = dv.Over120Count;
+                trip.Over120Minutes = dv.Over120Minutes; trip.NightMinutes = dv.NightMinutes; trip.DrivingScore = dv.Score;
+            }
         }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Soft("speed and driving style", ex); }
 
         // place names (named places, or "Home" when the person saved one)
         var emp = await db.Employees.AsNoTracking().Where(e => e.Id == trip.EmployeeId).Select(e => new { e.HomeLat, e.HomeLng }).FirstOrDefaultAsync(ct) ?? new { HomeLat = (double?)null, HomeLng = (double?)null };
@@ -120,7 +140,13 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
             trip.EstimatedCostAed = est.CostAed;
 
             // Official / personal (agreed rules: personal trips; the drive to/from home measured against the route via Tarahum)
-            var split = await SplitAsync(trip, pts, km, s, ct);
+            UsageModel.Split split;
+            try { split = await SplitAsync(trip, pts, km, s, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Soft("work / personal split", ex);
+                split = UsageModel.SplitTrip(km, trip.IsPersonal, false, false, null, null, null, null);
+            }
             trip.OfficialKm = split.OfficialKm;
             trip.PersonalKm = split.PersonalKm;
             trip.SplitNote = split.Note.Length == 0 ? null : split.Note;
@@ -145,7 +171,8 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
             vehicle.LastOdometerKm = end;
 
         // The car's measured consumption follows its trips and bills
-        await consumption.RefreshAsync(vehicle, ct);
+        try { await consumption.RefreshAsync(vehicle, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Soft("car fuel figure", ex); }
 
         // 5. Flags (re-created each time so re-syncs don't duplicate them; resolved ones are kept)
         var prevEnd = await db.Trips.AsNoTracking()
@@ -153,8 +180,10 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
             .OrderByDescending(t => t.StartUtc).Select(t => t.EndOdometerKm).FirstOrDefaultAsync(ct);
 
         var lowest = readings.Count == 0 ? OcrConfidenceLevel.High : readings.Min(r => r.OcrConfidence);
-        var results = FlagRules.CheckTrip(new TripCheckInput(trip, decision.Mismatch, decision.DifferencePct, prevEnd,
-            startR?.WasEdited ?? false, endR?.WasEdited ?? false, lowest), s);
+        List<FlagResult> results;
+        try { results = FlagRules.CheckTrip(new TripCheckInput(trip, decision.Mismatch, decision.DifferencePct, prevEnd,
+            startR?.WasEdited ?? false, endR?.WasEdited ?? false, lowest), s); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Soft("findings", ex); results = new(); }
         if (decision.OdometerRejected)
         {
             var mins = hours is double h ? Math.Max(1, (int)Math.Round(h * 60)) : (int?)null;
@@ -179,7 +208,9 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
         if (routeWhy is not null)
             results.Add(new FlagResult(FlagCode.DistanceFromRoute, FlagSeverity.Warning,
                 $"{routeWhy}. The road distance from {trip.StartPlace ?? "the start"} to {trip.EndPlace ?? "the end"} ({trip.FinalDistanceKm:0.#} km) is used. Please check it."));
-        var flags = await ReplaceFlagsAsync(trip.EmployeeId, results, tripId: trip.Id, ct: ct);
+        List<Flag> flags;
+        try { flags = await ReplaceFlagsAsync(trip.EmployeeId, results, tripId: trip.Id, ct: ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Soft("saving the findings", ex); flags = new(); }
 
         if (trip.ReviewStatus != ReviewStatus.Reviewed)
             trip.ReviewStatus = results.Any(f => f.Severity >= FlagSeverity.Warning) ? ReviewStatus.Flagged : ReviewStatus.Ok;

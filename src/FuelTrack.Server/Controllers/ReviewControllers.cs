@@ -59,7 +59,11 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         if (pending is not null && await access.CanViewAsync(User, pending.EmployeeId))
         {
             var pl = HttpContext.RequestServices.GetRequiredService<ProblemLog>();
-            try { await processor.ProcessAsync(pending, ct); await db.SaveChangesAsync(ct); await pl.ResolveAsync($"trip-calc:{id}"); }
+            try
+            {
+                await processor.ProcessAsync(pending, ct); await db.SaveChangesAsync(ct); await pl.ResolveAsync($"trip-calc:{id}");
+                if (processor.Warnings.Count > 0) calcError = "Worked out, but some parts failed: " + string.Join(" | ", processor.Warnings);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 calcError = ex.GetBaseException().Message; db.ChangeTracker.Clear();
