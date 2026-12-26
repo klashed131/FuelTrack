@@ -264,7 +264,18 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         if (r.CostAed is decimal c) rec.CostAed = c;
         if (r.OdometerKm is double o) rec.OdometerKm = o;
         rec.Confirmed = true; rec.UpdatedUtc = DateTime.UtcNow;
-        if (rec.VehicleKind == "fleet" && await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == rec.VehicleId, ct) is { } fv) FleetVehicleService.ApplyRecord(fv, rec);
+        if (rec.VehicleKind == "fleet" && await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == rec.VehicleId, ct) is { } fv)
+        {
+            FleetVehicleService.ApplyRecord(fv, rec);
+            // v0.17.3: oil change from the bill (the km on it), for the oil-change reminder
+            var read = rec.AiJson is null ? null : JsonSerializer.Deserialize<AiService.BillRead>(rec.AiJson);
+            if (read?.OilChange == true)
+            {
+                var prev = await db.FleetVehicleRecords.AsNoTracking().Where(x => x.VehicleId == rec.VehicleId && x.Id != rec.Id && x.Confirmed && x.OdometerKm != null
+                    && x.Date <= rec.Date && x.AiJson != null && (x.AiJson.Contains("\"OilChange\":true") || x.AiJson.Contains("\"Category\":\"oil\""))).OrderByDescending(x => x.Date).Select(x => x.OdometerKm).FirstOrDefaultAsync(ct);
+                FleetVehicleService.ApplyOil(fv, rec, read, prev);
+            }
+        }
         audit.Log(me.Id, "VehicleBillConfirmed", nameof(FleetVehicleRecord), rec.Id, $"{rec.Kind} {rec.Title} {rec.CostAed}");
         await db.SaveChangesAsync(ct);
         await db.AppSettings.Where(x => x.Key == "Veh.Advice." + rec.VehicleId).ExecuteDeleteAsync(ct);   // costs changed: advice is made again

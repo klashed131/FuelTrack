@@ -1,0 +1,67 @@
+// v0.17.3 (agreed with Faraz Moula, 26 Dec 2026): the fleet supervisors' to-do list and "Nearby donors" for planning a day.
+// (c) 2026 Faraz Moula. All rights reserved.
+ROUTES.todo = (el) => { location.hash = '#/fleet?t=todo'; };
+const TODO_ICON = { Document: '📄', Licence: '🪪', Oil: '🛢️', Service: '🔧', Enoc: '⛽', Fines: '🚦', Plan: '🗓️' };
+
+async function fleetTodo(box) {
+  box.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+  const r = await api('/api/todo?refresh=true');
+  const due = (t) => t.kmLeft != null ? (t.kmLeft <= 0 ? `<span class="chip bad">${n0(-t.kmLeft)} km ${tr('overdue')}</span>` : `<span class="chip warn">${tr('in')} ${n0(t.kmLeft)} km</span>`)
+    : t.daysLeft == null ? '' : t.daysLeft < 0 ? `<span class="chip bad">${-t.daysLeft} ${tr(-t.daysLeft === 1 ? 'day' : 'days')} ${tr('overdue')}</span>`
+    : t.daysLeft === 0 ? `<span class="chip bad">${tr('Today')}</span>` : `<span class="chip ${t.daysLeft <= 7 ? 'warn' : 'info'}">${tr('in')} ${t.daysLeft} ${tr(t.daysLeft === 1 ? 'day' : 'days')}</span>`;
+  const row = (t) => `<div class="todo ${t.overdue ? 'late' : ''} ${t.done ? 'done' : ''}" data-id="${t.id}">
+      <div class="todo-ic">${TODO_ICON[t.kind] || '•'}</div>
+      <div class="todo-main"><div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap"><b>${esc(t.title)}</b>${t.done ? `<span class="chip ok">✓ ${esc(tr(t.doneNote || 'Done'))}</span>` : due(t)}</div>
+        <div class="small muted">${esc(t.body || '')}</div>
+        ${t.done ? `<div class="small muted">${t.doneUtc ? fmtDate(t.doneUtc) : ''}${t.doneBy ? ' · ' + esc(t.doneBy) : ''}</div>` : `<div class="row" style="gap:6px;margin-top:6px">
+          ${t.link ? `<button class="sm primary" data-go="${esc(t.link)}">${tr('Open')}</button>` : ''}
+          ${t.canTick ? `<button class="sm" data-tick="${t.id}" data-kind="${t.kind}">${tr(t.kind === 'Fines' ? 'Checked, nothing new' : 'Mark done')}</button>` : ''}</div>`}</div></div>`;
+  box.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">✅ ${tr('To-do')} <span class="chip ${r.open.some((t) => t.overdue) ? 'bad' : 'info'}">${r.open.length}</span></h2>
+      <span class="small muted">${tr('Reminded 30, 7 and 1 day before and every day when overdue. Items close by themselves when the upload is done.')}</span></div>
+      ${r.open.length ? r.open.map(row).join('') : `<div class="empty">🎉 ${tr('Nothing to do right now.')}</div>`}</div>
+    ${r.done.length ? `<div class="card"><h3>${tr('Done in the last 14 days')}</h3>${r.done.map(row).join('')}</div>` : ''}`;
+  $$('[data-go]', box).forEach((b) => b.onclick = () => (location.hash = b.dataset.go));
+  $$('[data-tick]', box).forEach((b) => b.onclick = () => {
+    const isFines = b.dataset.kind === 'Fines';
+    modal(tr(isFines ? 'Checked, nothing new' : 'Mark done'), `<label class="field full">${tr(isFines ? 'Note (optional)' : 'Why is it done?')}<input id="tdN" placeholder="${esc(tr(isFines ? 'e.g. checked RTA, Dubai Police and Salik' : 'e.g. no fills this month'))}"></label>`,
+      [{ label: tr('Cancel') }, { label: tr('Done'), cls: 'primary', onClick: async (m, close) => { await api(`/api/todo/${b.dataset.tick}/done`, { method: 'POST', body: { note: $('#tdN', m).value } }); close(); toast(tr('Done'), 'ok'); fleetTodo(box); todoBadge(); } }]);
+  });
+}
+
+/** The number on the Fleet "To-do" tab and the sidebar. */
+async function todoBadge() {
+  if (typeof isFleetOffice !== 'function' || !isFleetOffice()) return;
+  try {
+    const c = await api('/api/todo/count');
+    $$('.fx-tabs [data-t="todo"]').forEach((b) => b.innerHTML = `${tr('To-do')}${c.count ? ` <span class="todo-n ${c.overdue ? 'bad' : ''}">${c.count}</span>` : ''}`);
+  } catch { }
+}
+
+/** Nearby donors: donors booked later or missed that are close to the ones already planned on a day. */
+async function nearbyDialog(date, onDone) {
+  const next = () => { let d = new Date(Date.now() + 4 * 3600000); do { d = new Date(d.getTime() + 864e5); } while ([0, 6].includes(d.getUTCDay())); return d.toISOString().slice(0, 10); };
+  const m = modal(`💡 ${tr('Nearby donors')}`, `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:end">
+      <label class="small muted">${tr('Day')}<input type="date" id="nbD" value="${date || next()}"></label>
+      <label class="small muted">${tr('Within')}<select id="nbK">${[1, 2, 3, 5, 8].map((k) => `<option value="${k}" ${k === 3 ? 'selected' : ''}>${k} km</option>`).join('')}</select></label></div>
+    <p class="small muted">${tr('Donors booked for later days, or missed ones (not available, rescheduled without a date), close to a donor already planned on this day. Adding them saves a separate trip.')}</p>
+    <div id="nbL"><div class="fx-loading"><span class="spin"></span></div></div>`, [{ label: tr('Close') }]);
+  const load = async () => {
+    const L = $('#nbL', m); L.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+    const d = $('#nbD', m).value;
+    const r = await api(`/api/fleet/plan/nearby?date=${d}&km=${$('#nbK', m).value}`).catch((e) => ({ items: [], message: e.message }));
+    if (r.message) { L.innerHTML = `<div class="notice info">${esc(tr(r.message))}</div>`; return; }
+    const total = r.items.reduce((a, x) => a + x.savedKm, 0);
+    L.innerHTML = r.items.length ? `<div class="small" style="margin-bottom:6px"><b>${r.items.length}</b> ${tr('suggestions')} · ${tr('up to')} <b>${n0(total)} km</b> ${tr('saved if all are added')}</div>` + r.items.map((x) => `<div class="nb">
+        <div><b>${esc(x.donorName)}</b> <span class="chip ${x.status === 'Pending' ? 'info' : 'warn'}">${esc(tr(x.why))} · ${fmtDate(x.date + 'T08:00:00Z')}</span>
+          <div class="small muted">${x.address ? esc(x.address) + ' · ' : ''}<bdi dir="ltr">${esc(x.phone || '')}</bdi>${x.items ? ' · ' + esc(x.items) : ''}</div>
+          <div class="small">📍 ${n1(x.nearKm)} km ${tr('from')} <b>${esc(x.nearTo)}</b> · ${tr('saves about')} <b>${n0(x.savedKm)} km</b></div></div>
+        <button class="sm primary" data-add="${x.id}">${tr('Add to this day')}</button></div>`).join('')
+      : `<div class="empty">${tr('No donors close to this day\'s route.')}</div>`;
+    $$('[data-add]', L).forEach((b) => b.onclick = (e) => runBusy(e.currentTarget, async () => {
+      await api('/api/fleet/plan/nearby/add', { method: 'POST', body: { jobId: b.dataset.add, date: d } });
+      toast(tr('Added to the day – assign a driver'), 'ok'); b.closest('.nb').remove(); onDone && onDone();
+    }));
+  };
+  $('#nbD', m).onchange = load; $('#nbK', m).onchange = load;
+  load();
+}

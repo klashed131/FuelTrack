@@ -109,6 +109,25 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
         }
     }
 
+    /// <summary>v0.17.3 (agreed 26 Dec 2026): a confirmed workshop bill with an oil change sets the next oil change. The km written
+    /// on the bill or sticker is used; when none is written, the gap between the last two oil changes (Tarahum uses 5,000 or
+    /// 10,000 km), else 5,000 km to be safe.</summary>
+    public static void ApplyOil(FleetVehicle v, FleetVehicleRecord r, AiService.BillRead? read, double? prevOilKm)
+    {
+        if (!r.Confirmed || read is null || !read.OilChange) return;
+        if (v.OilLastDate is DateOnly ld && r.Date < ld) return;   // an older bill does not move it back
+        v.OilLastDate = r.Date; v.OilLastKm = r.OdometerKm ?? v.OilLastKm;
+        if (read.NextServiceKm is double nk && r.OdometerKm is double ok && nk > ok && nk - ok <= 30000) { v.OilNextKm = nk; v.OilNextSource = "the km written on the bill"; }
+        else if (read.NextServiceKm is double iv && iv >= 2000 && iv <= 20000 && r.OdometerKm is double ok2) { v.OilNextKm = ok2 + iv; v.OilNextSource = "the km written on the bill"; }
+        else if (r.OdometerKm is double ok3)
+        {
+            var gap = prevOilKm is double p && ok3 - p is var g && g >= 3000 && g <= 20000 ? Math.Round(g / 1000) * 1000 : 5000;
+            v.OilNextKm = ok3 + gap; v.OilNextSource = prevOilKm is null ? "5,000 km (no km on the bill)" : $"{gap:N0} km (as last time)";
+        }
+        v.OilNextDate = DateOnly.TryParse(read.NextServiceDate, out var nd) && nd > r.Date ? nd : null;
+        v.UpdatedUtc = DateTime.UtcNow;
+    }
+
     /// <summary>What runs out or is due soon: registration, insurance, permits (30 days) and services (date or km).</summary>
     public async Task<List<Renewal>> RenewalsAsync(int days, CancellationToken ct = default)
     {

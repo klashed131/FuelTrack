@@ -1281,3 +1281,15 @@ img.ph-loading { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f
 .c3d-n { display: inline-grid; place-items: center; min-width: 24px; height: 24px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 12px; background: #f59e0b; }
 .c3d-n.sev-medium { background: #ea580c; } .c3d-n.sev-major { background: #dc2626; }
 @media (max-width: 700px) { .c3d-label span { display: none; } .c3d-label { padding: 2px; } }
+
+/* v0.17.3: supervisors' to-do and nearby donors */
+.todo { display: flex; gap: 12px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 12px; margin-top: 10px; background: #fff; }
+.todo.late { border-color: #fecaca; background: #fff7f7; }
+.todo.done { opacity: .75; background: #f8fafc; }
+.todo-ic { font-size: 22px; line-height: 1; }
+.todo-main { flex: 1; min-width: 0; }
+.todo-n { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: #4f46e5; color: #fff; font-size: 11px; font-weight: 700; }
+.todo-n.bad { background: #dc2626; }
+.nb { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px; border: 1px solid #e2e8f0; border-radius: 10px; margin-top: 8px; }
+.nb > div { flex: 1; min-width: 0; }
+.fx-tabs .todo-n { color: #fff !important; font-size: 11px; }

@@ -17,7 +17,7 @@ const dubaiToday = () => new Date(Date.now() + 4 * 3600000).toISOString().slice(
 function fleetTabs() {
   const office = isFleetOffice();
   return office
-    ? [['dashboard', 'Dashboard'], ['today', 'Today'], ['drivers', 'Drivers'], ['schedule', 'Donors'], ['warehouse', 'Warehouse'], ['reports', 'Reports'], ['vehicles', 'Vehicles & costs'], ['care', 'Vehicle care']]
+    ? [['dashboard', 'Dashboard'], ['todo', 'To-do'], ['today', 'Today'], ['drivers', 'Drivers'], ['schedule', 'Donors'], ['warehouse', 'Warehouse'], ['reports', 'Reports'], ['vehicles', 'Vehicles & costs'], ['care', 'Vehicle care']]
     : S.me?.isVehicleInspector && !['Driver', 'Helper'].includes(S.me?.fleetRole) ? [['care', 'Vehicle care']]
     : [['schedule', 'My schedule'], ['days', 'My working days'], ...(S.me?.isVehicleInspector ? [['care', 'Vehicle care']] : [])];
 }
@@ -25,7 +25,7 @@ function fleetHeadHtml(tab) {
   return `<div class="fx-head"><div class="fx-title"><h1>${tr('Fleet')}</h1>
       <div class="fx-tabs" role="tablist">${fleetTabs().map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-t="${k}" class="${k === tab ? 'on' : ''}">${tr(l)}</button>`).join('')}</div></div></div>`;
 }
-function wireFleetTabs(el) { $$('.fx-tabs [data-t]', el).forEach((b) => b.onclick = () => (location.hash = b.dataset.t === 'care' ? '#/care' : '#/fleet?t=' + b.dataset.t)); }
+function wireFleetTabs(el) { $$('.fx-tabs [data-t]', el).forEach((b) => b.onclick = () => (location.hash = b.dataset.t === 'care' ? '#/care' : '#/fleet?t=' + b.dataset.t)); if (typeof todoBadge === 'function') todoBadge(); }
 
 async function pageFleet(el, _id, q) {
   const office = isFleetOffice();
@@ -44,6 +44,7 @@ async function pageFleet(el, _id, q) {
   if (tab === 'reports' && office) return fleetReports(box, q);
   if (tab === 'warehouse' && office) return fleetWarehouse(box, q);   // v0.15
   if (tab === 'dashboard' && office) return fleetDashboard(box, q);   // v0.15
+  if (tab === 'todo' && office) return fleetTodo(box);   // v0.17.3
   if (tab === 'days') return fleetDays(box, q, office);
   return office ? fleetRequests(box, q) : fleetSchedule(box, q, office);
 }
@@ -1350,6 +1351,8 @@ async function pageFleetVehicle(el, id) {
         ${field('Service every (months)', `<input name="serviceIntervalMonths" data-type="number" type="number" value="${v.serviceIntervalMonths ?? ''}">`)}
         ${field('Next service date', `<input name="nextServiceDate" data-type="nullable" type="date" value="${v.nextServiceDate || ''}">`)}
         ${field('Next service at (km)', `<input name="nextServiceKm" data-type="number" type="number" value="${v.nextServiceKm ?? ''}">`)}
+        ${field(tr('Next oil change at (km)'), `<input name="oilNextKm" data-type="number" type="number" value="${v.oilNextKm ?? ''}" data-oil="1">`)}
+        <div class="small muted full">🛢️ ${v.oilLastDate ? `${tr('Last oil change')} ${esc(v.oilLastDate)}${v.oilLastKm != null ? ' · ' + n0(v.oilLastKm) + ' km' : ''} · ` : ''}${v.oilNextKm != null ? `${tr('next at')} ${n0(v.oilNextKm)} km${v.oilNextSource ? ' (' + esc(tr(v.oilNextSource)) + ')' : ''}` : tr('Read from the workshop bills: the km for the next oil change is taken from the bill when it is written there.')}</div>
         <div class="full"><button class="primary" id="saveReg">Save register</button></div></div></div>
       <div class="card"><h2>Documents and records</h2>
         <p class="muted small">Upload registration cards, insurance policies, workshop invoices or permits, new or old. ${r.aiReady ? 'The AI reads the dates, amounts and numbers, and you confirm them before they are saved.' : 'The AI service is not set up yet, so you fill in the details yourself (Settings → AI services).'}</p>
@@ -1362,7 +1365,7 @@ async function pageFleetVehicle(el, id) {
         : x.type === 'fuel' ? `<tr><td>${esc(monthLabel(x.date))}</td><td>Fuel</td><td class="small">${x.days} working days · ${n0(x.km)} km · ${n1(x.litres)} L${x.fromStatement ? ' (ENOC VIP statement)' : ' (estimate)'}</td><td></td><td class="num">${aed(x.costAed)}</td><td></td></tr>`
         : `<tr><td>${esc(x.date)}</td><td>Acquired by Tarahum</td><td></td><td></td><td class="num">${x.purchasePriceAed != null ? aed(x.purchasePriceAed) : ''}</td><td></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Nothing yet. Upload the vehicle\'s documents to build its history.</td></tr>'}</tbody></table></div></div>`;
   const recById = Object.fromEntries(r.timeline.filter((x) => x.type === 'record').map((x) => [x.id, x]));
-  $('#saveReg').onclick = async () => { try { await api(`/api/fleet/vehicles/${id}/register`, { method: 'PUT', body: readForm($('#reg')) }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); } };
+  $('#saveReg').onclick = async () => { try { const f = readForm($('#reg')); f.oilEdited = (f.oilNextKm ?? null) !== (v.oilNextKm ?? null); await api(`/api/fleet/vehicles/${id}/register`, { method: 'PUT', body: f }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); } };
   const vrep = (lang) => docView({ title: tr('Vehicle report'), langs: true, lang,
     view: (l) => ({ url: `/api/fleet/vehicles/${id}/report?lang=${l}` }),
     pdf: async (l) => ({ blob: await pdfOr(() => fetchBlob(`/api/fleet/vehicles/${id}/report?lang=${l}&format=pdf`), () => fetchBlob(`/api/fleet/vehicles/${id}/report?lang=${l}`)), name: `Vehicle report ${r.vehicle?.plateNo || ''} ${l.toUpperCase()}.pdf` }),
@@ -1469,7 +1472,7 @@ async function fleetRequests(box, q) {
       <label class="small muted">${tr('From')} <input type="date" id="rFrom" value="${S.from}"></label>
       <label class="small muted">${tr('To')} <input type="date" id="rTo" value="${S.to}"></label>
       <select id="rDrv"><option value="">${tr('All drivers')}</option>${drivers.map((d) => opt(d.id, d.fullName, S.drv)).join('')}</select>
-      <div class="spacer"></div><button id="bestOrd">${tr('Best order for a day')}</button><button id="tpl">${tr('Excel template')}</button><button id="upload">${tr('Upload Excel')}</button><input type="file" id="xl" accept=".xlsx,.csv" hidden>
+      <div class="spacer"></div><button id="nearBtn">💡 ${tr('Nearby donors')}</button><button id="bestOrd">${tr('Best order for a day')}</button><button id="tpl">${tr('Excel template')}</button><button id="upload">${tr('Upload Excel')}</button><input type="file" id="xl" accept=".xlsx,.csv" hidden>
       <button class="primary" id="addJob">+ ${tr('Add donor')}</button></div></div>
     <div class="sel-bar" id="selBar" hidden><b id="selN">0</b> ${tr('selected')}
       <select id="bDrv"><option value="">${tr('Keep driver')}</option><option value="none">${tr('— not assigned —')}</option>${drivers.map((d) => opt(d.id, d.fullName)).join('')}</select>
@@ -1676,6 +1679,8 @@ async function fleetRequests(box, q) {
   $('#rDrv', box).onchange = (e) => { S.drv = e.target.value; S.page = 1; load(); };
   $('#addJob', box).onclick = () => jobEditor(null, drivers, () => { S.group = 'new'; load(); });
   $('#bestOrd', box).onclick = () => bestOrderDialog();   // v0.15
+  $('#nearBtn', box).onclick = () => nearbyDialog(null, () => load(true));   // v0.17.3
+  if (q.get('near')) setTimeout(() => nearbyDialog(q.get('near'), () => load(true)), 300);
   $('#tpl', box).onclick = () => {
     const csv = '\ufeffDate,Driver,Donor,Mobile,Address / Area,Map link,Items,Note,Order\n' + `${dubaiToday()},Yousif,Donor name,0501234567,"Al Barsha, Dubai",25.11,55.20,"Sofa, 2 cupboards",Call before arriving,1\n`;
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'Tarahum donors template.csv'; a.click();

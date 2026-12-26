@@ -47,6 +47,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
                 v.OdometerDigitCount, v.OdometerDisplayType, v.LastOdometerKm, v.IsActive,
                 acquiredDate = v.AcquiredDate?.ToString("yyyy-MM-dd"), v.PurchasePriceAed, registrationExpiry = v.RegistrationExpiry?.ToString("yyyy-MM-dd"),
                 insuranceExpiry = v.InsuranceExpiry?.ToString("yyyy-MM-dd"), v.ServiceIntervalKm, v.ServiceIntervalMonths,
+                v.OilLastKm, oilLastDate = v.OilLastDate?.ToString("yyyy-MM-dd"), v.OilNextKm, oilNextDate = v.OilNextDate?.ToString("yyyy-MM-dd"), v.OilNextSource,
                 nextServiceDate = v.NextServiceDate?.ToString("yyyy-MM-dd"), v.NextServiceKm,
                 v.MarketValueLowAed, v.MarketValueHighAed, v.MarketValueUtc, v.MarketValueNote,
             },
@@ -59,7 +60,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
 
     public record RegisterUpdate(string? Make, string? Model, int? Year, string? Status, string? PetrolGrade, double? OfficialLPer100Km,
         string? AcquiredDate, decimal? PurchasePriceAed, string? RegistrationExpiry, string? InsuranceExpiry, int? ServiceIntervalKm,
-        int? ServiceIntervalMonths, string? NextServiceDate, double? NextServiceKm);
+        int? ServiceIntervalMonths, string? NextServiceDate, double? NextServiceKm, double? OilNextKm = null, bool? OilEdited = null);
 
     /// <summary>The register details of a vehicle (point 22); the basic fields stay in PUT vehicles/{id}.</summary>
     [HttpPut("vehicles/{id:guid}/register")]
@@ -79,6 +80,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         v.RegistrationExpiry = D(r.RegistrationExpiry); v.InsuranceExpiry = D(r.InsuranceExpiry);
         v.ServiceIntervalKm = r.ServiceIntervalKm is > 0 ? r.ServiceIntervalKm : null; v.ServiceIntervalMonths = r.ServiceIntervalMonths is > 0 ? r.ServiceIntervalMonths : null;
         v.NextServiceDate = D(r.NextServiceDate); v.NextServiceKm = r.NextServiceKm;
+        if (r.OilEdited == true && r.OilNextKm != v.OilNextKm) { v.OilNextKm = r.OilNextKm is > 0 ? r.OilNextKm : null; v.OilNextSource = "entered by hand"; }   // v0.17.3
         v.IsActive = v.Status != FleetVehicleStatus.OffRoad || v.IsActive;
         v.UpdatedUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
@@ -100,9 +102,24 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         if (Apply(rec, r) is string err) return BadRequest(new { message = err });
         db.FleetVehicleRecords.Add(rec);
         FleetVehicleService.ApplyRecord(v, rec);
+        await OilAsync(v, rec, ct);   // v0.17.3
         audit.Log(me.Id, "FleetRecordAdded", nameof(FleetVehicleRecord), rec.Id, $"{v.PlateNo}: {rec.Kind} {rec.Title}");
         await db.SaveChangesAsync(ct);
         return Ok(new { rec.Id });
+    }
+
+    /// <summary>v0.17.3: a service record that mentions the oil sets the next oil change (km on the bill, else as last time / 5,000 km).</summary>
+    private async Task OilAsync(FleetVehicle v, FleetVehicleRecord rec, CancellationToken ct)
+    {
+        var text = $"{rec.Title} {rec.Details}".ToLowerInvariant();
+        AiService.BillRead? read = null;
+        if (rec.AiJson is not null) try { read = System.Text.Json.JsonSerializer.Deserialize<AiService.BillRead>(rec.AiJson); } catch { }
+        var oil = read?.OilChange == true || (rec.Kind == VehicleRecordKind.Service && (text.Contains("oil") || text.Contains("زيت")));
+        if (!oil) return;
+        read = (read ?? new AiService.BillRead(null, null, null, null, null, rec.OdometerKm, null, null, null, null, null, new())) with { OilChange = true };
+        var prev = await db.FleetVehicleRecords.AsNoTracking().Where(x => x.VehicleId == rec.VehicleId && x.Id != rec.Id && x.Confirmed && x.OdometerKm != null && x.Date <= rec.Date
+            && (x.Kind == VehicleRecordKind.Service || (x.AiJson != null && x.AiJson.Contains("\"OilChange\":true")))).OrderByDescending(x => x.Date).Select(x => x.OdometerKm).FirstOrDefaultAsync(ct);
+        FleetVehicleService.ApplyOil(v, rec, read, prev);
     }
 
     [HttpPut("records/{id:guid}")]
@@ -116,6 +133,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         rec.UpdatedUtc = DateTime.UtcNow;
         var v = await db.FleetVehicles.FirstAsync(x => x.Id == rec.VehicleId, ct);
         FleetVehicleService.ApplyRecord(v, rec);
+        await OilAsync(v, rec, ct);   // v0.17.3
         audit.Log(me.Id, "FleetRecordEdited", nameof(FleetVehicleRecord), rec.Id, $"{v.PlateNo}: {rec.Kind} {rec.Title}");
         await db.SaveChangesAsync(ct);
         return NoContent();

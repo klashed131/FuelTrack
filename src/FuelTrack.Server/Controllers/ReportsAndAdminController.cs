@@ -516,7 +516,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         .OrderBy(e => e.FullName)
         .Select(e => new
         {
-            e.Id, e.EmployeeNo, e.FullName, e.Email, e.Phone, e.Department, e.JobTitle, e.Role, e.IsSuperUser, e.ManagerId, e.IsDriver, e.IsActive, e.NoCarForWork, FleetRole = e.FleetRole.ToString(), e.IsVehicleInspector,
+            e.Id, e.EmployeeNo, e.FullName, e.Email, e.Phone, e.Department, e.JobTitle, e.Role, e.IsSuperUser, e.ManagerId, e.IsDriver, e.IsActive, e.NoCarForWork, FleetRole = e.FleetRole.ToString(), e.IsVehicleInspector, licenceExpiry = e.LicenceExpiry == null ? null : e.LicenceExpiry.Value.ToString("yyyy-MM-dd"),
             Signed = db.AgreementSignatures.Any(s => s.EmployeeId == e.Id),
             LockedUntilUtc = e.LockedUntilUtc > DateTime.UtcNow ? e.LockedUntilUtc : null, e.LocationConsentUtc,
             Vehicles = e.Vehicles.Count(v => v.IsActive),
@@ -700,6 +700,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         if (r.NoCarForWork is bool nc) e.NoCarForWork = nc;
         if (r.FleetRole is FleetRole fr) e.FleetRole = fr;
         if (r.IsVehicleInspector is bool vi) e.IsVehicleInspector = vi;   // v0.16.1
+        if (r.LicenceExpiry is not null) e.LicenceExpiry = DateOnly.TryParse(r.LicenceExpiry, out var le) ? le : null;   // v0.17.3
         e.UpdatedUtc = DateTime.UtcNow;
     }
 

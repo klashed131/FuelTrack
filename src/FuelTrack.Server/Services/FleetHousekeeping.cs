@@ -46,17 +46,8 @@ public class FleetHousekeeping(IServiceScopeFactory scopes, ILogger<FleetHouseke
 
         // 1. Reminders: once per item and due date, to admins and fleet supervisors
         var supervisors = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => e.Id).ToListAsync(ct);
-        foreach (var r in await vehicles.RenewalsAsync(30, ct))
-        {
-            var key = $"fleet-reminder:{r.VehicleId}:{r.What}:{r.Due?.ToString("yyyy-MM-dd") ?? r.DueKm?.ToString("0")}";
-            if (await db.AppSettings.AnyAsync(s => s.Key == key, ct)) continue;
-            var when = r.Due is DateOnly d ? (r.Overdue ? $"was due on {d:dd MMM yyyy}" : $"is due on {d:dd MMM yyyy}") : $"is due at {r.DueKm:N0} km";
-            var title = $"{r.PlateNo}: {r.What} {(r.Overdue ? "overdue" : "due soon")}";
-            var body = $"{r.What} for {r.PlateNo} {when}.";
-            audit.Notify(null, UserRole.Admin, title, body, "#/fleetvehicle/" + r.VehicleId);
-            foreach (var s in supervisors) audit.Notify(s, null, title, body, "#/fleetvehicle/" + r.VehicleId);
-            db.AppSettings.Add(new AppSetting { Key = key, Value = DateTime.UtcNow.ToString("o") });
-        }
+        // v0.17.3: renewals and services are now on the supervisors' to-do list (SupervisorTodo), reminded until done
+        _ = supervisors; _ = vehicles;
         await db.SaveChangesAsync(ct);
 
         // 2. Item and outcome photos older than 3 years

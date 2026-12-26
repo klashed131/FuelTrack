@@ -110,6 +110,9 @@ class MorePage extends StatelessWidget {
         ],
         if (FleetService.I.office && !office)
           item(Icons.local_shipping_outlined, 'Fleet', 'Live vehicles, donors and daily logs', const PortalPage(route: 'fleet', title: 'Fleet')),
+        // v0.17.3: the supervisors' to-do list (documents, oil change, ENOC statement, fines, planning tomorrow)
+        if (office || FleetService.I.office)
+          item(Icons.checklist_rtl_outlined, 'To-do', 'Renewals, oil change, ENOC statement, fines, planning', const PortalPage(route: 'todo', title: 'To-do')),
         // v0.16.1: vehicle care (bills, inspections, weekly checklist) for office staff and vehicle inspectors
         if (office || FleetService.I.office || AppState.I.me?['isVehicleInspector'] == true)
           item(Icons.build_circle_outlined, 'Vehicle care', 'Bills, costs, weekly inspections and checklist', const PortalPage(route: 'care', title: 'Vehicle care')),

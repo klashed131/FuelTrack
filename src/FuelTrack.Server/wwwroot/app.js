@@ -756,6 +756,7 @@ async function toggleNotifications() {
     if (link.startsWith('/topups')) location.hash = '#/topups?open=' + (link.split('/')[2] || '');
     else if (link.startsWith('fleet:day:')) location.hash = '#/fleet?t=drivers&day=' + link.slice(10);   // v0.15.7
     else if (link.startsWith('fleet:')) location.hash = '#/fleet';
+    else if (link === '#/todo' || link === 'todo') location.hash = '#/fleet?t=todo';   // v0.17.3
     else if (link.startsWith('care:inspection:')) location.hash = '#/care?ins=' + link.slice(16);   // v0.16.5
     else if (link.startsWith('care:')) location.hash = '#/care';
     else if (link) location.hash = '#' + link;
@@ -1583,6 +1584,7 @@ async function pageEmployees(el, _id, q) {
       <label class="check full"><input type="checkbox" name="isDriver" ${e.isDriver ? 'checked' : ''}> Uses the app / drives for work</label>
       <label class="check full"><input type="checkbox" name="noCarForWork" ${e.noCarForWork ? 'checked' : ''}> Does not use own car for Tarahum work (no car registration needed)</label>
       ${isDev() ? `<label class="check full"><input type="checkbox" name="isSuperUser" ${e.isSuperUser ? 'checked' : ''}> Super user (developer access: settings, branding, system) — keeps the role above for approvals</label>` : ''}
+      ${field(tr('Driving licence valid until'), `<input type="date" name="licenceExpiry" value="${e.licenceExpiry || ''}">`)}
       <label class="check full"><input type="checkbox" name="isVehicleInspector" ${e.isVehicleInspector ? 'checked' : ''}> ${tr('Vehicle inspector (weekly inspections and checklist)')}</label>
       <label class="check full"><input type="checkbox" name="isActive" ${e.isActive ? 'checked' : ''}> Active</label></div>
       ${isAdmin() ? '' : '<div class="notice warn" style="margin-top:14px">Only the Admin account can change employee details. Sign in as admin to edit.</div>'}`,

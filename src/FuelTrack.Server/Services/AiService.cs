@@ -583,13 +583,15 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     // ================================================================== v0.16.1: vehicle bills, inspections, advice
     public record BillLine(string Description, string Category, decimal? AmountAed);
     public record BillRead(string? PlateNo, string? ChassisNo, string? Date, string? Supplier, string? InvoiceNo, double? OdometerKm, decimal? TotalAed,
-        string? Kind, string? Title, string? Notes, string? ExpiryDate, List<BillLine> Lines);
+        string? Kind, string? Title, string? Notes, string? ExpiryDate, List<BillLine> Lines,
+        bool OilChange = false, double? NextServiceKm = null, string? NextServiceDate = null);   // v0.17.3
     private static readonly Dictionary<string, JsonElement> BillSchema = Schema("""
-        {"type":"object","additionalProperties":false,"required":["plateNo","chassisNo","date","supplier","invoiceNo","odometerKm","totalAed","kind","title","notes","expiryDate","lines"],
+        {"type":"object","additionalProperties":false,"required":["plateNo","chassisNo","date","supplier","invoiceNo","odometerKm","totalAed","kind","title","notes","expiryDate","lines","oilChange","nextServiceKm","nextServiceDate"],
          "properties":{"plateNo":{"type":["string","null"]},"chassisNo":{"type":["string","null"]},"date":{"type":["string","null"]},"supplier":{"type":["string","null"]},
            "invoiceNo":{"type":["string","null"]},"odometerKm":{"type":["number","null"]},"totalAed":{"type":["number","null"]},
            "kind":{"type":"string","enum":["Service","Repair","Registration","Insurance","Permit","Purchase","Fine","Tyres","Accident","Other"]},
            "title":{"type":"string"},"notes":{"type":["string","null"]},"expiryDate":{"type":["string","null"]},
+           "oilChange":{"type":"boolean"},"nextServiceKm":{"type":["number","null"]},"nextServiceDate":{"type":["string","null"]},
            "lines":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["description","category","amountAed"],
              "properties":{"description":{"type":"string"},"category":{"type":"string","enum":["parts","labour","tyres","battery","oil","ac","body","electrical","brakes","engine","fine","insurance","registration","cleaning","other"]},
                "amountAed":{"type":["number","null"]}}}}}}
@@ -611,6 +613,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
               Insurance, Permit, Fine, Purchase, Other
             - title: a short English title (e.g. "Brake pads and discs, front"); notes: anything important the workshop wrote
               (recommendations, faults found, warranty)
+            - oilChange: true if the engine oil was changed on this bill (engine oil / oil filter / oil service)
+            - nextServiceKm: the km for the NEXT oil change or service if the bill or service sticker says so (e.g. "next service
+              at 125,000 km", "next oil change 5,000 km" -> add it to odometerKm when it is an interval, not a reading); null if not
+              written. nextServiceDate: the next service date if written (YYYY-MM-DD), else null
             Do not guess numbers that are not on the document. Return only the JSON.
             {(text is null ? "" : "\nDOCUMENT TEXT:\n" + (text.Length > 30000 ? text[..30000] : text))}
             """;
@@ -628,7 +634,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             ? la.EnumerateArray().Select(x => new BillLine(Str(x, "description") ?? "", Str(x, "category") ?? "other", Dec(x, "amountAed"))).ToList() : new List<BillLine>();
         return new BillRead(Str(j, "plateNo"), Str(j, "chassisNo"), Str(j, "date"), Str(j, "supplier"), Str(j, "invoiceNo"),
             j.TryGetProperty("odometerKm", out var o) && o.ValueKind == JsonValueKind.Number ? o.GetDouble() : null, Dec(j, "totalAed"),
-            Str(j, "kind"), Str(j, "title"), Str(j, "notes"), Str(j, "expiryDate"), lines);
+            Str(j, "kind"), Str(j, "title"), Str(j, "notes"), Str(j, "expiryDate"), lines,
+            j.TryGetProperty("oilChange", out var oc) && oc.ValueKind == JsonValueKind.True || lines.Any(l => l.Category == "oil"),
+            j.TryGetProperty("nextServiceKm", out var nk) && nk.ValueKind == JsonValueKind.Number ? nk.GetDouble() : null, Str(j, "nextServiceDate"));
     }
 
     public record Damage(string Type, string Where, string Severity, bool IsNew, string Zone = "other");

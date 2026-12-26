@@ -69,7 +69,8 @@ builder.Services.AddHostedService<SpeedLimitFiller>();
 builder.Services.AddHostedService<LoadingEffortFiller>();
 builder.Services.AddHostedService<FuelTrack.Server.Controllers.VehicleCareReminder>();
 builder.Services.AddHostedService<FuelTrack.Server.Services.Vehicle3DMaker>();   // v0.16.6
-builder.Services.AddHostedService<FuelTrack.Server.Services.TripRecalculator>();   // v0.17.1   // v0.16.1   // v0.15.8   // v0.15.1: previews for older photos
+builder.Services.AddHostedService<FuelTrack.Server.Services.TripRecalculator>();   // v0.17.1
+builder.Services.AddHostedService<FuelTrack.Server.Services.SupervisorTodo>();   // v0.17.3   // v0.16.1   // v0.15.8   // v0.15.1: previews for older photos
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PushService>());
 builder.Services.AddHttpClient("push");
 builder.Services.AddHostedService<HealthMonitor>();   // v0.15

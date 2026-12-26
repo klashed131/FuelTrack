@@ -1,0 +1,173 @@
+// v0.17.3 (agreed with Faraz Moula, 26 Dec 2026): the fleet supervisors' to-do list. Items are made by the system:
+//  - vehicle documents (registration, insurance, permits) and drivers' licences running out (30 days before)
+//  - service (date or km) and oil change (the km read from the workshop bill) coming up
+//  - the monthly ENOC VIP statement (last month's, by the 5th)
+//  - the weekly fines and Salik check (RTA / Dubai Police), by Wednesday
+//  - planning tomorrow's donors (by 3 pm; the admin is told at 5 pm)
+// Each item is reminded 30, 7 and 1 day before and every day once overdue, closes by itself when the upload or record is
+// made, and the admin is told when it is 3 days overdue. (c) 2026 Faraz Moula. All rights reserved.
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Services;
+
+public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo> log) : BackgroundService
+{
+    public static DateTime DubaiNow => DateTime.UtcNow.AddHours(4);
+    public static DateOnly Today => DateOnly.FromDateTime(DubaiNow);
+    public static bool WorkDay(DateOnly d) => d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
+    public static DateOnly NextWorkDay(DateOnly d) { var x = d.AddDays(1); while (!WorkDay(x)) x = x.AddDays(1); return x; }
+
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        await Task.Delay(TimeSpan.FromMinutes(1), stop);
+        while (!stop.IsCancellationRequested)
+        {
+            try { await RefreshAsync(scopes, stop); }
+            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogWarning(ex, "Supervisor to-do"); }
+            await Task.Delay(TimeSpan.FromMinutes(15), stop);
+        }
+    }
+
+    record Want(string Key, string Kind, string Title, string Body, string Link, Guid? VehicleId = null, Guid? EmployeeId = null, DateOnly? Due = null, double? DueKm = null, double? NowKm = null);
+
+    /// <summary>Makes, updates, closes and reminds the to-do items. Also run straight after an upload (so it closes at once).</summary>
+    public static async Task RefreshAsync(IServiceScopeFactory scopes, CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var vehicles = scope.ServiceProvider.GetRequiredService<FleetVehicleService>();
+        var audit = scope.ServiceProvider.GetRequiredService<AuditService>();
+        var today = Today; var now = DubaiNow;
+        var want = new List<Want>();
+
+        // 1. documents and service (the existing renewals list, 30 days ahead)
+        foreach (var r in await vehicles.RenewalsAsync(30, ct))
+        {
+            var isService = r.What == "Service";
+            var key = $"{(isService ? "svc" : "doc")}:{r.VehicleId}:{r.What}:{r.Due?.ToString("yyyy-MM-dd") ?? r.DueKm?.ToString("0")}";
+            var what = r.What == "Registration" ? "Registration (Mulkiya)" : r.What;
+            var when = r.Due is DateOnly d ? (d < today ? $"ran out on {d:dd MMM yyyy}" : $"runs out on {d:dd MMM yyyy}") : $"is due at {r.DueKm:N0} km";
+            if (isService) when = r.Due is DateOnly d2 ? $"is due on {d2:dd MMM yyyy}" : $"is due at {r.DueKm:N0} km";
+            var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == r.VehicleId, ct);
+            want.Add(new Want(key, isService ? "Service" : "Document", $"{r.PlateNo}: {what}", $"{what} for {r.PlateNo} {when}. " +
+                (isService ? "Book the service and upload the workshop bill in Vehicle care." : "Renew it and upload the new paper in Vehicle care (Bills)."),
+                "#/care", r.VehicleId, null, r.Due, r.DueKm, v?.LastOdometerKm));
+        }
+        // 2. oil change (km read from the bill)
+        foreach (var v in await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive && (v.OilNextKm != null || v.OilNextDate != null)).ToListAsync(ct))
+        {
+            var byKm = v.OilNextKm is double nk && v.LastOdometerKm is double lk && lk >= nk - 500;
+            var byDate = v.OilNextDate is DateOnly nd && nd <= today.AddDays(14);
+            if (!byKm && !byDate) continue;
+            var key = $"oil:{v.Id}:{v.OilNextKm?.ToString("0") ?? v.OilNextDate?.ToString("yyyy-MM-dd")}";
+            var left = v.OilNextKm is double n2 && v.LastOdometerKm is double l2 ? n2 - l2 : (double?)null;
+            want.Add(new Want(key, "Oil", $"{v.PlateNo}: oil change", $"Oil change for {v.PlateNo} " +
+                (left is double kmLeft ? (kmLeft <= 0 ? $"is {-kmLeft:N0} km overdue (due at {v.OilNextKm:N0} km, now {v.LastOdometerKm:N0} km)." : $"is due in {kmLeft:N0} km (at {v.OilNextKm:N0} km).") : $"is due on {v.OilNextDate:dd MMM yyyy}.") +
+                $" Taken from: {v.OilNextSource ?? "the last bill"}. Upload the workshop bill in Vehicle care afterwards.", "#/care", v.Id, null, v.OilNextDate, v.OilNextKm, v.LastOdometerKm));
+        }
+        // 3. drivers' licences
+        foreach (var e in await db.Employees.AsNoTracking().Where(e => e.IsActive && e.LicenceExpiry != null && e.LicenceExpiry <= today.AddDays(30)).ToListAsync(ct))
+            want.Add(new Want($"lic:{e.Id}:{e.LicenceExpiry:yyyy-MM-dd}", "Licence", $"{e.FullName}: driving licence", $"{e.FullName}'s driving licence " +
+                (e.LicenceExpiry < today ? $"ran out on {e.LicenceExpiry:dd MMM yyyy}" : $"runs out on {e.LicenceExpiry:dd MMM yyyy}") + ". Ask for the renewed licence and update the date on the employee.", "#/employees", null, e.Id, e.LicenceExpiry));
+        // 4. ENOC statement: last month's, from the 1st, due the 5th
+        var lastMonth = new DateOnly(today.Year, today.Month, 1).AddMonths(-1);
+        want.Add(new Want($"enoc:{lastMonth:yyyy-MM}", "Enoc", $"ENOC statement for {lastMonth:MMMM yyyy}", $"Upload the ENOC VIP statement for {lastMonth:MMMM yyyy} (Fleet > Vehicles & costs > Upload ENOC VIP statement). It checks every fill against the trips.",
+            "#/fleet?t=vehicles", Due: new DateOnly(today.Year, today.Month, 5)));
+        // 5. fines and Salik: each week, by Wednesday
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        want.Add(new Want($"fines:{monday:yyyy-MM-dd}", "Fines", $"Fines and Salik check (week of {monday:dd MMM})", "Check RTA and Dubai Police fines and Salik for all Tarahum vehicles. Upload any fine (Fleet > Drivers > Fines); if there is nothing new, tick \"Checked, nothing new\".",
+            "#/fleet?t=drivers&v=fines", Due: monday.AddDays(2)));
+        // 6. plan the next working day's donors, from 3 pm
+        if (WorkDay(today) && now.Hour >= 15)
+        {
+            var next = NextWorkDay(today);
+            want.Add(new Want($"plan:{next:yyyy-MM-dd}", "Plan", $"Plan the donors for {next:dddd d MMM}", $"No donors are planned for {next:dddd d MMM} yet. Plan the day; Nearby donors suggests donors close to the route.",
+                $"#/fleet?t=schedule&near={next:yyyy-MM-dd}", Due: today));
+        }
+
+        var keys = want.Select(w => w.Key).ToList();
+        var existing = await db.SupervisorTasks.Where(t => keys.Contains(t.Key) || !t.Done).ToListAsync(ct);
+        foreach (var w in want)
+        {
+            var t = existing.FirstOrDefault(x => x.Key == w.Key);
+            if (t is null)
+            {
+                t = new SupervisorTask { Key = w.Key, Kind = w.Kind };
+                db.SupervisorTasks.Add(t); existing.Add(t);
+            }
+            if (t.Done) continue;
+            t.Title = w.Title; t.Body = w.Body; t.Link = w.Link; t.VehicleId = w.VehicleId; t.EmployeeId = w.EmployeeId; t.DueDate = w.Due; t.DueKm = w.DueKm; t.NowKm = w.NowKm;
+        }
+        await db.SaveChangesAsync(ct);
+
+        // close what is done (by itself)
+        foreach (var t in existing.Where(t => !t.Done))
+        {
+            string? why = null;
+            switch (t.Kind)
+            {
+                case "Document" or "Service" or "Licence" or "Oil":
+                    if (!keys.Contains(t.Key)) why = t.Kind switch { "Licence" => "New licence date entered", "Oil" => "Oil change bill uploaded", "Service" => "Service bill uploaded", _ => "Renewed: new paper uploaded" };
+                    break;
+                case "Enoc":
+                    var m = DateOnly.ParseExact(t.Key[5..] + "-01", "yyyy-MM-dd");
+                    var from = m.ToDateTime(TimeOnly.MinValue).AddHours(-4); var to = m.AddMonths(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
+                    if (await db.FleetFuelFills.AnyAsync(f => f.Utc >= to.AddDays(-4) && f.Utc < to, ct)) why = "ENOC statement uploaded";
+                    break;
+                case "Fines":
+                    var wk = DateOnly.ParseExact(t.Key[6..], "yyyy-MM-dd").ToDateTime(TimeOnly.MinValue).AddHours(-4);
+                    if (await db.FleetFines.AnyAsync(f => f.CreatedUtc >= wk, ct)) why = "Fines uploaded this week";
+                    break;
+                case "Plan":
+                    var day = DateOnly.ParseExact(t.Key[5..], "yyyy-MM-dd");
+                    if (await db.FleetJobs.AnyAsync(j => j.Date == day && j.Status != FleetJobStatus.Cancelled, ct)) why = "Donors planned";
+                    else if (day <= today) why = "Day passed";
+                    break;
+            }
+            if (why is not null) { t.Done = true; t.DoneUtc = DateTime.UtcNow; t.DoneNote = why; t.UpdatedUtc = DateTime.UtcNow; }
+        }
+        await db.SaveChangesAsync(ct);
+
+        // reminders: 30, 7, 1 day before, on the day and every day overdue; the admin at 3 days overdue (planning: at 5 pm)
+        var sups = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => e.Id).ToListAsync(ct);
+        foreach (var t in existing.Where(t => !t.Done))
+        {
+            var stages = (t.RemindedStages ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+            string? stage = null; var overdueDays = 0;
+            var kmOver = t.DueKm is double dk && t.NowKm is double nk2 && nk2 >= dk;
+            if (t.DueDate is DateOnly due && !(t.Kind is "Oil" or "Service" && t.DueKm is not null))
+            {
+                var left = due.DayNumber - today.DayNumber;
+                overdueDays = Math.Max(0, -left);
+                stage = left < 0 ? "od:" + today.ToString("yyyy-MM-dd") : left == 0 ? "0" : left <= 1 ? "1" : left <= 7 ? "7" : left <= 30 ? "30" : null;
+                if (t.Kind == "Plan") stage = "plan";
+            }
+            else if (t.DueKm is not null)
+            {
+                var first = stages.FirstOrDefault(x => x.StartsWith("kmdue@"));
+                if (kmOver && first is null) { first = "kmdue@" + today.ToString("yyyy-MM-dd"); stages.Add(first); }
+                overdueDays = first is null ? 0 : today.DayNumber - DateOnly.ParseExact(first[6..], "yyyy-MM-dd").DayNumber;
+                stage = kmOver ? "od:" + today.ToString("yyyy-MM-dd") : "soon";
+            }
+            if (stage is not null && !stages.Contains(stage))
+            {
+                if (!(stage.StartsWith("od:") && now.Hour < 8))   // overdue reminders from 8 am
+                {
+                    foreach (var s in sups) audit.Notify(s, null, "To-do: " + t.Title, t.Body ?? t.Title, "#/todo");
+                    if (sups.Count == 0) audit.Notify(null, UserRole.Admin, "To-do: " + t.Title, t.Body ?? t.Title, "#/todo");
+                    stages.Add(stage);
+                }
+            }
+            var escalate = t.Kind == "Plan" ? now.Hour >= 17 : overdueDays >= 3;
+            if (escalate && t.EscalatedUtc is null)
+            {
+                audit.Notify(null, UserRole.Admin, (t.Kind == "Plan" ? "Not planned yet: " : "Overdue 3 days: ") + t.Title, t.Body ?? t.Title, "#/todo");
+                t.EscalatedUtc = DateTime.UtcNow;
+            }
+            t.RemindedStages = string.Join(",", stages);
+        }
+        await db.SaveChangesAsync(ct);
+    }
+}

@@ -15,6 +15,8 @@ public class Employee : Entity
 {
     /// <summary>v0.16.1: may do vehicle inspections and the weekly checklist (supervisors always may).</summary>
     public bool IsVehicleInspector { get; set; }
+    /// <summary>v0.17.3: driving licence valid until (reminder on the supervisor's to-do list).</summary>
+    public DateOnly? LicenceExpiry { get; set; }
     public string EmployeeNo { get; set; } = "";
     public string FullName { get; set; } = "";
     public string? Email { get; set; }
@@ -562,6 +564,12 @@ public class FleetVehicle : Entity
     public decimal? PurchasePriceAed { get; set; }
     public DateOnly? RegistrationExpiry { get; set; }
     public DateOnly? InsuranceExpiry { get; set; }
+    // v0.17.3 (agreed 26 Dec 2026): oil change read from the workshop bills (the km written on the bill or sticker)
+    public double? OilLastKm { get; set; }
+    public DateOnly? OilLastDate { get; set; }
+    public double? OilNextKm { get; set; }
+    public DateOnly? OilNextDate { get; set; }
+    public string? OilNextSource { get; set; }
     public int? ServiceIntervalKm { get; set; }
     public int? ServiceIntervalMonths { get; set; }
     public DateOnly? NextServiceDate { get; set; }
@@ -1110,4 +1118,29 @@ public class VehicleCheck : Entity
     public string ItemsJson { get; set; } = "[]";   // [{key, label, ok, note, photo, fixedUtc, fixedById}]
     public string? CorrectiveAction { get; set; }
     public int OpenIssues { get; set; }
+}
+
+
+/// <summary>v0.17.3 (agreed with Faraz Moula, 26 Dec 2026): one item on the fleet supervisors' to-do list (documents running out,
+/// oil change and service, the monthly ENOC statement, the weekly fines and Salik check, planning tomorrow). It is reminded
+/// 30, 7 and 1 day before and every day once overdue, closes by itself when the upload or record is made, and the admin is
+/// told when it is 3 days overdue.</summary>
+public class SupervisorTask : Entity
+{
+    public string Key { get; set; } = "";
+    public string Kind { get; set; } = "";          // Document | Licence | Oil | Service | Enoc | Fines | Plan
+    public string Title { get; set; } = "";
+    public string? Body { get; set; }
+    public string? Link { get; set; }
+    public Guid? VehicleId { get; set; }
+    public Guid? EmployeeId { get; set; }
+    public DateOnly? DueDate { get; set; }
+    public double? DueKm { get; set; }
+    public double? NowKm { get; set; }
+    public bool Done { get; set; }
+    public DateTime? DoneUtc { get; set; }
+    public Guid? DoneById { get; set; }
+    public string? DoneNote { get; set; }
+    public string? RemindedStages { get; set; }     // e.g. "30,7,1,od:2026-12-27"
+    public DateTime? EscalatedUtc { get; set; }
 }
