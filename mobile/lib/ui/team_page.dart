@@ -360,6 +360,19 @@ class _ServerTripPageState extends State<ServerTripPage> {
           Text('${start == null ? '' : DateFormat('d MMM, HH:mm').format(start)} – ${end == null ? '' : DateFormat.Hm().format(end)}'
               '${t['purpose'] == null ? '' : ' · ${t['purpose']}'}', style: const TextStyle(color: Brand.ink2)),
         ])),
+        // v0.17.6: why a finished trip has no km yet (what the server received), so it is never a mystery
+        if (d['noKm'] != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: Brand.warn.withOpacity(.08), borderRadius: BorderRadius.circular(14), border: Border.all(color: Brand.warn.withOpacity(.35))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Why there are no km yet', style: TextStyle(fontWeight: FontWeight.w800, color: Brand.warn)),
+              const SizedBox(height: 4),
+              Text('${d['noKm']}', style: const TextStyle(fontSize: 13, height: 1.4)),
+            ]),
+          ),
+        ],
         const SizedBox(height: 10),
         Row(children: [
           Expanded(child: _fig('${km1(t['finalDistanceKm'] as num?)} km', 'Distance')),

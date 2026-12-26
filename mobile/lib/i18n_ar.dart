@@ -984,6 +984,7 @@ const arDict = <String, String>{
   "measured": "مقاس",
   "Review": "مراجعة",
   "Odometer km − recorded work trips = personal km. Personal km × the car's fuel rate − own fuel − paid back (+ last month's balance) = what is owed.": "كم العداد − رحلات العمل المسجلة = الكم الشخصي. الكم الشخصي × معدل وقود السيارة − الوقود الخاص − المسدد (+ رصيد الشهر الماضي) = المستحق.",
+  "Why there are no km yet": "لماذا لا توجد كيلومترات بعد",
   "Map link saved: tap Navigate. Distance shows once the location is read.": "رابط الخريطة محفوظ: اضغط على التنقل. تظهر المسافة بعد قراءة الموقع.",
   'No map location for this donor: call to get it.': 'لا يوجد موقع لهذا المتبرع: اتصل به لأخذه.',
   'Nearest next': 'الأقرب التالي',

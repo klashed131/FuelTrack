@@ -52,8 +52,9 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
     {
         // v0.14.5: a finished trip whose calculation failed at upload is worked out now, when it is opened
         var pending = await db.Trips.FirstOrDefaultAsync(x => x.Id == id && (x.Status == TripStatus.Completed || x.Status == TripStatus.AutoEnded)
-            && x.ReviewStatus != ReviewStatus.Reviewed && x.StartOdometerReadingId != null && x.EndOdometerReadingId != null
-            && (x.StartOdometerKm == null || x.EndOdometerKm == null), ct);
+            && x.ReviewStatus != ReviewStatus.Reviewed
+            && ((x.StartOdometerReadingId != null && x.EndOdometerReadingId != null && (x.StartOdometerKm == null || x.EndOdometerKm == null))
+                || (x.FinalDistanceKm == null && !x.IsManual)), ct);   // v0.17.6: a trip with no km is worked out again when opened
         string? calcError = null;
         if (pending is not null && await access.CanViewAsync(User, pending.EmployeeId))
         {
@@ -77,8 +78,24 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         var flags = await db.Flags.AsNoTracking().Where(f => f.TripId == id).OrderByDescending(f => f.Severity).ToListAsync(ct);
         var stay = (await places.StaysBeforeAsync(new[] { (t.Id, t.EmployeeId, t.StartUtc, t.StartLat, t.StartLng) }, ct)).GetValueOrDefault(t.Id);
 
+        // v0.17.6: when a finished trip still has no km, say exactly why (what the server has for it), in plain words
+        string? noKm = null;
+        if (t.FinalDistanceKm is null && t.Status is TripStatus.Completed or TripStatus.AutoEnded)
+        {
+            var good = track.Count(p => p.acc is null or <= 500);
+            var parts = new List<string>
+            {
+                $"GPS: {track.Count} points received" + (track.Count >= 2 ? $", {good} usable, distance from them {(t.GpsDistanceKm is double g ? g.ToString("0.#") + " km" : "none")}" : ""),
+                $"Odometer: start {(t.StartOdometerKm is double a1 ? a1.ToString("#,##0") : readings.Any(r => r.Kind == OdometerReadingKind.TripStart) ? "photo not read" : "no photo")}, end {(t.EndOdometerKm is double b1 ? b1.ToString("#,##0") : readings.Any(r => r.Kind == OdometerReadingKind.TripEnd) ? "photo not read" : "no photo")}",
+                $"Road route start → end: {(t.ExpectedRouteKm is double rk ? rk.ToString("0.#") + " km" : "not found")}",
+            };
+            if (calcError is not null) parts.Insert(0, "The calculation failed: " + calcError);
+            noKm = string.Join(" · ", parts);
+        }
+
         return Ok(new
         {
+            noKm,
             trip = new
             {
                 t.Id, t.EmployeeId, Employee = t.Employee?.FullName, Vehicle = new { t.Vehicle!.Id, t.Vehicle.PlateNumber, t.Vehicle.Make, t.Vehicle.Model, t.Vehicle.Year, t.Vehicle.EngineLitres, t.Vehicle.Cylinders, t.Vehicle.FuelGrade,
