@@ -80,7 +80,10 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
 
         // v0.17.6: when a finished trip still has no km, say exactly why (what the server has for it), in plain words
         string? noKm = null;
-        if (t.FinalDistanceKm is null && t.Status is TripStatus.Completed or TripStatus.AutoEnded)
+        if (t.FinalDistanceKm is null && t.Status is not (TripStatus.Completed or TripStatus.AutoEnded or TripStatus.Cancelled))
+            noKm = $"The server still has this trip as {t.Status} (running): the end of the trip has not reached the server, so nothing is calculated yet. "
+                + $"Trip end time on the server: {(t.EndUtc is DateTime eu ? eu.AddHours(4).ToString("dd MMM HH:mm") : "none")} · GPS points: {track.Count}";
+        else if (t.FinalDistanceKm is null && t.Status is TripStatus.Completed or TripStatus.AutoEnded)
         {
             var good = track.Count(p => p.acc is null or <= 500);
             var parts = new List<string>
