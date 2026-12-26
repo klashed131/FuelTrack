@@ -35,6 +35,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
                 t.GpsDistanceKm, t.OdometerDistanceKm, t.EstimatedLitres, t.EstimatedCostAed, t.MaxSpeedKmh, t.OverSpeedMinutes, t.ReviewStatus,
                 t.IsPersonal, t.StartedFromHome, t.EndedAtHome, t.AwayChoice, t.Destination, t.OfficialKm, t.PersonalKm, t.OfficialLitres, t.PersonalLitres,
                 t.OfficialCostAed, t.PersonalCostAed, t.StartLat, t.StartLng, t.AvgSpeedKmh, t.DrivingMinutes, t.IdleMinutes, t.DrivingScore,
+                t.HarshBrakeCount, t.HarshAccelCount, t.Over120Count, t.Over120Minutes, t.LongIdleCount, t.NightMinutes,
                 OpenFlags = db.Flags.Count(fl => fl.TripId == t.Id && fl.Status == FlagStatus.Open)
             }).ToListAsync(ct);
         var stays = await places.StaysBeforeAsync(items.Select(i => (i.Id, i.EmployeeId, i.StartUtc, i.StartLat, i.StartLng)).ToList(), ct);
@@ -43,6 +44,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
             i.FinalDistanceKm, i.DistanceSource, i.GpsDistanceKm, i.OdometerDistanceKm, i.EstimatedLitres, i.EstimatedCostAed, i.MaxSpeedKmh,
             i.OverSpeedMinutes, i.ReviewStatus, i.IsPersonal, i.StartedFromHome, i.EndedAtHome, i.AwayChoice, i.Destination, i.OfficialKm, i.PersonalKm,
             i.OfficialLitres, i.PersonalLitres, i.OfficialCostAed, i.PersonalCostAed, i.AvgSpeedKmh, i.DrivingMinutes, i.IdleMinutes, i.DrivingScore, i.OpenFlags,
+            i.HarshBrakeCount, i.HarshAccelCount, i.Over120Count, i.Over120Minutes, i.LongIdleCount, i.NightMinutes,   // v0.17.11: why the driving score
             StayBeforeMinutes = stays.TryGetValue(i.Id, out var st) ? st.Minutes : (double?)null, StayPlace = st?.Place }) });
     }
 

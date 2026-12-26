@@ -265,6 +265,29 @@ class _MyTripDetailState extends State<MyTripDetail> {
     }
   }
 
+  /// v0.17.11: what the driving score is made of, in plain words.
+  void _whyScore(BuildContext context, Map t) {
+    int n(String k) => (t[k] as num?)?.round() ?? 0;
+    final lines = <String>[
+      if (n('over120Count') > 0) '${tr('Over 120 km/h')}: ${n('over120Count')}× (${hm(t['over120Minutes'] as num?)})',
+      if (n('harshBrakeCount') > 0) '${tr('Harsh braking')}: ${n('harshBrakeCount')}×',
+      if (n('harshAccelCount') > 0) '${tr('Harsh acceleration')}: ${n('harshAccelCount')}×',
+      if (n('longIdleCount') > 0) '${tr('Idling over 5 minutes')}: ${n('longIdleCount')}×',
+      if (n('nightMinutes') > 0) '${tr('Driving after 10 pm')}: ${hm(t['nightMinutes'] as num?)}',
+    ];
+    showDialog(context: context, builder: (c) => AlertDialog(
+      title: Text('${tr('Driving score')}: ${(t['drivingScore'] as num).round()}/100'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Starts at 100. Points come off for speeding over 120 km/h, harsh braking or acceleration, long idling and night driving. 85+ is good, 65–84 fair, under 65 needs attention.',
+            style: TextStyle(color: Brand.ink2, fontSize: 13)),
+        const SizedBox(height: 10),
+        if (lines.isEmpty) const Text('Nothing special on this trip.')
+        else ...lines.map((l) => Padding(padding: const EdgeInsets.only(bottom: 4), child: w.Text('• $l'))),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+    ));
+  }
+
   Widget _mini(String v, String l, {Color? color}) => Expanded(child: Panel(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -310,8 +333,19 @@ class _MyTripDetailState extends State<MyTripDetail> {
             const SizedBox(width: 8),
             _mini(hm(t['idleMinutes'] as num?), 'idle'),
             const SizedBox(width: 8),
-            _mini(tr(((t['drivingScore'] as num) >= 85) ? 'Good' : ((t['drivingScore'] as num) >= 65) ? 'Fair' : 'Needs attention'), 'driving',
-                color: ((t['drivingScore'] as num) >= 85) ? Brand.ok : ((t['drivingScore'] as num) >= 65) ? Brand.warn : Brand.bad),
+            // v0.17.11: the driving score out of 100 with its word under it (no cut-off text); tap it to see why
+            Expanded(child: GestureDetector(
+              onTap: () => _whyScore(context, t),
+              child: Panel(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  w.Text('${(t['drivingScore'] as num).round()}/100', maxLines: 1, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15,
+                      color: ((t['drivingScore'] as num) >= 85) ? Brand.ok : ((t['drivingScore'] as num) >= 65) ? Brand.warn : Brand.bad)),
+                  Text(((t['drivingScore'] as num) >= 85) ? 'Good driving' : ((t['drivingScore'] as num) >= 65) ? 'Fair driving' : 'Needs attention',
+                      maxLines: 2, style: const TextStyle(color: Brand.ink2, fontSize: 11)),
+                ]),
+              ),
+            )),
           ]),
         ],
         const SizedBox(height: 20),
