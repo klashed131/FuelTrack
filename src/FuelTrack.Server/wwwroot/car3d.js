@@ -288,28 +288,37 @@ async function mountCar3D(host, shape, { onPick, onMarkTap, glbUrl } = {}) {
   const ro = new ResizeObserver(() => { const ww = host.clientWidth, hh = host.clientHeight; if (!ww || !hh) return; renderer.setSize(ww, hh); camera.aspect = ww / hh; camera.updateProjectionMatrix(); });
   ro.observe(host);
   /** Pictures of the model from four sides, for the report. */
+  // v0.17.12: pictures for the report: large (1400 × 900) and framed so the vehicle fills the picture, with the mark numbers
   const views = () => {
     const keep = camera.position.clone(), keepT = controls.target.clone(); const out = [];
-    controls.target.copy(home);
-    const d = R * 1.1, y = v.size.H * 0.9;
-    for (const [name, p] of [['front', [d, y, 0]], ['back', [-d, y, 0]], ['left', [0, y, -d]], ['right', [0, y, d]]]) {
-      camera.position.set(...p); camera.lookAt(controls.target); markGroup.children.forEach((c) => { if (c.geometry.type === 'TorusGeometry') c.lookAt(camera.position); });
+    const oldW = renderer.domElement.clientWidth, oldH = renderer.domElement.clientHeight, oldPR = renderer.getPixelRatio();
+    const W0 = 1400, H0 = 900;
+    renderer.setPixelRatio(1); renderer.setSize(W0, H0, false); camera.aspect = W0 / H0; camera.updateProjectionMatrix();
+    const tanV = Math.tan((camera.fov / 2) * Math.PI / 180), tanH = tanV * camera.aspect;
+    const { L, W, H } = v.size;
+    const target = new T.Vector3(0, H * 0.48, 0); controls.target.copy(target);
+    const dSide = Math.max((L / 2 * 1.08) / tanH, (H / 2 * 1.2) / tanV) + W / 2;
+    const dEnd = Math.max((W / 2 * 1.15) / tanH, (H / 2 * 1.2) / tanV) + L / 2;
+    const y = H * 0.62;
+    for (const [name, p] of [['front', [dEnd, y, 0]], ['back', [-dEnd, y, 0]], ['left', [0, y, -dSide]], ['right', [0, y, dSide]]]) {
+      camera.position.set(...p); camera.lookAt(target); markGroup.children.forEach((c) => { if (c.geometry.type === 'TorusGeometry') c.lookAt(camera.position); });
+      checkHidden();
       renderer.render(scene, camera);
-      // the numbers drawn on the picture too, so the PDF matches the list
-      const src = renderer.domElement, cv = document.createElement('canvas'); cv.width = src.width; cv.height = src.height;
-      const g2 = cv.getContext('2d'); g2.drawImage(src, 0, 0);
-      const k = src.width / (src.clientWidth || src.width), toCam = camera.position.clone().sub(controls.target).setY(0).normalize();
+      const src = renderer.domElement, cv = document.createElement('canvas'); cv.width = W0; cv.height = H0;
+      const g2 = cv.getContext('2d'); g2.drawImage(src, 0, 0, W0, H0);
+      const k = W0 / 700;
       for (const q of pins) {
-        mid.set(q.p.x, 0, q.p.z); if (mid.lengthSq() > 0.01 && mid.normalize().dot(toCam) < -0.25) continue;   // on the far side
+        if (q.hidden) continue;   // behind the body from this side
         tmp.copy(q.p).project(camera);
-        const x = (tmp.x + 1) / 2 * cv.width, y = (1 - tmp.y) / 2 * cv.height, r = 13 * k;
-        g2.beginPath(); g2.arc(x + 16 * k, y - 16 * k, r, 0, Math.PI * 2); g2.fillStyle = q.sev === 'major' ? '#dc2626' : q.sev === 'medium' ? '#ea580c' : '#f59e0b'; g2.fill();
+        const x = (tmp.x + 1) / 2 * W0, yy = (1 - tmp.y) / 2 * H0, r = 13 * k;
+        g2.beginPath(); g2.arc(x + 16 * k, yy - 16 * k, r, 0, Math.PI * 2); g2.fillStyle = q.sev === 'major' ? '#dc2626' : q.sev === 'medium' ? '#ea580c' : '#f59e0b'; g2.fill();
         g2.lineWidth = 2 * k; g2.strokeStyle = '#fff'; g2.stroke();
-        g2.fillStyle = '#fff'; g2.font = `bold ${15 * k}px sans-serif`; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText(String(q.n), x + 16 * k, y - 15 * k);
+        g2.fillStyle = '#fff'; g2.font = `bold ${15 * k}px sans-serif`; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText(String(q.n), x + 16 * k, yy - 15 * k);
       }
       out.push({ name, png: cv.toDataURL('image/png') });
     }
-    camera.position.copy(keep); controls.target.copy(keepT); controls.update();
+    renderer.setPixelRatio(oldPR); renderer.setSize(oldW, oldH); camera.aspect = oldW / oldH; camera.updateProjectionMatrix();
+    camera.position.copy(keep); controls.target.copy(keepT); controls.update(); checkHidden();
     return out;
   };
   const home = new T.Vector3(0, v.size.H * 0.45, 0);

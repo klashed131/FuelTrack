@@ -723,6 +723,38 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         return i >= 0 && i < photos.Count ? (i, Str(j, "reason") ?? "") : null;
     }
 
+    // v0.17.12: Tarahum AI's summary for the vehicle inspection report
+    public record InspectionReview(string Condition, string Summary, List<string> Points, List<string> Actions);
+    private static readonly Dictionary<string, JsonElement> InspReviewSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["condition","summary","points","actions"],"properties":{
+          "condition":{"type":"string","enum":["Excellent","Good","Fair","Poor"]},"summary":{"type":"string"},
+          "points":{"type":"array","items":{"type":"string"}},"actions":{"type":"array","items":{"type":"string"}}}}
+        """);
+    public async Task<InspectionReview?> InspectionReviewAsync(string facts, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            You are Tarahum AI writing the summary of a vehicle inspection report for Tarahum Charity Foundation (Dubai) fleet.
+            From the facts below write, in clear professional English:
+            - condition: overall condition of the vehicle (Excellent / Good / Fair / Poor)
+            - summary: 3-5 sentences: overall condition, what damage was found (new vs already known), inside the cabin, anything
+              that affects safety or the vehicle's use, and how it compares with the last inspection
+            - points: 3-8 short findings (one line each)
+            - actions: 1-5 recommended actions (repair, investigate who had it, service due, renew documents), most urgent first
+            Use only the facts given; don't invent damage, costs or names. Return only the JSON.
+            FACTS:
+            {facts}
+            """;
+        quick = true;
+        try
+        {
+            var json = await AskAsync(prompt, InspReviewSchema, webSearch: false, ct, [], true);
+            if (json is not JsonElement j) return null;
+            List<string> L(string n) => j.TryGetProperty(n, out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : new();
+            return new InspectionReview(Str(j, "condition") ?? "Good", Str(j, "summary") ?? "", L("points"), L("actions"));
+        }
+        finally { quick = false; }
+    }
+
     public record Cause(string Issue, string LikelyCause, string Fix);
     public record VehicleAdvice(string Verdict, string Headline, List<string> Reasons, List<string> Patterns, List<Cause> Causes, List<string> InspectorChecks, string? FleetNote);
     private static readonly Dictionary<string, JsonElement> AdviceSchema = Schema("""

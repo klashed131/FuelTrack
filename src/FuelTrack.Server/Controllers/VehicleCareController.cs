@@ -635,6 +635,51 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
     }
 
     /// <summary>The inspection report (Tarahum logo top right, watermark), as a page or a PDF.</summary>
+    /// <summary>v0.17.12: Tarahum AI's summary box (cached until the inspection's photos, marks or findings change).</summary>
+    async Task<string?> InspectionReviewHtmlAsync(VehicleInspection i, List<InspectionPhoto> photos, DateOnly? prevDate, string? vehicle, Func<string?, string> E, CancellationToken ct)
+    {
+        var facts = new StringBuilder();
+        facts.AppendLine($"Vehicle: {vehicle ?? i.Plate} ({i.Plate}). Inspection date {i.Date:dd MMM yyyy}. Odometer {i.OdometerKm:N0} km. Last inspection: {(prevDate is DateOnly pd ? pd.ToString("dd MMM yyyy") : "none (first)")}.");
+        if (i.UsersBetween is not null) facts.AppendLine($"Used since the last inspection by: {i.UsersBetween}.");
+        foreach (var p in photos.OrderBy(p => p.CreatedUtc))
+        {
+            facts.Append($"{p.Side} photo: ");
+            try
+            {
+                var ds = p.DamagesJson is null ? new List<JsonElement>() : JsonDocument.Parse(p.DamagesJson).RootElement.EnumerateArray().Where(d => !d.TryGetProperty("confirmed", out var c) || c.ValueKind != JsonValueKind.False).ToList();
+                facts.AppendLine(ds.Count == 0 ? "no damage." : string.Join("; ", ds.Select(d => $"{d.GetProperty("type").GetString()} at {d.GetProperty("where").GetString()} ({d.GetProperty("severity").GetString()}{(d.TryGetProperty("isNew", out var n) && n.ValueKind == JsonValueKind.True ? ", NEW" : ", earlier")})")));
+            }
+            catch { facts.AppendLine("not read."); }
+            if (!string.IsNullOrWhiteSpace(p.Note)) facts.AppendLine($"  note: {p.Note}");
+        }
+        if (!string.IsNullOrWhiteSpace(i.MarksJson)) facts.AppendLine("Marked by the inspector on the 3D model: " + i.MarksJson);
+        if (!string.IsNullOrWhiteSpace(i.Notes)) facts.AppendLine("Inspector's notes: " + i.Notes);
+        if (photos.Count == 0 && string.IsNullOrWhiteSpace(i.MarksJson)) facts.AppendLine("No photos were taken yet.");
+        var key = "Insp.Review." + i.Id;
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(facts.ToString())))[..16];
+        AiService.InspectionReview? rv = null;
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == key, ct);
+        if (row?.Value is string cached && cached.StartsWith(hash + "|"))
+            try { rv = JsonSerializer.Deserialize<AiService.InspectionReview>(cached[(hash.Length + 1)..]); } catch { }
+        if (rv is null)
+        {
+            try { rv = await ai.InspectionReviewAsync(facts.ToString(), ct); } catch { rv = null; }
+            if (rv is null) return null;
+            var val = hash + "|" + JsonSerializer.Serialize(rv);
+            if (row is null) db.AppSettings.Add(new AppSetting { Key = key, Value = val }); else row.Value = val;
+            await db.SaveChangesAsync(ct);
+        }
+        var col = rv.Condition switch { "Excellent" or "Good" => "#16A34A", "Fair" => "#D97706", _ => "#DC2626" };
+        var h = new StringBuilder();
+        h.Append($"<div style=\"margin-top:14px;border:1px solid #C7D2FE;background:#F5F7FF;border-radius:12px;padding:12px 14px;page-break-inside:avoid\">");
+        h.Append($"<div style=\"display:flex;justify-content:space-between;align-items:center\"><b style=\"font-size:11pt\">✦ Tarahum AI summary</b><span style=\"background:{col};color:#fff;border-radius:999px;padding:2px 10px;font-weight:700;font-size:9pt\">Condition: {E(rv.Condition)}</span></div>");
+        h.Append($"<p style=\"margin:8px 0;line-height:1.5\">{E(rv.Summary)}</p>");
+        if (rv.Points.Count > 0) h.Append("<b style=\"font-size:9.5pt\">Findings</b><ul class=\"pts\" style=\"margin-top:4px\">" + string.Concat(rv.Points.Select(x => $"<li>{E(x)}</li>")) + "</ul>");
+        if (rv.Actions.Count > 0) h.Append("<b style=\"font-size:9.5pt\">Recommended actions</b><ol style=\"margin:4px 0 0 18px;padding:0\">" + string.Concat(rv.Actions.Select(x => $"<li>{E(x)}</li>")) + "</ol>");
+        h.Append("</div>");
+        return h.ToString();
+    }
+
     static string Cap(string s) => string.IsNullOrEmpty(s) ? s : char.ToUpper(s[0]) + s[1..];
 
     [HttpGet("inspections/{id:guid}/report")]
@@ -653,23 +698,61 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
             var f = files.Under("documents", "inspections", rel);
             if (!System.IO.File.Exists(f)) return "";
             var small = f + ".m.jpg";
-            var use = rel.EndsWith(".png") ? f : await Thumbnails.MakeAsync(f, small, null, 900) ? small : f;
+            var big = f + ".r.jpg";   // v0.17.12: sharper photos in the report
+            var use = rel.EndsWith(".png") ? f : await Thumbnails.MakeAsync(f, big, null, 1600) ? big : f;
             return $"<img style=\"{css}\" src=\"data:{(use.EndsWith(".png") ? "image/png" : "image/jpeg")};base64,{Convert.ToBase64String(await System.IO.File.ReadAllBytesAsync(use, ct))}\">";
         }
         var sb = new StringBuilder();
         sb.Append($"<div class=\"tiles\" style=\"grid-template-columns:repeat(4,1fr)\"><div class=\"tile hi\"><div class=\"tl\">Vehicle No.</div><div class=\"tv\">{E(i.Plate)}</div><div class=\"ts\">{E($"{v?.Make} {v?.Model} {v?.Year}")}</div></div>" +
             $"<div class=\"tile\"><div class=\"tl\">Inspection date</div><div class=\"tv\">{i.Date:dd/MM/yyyy}</div></div><div class=\"tile\"><div class=\"tl\">Next inspection</div><div class=\"tv\">{i.NextDate:dd/MM/yyyy}</div></div>" +
             $"<div class=\"tile\"><div class=\"tl\">Odometer</div><div class=\"tv\">{(i.OdometerKm is double o ? $"{o:N0} km" : "—")}</div></div></div>");
+        // v0.17.12 (asked 26 Dec 2026): the vehicle's details and Tarahum AI's summary
+        var fv = i.VehicleKind == "fleet" ? await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == i.VehicleId, ct) : null;
+        var car = fv is null ? await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == i.VehicleId, ct) : null;
+        string? shapeNote = null, colour = null;
+        if (await db.AppSettings.AsNoTracking().Where(x => x.Key == "Veh.Shape." + i.VehicleId).Select(x => x.Value).FirstOrDefaultAsync(ct) is string shj)
+            try { using var sd = JsonDocument.Parse(shj); shapeNote = sd.RootElement.TryGetProperty("note", out var nn) ? nn.GetString() : null; colour = sd.RootElement.TryGetProperty("colorHex", out var cc) ? cc.GetString() : null; } catch { }
+        var prev = await db.VehicleInspections.AsNoTracking().Where(x => x.VehicleId == i.VehicleId && x.Id != i.Id && x.Status == "Done" && x.Date <= i.Date)
+            .OrderByDescending(x => x.Date).Select(x => new { x.Date, x.NewDamages, x.AiSummary }).FirstOrDefaultAsync(ct);
+        var rows = new List<(string, string)>
+        {
+            ("Plate", i.Plate), ("Vehicle", shapeNote ?? $"{v?.Make} {v?.Model} {v?.Year}".Trim()),
+            ("Type", fv?.Type ?? car?.Ownership ?? ""), ("Year", (fv?.Year ?? car?.Year)?.ToString() ?? ""),
+            ("Fuel", fv?.Fuel.ToString() ?? car?.FuelGrade.ToString() ?? ""), ("Odometer now", fv?.LastOdometerKm is double lk ? $"{lk:N0} km" : car?.LastOdometerKm is double lk2 ? $"{lk2:N0} km" : ""),
+            ("Registration until", fv?.RegistrationExpiry?.ToString("dd/MM/yyyy") ?? ""), ("Insurance until", fv?.InsuranceExpiry?.ToString("dd/MM/yyyy") ?? ""),
+            ("Last oil change", fv?.OilLastDate is DateOnly od ? $"{od:dd/MM/yyyy}{(fv.OilLastKm is double ok ? $" at {ok:N0} km" : "")}" : ""), ("Next oil change", fv?.OilNextKm is double nk ? $"at {nk:N0} km" : ""),
+            ("Next service", fv?.NextServiceDate?.ToString("dd/MM/yyyy") ?? (fv?.NextServiceKm is double sk ? $"at {sk:N0} km" : "")),
+            ("Last inspection", prev is null ? "First inspection" : $"{prev.Date:dd/MM/yyyy}{(prev.NewDamages > 0 ? $" ({prev.NewDamages} new damage)" : "")}"),
+            ("Used since then by", i.UsersBetween ?? ""),
+        };
+        sb.Append("<h2 class=\"sec\">Vehicle details</h2><table style=\"width:100%;border-collapse:collapse;font-size:9.5pt\">");
+        var shown = rows.Where(r => !string.IsNullOrWhiteSpace(r.Item2)).ToList();
+        for (int k = 0; k < shown.Count; k += 2)
+        {
+            sb.Append("<tr>");
+            foreach (var (l, val) in shown.Skip(k).Take(2))
+                sb.Append($"<td style=\"padding:5px 8px;color:#64748B;width:18%;border-bottom:1px solid #EEF2F7\">{E(l)}</td><td style=\"padding:5px 8px;font-weight:600;width:32%;border-bottom:1px solid #EEF2F7\">{(l == "Vehicle" && colour is not null ? $"<span style=\"display:inline-block;width:10px;height:10px;border-radius:50%;background:{E(colour)};border:1px solid #CBD5E1;margin-right:6px\"></span>" : "")}{E(val)}</td>");
+            sb.Append("</tr>");
+        }
+        sb.Append("</table>");
+        var aiBox = await InspectionReviewHtmlAsync(i, photos, prev?.Date, shapeNote, E, ct);
+        if (aiBox is not null) sb.Append(aiBox);
         sb.Append($"<h2 class=\"sec\">Vehicle Inspection &amp; Damage Responsibility Declaration</h2><p class=\"sum\">{E(Declaration)}</p>");
         // v0.16.5: the 3D model with the marks, from four sides
         var viewDir = files.Under("documents", "inspections", i.VehicleId.ToString("N"), id.ToString("N"));
         var views = new[] { "front", "back", "left", "right" }.Select(n => (n, f: Path.Combine(viewDir, $"view-{n}.png"))).Where(x => System.IO.File.Exists(x.f)).ToList();
         if (views.Count > 0)
         {
-            sb.Append("<h2 class=\"sec\">3D model – damage marks</h2><table style=\"width:100%\"><tr>");
-            foreach (var (n, f) in views)
-                sb.Append($"<td style=\"width:25%;text-align:center;vertical-align:top\"><img style=\"width:100%;border:1px solid #E2E8F0;border-radius:8px\" src=\"data:image/png;base64,{Convert.ToBase64String(await System.IO.File.ReadAllBytesAsync(f, ct))}\"><div class=\"snote\">{char.ToUpper(n[0]) + n[1..]}</div></td>");
-            sb.Append("</tr></table>");
+            // v0.17.12: big pictures, two per row (they were too small to see)
+            sb.Append("<h2 class=\"sec\">3D model – damage marks</h2><table style=\"width:100%;border-collapse:separate;border-spacing:8px\">");
+            for (int k = 0; k < views.Count; k += 2)
+            {
+                sb.Append("<tr>");
+                foreach (var (n, f) in views.Skip(k).Take(2))
+                    sb.Append($"<td style=\"width:50%;text-align:center;vertical-align:top;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:6px\"><img style=\"width:100%\" src=\"data:image/png;base64,{Convert.ToBase64String(await System.IO.File.ReadAllBytesAsync(f, ct))}\"><div class=\"snote\"><b>{char.ToUpper(n[0]) + n[1..]}</b></div></td>");
+                sb.Append("</tr>");
+            }
+            sb.Append("</table>");
         }
         // v0.17.0: every mark, numbered as on the 3D model (Tarahum AI's from the photos first, then the inspector's), with its comment
         var all = new List<(string Type, string Zone, string Sev, bool New, string By, string Note)>();
@@ -696,18 +779,18 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
             sb.Append("</table>");
         }
         else sb.Append("<div class=\"check\">No damage found.</div>");
-        if (!string.IsNullOrWhiteSpace(i.AiSummary)) sb.Append($"<div class=\"check\">{E(i.AiSummary)}{(i.UsersBetween is null ? "" : $" Used since the last inspection by: {E(i.UsersBetween)}.")}</div>");
+        if (aiBox is null && !string.IsNullOrWhiteSpace(i.AiSummary)) sb.Append($"<div class=\"check\">{E(i.AiSummary)}{(i.UsersBetween is null ? "" : $" Used since the last inspection by: {E(i.UsersBetween)}.")}</div>");
         foreach (var side in Sides.Concat(photos.Select(p => p.Side)).Distinct())
         {
             var ps = photos.Where(p => p.Side == side).ToList(); if (ps.Count == 0) continue;
             sb.Append($"<div class=\"sec\" style=\"page-break-inside:avoid\"><h2 class=\"sec\">{E(side == "AC" ? "AC" : side == "Cabin" ? "Inside the cabin" : side + " side")}</h2>");
             foreach (var p in ps)
             {
-                sb.Append($"<table style=\"width:100%\"><tr><td style=\"width:48%;vertical-align:top\">{await Img(p.PhotoPath, "width:100%;border-radius:8px")}</td><td style=\"vertical-align:top;padding-left:12px\">");
+                sb.Append($"<div style=\"text-align:center\">{await Img(p.PhotoPath, "max-width:100%;max-height:12cm;border-radius:8px")}</div><div style=\"margin-top:6px\">");
                 var list = p.DamagesJson is null ? new List<JsonElement>() : JsonDocument.Parse(p.DamagesJson).RootElement.EnumerateArray().Where(d => !d.TryGetProperty("confirmed", out var c) || c.ValueKind != JsonValueKind.False).ToList();
                 sb.Append(list.Count == 0 ? "<p>No damage.</p>" : "<ul class=\"pts\">" + string.Concat(list.Select(d => $"<li><b>{E(d.GetProperty("type").GetString())}</b> – {E(d.GetProperty("where").GetString())} ({E(d.GetProperty("severity").GetString())}){(d.TryGetProperty("isNew", out var n) && n.ValueKind == JsonValueKind.True ? " <b style=\"color:#dc2626\">NEW</b>" : "")}</li>")) + "</ul>");
                 if (!string.IsNullOrWhiteSpace(p.Note)) sb.Append($"<p class=\"snote\">{E(p.Note)}</p>");
-                sb.Append("</td></tr></table>");
+                sb.Append("</div>");
             }
             sb.Append("</div>");
         }
