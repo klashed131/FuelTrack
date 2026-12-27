@@ -17,7 +17,8 @@ function myPerfHtml(p, withName = false) {
     ${p.role !== 'Staff' ? `<div class="pf-score" style="--c:${PERF_TONE[toneOf(sc)]}"><b>${sc ?? '—'}</b><span>${esc(tr(p.rating))}</span></div>` : ''}</div>`;
   const sum = p.summary?.length ? `<div class="pf-sec"><h4>${tr('Summary')}</h4><ul class="pf-sum">${p.summary.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
   const tips = p.tips?.length ? `<div class="pf-sec mp-tips"><h4>💡 ${tr('How to do better')}</h4><ul class="pf-sum">${p.tips.map((x) => `<li>${esc(tr(x))}</li>`).join('')}</ul>
-      <button class="sm" data-askai="${esc(tr('How can I improve my score? Give me a plan for this month.'))}">✦ ${tr('Ask Tarahum AI for a plan')}</button></div>` : '';
+      ${withName ? `<button class="sm" data-askai="${esc(tr('How can I improve my score? Give me a plan for this month.'))}">✦ ${tr('Ask Tarahum AI for a plan')}</button>`
+        : `<div class="pf-plan" data-aiplan="${esc(p.to || '')}"><span class="spin"></span> ${tr('Tarahum AI is making your plan for this month…')}</div>`}</div>` : '';
   const parts = p.parts?.length ? `<div class="pf-sec"><h4>${tr('How the score is made')}</h4><div class="ap-bars">${p.parts.map((x) => `<div class="ap-bar"><div class="ap-l"><b>${esc(tr(x.label))}</b><small>${x.weight}% · ${esc(tr(x.meaning))}</small></div>
       <div class="ap-t"><i style="width:${x.points ?? 0}%;background:${PERF_TONE[toneOf(x.points)]}"></i></div><div class="ap-v"><b>${x.points == null ? tr('no data') : x.points + ' / 100'}</b></div>
       <div class="ap-c">${x.points == null ? '' : `<span class="ap-vd ${toneOf(x.points)}">${tr(x.points >= 85 ? 'Good' : x.points >= 60 ? 'Fair' : 'Low')}</span>`}</div></div>`).join('')}</div></div>` : '';
@@ -29,6 +30,20 @@ function myPerfHtml(p, withName = false) {
 }
 function wireMyPerf(root) {
   $$('[data-askai]', root).forEach((b) => b.onclick = () => openTarahumAi(b.dataset.askai));
+  // v0.17.16 (agreed 27 Dec 2026): the plan is made by itself (kept for the day in this browser)
+  $$('[data-aiplan]', root).forEach(async (box) => {
+    const q = tr('How can I improve my score? Give me a plan for this month.');
+    const key = `aiplan:${new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)}:${box.dataset.aiplan}:${LANG}`;
+    const show = (t) => { box.innerHTML = `<div class="pf-plan-h">✦ ${tr('Your plan from Tarahum AI')}</div><div class="pf-plan-b">${fmtAi(t)}</div>
+      <button class="sm" data-more>${tr('Ask Tarahum AI more')}</button>`; $('[data-more]', box).onclick = () => openTarahumAi(); };
+    let cached = null; try { cached = sessionStorage.getItem(key); } catch { }
+    if (cached) return show(cached);
+    try {
+      const r = await api('/api/assistant/chat', { method: 'POST', body: { question: q, history: [], lang: LANG, page: 'performance' } });
+      try { sessionStorage.setItem(key, r.answer); } catch { }
+      show(r.answer);
+    } catch (e) { box.innerHTML = `<button class="sm" data-askai="${esc(q)}">✦ ${tr('Ask Tarahum AI for a plan')}</button>`; $('[data-askai]', box).onclick = () => openTarahumAi(q); }
+  });
 }
 
 async function pagePerformance(el, id, q) {
@@ -90,65 +105,224 @@ const AI_SCREENS = {
   help: ['#/me', 'Help'], settings: ['#/settings', 'Settings'], problems: ['#/problems', 'Problems'], notifications: ['#/me', 'Notifications'],
 };
 const AI_CHAT = { history: [] };
+// ---------------------------------------------------------------- v0.17.16 (agreed with Faraz Moula, 27 Dec 2026)
+// Tarahum AI knows the page, tab and record on screen; questions about that page pop up beside the button; it makes reports,
+// drafts notifications (sent only after Send), listens to voice and can read answers aloud in the chosen voice.
+// It introduces itself once, at the start of a new chat: written for a typed question, spoken for a spoken one.
+const AI_PREF = (() => { try { return JSON.parse(localStorage.getItem('ft_ai_pref') || '{}'); } catch { return {}; } })();
+function aiSavePref() { try { localStorage.setItem('ft_ai_pref', JSON.stringify(AI_PREF)); } catch { } }
+function aiPage() { return (location.hash || '#/').slice(2) || 'home'; }
+function aiRecord() { return S.aiRecord && S.aiRecord.page === aiPage().split('?')[0] ? S.aiRecord.key : null; }
 function mountTarahumAi() {
   if (!S.access || !S.me || $('#taiBtn')) return;
   const b = document.createElement('button');
-  b.id = 'taiBtn'; b.className = 'tai-btn'; b.innerHTML = `✦ <span>${tr('Tarahum AI')}</span>`;
+  b.id = 'taiBtn'; b.className = 'tai-btn'; b.innerHTML = `<i class="tai-orb"></i><span>${tr('Tarahum AI')}</span>`;
   b.onclick = () => openTarahumAi();
   document.body.appendChild(b);
+  aiBubbles();
+}
+// the questions that pop up beside the button (like a shop's "Ask" corner); × hides them for this page until the next visit
+async function aiBubbles() {
+  const page = aiPage(), key = page.split('&')[0];
+  $('#taiPop')?.remove();
+  if (!$('#taiBtn') || $('#taiPanel')?.classList.contains('open') || (AI_CHAT.hidPop || {})[key]) return;
+  AI_CHAT.popFor = key;
+  let q = (AI_CHAT.pageStarters || {})[key];
+  if (!q) { try { q = await api(`/api/assistant/starters?lang=${LANG}&page=${encodeURIComponent(page)}`); } catch { return; } (AI_CHAT.pageStarters ||= {})[key] = q; }
+  if (AI_CHAT.popFor !== key || $('#taiPanel')?.classList.contains('open') || !q?.length) return;
+  const pop = document.createElement('div'); pop.id = 'taiPop'; pop.className = 'tai-pop';
+  pop.innerHTML = `<button class="tai-pop-x" aria-label="${esc(tr('Close'))}">✕</button>` + q.slice(0, 2).map((x, i) => `<button class="tai-pop-q" style="animation-delay:${0.15 + i * 0.18}s" data-q="${esc(x)}">${esc(x)}</button>`).join('');
+  document.body.appendChild(pop);
+  $('.tai-pop-x', pop).onclick = () => { (AI_CHAT.hidPop ||= {})[key] = true; pop.classList.add('out'); setTimeout(() => pop.remove(), 250); };
+  $$('[data-q]', pop).forEach((x) => x.onclick = () => { pop.remove(); openTarahumAi(x.dataset.q); });
 }
 function openTarahumAi(ask) {
   let p = $('#taiPanel');
+  $('#taiPop')?.remove();
   if (!p) {
     p = document.createElement('div');
     p.id = 'taiPanel'; p.className = 'tai-panel';
-    p.innerHTML = `<div class="tai-h"><b>✦ ${tr('Tarahum AI')}</b><span class="small muted">${tr('Ask anything – about your work, the app or Tarahum')}</span><span style="flex:1"></span>
-        <button class="ghost sm" id="taiNew" title="${esc(tr('New chat'))}">↺</button><button class="ghost sm" id="taiX" aria-label="Close">✕</button></div>
+    p.innerHTML = `<div class="tai-h"><i class="tai-orb lg"></i><div class="tai-ht"><b>${tr('Tarahum AI')}</b><span class="small" id="taiSub">${tr('Ask anything – about your work, the app or Tarahum')}</span></div>
+        <button class="tai-ib" id="taiSet" title="${esc(tr('Voice'))}">⚙</button><button class="tai-ib" id="taiNew" title="${esc(tr('New chat'))}">↺</button><button class="tai-ib" id="taiX" aria-label="Close">✕</button></div>
+      <div class="tai-set" id="taiSetBox" hidden></div>
       <div class="tai-msgs" id="taiMsgs"></div>
-      <form class="tai-in" id="taiForm"><textarea id="taiQ" rows="1" placeholder="${esc(tr('Type your question…'))}"></textarea><button class="primary" type="submit">${tr('Send')}</button></form>
+      <form class="tai-in" id="taiForm"><button type="button" class="tai-mic" id="taiMic" title="${esc(tr('Speak'))}">🎤</button>
+        <textarea id="taiQ" rows="1" placeholder="${esc(tr('Type or speak your question…'))}"></textarea><button class="primary tai-send" type="submit">➤</button></form>
       <div class="tai-foot">${tr('Tarahum Logistics · developed by Faraz Moula')}</div>`;
     document.body.appendChild(p);
-    $('#taiX').onclick = () => p.classList.remove('open');
-    $('#taiNew').onclick = () => { AI_CHAT.history = []; drawAi(); };
+    $('#taiX').onclick = () => { p.classList.remove('open'); aiStopSpeak(); setTimeout(aiBubbles, 400); };
+    $('#taiNew').onclick = () => { AI_CHAT.history = []; AI_CHAT.introduced = false; aiStopSpeak(); drawAi(); };
+    $('#taiSet').onclick = () => aiSettings();
+    $('#taiMic').onclick = () => aiMic();
     const q = $('#taiQ');
+    q.oninput = () => { q.style.height = 'auto'; q.style.height = Math.min(120, q.scrollHeight) + 'px'; };
     q.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#taiForm').requestSubmit(); } };
-    $('#taiForm').onsubmit = (e) => { e.preventDefault(); const t = q.value.trim(); if (t) { q.value = ''; sendAi(t); } };
-    drawAi();
+    $('#taiForm').onsubmit = (e) => { e.preventDefault(); const t = q.value.trim(); if (t) { q.value = ''; q.style.height = ''; sendAi(t); } };
   }
-  // v0.16.2: first questions made for this person (role, weakest part of the score)
-  if (!AI_CHAT.starters) api(`/api/assistant/starters?lang=${LANG}`).then((x) => { AI_CHAT.starters = x; drawAi(); }).catch(() => { AI_CHAT.starters = [tr('How am I doing this month?')]; drawAi(); });
+  // questions for the page on screen, plus one general one
+  const page = aiPage(), key = page.split('&')[0];
+  if (AI_CHAT.startersFor !== key) {
+    AI_CHAT.startersFor = key; AI_CHAT.starters = (AI_CHAT.pageStarters || {})[key] || null;
+    if (!AI_CHAT.starters) api(`/api/assistant/starters?lang=${LANG}&page=${encodeURIComponent(page)}`).then((x) => { AI_CHAT.starters = x; (AI_CHAT.pageStarters ||= {})[key] = x; drawAi(); })
+      .catch(() => { AI_CHAT.starters = [tr('How am I doing this month?')]; drawAi(); });
+  }
+  drawAi();
   p.classList.add('open');
   if (ask) sendAi(ask); else setTimeout(() => $('#taiQ')?.focus(), 50);
 }
 function drawAi(busy = false) {
   const box = $('#taiMsgs'); if (!box) return;
-  const start = !AI_CHAT.history.length ? `<div class="tai-hi"><b>${tr('Hello')} ${esc((S.me?.fullName || '').split(' ')[0])} 👋</b><div class="small muted">${tr('Try:')}</div>
-      ${(AI_CHAT.starters || []).map((x) => `<button class="tai-chip" data-q="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="spin"></span>'}</div>` : '';
-  box.innerHTML = start + AI_CHAT.history.map((m) => `<div class="tai-m ${m.role}"><div class="tai-b">${m.role === 'ai' ? fmtAi(m.text) : esc(m.text)}</div>
+  const start = !AI_CHAT.history.length ? `<div class="tai-hi"><div class="tai-hello"><i class="tai-orb xl"></i><div><b>${tr('Hello')} ${esc((S.me?.fullName || '').split(' ')[0])} 👋</b>
+        <div class="small muted">${tr("I'm Tarahum AI. I can answer, make reports, draft messages and translate. Type or tap 🎤 to speak.")}</div></div></div>
+      <div class="small muted" style="margin-top:4px">${tr('Try:')}</div>
+      ${(AI_CHAT.starters || []).map((x, i) => `<button class="tai-chip in" style="animation-delay:${i * 0.07}s" data-q="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="tai-dots"><i></i><i></i><i></i></span>'}</div>` : '';
+  box.innerHTML = start + AI_CHAT.history.map((m, i) => `<div class="tai-m ${m.role}${m.fresh ? ' in' : ''}">
+      ${m.role === 'ai' ? '<i class="tai-orb sm"></i>' : ''}<div class="tai-mc"><div class="tai-b">${m.role === 'ai' ? fmtAi(m.text) : esc(m.text)}${m.voice ? ' <span class="tai-vtag">🎤</span>' : ''}</div>
+      ${m.role === 'ai' && m.text ? `<div class="tai-tools"><button class="tai-tb" data-say="${i}" title="${esc(tr('Listen'))}">🔊</button><button class="tai-tb" data-copy="${i}" title="${esc(tr('Copy'))}">⧉</button></div>` : ''}
+      ${m.table ? aiTableHtml(m.table, i) : ''}
+      ${m.notify ? aiNotifyHtml(m.notify, i) : ''}
       ${m.screens?.length ? `<div class="tai-acts">${m.screens.filter((s) => AI_SCREENS[s]).map((s) => `<a class="tai-go" href="${AI_SCREENS[s][0]}">${esc(tr(AI_SCREENS[s][1]))} →</a>`).join('')}</div>` : ''}
-      ${m.followUps?.length ? `<div class="tai-acts">${m.followUps.map((f) => `<button class="tai-chip" data-q="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}</div>`).join('')
-    + (busy ? `<div class="tai-m ai"><div class="tai-b"><span class="spin"></span> ${tr('Thinking…')}</div></div>` : '');
+      ${m.followUps?.length && i === AI_CHAT.history.length - 1 ? `<div class="tai-acts">${m.followUps.map((f) => `<button class="tai-chip" data-q="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}</div></div>`).join('')
+    + (busy ? `<div class="tai-m ai in"><i class="tai-orb sm spin2"></i><div class="tai-mc"><div class="tai-b tai-typing"><span class="tai-dots"><i></i><i></i><i></i></span> <span class="small muted">${esc(busy === 'voice' ? tr('Listening to your voice…') : tr('Thinking…'))}</span></div></div></div>` : '');
+  AI_CHAT.history.forEach((m) => { m.fresh = false; });
   $$('[data-q]', box).forEach((b) => b.onclick = () => sendAi(b.dataset.q));
+  $$('[data-say]', box).forEach((b) => b.onclick = () => aiSpeak(AI_CHAT.history[+b.dataset.say].text));
+  $$('[data-copy]', box).forEach((b) => b.onclick = () => { navigator.clipboard?.writeText(AI_CHAT.history[+b.dataset.copy].text); toast(tr('Copied'), 'ok'); });
+  $$('[data-tsort]', box).forEach((th) => th.onclick = () => { const m = AI_CHAT.history[+th.dataset.m]; const c = +th.dataset.tsort; m.sort = { c, d: m.sort?.c === c ? !m.sort.d : true }; drawAi(); });
+  $$('[data-texp]', box).forEach((ph) => { const m = AI_CHAT.history[+ph.dataset.texp]; exportButtons(ph, async () => aiTableModel(m.table)); });
+  $$('[data-nsend]', box).forEach((b) => b.onclick = () => aiSendNotify(+b.dataset.nsend, b));
+  $$('[data-nrm]', box).forEach((b) => b.onclick = () => { const [i, k] = b.dataset.nrm.split(':').map(Number); AI_CHAT.history[i].notify.to.splice(k, 1); drawAi(); });
   box.scrollTop = box.scrollHeight;
+}
+function aiRows(m) {
+  const t = m.table, rows = [...t.rows];
+  if (m.sort) rows.sort((a, b) => { const x = a[m.sort.c], y = b[m.sort.c]; const nx = typeof x === 'number', ny = typeof y === 'number';
+    const c = x == null ? 1 : y == null ? -1 : nx && ny ? x - y : String(x).localeCompare(String(y)); return m.sort.d ? -c : c; });
+  return rows;
+}
+function aiTableHtml(t, i) {
+  const m = AI_CHAT.history[i], rows = aiRows(m);
+  const num = (v) => typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : esc(v ?? '');
+  const totals = t.columns.map((c, k) => k > 0 && rows.length > 1 && rows.every((r) => r[k] == null || typeof r[k] === 'number') && !/date|due|per km|points|year/i.test(c) && /AED|Trips|Days|Collected|available|Fines$|L$|km/.test(c)
+    ? rows.reduce((a, r) => a + (r[k] || 0), 0) : null);
+  return `<div class="tai-rep in"><div class="tai-rep-h"><div><b>📊 ${esc(t.title)}</b><div class="small muted">${esc(t.subtitle || '')} · ${rows.length} ${tr('rows')}</div></div><span class="tai-exp" data-texp="${i}"></span></div>
+    <div class="tai-rep-t"><table><thead><tr>${t.columns.map((c, k) => `<th data-tsort="${k}" data-m="${i}">${esc(tr(c))}${m.sort?.c === k ? (m.sort.d ? ' ▼' : ' ▲') : ''}</th>`).join('')}</tr></thead>
+    <tbody>${rows.slice(0, 200).map((r) => `<tr>${r.map((v) => `<td class="${typeof v === 'number' ? 'num' : ''}">${num(v)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${t.columns.length}" class="muted">${tr('Nothing found for this period.')}</td></tr>`}</tbody>
+    ${totals.some((x) => x != null) ? `<tfoot><tr>${totals.map((x, k) => `<td class="num">${k === 0 ? `<b>${tr('Total')}</b>` : x == null ? '' : `<b>${num(Math.round(x * 100) / 100)}</b>`}</td>`).join('')}</tr></tfoot>` : ''}</table></div>
+    ${rows.length > 200 ? `<div class="small muted">${tr('Showing 200 rows here; the PDF and Excel have all of them.')}</div>` : ''}</div>`;
+}
+function aiTableModel(t) {
+  const m = AI_CHAT.history.find((x) => x.table === t) || { table: t };
+  const rows = aiRows(m);
+  return { title: t.title, subtitle: t.subtitle, lang: LANG, fileName: t.title,
+    sections: [{ heading: t.title, columns: t.columns.map((c) => ({ h: tr(c) })), rows: rows.map((r) => ({ cells: r })) }],
+    note: tr('Made by Tarahum AI from the system data.') };
+}
+function aiNotifyHtml(n, i) {
+  if (n.sent) return `<div class="tai-note sent in">✓ ${tr('Sent to')} ${n.sent} ${tr(n.sent === 1 ? 'person' : 'people')}</div>`;
+  return `<div class="tai-note in"><div class="tai-note-h">🔔 ${tr('Notification draft')} <span class="small muted">${tr('– not sent yet')}</span></div>
+    <div class="tai-to">${n.to.length ? n.to.map((x, k) => `<span class="tai-person">${esc(x.name)} <button data-nrm="${i}:${k}" title="${esc(tr('Remove'))}">✕</button></span>`).join('')
+      : `<span class="small" style="color:#b91c1c">${tr('Nobody found for')} "${esc((n.asked || []).join(', '))}". ${tr('Write the full name and ask again.')}</span>`}</div>
+    <input class="tai-nt" data-ntitle="${i}" value="${esc(n.title)}"><textarea class="tai-nx" data-ntext="${i}" rows="3">${esc(n.text)}</textarea>
+    <div class="row" style="justify-content:flex-end;gap:6px"><button class="sm" data-nrm-all="${i}" onclick="this.closest('.tai-note').remove()">${tr('Cancel')}</button><button class="sm primary" data-nsend="${i}" ${n.to.length ? '' : 'disabled'}>${tr('Send')} (${n.to.length})</button></div></div>`;
+}
+async function aiSendNotify(i, btn) {
+  const m = AI_CHAT.history[i], n = m.notify;
+  n.title = $(`[data-ntitle="${i}"]`)?.value || n.title; n.text = $(`[data-ntext="${i}"]`)?.value || n.text;
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+  try { const r = await api('/api/assistant/notify', { method: 'POST', body: { to: n.to.map((x) => x.id), title: n.title, text: n.text } }); n.sent = r.sent; drawAi(); }
+  catch (e) { toast(e.message, 'err'); btn.disabled = false; btn.textContent = tr('Send'); }
 }
 function fmtAi(t) {
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>').replace(/^[-•] (.*)$/gm, '<li>$1</li>')
     .replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m.replace(/\n/g, '')}</ul>`).replace(/\n/g, '<br>');
 }
-async function sendAi(text) {
-  AI_CHAT.history.push({ role: 'me', text });
+async function sendAi(text, viaVoice = false, voiceLang = null) {
+  const first = !AI_CHAT.history.length;
+  AI_CHAT.history.push({ role: 'me', text, voice: viaVoice, fresh: true });
   drawAi(true);
+  let m;
   try {
-    const r = await api('/api/assistant/chat', { method: 'POST', body: { question: text, history: AI_CHAT.history.slice(0, -1).map((m) => ({ role: m.role, text: m.text })), lang: LANG } });
-    AI_CHAT.history.push({ role: 'ai', text: r.answer, followUps: r.followUps, screens: r.screens });
-  } catch (e) { AI_CHAT.history.push({ role: 'ai', text: e.message || tr('Tarahum AI is not available right now.') }); }
+    const r = await api('/api/assistant/chat', { method: 'POST', body: { question: text, history: AI_CHAT.history.slice(0, -1).map((m) => ({ role: m.role, text: m.text })),
+      lang: LANG, page: aiPage(), record: aiRecord() } });
+    m = { role: 'ai', text: r.answer, followUps: r.followUps, screens: r.screens, table: r.table || null,
+      notify: r.notify ? { ...r.notify, to: [...(r.notify.to || [])] } : null, fresh: true };
+  } catch (e) { m = { role: 'ai', text: e.message || tr('Tarahum AI is not available right now.'), fresh: true }; }
+  // it introduces itself once, at the start of a chat: written for a typed question, spoken for a spoken one
+  const intro = first && !AI_CHAT.introduced;
+  AI_CHAT.introduced = true;
+  if (intro && !viaVoice) m.text = `${tr("I'm Tarahum AI.")} ${m.text}`;
+  AI_CHAT.history.push(m);
   drawAi();
+  if (viaVoice) aiSpeak(m.text, intro, voiceLang);
+}
+// ---- voice in: tap 🎤 to start, tap again to stop (stops by itself after 60 s)
+async function aiMic() {
+  const btn = $('#taiMic');
+  if (AI_CHAT.rec) { AI_CHAT.rec.stop(); return; }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { toast(tr('This browser cannot record. Type your question instead.'), 'err'); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { toast(tr('Allow the microphone to speak to Tarahum AI.'), 'err'); return; }
+  aiStopSpeak();
+  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
+  const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined), parts = [];
+  AI_CHAT.rec = rec; const t0 = Date.now();
+  btn.classList.add('rec'); $('#taiQ').placeholder = tr('Listening… tap 🎤 again to stop');
+  const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); btn.dataset.t = `0:${String(s).padStart(2, '0')}`; if (s >= 60) rec.stop(); }, 250);
+  rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
+  rec.onstop = async () => {
+    clearInterval(tick); stream.getTracks().forEach((t) => t.stop()); AI_CHAT.rec = null; btn.classList.remove('rec'); delete btn.dataset.t;
+    $('#taiQ').placeholder = tr('Type or speak your question…');
+    if (Date.now() - t0 < 700) return;
+    const blob = new Blob(parts, { type: rec.mimeType || 'audio/webm' });
+    drawAi('voice');
+    try {
+      const fd = new FormData(); fd.append('file', blob, 'question.' + ((rec.mimeType || '').includes('mp4') ? 'm4a' : 'webm'));
+      const r = await api('/api/assistant/voice', { method: 'POST', form: fd });
+      sendAi(r.text, true, r.lang);
+    } catch (e) { drawAi(); toast(e.message || tr('Tarahum AI could not hear any words.'), 'err'); }
+  };
+  rec.start();
+}
+// ---- voice out: the browser's voices; the person picks one in ⚙
+const AI_LANG_TAG = { ar: 'ar', en: 'en', ur: 'ur', hi: 'hi' };
+function aiVoices() { return (window.speechSynthesis?.getVoices() || []); }
+function aiStopSpeak() { try { window.speechSynthesis?.cancel(); } catch { } }
+function aiSpeak(text, intro = false, lang = null) {
+  const ss = window.speechSynthesis; if (!ss) { toast(tr('This browser cannot read aloud.'), 'err'); return; }
+  aiStopSpeak();
+  const plain = String(text || '').replace(/\*\*|\*|#+|[-•] /g, '').replace(/\s+/g, ' ').trim();
+  const isAr = /[\u0600-\u06FF]/.test(plain), want = lang || (isAr ? (/[ٹڈڑںےۓ]/.test(plain) ? 'ur' : 'ar') : 'en');
+  const pick = aiVoices().find((v) => v.voiceURI === AI_PREF.voice && v.lang.toLowerCase().startsWith(AI_LANG_TAG[want] || want))
+    || aiVoices().find((v) => v.lang.toLowerCase().startsWith(AI_LANG_TAG[want] || want));
+  const say = intro ? (want === 'ar' ? 'مرحباً، أنا تراحم AI. ' : want === 'ur' ? 'السلام علیکم، میں تراحم AI ہوں۔ ' : "Hello, I'm Tarahum AI. ") + plain : plain;
+  const u = new SpeechSynthesisUtterance(say.slice(0, 2500));
+  if (pick) u.voice = pick; u.lang = pick?.lang || want; u.rate = AI_PREF.rate || 1;
+  ss.speak(u);
+}
+function aiSettings() {
+  const box = $('#taiSetBox'); if (!box) return;
+  if (!box.hidden) { box.hidden = true; return; }
+  const draw = () => {
+    const vs = aiVoices();
+    const groups = ['en', 'ar', 'ur', 'hi'].map((l) => [l, vs.filter((v) => v.lang.toLowerCase().startsWith(l))]).filter((g) => g[1].length);
+    box.innerHTML = `<div class="tai-set-r"><b>🔊 ${tr('Voice')}</b><select id="taiVoice"><option value="">${tr('Automatic (matches the language)')}</option>
+        ${groups.map(([l, list]) => `<optgroup label="${esc({ en: 'English', ar: 'العربية', ur: 'اردو', hi: 'हिन्दी' }[l])}">${list.map((v) => `<option value="${esc(v.voiceURI)}" ${v.voiceURI === AI_PREF.voice ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+        <button class="sm" id="taiTry">▶ ${tr('Try')}</button></div>
+      <div class="tai-set-r"><b>${tr('Speed')}</b><input type="range" id="taiRate" min="0.7" max="1.4" step="0.1" value="${AI_PREF.rate || 1}"></div>
+      <div class="small muted">${tr('Spoken questions are answered aloud; typed questions in writing. 🔊 on any answer reads it aloud.')}</div>`;
+    $('#taiVoice').onchange = (e) => { AI_PREF.voice = e.target.value; aiSavePref(); };
+    $('#taiRate').oninput = (e) => { AI_PREF.rate = +e.target.value; aiSavePref(); };
+    $('#taiTry').onclick = () => aiSpeak(LANG === 'ar' ? 'هذا صوتي للقراءة.' : 'This is how I will sound when I read answers to you.', true);
+  };
+  draw(); box.hidden = false;
+  if (!aiVoices().length && window.speechSynthesis) window.speechSynthesis.onvoiceschanged = draw;
 }
 /** v0.16.0: Tarahum AI only for a signed-in person, never on the sign-in page; signing out (or another person signing in)
  *  removes the chat and its conversation from the screen and from memory. */
 function unmountTarahumAi() {
   AI_CHAT.history = []; AI_CHAT.owner = null; AI_CHAT.starters = null;
-  $('#taiBtn')?.remove(); $('#taiPanel')?.remove();
+  $('#taiBtn')?.remove(); $('#taiPanel')?.remove(); $('#taiPop')?.remove(); AI_CHAT.pageStarters = null; AI_CHAT.startersFor = null; aiStopSpeak();
 }
 function aiGuard() {
   const signedIn = !!S.access && !!S.me && !location.hash.startsWith('#/login') && !document.querySelector('.login2');
@@ -163,5 +337,5 @@ const _renderLogin0 = renderLogin;
 renderLogin = function (...a) { unmountTarahumAi(); return _renderLogin0(...a); };
 const _logout0 = logout;
 logout = function (...a) { unmountTarahumAi(); return _logout0(...a); };
-window.addEventListener('hashchange', aiGuard);
+window.addEventListener('hashchange', () => { aiGuard(); S.aiRecord = null; setTimeout(aiBubbles, 1500); });
 setInterval(aiGuard, 2000);

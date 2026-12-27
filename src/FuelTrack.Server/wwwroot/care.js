@@ -158,6 +158,7 @@ async function careBills(box, vehicles) {
 // ---------------------------------------------------------------- one vehicle
 async function careVehicle(el, id) {
   const r = await api(`/api/care/vehicles/${id}`);
+  S.aiRecord = { page: (location.hash || '#/').slice(2).split('?')[0], key: 'vehicle:' + id };   // v0.17.16
   const v = r.vehicle, c = r.costsYear, a = r.advice;
   const cats = Object.entries(c.byCategory || {}).sort((x, y) => y[1] - x[1]);
   const catMax = Math.max(1, ...cats.map((x) => x[1]));
@@ -183,12 +184,15 @@ async function careVehicle(el, id) {
   $('#cvChk').onclick = () => (location.hash = `#/care?check=${id}`);
   if ($('#cvDates')) $('#cvDates').onclick = () => editDates(id, r.service);   // v0.17.15
   $('#cvAdv').onclick = (e) => runBusy(e.currentTarget, async () => { $('#cvAdvBox').innerHTML = `<div class="notice"><span class="spin"></span> ${tr('Tarahum AI is looking at the costs, repairs and known problems of this model…')}</div>`; $('#cvAdvBox').innerHTML = adviceHtml(await api(`/api/care/vehicles/${id}/advice`, { method: 'POST' })); });
+  // v0.17.16 (agreed 27 Dec 2026): made by itself when there is none yet, or new bills / an inspection came in since
+  if (r.adviceStale && !CARE_ADV_TRIED.has(id)) { CARE_ADV_TRIED.add(id); $('#cvAdv').click(); }
   $$('[data-pdf]', el).forEach((x) => x.onclick = (e) => { e.preventDefault(); openDocument(`/api/care/inspections/${x.dataset.pdf}/report?format=pdf`, tr('Vehicle inspection')); });
   $$('[data-file]', el).forEach((x) => x.onclick = (e) => { e.preventDefault(); openDocument(`/api/care/records/${x.dataset.file}/file`, tr('Bill')); });
   $$('[data-fix]', el).forEach((x) => x.onclick = async (e) => { e.preventDefault(); const [cid, key] = x.dataset.fix.split('|'); await api(`/api/care/checks/${cid}/fix/${key}`, { method: 'POST' }); toast(tr('Saved'), 'ok'); route(); });
 }
 
 // ---------------------------------------------------------------- v0.17.15: papers, oil and service (vans and Tarahum cars)
+const CARE_ADV_TRIED = new Set();
 function serviceCard(r) {
   const s = r.service; if (!s) return '';
   const today = new Date().toISOString().slice(0, 10);

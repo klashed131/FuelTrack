@@ -562,6 +562,9 @@ public class AppSetting
 /// <summary>A Tarahum van / pickup / truck. Fuel through an ENOC VIP tag.</summary>
 public class FleetVehicle : Entity, IServicedVehicle
 {
+    // v0.17.16: which section uses it (e.g. In-Kind Donation) or the one person it is given to (from the vehicle list / Excel import)
+    public string? Section { get; set; }
+    public Guid? AssignedToId { get; set; }
     public string PlateNo { get; set; } = "";
     public string Name { get; set; } = "";              // e.g. "Isuzu 3-ton pickup"
     public string Type { get; set; } = "Pickup";        // Pickup | Van | Truck | Other

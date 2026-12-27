@@ -304,6 +304,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     // ================================================================== v0.13.13: live item camera
     private bool liteFirst;
     private bool quick;
+    private bool geminiFirst;   // v0.17.16: the chat's quick answers go to Gemini Flash first even when a Claude key is set
     private bool camera;   // v0.13.21: a live camera reading - spread over every free model that can see photos
     private static int cameraTurn;
     private static List<string>? cameraModels;
@@ -909,17 +910,29 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
 
     // ================================================================== v0.16: Tarahum AI chat (everyone, app and portal)
     public record ChatTurn(string Role, string Text);
-    public record ChatAnswer(string Answer, List<string> FollowUps, List<string> Screens);
+    public record ChatAnswer(string Answer, List<string> FollowUps, List<string> Screens, ChatReport? Report = null, ChatNotify? Notify = null);
+    // v0.17.16 (agreed 27 Dec 2026): the AI can ask for a report (the server makes it) and draft a notification (sent only after the person presses Send)
+    public record ChatReport(string Kind, string? From, string? To, string? SortBy, bool Desc, string? Filter, int? Top, string? Title);
+    public record ChatNotify(List<string> To, string Title, string Text);
     private static readonly Dictionary<string, JsonElement> ChatSchema = Schema("""
-        {"type":"object","additionalProperties":false,"required":["answer","followUps","screens","needWeb"],"properties":{
+        {"type":"object","additionalProperties":false,"required":["answer","followUps","screens","needWeb","report","notify"],"properties":{
           "answer":{"type":"string"},"followUps":{"type":"array","items":{"type":"string"}},"screens":{"type":"array","items":{"type":"string"}},
-          "needWeb":{"type":"boolean"}}}
+          "needWeb":{"type":"boolean"},
+          "report":{"type":["object","null"],"additionalProperties":false,"required":["kind","from","to","sortBy","desc","filter","top","title"],"properties":{
+            "kind":{"type":"string"},"from":{"type":["string","null"]},"to":{"type":["string","null"]},"sortBy":{"type":["string","null"]},"desc":{"type":"boolean"},
+            "filter":{"type":["string","null"]},"top":{"type":["integer","null"]},"title":{"type":["string","null"]}}},
+          "notify":{"type":["object","null"],"additionalProperties":false,"required":["to","title","text"],"properties":{
+            "to":{"type":"array","items":{"type":"string"}},"title":{"type":"string"},"text":{"type":"string"}}}}}
         """);
+    /// <summary>v0.17.16: words that show the question wants a report or deeper analysis (the stronger model answers those).</summary>
+    static readonly string[] DeepWords = { "report", "table", "list all", "compare", "analys", "analyz", "sorted", "sort by", "rank", "excel", "pdf", "summary of", "breakdown",
+        "تقرير", "جدول", "قارن", "تحليل", "رتب", "ملخص", "رپورٹ" };
     // v0.17.2: words that show a question needs the internet straight away (news, prices, people, Tarahum facts)
     static readonly string[] WebWords = { "news", "latest", "today's", "weather", "price", "cost of", "who is", "who are", "chairman", "ceo", "director general",
         "website", "tarahum.ae", "search", "google", "internet", "law", "rule in uae", "رئيس", "مدير عام", "أخبار", "اخبار", "سعر", "من هو", "من هي", "الطقس", "موقع", "ابحث" };
 
-    public async Task<ChatAnswer?> ChatAsync(string context, IReadOnlyList<ChatTurn> history, string question, bool arabic, IReadOnlyCollection<string> screens, CancellationToken ct = default)
+    public async Task<ChatAnswer?> ChatAsync(string context, IReadOnlyList<ChatTurn> history, string question, bool arabic, IReadOnlyCollection<string> screens, CancellationToken ct = default,
+        string? pageContext = null, IReadOnlyCollection<string>? reportKinds = null, bool canNotifyAnyone = false)
     {
         var talk = string.Join("\n", history.TakeLast(12).Select(h => $"{(h.Role == "me" ? "STAFF" : "TARAHUM AI")}: {(h.Text.Length > 1500 ? h.Text[..1500] : h.Text)}"));
         var prompt = $"""
@@ -941,7 +954,19 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             - How to use the app or portal: use the GUIDE and the SCREENS list. You cannot do actions yourself: explain the steps
               and put the matching screen keys in "screens" (only keys from the list) so the person can open the right screen.
             - Never promise money, approvals or rule changes. No medical, legal or financial advice beyond general information.
-            - Be short and clear: a few sentences or short bullet points. Answer in {(arabic ? "Arabic (simple, UAE-friendly)" : "the language the staff member writes in (English unless they write Arabic)")}.
+            - REPORTS: when the person asks for a report, list, table, ranking or comparison of figures, fill "report" with the best
+              matching kind from REPORT KINDS, the dates (YYYY-MM-DD; "this month" = from the 1st of this month to today, "last month" =
+              the whole previous month; today is {DateTime.UtcNow.AddHours(4):yyyy-MM-dd}), sortBy = a column name of that report,
+              desc, filter = one word to keep only matching rows (a name, plate or status) or null, top = how many rows or null, and a
+              short title. The server makes the table from the real data; in "answer" say in one or two lines what the report shows -
+              never invent its numbers. Otherwise report = null.
+            - NOTIFICATIONS: when the person asks to send, remind, tell or notify someone, fill "notify" with "to" (people's names as
+              written, or a group: "my manager", "all drivers", "all helpers", "all supervisors", "all staff"), a short title and a
+              short, polite message in the language the recipients use (English unless asked otherwise). It is NOT sent yet: in
+              "answer" say the draft is ready and they can check it and press Send. {(canNotifyAnyone ? "" : "This person may only notify their own manager.")} Otherwise notify = null.
+            - TRANSLATION: when asked to translate, give the translation in "answer" (the language asked; Urdu in Urdu script).
+            - PAGE: when the question is about "this", "here" or what is on screen, use the CURRENT PAGE section below.
+            - Be short and clear: a few sentences or short bullet points. Answer in {(arabic ? "Arabic (simple, UAE-friendly)" : "the language the staff member writes or speaks in (English, Arabic, Urdu, Hindi or any other)")}.
             - followUps: 2-3 short next questions that fit THIS person: their role, their weakest score part and open items in the
               facts, and what was just discussed (e.g. a driver late at many donors: "Why was I late on Tuesday?"; a helper with slow
               loading: "Which visit took longest to load?"; a supervisor: "Which driver needs help this week?"). Never repeat a
@@ -950,6 +975,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             {context}
 
             SCREENS (key: what it is): {string.Join("; ", screens)}
+
+            REPORT KINDS (key: what it is): {string.Join("; ", reportKinds ?? Array.Empty<string>())}
+
+            CURRENT PAGE: {pageContext ?? "(not known)"}
 
             CONVERSATION SO FAR:
             {(talk.Length == 0 ? "(none)" : talk)}
@@ -962,18 +991,27 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var q = question.ToLowerInvariant();
         var search = WebWords.Any(w => q.Contains(w)) || (context.Contains("ABOUT TARAHUM") && context.Contains("(not written yet)") && (q.Contains("tarahum") || q.Contains("تراحم")) && !q.Contains("app"));
         JsonElement? json;
-        quick = true;
+        // v0.17.16 (agreed: quick by default): Gemini Flash answers ordinary questions; reports and analysis go to the stronger model
+        var deep = DeepWords.Any(w => q.Contains(w));
+        quick = !deep; geminiFirst = !deep;
         try
         {
-            json = await AskAsync(prompt, ChatSchema, webSearch: search, ct, [], true);
+            json = await AskAsync(prompt, ChatSchema, webSearch: search, ct, [], !deep);
             if (!search && json is JsonElement first && first.TryGetProperty("needWeb", out var nw) && nw.ValueKind == JsonValueKind.True)
                 json = await AskAsync(prompt, ChatSchema, webSearch: true, ct, [], true) ?? json;
         }
-        finally { quick = false; }
+        finally { quick = false; geminiFirst = false; }
         if (json is not JsonElement j) return null;
         List<string> Arr(string n) => j.TryGetProperty(n, out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : new();
         var keys = screens.Select(x => x.Split(':')[0].Trim()).ToHashSet();
-        return new ChatAnswer(Str(j, "answer") ?? "", Arr("followUps").Take(3).ToList(), Arr("screens").Where(keys.Contains).Distinct().Take(3).ToList());
+        ChatReport? rep = null; ChatNotify? not = null;
+        if (j.TryGetProperty("report", out var rp) && rp.ValueKind == JsonValueKind.Object && Str(rp, "kind") is string kind && kind.Length > 0)
+            rep = new ChatReport(kind, Str(rp, "from"), Str(rp, "to"), Str(rp, "sortBy"), rp.TryGetProperty("desc", out var dz) && dz.ValueKind == JsonValueKind.True,
+                Str(rp, "filter"), rp.TryGetProperty("top", out var tp) && tp.ValueKind == JsonValueKind.Number ? tp.GetInt32() : null, Str(rp, "title"));
+        if (j.TryGetProperty("notify", out var np) && np.ValueKind == JsonValueKind.Object && Str(np, "text") is string nt && nt.Length > 0)
+            not = new ChatNotify(np.TryGetProperty("to", out var tt) && tt.ValueKind == JsonValueKind.Array ? tt.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : new(),
+                Str(np, "title") ?? "Message", nt);
+        return new ChatAnswer(Str(j, "answer") ?? "", Arr("followUps").Take(3).ToList(), Arr("screens").Where(keys.Contains).Distinct().Take(3).ToList(), rep, not);
     }
 
     // ================================================================== vehicle market value
@@ -1150,6 +1188,24 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         return await TranslateAsync(text, ct) ?? new Translation(null, text, text, text);
     }
 
+    /// <summary>v0.17.16: a spoken chat question in any language → the words as said (Gemini listens; Claude does not take audio).</summary>
+    public async Task<(string Text, string Lang)?> ChatVoiceAsync(byte[] audio, string mime, CancellationToken ct = default)
+    {
+        var schema = Schema("""{"type":"object","required":["text","language"],"properties":{"text":{"type":"string"},"language":{"type":"string"}}}""");
+        geminiFirst = true;
+        try
+        {
+            var json = await AskAsync("""
+                This is a spoken question to Tarahum AI, the assistant of Tarahum Charity Foundation's staff app. It may be English, Arabic,
+                Urdu, Hindi or a mix. text: exactly what is said, in the language spoken (Arabic in Arabic script, Urdu in Urdu script).
+                language: the main language code (en, ar, ur, hi, ...). If nothing is said, text is empty.
+                """, schema, false, ct, [(audio, mime)], fast: true);
+            if (json is not JsonElement j || string.IsNullOrWhiteSpace(Str(j, "text"))) return null;
+            return (Str(j, "text")!, Str(j, "language") ?? "en");
+        }
+        finally { geminiFirst = false; }
+    }
+
     /// <summary>Speech to text (OpenAI transcription). Null when no key is set or the call fails.</summary>
     /// <summary>Why the last voice note could not be turned into text (shown to the driver), or null when it worked.</summary>
     public static string? LastTranscribeError { get; private set; }
@@ -1228,6 +1284,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             catch (JsonException) { log.LogWarning("Gemini answer was not JSON"); return null; }
         }
         if (string.IsNullOrWhiteSpace(s.AnthropicApiKey)) return await Gemini();
+        if (geminiFirst && !string.IsNullOrWhiteSpace(s.GeminiApiKey) && await Gemini() is JsonElement gq) return gq;
         // v0.15.11: after Claude refused the key or had no credit, Gemini answers straight away for 30 minutes (no wasted wait)
         if (claudePausedUntil > DateTime.UtcNow && !string.IsNullOrWhiteSpace(s.GeminiApiKey)) return await Gemini();
         // v0.15.9: Claude first; when Claude fails (key, credit, model) Gemini answers instead, so Tarahum AI keeps working

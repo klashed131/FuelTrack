@@ -13,6 +13,7 @@ import 'allowance_page.dart';
 import 'requests_page.dart';
 import 'notifications_page.dart';
 import 'settings_page.dart';
+export 'ask_ai_page.dart';   // v0.17.16: Tarahum AI chat moved to its own file
 
 double _n(Map? m, String k) => (m?[k] as num?)?.toDouble() ?? 0;
 String _l(double v) => v.toStringAsFixed(v >= 100 ? 0 : 1);
@@ -354,135 +355,6 @@ class _HelpPageState extends State<HelpPage> {
           ])),
         ],
         const SizedBox(height: 20),
-      ]),
-    );
-  }
-}
-
-/// A short chat with Tarahum AI about the app and the staff member's own figures.
-class AskAiPage extends StatefulWidget {
-  final String? first;
-  const AskAiPage({super.key, this.first});
-  @override
-  State<AskAiPage> createState() => _AskAiPageState();
-}
-
-class _AskAiPageState extends State<AskAiPage> {
-  // v0.16: Tarahum AI chat for everyone (like a normal AI; knows the app, Tarahum and the person's own figures)
-  final _msgs = <(bool me, String text, List<String> screens)>[];
-  List<String> _follow = [];
-  final _box = TextEditingController();
-  final _scroll = ScrollController();
-  bool _busy = false;
-
-  List<String> _starters = const [];
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.first != null) WidgetsBinding.instance.addPostFrameCallback((_) => _ask(widget.first!));
-    // v0.16.2: first questions made for this person (role, weakest part of the score)
-    Api.get('/api/assistant/starters?lang=${AppLang.isAr ? 'ar' : 'en'}').then((r) {
-      if (mounted) setState(() => _starters = ((r as List?) ?? const []).map((e) => '$e').toList());
-    }).catchError((_) {});
-  }
-
-  static const _screens = <String, (String, IconData)>{
-    'my-performance': ('My performance', Icons.emoji_events_outlined), 'leaderboard': ('Top of the month', Icons.leaderboard_outlined),
-    'trips': ('My trips', Icons.route_outlined), 'allowance': ('Vehicle allowance', Icons.payments_outlined), 'topups': ('Top-up requests', Icons.local_gas_station_outlined),
-    'statement': ('My fuel statement', Icons.account_balance_wallet_outlined), 'help': ('Help', Icons.help_outline),
-    'notifications': ('Notifications', Icons.notifications_outlined), 'settings': ('Settings', Icons.settings_outlined),
-  };
-  Widget? _page(String k) => switch (k) {
-        'my-performance' => const MyPerformancePage(), 'leaderboard' => const MyPerformancePage(top: true), 'trips' => const MyTripsPage(),
-        'allowance' => const AllowancePage(), 'topups' => const RequestsPage(), 'statement' => const FuelStatementPage(), 'help' => const HelpPage(),
-        'notifications' => const NotificationsPage(), 'settings' => const SettingsPage(), _ => null,
-      };
-
-  Future<void> _ask(String q) async {
-    q = q.trim();
-    if (q.isEmpty || _busy) return;
-    final history = [for (final m in _msgs) {'role': m.$1 ? 'me' : 'ai', 'text': m.$2}];
-    setState(() { _msgs.add((true, q, const <String>[])); _busy = true; _follow = []; _box.clear(); });
-    _down();
-    try {
-      final r = await Api.post('/api/assistant/chat', {'question': q, 'history': history, 'lang': AppLang.isAr ? 'ar' : 'en'});
-      if (!mounted) return;
-      setState(() {
-        _msgs.add((false, '${r['answer']}'.replaceAll('**', ''), ((r['screens'] as List?) ?? const []).map((e) => '$e').where(_screens.containsKey).toList()));
-        _follow = ((r['followUps'] as List?) ?? const []).map((e) => '$e').toList();
-      });
-    } catch (e) {
-      if (mounted) setState(() => _msgs.add((false, '${tr('Tarahum AI could not answer right now.')} $e', const <String>[])));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-      _down();
-    }
-  }
-
-  void _down() => WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent + 200, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
-      });
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const BrandTitle('Tarahum AI'), actions: [
-        IconButton(tooltip: tr('New chat'), icon: const Icon(Icons.refresh), onPressed: () => setState(() { _msgs.clear(); _follow = []; })),
-      ]),
-      body: Column(children: [
-        Expanded(child: ListView(controller: _scroll, padding: const EdgeInsets.all(16), children: [
-          if (_msgs.isEmpty) ...[
-            const Panel(child: Text('Ask anything – about your work, your performance, the app or Tarahum. Tarahum AI explains and shows you the right screen; your manager decides on requests.',
-                style: TextStyle(color: Brand.ink2))),
-            const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final q in _starters) ActionChip(label: Text(q), onPressed: () => _ask(q)),
-            ]),
-          ],
-          for (final m in _msgs)
-            Align(
-              alignment: m.$1 ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
-              child: Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * .82),
-                decoration: BoxDecoration(
-                  color: m.$1 ? Brand.primary : Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: m.$1 ? null : Border.all(color: Brand.line),
-                ),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  SelectableText(m.$2, style: TextStyle(color: m.$1 ? Colors.white : Brand.ink, height: 1.4)),
-                  if (m.$3.isNotEmpty) Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Wrap(spacing: 6, runSpacing: 6, children: [
-                      for (final k in m.$3)
-                        ActionChip(
-                          avatar: Icon(_screens[k]!.$2, size: 16, color: Brand.ok),
-                          label: Text('${tr(_screens[k]!.$1)} →'),
-                          onPressed: () { final p = _page(k); if (p != null) Navigator.push(context, MaterialPageRoute(builder: (_) => p)); },
-                        ),
-                    ]),
-                  ),
-                ]),
-              ),
-            ),
-          if (_busy) const Row(children: [
-            SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)), SizedBox(width: 8),
-            Text('Tarahum AI is thinking…', style: TextStyle(color: Brand.ink2)),
-          ]),
-          if (_follow.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: [for (final f in _follow) ActionChip(label: Text(f), onPressed: () => _ask(f))]),
-        ])),
-        SafeArea(top: false, child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-          child: Row(children: [
-            Expanded(child: TextField(controller: _box, minLines: 1, maxLines: 4, textInputAction: TextInputAction.send, onSubmitted: _ask,
-                decoration: InputDecoration(hintText: tr('Type your question')))),
-            const SizedBox(width: 8),
-            IconButton.filled(onPressed: _busy ? null : () => _ask(_box.text), icon: const Icon(Icons.send)),
-          ]),
-        )),
       ]),
     );
   }

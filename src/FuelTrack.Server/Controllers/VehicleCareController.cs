@@ -328,6 +328,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
             checks = checks.Select(c => new { c.Id, date = c.Date.ToString("yyyy-MM-dd"), next = c.NextDate?.ToString("yyyy-MM-dd"), c.OpenIssues, c.CorrectiveAction,
                 driver = c.DriverId is Guid a ? names.GetValueOrDefault(a) : null, inspector = c.InspectorId is Guid b ? names.GetValueOrDefault(b) : null, items = JsonDocument.Parse(c.ItemsJson).RootElement }),
             advice = await AdviceCachedAsync(id, ct),
+            adviceStale = CanCare(me) && await AdviceFpAsync(id, ct) != await db.AppSettings.AsNoTracking().Where(x => x.Key == "Veh.AdviceFp." + id).Select(x => x.Value).FirstOrDefaultAsync(ct),
             service = await ServiceOfAsync(id, ct),   // v0.17.15
             canEditDates = IsOffice(me),
         });
@@ -374,6 +375,20 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         return await db.Employees.AsNoTracking().Where(e => l.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
     }
 
+    // v0.17.16 (agreed 27 Dec 2026): the advice is made again by itself when new confirmed bills or a finished inspection came in since
+    private async Task<string> AdviceFpAsync(Guid id, CancellationToken ct)
+    {
+        var recs = await db.FleetVehicleRecords.AsNoTracking().CountAsync(r => r.VehicleId == id && r.Confirmed, ct);
+        var insp = await db.VehicleInspections.AsNoTracking().CountAsync(i => i.VehicleId == id && i.Status == "Done", ct);
+        return $"{recs}:{insp}";
+    }
+    private async Task SetFpAsync(Guid id, string fp, CancellationToken ct)
+    {
+        var k = "Veh.AdviceFp." + id;
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == k, ct);
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = k, Value = fp }); else row.Value = fp;
+    }
+
     private async Task<AiService.VehicleAdvice?> AdviceCachedAsync(Guid id, CancellationToken ct)
     {
         var s = await db.AppSettings.AsNoTracking().Where(x => x.Key == "Veh.Advice." + id).Select(x => x.Value).FirstOrDefaultAsync(ct);
@@ -411,6 +426,7 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == key, ct);
         var json = JsonSerializer.Serialize(a);
         if (row is null) db.AppSettings.Add(new AppSetting { Key = key, Value = json }); else row.Value = json;
+        await SetFpAsync(id, await AdviceFpAsync(id, ct), ct);   // v0.17.16: what the advice was made from
         await db.SaveChangesAsync(ct);
         return Ok(a);
     }

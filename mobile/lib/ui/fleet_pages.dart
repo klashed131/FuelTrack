@@ -424,10 +424,17 @@ class _FleetDayPageState extends State<FleetDayPage> {
                 onSelected: (_) => setState(() => _show = f.$1),
               ),
           ])),
+          // v0.17.16 (agreed 27 Dec 2026): to-do donors nearest first from where the van is now, the closest marked
+          if (_show == 'todo' && rest.where((j) => _bucket(j) == 'todo' && _trip(j) != null).length > 1)
+            Padding(padding: const EdgeInsets.fromLTRB(4, 4, 4, 8), child: Row(children: [
+              Text(tr('Nearby donors'), style: const TextStyle(fontWeight: FontWeight.w800, color: Brand.primary, fontSize: 15)),
+              const Spacer(),
+              Text(tr('Sorted by distance'), style: const TextStyle(color: Brand.ink2, fontSize: 12.5)),
+            ])),
           ...statusSections(
             rest.where((j) => _bucket(j) == _show).toList()
               ..sort((a, b) => _show != 'todo' ? 0 : ((_trip(a)?.$1 ?? 9999).compareTo(_trip(b)?.$1 ?? 9999))),
-            (j) => _jobCard(jobs.indexOf(j) + 1, j, driver)),
+            (j) => _jobCard(jobs.indexOf(j) + 1, j, driver, closest: _show == 'todo' && j['id'] == _closestId(rest))),
           if (rest.where((j) => _bucket(j) == _show).isEmpty) Padding(padding: const EdgeInsets.all(12),
               child: Text(tr(_show == 'todo' ? 'No other donors to visit.' : 'Nothing here.'), style: const TextStyle(color: Brand.ink2))),
           const SizedBox(height: 18),
@@ -581,13 +588,22 @@ class _FleetDayPageState extends State<FleetDayPage> {
         _ => (Icons.home_outlined, Brand.primary),
       };
 
-  Widget _jobCard(int n, Map<String, dynamic> j, bool driver) {
+  String? _closestId(List<Map<String, dynamic>> l) {
+    final o = l.where((j) => _bucket(j) == 'todo' && _trip(j) != null).toList();
+    if (o.length < 2) return null;
+    o.sort((a, b) => _trip(a)!.$1.compareTo(_trip(b)!.$1));
+    return '${o.first['id']}';
+  }
+
+  Widget _jobCard(int n, Map<String, dynamic> j, bool driver, {bool closest = false}) {
     final status = j['status'] as String;
     final open = _isOpen(status);
     final away = open ? _away(j) : null;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Panel(
+      child: Container(
+        decoration: closest ? BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: Brand.primary, width: 2)) : null,
+        child: Panel(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
@@ -601,6 +617,11 @@ class _FleetDayPageState extends State<FleetDayPage> {
             ]),
             const SizedBox(width: 12),
             Expanded(child: Text('${j['donorName']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+            if (closest) Container(
+              margin: const EdgeInsetsDirectional.only(end: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(color: Brand.primary, borderRadius: BorderRadius.circular(20)),
+              child: Text(tr('closest'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12))),
             _chip(status),
           ]),
           if ((j['address'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 6), child: Row(children: [
@@ -667,6 +688,7 @@ class _FleetDayPageState extends State<FleetDayPage> {
             ]),
           ],
         ]),
+      ),
       ),
     );
   }

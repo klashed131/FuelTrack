@@ -1002,4 +1002,8 @@ const arDict = <String, String>{
   'Not collected': 'لم يُستلم',
   'No other donors to visit.': 'لا يوجد متبرعون آخرون للزيارة.',
   'Nothing here.': 'لا يوجد شيء هنا.',
+  // v0.17.16
+  'Nearby donors': 'المتبرعون القريبون',
+  'Sorted by distance': 'مرتبة حسب المسافة',
+  'closest': 'الأقرب',
 };

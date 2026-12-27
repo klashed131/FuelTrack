@@ -193,10 +193,11 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var list = await q.OrderBy(v => v.Name).ThenBy(v => v.PlateNo).ToListAsync(ct);
         var busy = await db.FleetDays.AsNoTracking().Where(d => d.Status == FleetDayStatus.Active)
             .Select(d => new { d.VehicleId, d.DriverId }).ToListAsync(ct);
-        var names = await NamesAsync(busy.Select(b => b.DriverId), ct);
+        var names = await NamesAsync(busy.Select(b => b.DriverId).Concat(list.Where(v => v.AssignedToId != null).Select(v => v.AssignedToId!.Value)), ct);
         return Ok(list.Select(v => new
         {
             v.Id, v.PlateNo, v.Name, v.Type, v.CapacityTons, v.CargoLengthM, v.CargoWidthM, v.CargoHeightM,
+            v.Section, v.AssignedToId, assignedTo = v.AssignedToId is Guid ai ? names.GetValueOrDefault(ai) : null, v.Make, v.Model, v.Year,   // v0.17.16
             fuel = v.Fuel.ToString(), v.VipTagNo, v.LPer100Km, odometerDigitCount = v.OdometerDigitCount,
             odometerDisplayType = v.OdometerDisplayType, v.LastOdometerKm, v.IsActive,
             inUseBy = busy.FirstOrDefault(b => b.VehicleId == v.Id) is { } b ? names.GetValueOrDefault(b.DriverId) : null,
@@ -1398,7 +1399,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
 
     // ------------------------------------------------------------------ vehicles (supervisor, admin)
     public record VehicleUpsert(string PlateNo, string Name, string? Type, double? CapacityTons, double? CargoLengthM, double? CargoWidthM,
-        double? CargoHeightM, string? Fuel, string? VipTagNo, double? LPer100Km, int? OdometerDigitCount, string? OdometerDisplayType, bool? IsActive);
+        double? CargoHeightM, string? Fuel, string? VipTagNo, double? LPer100Km, int? OdometerDigitCount, string? OdometerDisplayType, bool? IsActive,
+        string? Section = null, Guid? AssignedToId = null);
 
     [HttpPost("vehicles")]
     public async Task<IActionResult> AddVehicle([FromBody] VehicleUpsert r, CancellationToken ct)
@@ -1434,5 +1436,6 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         v.VipTagNo = r.VipTagNo?.Trim(); v.LPer100Km = r.LPer100Km is > 1 and < 60 ? r.LPer100Km : null;
         v.OdometerDigitCount = r.OdometerDigitCount is >= 4 and <= 8 ? r.OdometerDigitCount.Value : 6;
         v.OdometerDisplayType = r.OdometerDisplayType; v.IsActive = r.IsActive ?? true;
+        v.Section = string.IsNullOrWhiteSpace(r.Section) ? null : r.Section.Trim(); v.AssignedToId = r.AssignedToId;   // v0.17.16
     }
 }

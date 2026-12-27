@@ -1,7 +1,7 @@
 name: fueltrack
 description: FuelTrack — fuel card & trip tracking for Tarahum Charity Foundation. Developed by Faraz Moula. All rights reserved.
 publish_to: none
-version: 0.17.14+113
+version: 0.17.16+114
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -34,6 +34,7 @@ dependencies:
   flutter_map: ^7.0.2
   latlong2: ^0.9.1
   record: ^6.1.0
+  flutter_tts: ^4.2.3   # v0.17.16: Tarahum AI reads answers aloud (voice picker)
 
 flutter:
   uses-material-design: true

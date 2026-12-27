@@ -78,7 +78,40 @@ public class TodoController(AppDbContext db, AuditService audit, SettingsService
     }
 
     // ------------------------------------------------------------------ nearby donors for a day
-    public record Nearby(Guid Id, string DonorName, string? Phone, string? Address, string? Items, string Date, string Status, string Why, double NearKm, string NearTo, double SavedKm);
+    public record Nearby(Guid Id, string DonorName, string? Phone, string? Address, string? Items, string Date, string Status, string Why, double NearKm, string NearTo, double SavedKm, double? Lat = null, double? Lng = null);
+
+    /// <summary>v0.17.16 (agreed 27 Dec 2026): drivers nearest first for one donor - from where the van is now (today, live), else from
+    /// the nearest stop already on his list that day, else from Tarahum - with how many stops he still has.</summary>
+    [HttpGet("api/fleet/jobs/{id:guid}/nearest-drivers")]
+    public async Task<IActionResult> NearestDrivers(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var j = await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (j is null) return NotFound();
+        var s = await settings.GetAsync();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+        var drivers = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Driver).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
+        var jobs = await db.FleetJobs.AsNoTracking().Where(x => x.Date == j.Date && x.DriverId != null && x.Id != id && x.Status != FleetJobStatus.Cancelled && x.ArchivedUtc == null)
+            .Select(x => new { x.DriverId, x.Lat, x.Lng, x.DonorName, x.Status }).ToListAsync(ct);
+        var live = j.Date == today ? await db.FleetDays.AsNoTracking().Where(d => d.Status == FleetDayStatus.Active && d.LastLat != null && d.LastLng != null)
+            .Select(d => new { d.DriverId, d.LastLat, d.LastLng, d.LastSeenUtc }).ToListAsync(ct) : new();
+        var list = drivers.Select(d =>
+        {
+            var mine = jobs.Where(x => x.DriverId == d.Id).ToList();
+            var left = mine.Count(x => x.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading);
+            double? km = null; string from = "";
+            if (j.Lat is double la && j.Lng is double lo)
+            {
+                if (live.FirstOrDefault(x => x.DriverId == d.Id) is { } lv) { km = GeoMath.HaversineKm(lv.LastLat!.Value, lv.LastLng!.Value, la, lo) * 1.3; from = "where the van is now"; }
+                else if (mine.Where(x => x.Lat != null && x.Lng != null).Select(x => (x, k: GeoMath.HaversineKm(x.Lat!.Value, x.Lng!.Value, la, lo) * 1.3)).OrderBy(x => x.k).FirstOrDefault() is { x: not null } ns)
+                { km = ns.k; from = "from " + ns.x.DonorName + " on his list"; }
+                else { km = GeoMath.HaversineKm(s.OfficeLat, s.OfficeLng, la, lo) * 1.3; from = "from Tarahum"; }
+            }
+            return new { driverId = d.Id, name = d.FullName, km = km is double v ? Math.Round(v, 1) : (double?)null, from, stopsLeft = left, stops = mine.Count };
+        }).OrderBy(x => x.km ?? 9999).ThenBy(x => x.stopsLeft).ToList();
+        return Ok(new { hasLocation = j.Lat != null, drivers = list });
+    }
 
     /// <summary>Donors booked for later days, or missed ones (not available, or rescheduled without a new date), that are within
     /// 3 km of a donor already planned on this day: adding them to this day saves a separate trip.</summary>
@@ -112,7 +145,7 @@ public class TodoController(AppDbContext db, AuditService audit, SettingsService
             var alone = 2 * GeoMath.HaversineKm(s.OfficeLat, s.OfficeLng, j.Lat!.Value, j.Lng!.Value) * 1.3;
             var detour = 2 * near.d * 1.3;
             list.Add(new Nearby(j.Id, j.DonorName, j.DonorPhone, j.Address, j.Items, j.Date.ToString("yyyy-MM-dd"), j.Status.ToString(), why,
-                Math.Round(near.d, 1), near.p.DonorName, Math.Round(Math.Max(0, alone - detour))));
+                Math.Round(near.d, 1), near.p.DonorName, Math.Round(Math.Max(0, alone - detour)), j.Lat, j.Lng));
         }
         return Ok(new { planned = planned.Count, items = list.OrderBy(x => x.NearKm).Take(40) });
     }

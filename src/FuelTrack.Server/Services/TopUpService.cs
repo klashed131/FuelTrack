@@ -101,7 +101,7 @@ public class TopUpService(AppDbContext db, SettingsService settings, AuditServic
         }
         else
         {
-            if (hasText && r0.NeedsReview) await ReviewAsync(req, ct);
+            if (r0.NeedsReview) { try { await ReviewAsync(req, ct); } catch { } }   // v0.17.16: Tarahum AI reviews straight away, explanation or not
             await SendToFirstStageAsync(req, ct);
         }
 

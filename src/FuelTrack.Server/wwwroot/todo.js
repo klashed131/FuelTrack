@@ -51,11 +51,11 @@ async function nearbyDialog(date, onDone) {
     const r = await api(`/api/fleet/plan/nearby?date=${d}&km=${$('#nbK', m).value}`).catch((e) => ({ items: [], message: e.message }));
     if (r.message) { L.innerHTML = `<div class="notice info">${esc(tr(r.message))}</div>`; return; }
     const total = r.items.reduce((a, x) => a + x.savedKm, 0);
-    L.innerHTML = r.items.length ? `<div class="small" style="margin-bottom:6px"><b>${r.items.length}</b> ${tr('suggestions')} · ${tr('up to')} <b>${n0(total)} km</b> ${tr('saved if all are added')}</div>` + r.items.map((x) => `<div class="nb">
-        <div><b>${esc(x.donorName)}</b> <span class="chip ${x.status === 'Pending' ? 'info' : 'warn'}">${esc(tr(x.why))} · ${fmtDate(x.date + 'T08:00:00Z')}</span>
+    L.innerHTML = r.items.length ? `<div class="dist-h"><b>${tr('Nearby donors')}</b><span class="small muted">${tr('Sorted by distance')}</span></div><div class="small" style="margin-bottom:6px"><b>${r.items.length}</b> ${tr('suggestions')} · ${tr('up to')} <b>${n0(total)} km</b> ${tr('saved if all are added')}</div>` + r.items.map((x, i) => `<div class="nb ${i === 0 ? 'closest' : ''}">
+        <div><b>${esc(x.donorName)}</b> ${i === 0 ? `<span class="chip pill-closest">${tr('closest')}</span>` : ''} <span class="chip ${x.status === 'Pending' ? 'info' : 'warn'}">${esc(tr(x.why))} · ${fmtDate(x.date + 'T08:00:00Z')}</span>
           <div class="small muted">${x.address ? esc(x.address) + ' · ' : ''}<bdi dir="ltr">${esc(x.phone || '')}</bdi>${x.items ? ' · ' + esc(x.items) : ''}</div>
           <div class="small">📍 ${n1(x.nearKm)} km ${tr('from')} <b>${esc(x.nearTo)}</b> · ${tr('saves about')} <b>${n0(x.savedKm)} km</b></div></div>
-        <button class="sm primary" data-add="${x.id}">${tr('Add to this day')}</button></div>`).join('')
+        <div class="nb-b">${x.lat != null ? `<a class="sm btn-map" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${x.lat},${x.lng}">🗺 ${tr('View on map')}</a>` : ''}<button class="sm primary" data-add="${x.id}">${tr('Add to this day')}</button></div></div>`).join('')
       : `<div class="empty">${tr('No donors close to this day\'s route.')}</div>`;
     $$('[data-add]', L).forEach((b) => b.onclick = (e) => runBusy(e.currentTarget, async () => {
       await api('/api/fleet/plan/nearby/add', { method: 'POST', body: { jobId: b.dataset.add, date: d } });

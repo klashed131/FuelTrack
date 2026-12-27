@@ -99,10 +99,12 @@ class _MyPerformancePageState extends State<MyPerformancePage> {
             const SizedBox(height: 6),
             for (final t in tips) Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('• $t')),
             const SizedBox(height: 6),
+            const AiPlanCard(),   // v0.17.16: the plan is made by itself
+            const SizedBox(height: 6),
             OutlinedButton.icon(
               icon: const Icon(Icons.auto_awesome, size: 18),
-              label: Text(tr('Ask Tarahum AI for a plan')),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AskAiPage(first: tr('How can I improve my score? Give me a plan for this month.')))),
+              label: Text(tr('Ask Tarahum AI more')),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AskAiPage(page: 'performance', first: tr('How can I improve my score? Give me a plan for this month.')))),
             ),
           ]),
         ),
@@ -197,5 +199,47 @@ class _MyPerformancePageState extends State<MyPerformancePage> {
       list(tr('Top helpers'), r['helpers'] as List? ?? const [], r['helpersCount'] as num?, r['myHelperRank'] as num?),
       list(tr('Top supervisors'), r['supervisors'] as List? ?? const [], r['supervisorsCount'] as num?, r['mySupervisorRank'] as num?),
     ];
+  }
+}
+
+
+/// v0.17.16 (agreed 27 Dec 2026): Tarahum AI's plan for this month, made by itself when the page opens (kept for the day).
+class AiPlanCard extends StatefulWidget {
+  const AiPlanCard({super.key});
+  @override
+  State<AiPlanCard> createState() => _AiPlanCardState();
+}
+
+class _AiPlanCardState extends State<AiPlanCard> {
+  static String? _kept, _keptDay;
+  String? _plan;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final day = DateTime.now().toIso8601String().substring(0, 10) + (AppLang.isAr ? 'ar' : 'en');
+    if (_keptDay == day && _kept != null) { _plan = _kept; return; }
+    Api.post('/api/assistant/chat', {'question': tr('How can I improve my score? Give me a plan for this month.'), 'history': [], 'lang': AppLang.isAr ? 'ar' : 'en', 'page': 'performance'})
+        .then((r) { _kept = '${r['answer']}'.replaceAll('**', ''); _keptDay = day; if (mounted) setState(() => _plan = _kept); })
+        .catchError((_) { if (mounted) setState(() => _failed = true); });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed) return const SizedBox.shrink();
+    return AnimatedSwitcher(duration: const Duration(milliseconds: 350), child: Container(
+      key: ValueKey(_plan == null),
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFFEEF2FF), Color(0xFFECFEFF)]), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFC7D2FE))),
+      child: _plan == null
+          ? Row(children: [const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)), const SizedBox(width: 10), Expanded(child: Text(tr('Tarahum AI is making your plan for this month…'), style: const TextStyle(color: Brand.ink2)))])
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('✦ ${tr('Your plan from Tarahum AI')}', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF3730A3))),
+              const SizedBox(height: 4),
+              SelectableText(_plan!, style: const TextStyle(height: 1.4)),
+            ]),
+    ));
   }
 }

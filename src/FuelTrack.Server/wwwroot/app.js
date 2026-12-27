@@ -978,6 +978,7 @@ async function pageTrips(el, _id, q) {
 
 async function pageTrip(el, id) {
   const d = await api('/api/trips/' + id);
+  S.aiRecord = { page: (location.hash || '#/').slice(2).split('?')[0], key: 'trip:' + id };   // v0.17.16
   const t = d.trip;
   const diff = t.gpsDistanceKm && t.odometerDistanceKm ? ((t.odometerDistanceKm - t.gpsDistanceKm) / Math.max(t.gpsDistanceKm, t.odometerDistanceKm)) * 100 : null;
   el.innerHTML = `
@@ -1265,6 +1266,7 @@ function statementBlock(t) {
     </div>`;
 }
 
+const AI_AUTO_TRIED = new Set();
 function aiBlock(t) {
   const needs = t.statement && ((t.statement.result || {}).needsReview || t.requiresJustification);
   if (!t.ai && !needs) return '';
@@ -1275,8 +1277,9 @@ function aiBlock(t) {
         <ul>${(t.ai.reasons || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
         ${t.ai.askFor ? `<div class="small"><b>Ask for:</b> ${esc(t.ai.askFor)}</div>` : ''}
         <div class="small muted">Checked ${fmtDT(t.ai.utc)}</div>`
-      : '<div class="small muted">Not reviewed yet – it runs when the employee writes an explanation or adds a document.</div>'}
-      <button class="sm" data-aireview="${t.id}" style="margin-top:8px">${t.ai ? 'Review again' : 'Review now'}</button>
+      : AI_AUTO_TRIED.has(t.id) ? `<div class="small muted">${tr('Tarahum AI found nothing it needs to review here.')}</div>`
+      : `<div class="small muted" data-aiauto="${t.id}"><span class="spin"></span> ${tr('Tarahum AI is reading the request…')}</div>`}
+      ${t.ai ? `<button class="sm" data-aireview="${t.id}" style="margin-top:8px">${tr('Review again')}</button>` : ''}
     </div>`;
 }
 
@@ -1350,8 +1353,16 @@ function topUpCard(t) {
 
 function wireTopUpCards(el, all) {
   const byId = Object.fromEntries(all.map((t) => [t.id, t]));
+  { const first = $('[data-act]', el)?.dataset.id || all[0]?.id; if (first) S.aiRecord = { page: (location.hash || '#/').slice(2).split('?')[0], key: 'topup:' + first }; }   // v0.17.16: Tarahum AI knows the request on screen
   $$('[data-act]', el).forEach((b) => b.onclick = () => decideTopUp(byId[b.dataset.id], b.dataset.act));
   $$('[data-load]', el).forEach((b) => b.onclick = () => markLoaded(byId[b.dataset.load]));
+  // v0.17.16 (agreed 27 Dec 2026): the review runs by itself when a request opens without one
+  $$('[data-aiauto]', el).forEach(async (box) => {
+    const id = box.dataset.aiauto; AI_AUTO_TRIED.add(id);
+    try { await api(`/api/topups/${id}/ai-review`, { method: 'POST' }); route(); }
+    catch (e) { box.innerHTML = `${esc(tr('Tarahum AI could not review it now'))}: ${esc(e.message)} <button class="sm" data-aireview="${id}">${tr('Try again')}</button>`;
+      $('[data-aireview]', box).onclick = async () => { await api(`/api/topups/${id}/ai-review`, { method: 'POST' }); route(); }; }
+  });
   $$('[data-aireview]', el).forEach((b) => b.onclick = async () => {
     b.disabled = true; b.textContent = 'Tarahum AI is reading…';
     try { await api(`/api/topups/${b.dataset.aireview}/ai-review`, { method: 'POST' }); route(); } catch (e) { toast(e.message, 'bad'); b.disabled = false; }
@@ -1378,6 +1389,22 @@ function wireTopUpCards(el, all) {
   });
 }
 
+// v0.17.16 (agreed 27 Dec 2026): approve the amount to LOAD, worked out by the rules; only an admin or super user can go above it, with a reason
+function topUpRule(t) {
+  const deduct = t.owed && t.owed.method === 'ReduceTopUp' ? Number(t.owed.aed || 0) : 0;
+  return { deduct, rule: Math.max(0, Math.round(Number(t.loadAed ?? (t.requestedAmountAed - deduct)))) };
+}
+function canOverrideTopUp() { return S.me?.role === 'Admin' || !!S.me?.isSuperUser; }
+function approveAmountHtml(t) {
+  const { deduct, rule } = topUpRule(t);
+  const how = deduct > 0
+    ? `${tr('Requested')} <b>${aed(t.requestedAmountAed)}</b> − <b>${aed(deduct)}</b> ${tr('Tarahum fuel used for personal km')} = <b>${aed(rule)} AED</b>`
+    : `${tr('As requested')}: <b>${aed(rule)} AED</b>`;
+  return `<div class="notice info full" style="margin-bottom:6px">✦ ${tr('Amount to load by the rules')}: <b style="font-size:16px">${aed(rule)} AED</b><div class="small" style="margin-top:4px">${how}</div></div>
+    ${field(tr('Amount to load (AED)'), `<input name="amount" data-type="number" type="number" step="1" min="1" ${canOverrideTopUp() ? '' : `max="${rule}"`} value="${rule}">`)}
+    <div class="small muted full">${canOverrideTopUp() ? tr('You can approve less. Approving more than the rules allow needs a reason in the note; it is saved in the audit log.') : tr('You can approve less, not more. Only an admin or super user can approve more than the rules allow.')}</div>`;
+}
+
 function decideTopUp(t, action) {
   const stage = t.status === 'PendingApproval' ? 'direct manager' : t.status === 'ManagerApproved' ? 'procurement manager' : 'procurement';
   const cfg = {
@@ -1391,11 +1418,16 @@ function decideTopUp(t, action) {
     ${action === 'Approve' && t.status === 'PendingApproval' ? '<p class="muted">After your approval it goes to the procurement manager.</p>' : ''}
     ${action === 'Approve' && t.status === 'ManagerApproved' ? '<p class="muted">After your approval, procurement will load the card.</p>' : ''}
     <div class="form">
-      ${action === 'Approve' ? field('Amount (AED)', `<input name="amount" data-type="number" type="number" step="1" value="${Number(t.requestedAmountAed)}">`) : ''}
+      ${action === 'Approve' ? approveAmountHtml(t) : ''}
       ${field(cfg.label, '<textarea name="note"></textarea>', 'full')}
     </div>`,
   [{ label: 'Cancel' }, { label: cfg.btn, cls: cfg.cls, onClick: async (m, close) => {
     const f = readForm(m);
+    if (action === 'Approve' && f.amount != null) {
+      const { rule } = topUpRule(t);
+      if (f.amount > rule && !canOverrideTopUp()) { toast(tr('The most you can approve is') + ` ${aed(rule)} AED`, 'err'); return; }
+      if (f.amount > rule && !f.note) { toast(tr('Write the reason for approving more than the rules allow.'), 'err'); return; }
+    }
     await api(`/api/topups/${t.id}/decide`, { method: 'POST', body: { action, note: f.note || null, amount: f.amount ?? null } });
     close(); toast('Saved', 'ok'); route();
   } }]);
@@ -1720,7 +1752,7 @@ async function pageCars(el) {
   const byId = Object.fromEntries(cars.map((c) => [c.id, c]));
   el.innerHTML = `
     <div class="page-head"><div><h1>Cars</h1><div class="muted">${cars.length} cars · staff can also add their own car from the app</div></div>
-      <div class="spacer"></div><button class="primary" id="add">+ Add car</button></div>
+      <div class="spacer"></div><button id="impCars">📥 ${tr('Import vehicles from Excel')}</button><button class="primary" id="add">+ Add car</button></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Plate</th><th>Car</th><th>Owner / driver</th><th>Fuel</th><th class="num">Tank (L)</th>
       <th class="num">Maker's L/100</th><th class="num">Figure used</th><th class="num">Measured (check)</th><th class="num">Last odometer</th><th>Odometer camera</th><th>Status</th></tr></thead>
     <tbody>${cars.length ? cars.map((c) => `<tr class="click" data-id="${c.id}"><td><b>${esc(c.plateNumber)}</b>${carTypeChip(c)}</td><td>${esc(c.make)} ${esc(c.model)} ${c.year || ''}</td>
@@ -1764,6 +1796,7 @@ async function pageCars(el) {
     } }]);
   };
   $('#add').onclick = () => edit(null);
+  if ($('#impCars')) $('#impCars').onclick = () => (typeof vehicleImport === 'function' ? vehicleImport() : null);   // v0.17.16
   $$('tr[data-id]', el).forEach((tr) => tr.onclick = () => { edit(byId[tr.dataset.id]); setTimeout(() => { const b = $('#carRep'); if (b) b.onclick = () => carReport(tr.dataset.id); }, 30); });
 }
 

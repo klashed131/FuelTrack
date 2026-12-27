@@ -16,7 +16,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/assistant")]
-public class AssistantController(AppDbContext db, AiService ai, FuelStatementService statements, IServiceProvider sp) : ControllerBase
+public class AssistantController(AppDbContext db, AiService ai, FuelStatementService statements, IServiceProvider sp, AssistantReports reports, AccessService access, AuditService audit) : ControllerBase
 {
     /// <summary>Screens Tarahum AI can point to. The app and the portal open them.</summary>
     public static readonly string[] Screens =
@@ -29,7 +29,7 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
     };
 
     public record Turn(string Role, string Text);
-    public record Ask(string Question, List<Turn>? History, string? Lang);
+    public record Ask(string Question, List<Turn>? History, string? Lang, string? Page = null, string? Record = null);
 
     [HttpPost("chat")]
     public async Task<IActionResult> Chat(Ask r, CancellationToken ct)
@@ -38,9 +38,123 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
         var ar = r.Lang == "ar";
         var context = await ContextAsync(ar, ct);
         var history = (r.History ?? new()).Where(x => !string.IsNullOrWhiteSpace(x.Text)).Select(x => new AiService.ChatTurn(x.Role, x.Text)).ToList();
-        var a = await ai.ChatAsync(context, history, r.Question.Trim(), ar, Screens, ct);
+        var me = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
+        var anyone = CanNotifyAnyone(me);
+        var a = await ai.ChatAsync(context, history, r.Question.Trim(), ar, Screens, ct, await PageContextAsync(r.Page, r.Record, ct), AssistantReports.Kinds, anyone);
         if (a is null) return Ok(new { answer = ar ? "تراحم AI غير متاح الآن. حاول بعد قليل." : "Tarahum AI is not available right now. Please try again in a moment.", followUps = Array.Empty<string>(), screens = Array.Empty<string>() });
-        return Ok(new { answer = a.Answer, followUps = a.FollowUps, screens = a.Screens });
+        // v0.17.16: the report is made from the real data (only what this person may see); the notification is a draft until Send
+        AssistantReports.Table? table = null;
+        if (a.Report is { } rq)
+            try { table = await reports.RunAsync(User, new AssistantReports.Request(rq.Kind, rq.From, rq.To, rq.SortBy, rq.Desc, rq.Filter, rq.Top, rq.Title), ct); } catch { }
+        object? draft = null;
+        if (a.Notify is { } nq)
+        {
+            var to = await RecipientsAsync(me, nq.To, ct);
+            draft = new { title = nq.Title, text = nq.Text, to = to.Select(x => new { id = x.Id, name = x.Name }), asked = nq.To };
+        }
+        return Ok(new { answer = a.Answer, followUps = a.FollowUps, screens = a.Screens, table, notify = draft });
+    }
+
+    // ------------------------------------------------------------------ v0.17.16 (agreed 27 Dec 2026): notifications, voice, page awareness
+    static bool CanNotifyAnyone(Employee me) => me.FleetRole == FleetRole.Supervisor || me.IsSuperUser
+        || me.Role is UserRole.Admin or UserRole.Developer or UserRole.Manager or UserRole.ProcurementManager or UserRole.Finance;
+
+    async Task<List<(Guid Id, string Name)>> RecipientsAsync(Employee me, List<string> asked, CancellationToken ct)
+    {
+        var all = await db.Employees.AsNoTracking().Where(e => e.IsActive).Select(e => new { e.Id, e.FullName, e.FleetRole, e.ManagerId }).ToListAsync(ct);
+        var outp = new List<(Guid, string)>();
+        void Add(Guid id, string n) { if (id != me.Id && !outp.Any(x => x.Item1 == id)) outp.Add((id, n)); }
+        var anyone = CanNotifyAnyone(me);
+        foreach (var raw in asked)
+        {
+            var w = raw.Trim().ToLowerInvariant();
+            if (w.Contains("manager") || w.Contains("مدير")) { if (me.ManagerId is Guid m && all.FirstOrDefault(x => x.Id == m) is { } mm) Add(mm.Id, mm.FullName); continue; }
+            if (!anyone) continue;
+            if (w.Contains("all driver") || w == "drivers") { foreach (var x in all.Where(x => x.FleetRole == FleetRole.Driver)) Add(x.Id, x.FullName); continue; }
+            if (w.Contains("all helper") || w == "helpers") { foreach (var x in all.Where(x => x.FleetRole == FleetRole.Helper)) Add(x.Id, x.FullName); continue; }
+            if (w.Contains("all supervisor") || w == "supervisors") { foreach (var x in all.Where(x => x.FleetRole == FleetRole.Supervisor)) Add(x.Id, x.FullName); continue; }
+            if (w.Contains("all staff") || w.Contains("everyone") || w.Contains("الجميع")) { foreach (var x in all) Add(x.Id, x.FullName); continue; }
+            if (w.Contains("my team") || w.Contains("فريقي")) { foreach (var x in all.Where(x => x.ManagerId == me.Id)) Add(x.Id, x.FullName); continue; }
+            // a name: every word typed must be in the person's name (best: exact, then all words, then first word)
+            var parts = w.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var hit = all.Where(x => x.FullName.ToLowerInvariant() == w).ToList();
+            if (hit.Count == 0) hit = all.Where(x => parts.All(p => x.FullName.ToLowerInvariant().Contains(p))).ToList();
+            if (hit.Count == 0 && parts.Length > 0) hit = all.Where(x => x.FullName.ToLowerInvariant().Split(' ').Contains(parts[0])).ToList();
+            foreach (var x in hit.Take(3)) Add(x.Id, x.FullName);
+        }
+        return outp;
+    }
+
+    public record SendNote(List<Guid> To, string Title, string Text);
+
+    /// <summary>Sends the notification Tarahum AI drafted - only after the person pressed Send, only to people they may notify.</summary>
+    [HttpPost("notify")]
+    public async Task<IActionResult> Notify(SendNote r, CancellationToken ct)
+    {
+        if (r.To is not { Count: > 0 } || string.IsNullOrWhiteSpace(r.Text)) return BadRequest(new { message = "Choose who gets it and write the message." });
+        if (r.To.Count > 300 || r.Text.Length > 1500) return BadRequest(new { message = "Too many people or too long." });
+        var me = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
+        var ok = CanNotifyAnyone(me) ? r.To : r.To.Where(id => id == me.ManagerId).ToList();
+        if (ok.Count == 0) return BadRequest(new { message = "You can send messages only to your own manager." });
+        foreach (var id in ok.Distinct()) audit.Notify(id, null, (r.Title ?? "Message").Trim(), $"{r.Text.Trim()}\n— {me.FullName} (sent with Tarahum AI)");
+        audit.Log(me.Id, "AiNotificationSent", "Employee", me.Id, $"{ok.Count} people: {r.Title}");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { sent = ok.Count });
+    }
+
+    /// <summary>A spoken question → its words (any language), to send to the chat.</summary>
+    [HttpPost("voice")]
+    [RequestSizeLimit(15_000_000)]
+    public async Task<IActionResult> Voice(IFormFile file, CancellationToken ct)
+    {
+        if (file is null || file.Length == 0) return BadRequest(new { message = "No recording." });
+        using var ms = new MemoryStream(); await file.CopyToAsync(ms, ct);
+        var mime = (file.ContentType ?? "").Split(';')[0].Trim();
+        if (string.IsNullOrEmpty(mime) || mime == "application/octet-stream") mime = file.FileName.EndsWith(".m4a") || file.FileName.EndsWith(".mp4") ? "audio/mp4" : file.FileName.EndsWith(".wav") ? "audio/wav" : "audio/webm";
+        var t = await ai.ChatVoiceAsync(ms.ToArray(), mime, ct);
+        if (t is null) return BadRequest(new { message = "Tarahum AI could not hear any words. Try again a little closer to the microphone." });
+        return Ok(new { text = t.Value.Text, lang = t.Value.Lang });
+    }
+
+    /// <summary>What is on the person's screen: the page and tab, and the record open there (only if they may see it).</summary>
+    async Task<string?> PageContextAsync(string? page, string? record, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(page)) return null;
+        var sb = new StringBuilder($"The person is on the portal/app page \"{page.Trim()}\". ");
+        try
+        {
+            var parts = (record ?? "").Split(':', 2);
+            if (parts.Length == 2 && Guid.TryParse(parts[1], out var id))
+            {
+                var vis = access.VisibleEmployeeIds(User);
+                switch (parts[0])
+                {
+                    case "topup":
+                        if (await db.TopUpRequests.AsNoTracking().Include(t => t.Employee).FirstOrDefaultAsync(t => t.Id == id && vis.Contains(t.EmployeeId), ct) is { } t)
+                            sb.Append($"Open record: top-up request by {t.Employee?.FullName}, {t.RequestedAmountAed:0} AED requested on {t.CreatedUtc.AddHours(4):d MMM}, status {t.Status}. " +
+                                $"Amount to load by the rules {TopUpService.LoadAed(t):0} AED" + (t.SettleMethod == "ReduceTopUp" && t.OwedAed is decimal o ? $" (requested − {o:0.##} AED Tarahum fuel used for personal km)" : "") +
+                                $". Since the last top-up: fuel bills {t.ReceiptsTotalAed:0.##} AED / {t.ReceiptsLitres:0.#} L, {t.TripsCount} trips {t.TripsKm:0} km, expected {t.ExpectedCostAed:0.##} AED, " +
+                                $"variance {t.VariancePct?.ToString("0") ?? "–"}%, estimated card balance {t.EstimatedCardBalanceAed:0.##} AED, {t.OpenFlagsCount} open findings. " +
+                                (t.AiRecommendation is null ? "" : $"Tarahum AI review: {t.AiRecommendation} ({t.AiConfidence}): {(t.AiReasons ?? "").Replace('\n', ' ')}. ") +
+                                (string.IsNullOrWhiteSpace(t.Justification) ? "" : $"Employee's explanation: {t.Justification}. ") +
+                                "Approvers can approve less than the rule amount; only an admin or super user can approve more, with a reason.");
+                        break;
+                    case "trip":
+                        if (await db.Trips.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id && vis.Contains(t.EmployeeId), ct) is { } tr)
+                            sb.Append($"Open record: trip on {tr.StartUtc.AddHours(4):d MMM HH:mm} from {tr.StartPlace} to {tr.EndPlace}, {tr.FinalDistanceKm?.ToString("0.#") ?? "no"} km " +
+                                $"({tr.DistanceSource}), {(tr.IsPersonal ? "personal" : "work")}, estimated {tr.EstimatedCostAed?.ToString("0.##") ?? "–"} AED, status {tr.Status}. Odometer {tr.StartOdometerKm} → {tr.EndOdometerKm}, GPS {tr.GpsDistanceKm?.ToString("0.#")} km.");
+                        break;
+                    case "vehicle":
+                        if (await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(v => v.Id == id, ct) is { } fv)
+                            sb.Append($"Open record: fleet vehicle {fv.PlateNo} {fv.Make} {fv.Model} {fv.Year}, odometer {fv.LastOdometerKm:N0} km, registration until {fv.RegistrationExpiry}, insurance until {fv.InsuranceExpiry}, next oil {fv.OilNextKm:N0} km, next service {fv.NextServiceDate} {fv.NextServiceKm:N0} km.");
+                        else if (await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(v => v.Id == id, ct) is { } cv)
+                            sb.Append($"Open record: Tarahum car {cv.PlateNumber} {cv.Make} {cv.Model}, odometer {cv.LastOdometerKm:N0} km, registration until {cv.RegistrationExpiry}, insurance until {cv.InsuranceExpiry}, next oil {cv.OilNextKm:N0} km.");
+                        break;
+                }
+            }
+        }
+        catch { }
+        return sb.ToString();
     }
 
     // v0.17.2: the person's facts take several seconds to work out (performance this and last month, team figures), so they are
@@ -132,9 +246,16 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
 
     /// <summary>v0.16.2: first questions to offer, made for this person (role, weakest part of the score, open items).</summary>
     [HttpGet("starters")]
-    public async Task<IActionResult> Starters([FromQuery] string? lang, CancellationToken ct)
+    public async Task<IActionResult> Starters([FromQuery] string? lang, CancellationToken ct, [FromQuery] string? page = null)
     {
         var ar = lang == "ar";
+        // v0.17.16 (agreed 27 Dec 2026): questions about the page the person is on, plus one general one
+        if (PageStarters(page, ar) is { Count: > 0 } ps)
+        {
+            _ = ContextAsync(ar, CancellationToken.None);
+            ps.Add(ar ? "كيف أدائي هذا الشهر؟" : "How am I doing this month?");
+            return Ok(ps.Distinct().Take(4));
+        }
         try { await ContextAsync(ar, ct); } catch { }   // v0.17.2: ready before the first question
         var me = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
         var perf = ActivatorUtilities.CreateInstance<PerformanceController>(sp);
@@ -172,6 +293,39 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
         catch { q.Add(ar ? "كيف أدائي هذا الشهر؟" : "How am I doing this month?"); }
         q.Add(ar ? "ما هي مؤسسة تراحم الخيرية؟" : "What is Tarahum Charity Foundation?");
         return Ok(q.Distinct().Take(4));
+    }
+
+    static List<string> PageStarters(string? page, bool ar)
+    {
+        var p = (page ?? "").Trim().TrimStart('#', '/').ToLowerInvariant();
+        var tab = p.Contains("t=") ? p[(p.IndexOf("t=") + 2)..].Split('&')[0] : "";
+        var root = p.Split('?', '/')[0];
+        (string, string)[] L(params (string En, string Ar)[] x) => x;
+        var q = root switch
+        {
+            "topups" => L(("Should I approve this request?", "هل أوافق على هذا الطلب؟"), ("How was the amount to load worked out?", "كيف حُسب المبلغ المطلوب تعبئته؟"), ("Explain the open findings in this request", "اشرح الملاحظات المفتوحة في هذا الطلب")),
+            "trips" or "trip" => L(("Why does this trip show these km?", "لماذا تظهر هذه الكيلومترات في الرحلة؟"), ("Make a report of my trips this month", "أعدّ تقريراً برحلاتي هذا الشهر"), ("Which trips have findings?", "أي الرحلات عليها ملاحظات؟")),
+            "receipts" or "fuel-bills" => L(("Which fuel bills need a check?", "أي فواتير الوقود تحتاج مراجعة؟"), ("Total fuel bills this month by person", "مجموع فواتير الوقود هذا الشهر لكل شخص")),
+            "findings" => L(("Explain the critical findings", "اشرح الملاحظات الحرجة"), ("Report of open findings by person", "تقرير الملاحظات المفتوحة لكل شخص")),
+            "reports" => L(("Fuel by person this month, sorted by fuel bills", "الوقود لكل شخص هذا الشهر مرتباً حسب الفواتير"), ("Top-up requests this month", "طلبات التعبئة هذا الشهر")),
+            "care" => L(("Is this vehicle worth keeping?", "هل تستحق هذه المركبة الإبقاء عليها؟"), ("What is due for this vehicle (papers, oil, service)?", "ما المستحق لهذه المركبة (الأوراق، الزيت، الصيانة)؟"), ("Fleet van costs this year, highest first", "تكاليف مركبات الأسطول هذا العام، الأعلى أولاً")),
+            "performance" => L(("How can I improve my score this month?", "كيف أحسّن درجتي هذا الشهر؟"), ("Which part of my score is weakest?", "أي جزء من درجتي هو الأضعف؟")),
+            "fleet" => tab switch
+            {
+                "todo" => L(("What is pending on the to-do list?", "ما المهام المعلقة؟"), ("Which items are overdue?", "أي المهام متأخرة؟"), ("Remind all supervisors to plan tomorrow", "ذكّر جميع المشرفين بتخطيط الغد")),
+                "drivers" => L(("Fleet drivers this month, most donors collected first", "سائقو الأسطول هذا الشهر، الأكثر استلاماً أولاً"), ("Which driver needs help this week?", "أي سائق يحتاج مساعدة هذا الأسبوع؟"), ("Road fines this month", "المخالفات المرورية هذا الشهر")),
+                "schedule" or "donors" => L(("Which donors are near tomorrow's plan?", "أي المتبرعين قريبون من خطة الغد؟"), ("Donor collections this week", "استلامات المتبرعين هذا الأسبوع"), ("Which donors were not available this month?", "أي المتبرعين لم يكونوا متاحين هذا الشهر؟")),
+                "vehicles" => L(("Fleet van costs this year, highest AED per km first", "تكاليف مركبات الأسطول هذا العام، الأعلى لكل كم أولاً"), ("Which papers run out soon?", "أي الأوراق تنتهي قريباً؟")),
+                "warehouse" => L(("What arrived in the warehouse today?", "ما الذي وصل إلى المستودع اليوم؟"), ("How do I confirm items received?", "كيف أؤكد استلام الأغراض؟")),
+                _ => L(("How is the fleet doing today?", "كيف حال الأسطول اليوم؟"), ("What is pending on the to-do list?", "ما المهام المعلقة؟"), ("Fleet drivers this month, most donors collected first", "سائقو الأسطول هذا الشهر، الأكثر استلاماً أولاً")),
+            },
+            "employees" => L(("Whose driving licence runs out soon?", "من تنتهي رخصة قيادته قريباً؟"), ("How do I add a new employee?", "كيف أضيف موظفاً جديداً؟")),
+            "allowance" => L(("How is the vehicle allowance worked out?", "كيف يُحسب بدل المركبة؟")),
+            "settings" or "problems" => L(("What does this problem mean and how do I fix it?", "ماذا تعني هذه المشكلة وكيف أصلحها؟")),
+            "me" or "" or "home" => L(("Do I owe Tarahum any fuel?", "هل أدين لتراحم بأي وقود؟"), ("Make a report of my trips this month", "أعدّ تقريراً برحلاتي هذا الشهر")),
+            _ => Array.Empty<(string, string)>(),
+        };
+        return q.Select(x => ar ? x.Item2 : x.Item1).ToList();
     }
 
     private static string Line(PerformanceController.MyPerf p) =>

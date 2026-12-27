@@ -306,13 +306,28 @@ class ApprovalDetailPage extends StatelessWidget {
 
   Future<void> _act(BuildContext context, String action) async {
     final note = TextEditingController();
-    final amount = TextEditingController(text: (t['requestedAmountAed'] as num).toStringAsFixed(0));
+    // v0.17.16 (agreed 27 Dec 2026): the amount to LOAD by the rules (requested − Tarahum fuel used for personal km); only an admin or super user can approve more
+    final owed = t['owed'] is Map && t['owed']['method'] == 'ReduceTopUp' ? ((t['owed']['aed'] as num?) ?? 0) : 0;
+    final rule = ((t['loadAed'] as num?) ?? ((t['requestedAmountAed'] as num) - owed)).round();
+    final amount = TextEditingController(text: '$rule');
     final title = {'Approve': 'Approve top-up', 'Reject': 'Reject top-up', 'RequestInfo': 'Ask the employee'}[action]!;
     final hint = {'Approve': 'Note (optional)', 'Reject': 'Reason (the employee will see this)', 'RequestInfo': 'What should they explain or upload?'}[action]!;
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: Text(title),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (action == 'Approve') TextField(controller: amount, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('Amount (AED)'))),
+        if (action == 'Approve') ...[
+          Container(
+            width: double.infinity, padding: const EdgeInsets.all(10), margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(color: const Color(0xFFEEF2FF), borderRadius: BorderRadius.circular(12)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              w.Text('✦ ${tr('Amount to load by the rules')}: $rule AED', style: const TextStyle(fontWeight: FontWeight.w800)),
+              if (owed > 0) w.Text('${tr('Requested')} ${(t['requestedAmountAed'] as num).toStringAsFixed(0)} − ${owed.toStringAsFixed(2)} ${tr('Tarahum fuel used for personal km')}', style: const TextStyle(color: Brand.ink2, fontSize: 12.5)),
+              const SizedBox(height: 4),
+              Text('You can approve less, not more. Only an admin or super user can approve more than the rules allow (with a reason in the note).', style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+            ]),
+          ),
+          TextField(controller: amount, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('Amount to load (AED)'))),
+        ],
         const SizedBox(height: 10),
         TextField(controller: note, maxLines: 3, decoration: InputDecoration(labelText: hint)),
       ]),
@@ -330,7 +345,7 @@ class ApprovalDetailPage extends StatelessWidget {
   }
 
   Future<void> _process(BuildContext context) async {
-    final amount = TextEditingController(text: (t['requestedAmountAed'] as num).toStringAsFixed(0));
+    final amount = TextEditingController(text: ((t['loadAed'] as num?) ?? (t['requestedAmountAed'] as num)).toStringAsFixed(0));   // v0.17.16: the approved amount to load
     final ref = TextEditingController();
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Mark as processed'),

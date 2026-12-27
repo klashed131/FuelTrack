@@ -814,7 +814,7 @@ async function fleetSchedule(box, q, office) {
   const edit = (j) => {
     const isNew = !j;
     j = j || { date, driverId: driver || null };
-    modal(isNew ? 'Add donor' : 'Edit ' + j.donorName, `<div class="form">
+    const em = modal(isNew ? 'Add donor' : 'Edit ' + j.donorName, `<div class="form">
       ${field('Date', `<input type="date" name="date" value="${esc(j.date)}">`)}
       ${field('Driver', `<select name="driverId" data-type="nullable"><option value="">— not assigned —</option>${drivers.map((d) => opt(d.id, d.fullName, j.driverId)).join('')}</select>`)}
       ${field('Donor name', `<input name="donorName" value="${esc(j.donorName || '')}">`)}
@@ -832,6 +832,7 @@ async function fleetSchedule(box, q, office) {
           await api(isNew ? '/api/fleet/jobs' : '/api/fleet/jobs/' + j.id, { method: isNew ? 'POST' : 'PUT', body: f });
           close(); toast('Saved', 'ok'); route();
         } }]);
+    if (!isNew && j.id) driversByDistance(em, j.id);
   };
   $('#addJob', box).onclick = () => edit(null);
   $('#tpl', box).onclick = () => {
@@ -1270,17 +1271,18 @@ async function fleetVehicles(box) {
       <div class="tile ${ren.some((r) => r.overdue) ? 'bad' : ren.length ? 'warn' : 'ok'}"><div class="label">Due in 30 days</div><div class="value">${ren.length}</div><div class="sub">${ren.filter((r) => r.overdue).length} overdue</div></div></div>
     ${ren.length ? `<div class="card"><h2>Renewals and services due</h2><table><tbody>${ren.map((r) => `<tr class="click" data-veh="${r.vehicleId}"><td><b>${esc(r.plateNo)}</b></td><td>${esc(r.what)}</td><td>${r.due ? esc(r.due) : n0(r.dueKm) + ' km'}</td><td>${r.overdue ? '<span class="chip bad">Overdue</span>' : '<span class="chip warn">Due soon</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <div class="card"><div class="filters" style="margin:0"><div class="muted">${list.length} vehicles</div><div class="spacer"></div>
-      <button id="trk">${tr('Import tracker report (Falcon)')}</button><button id="vip">Upload ENOC VIP statement</button><input type="file" id="vipf" accept=".xlsx,.csv" hidden><button class="primary" id="addV">+ Add vehicle</button></div>
-    <div class="table-wrap"><table><thead><tr><th>Plate</th><th>Vehicle</th><th>Type</th><th>Capacity</th><th>Fuel</th><th>VIP tag</th><th class="num">Last km</th><th>Status</th><th></th></tr></thead>
-    <tbody>${list.length ? list.map((v) => `<tr class="click" data-veh="${v.id}"><td><b>${esc(v.plateNo)}</b></td><td>${esc(v.name)}</td><td>${esc(v.type)}</td><td>${v.capacityTons ? n1(v.capacityTons) + ' t' : '—'}</td>
+      <button id="trk">${tr('Import tracker report (Falcon)')}</button><button id="vip">Upload ENOC VIP statement</button><input type="file" id="vipf" accept=".xlsx,.csv" hidden><button id="impV">📥 ${tr('Import vehicles from Excel')}</button><button class="primary" id="addV">+ Add vehicle</button></div>
+    <div class="table-wrap"><table><thead><tr><th>Plate</th><th>Vehicle</th><th>Type</th><th>${tr('Section / given to')}</th><th>Capacity</th><th>Fuel</th><th>VIP tag</th><th class="num">Last km</th><th>Status</th><th></th></tr></thead>
+    <tbody>${list.length ? list.map((v) => `<tr class="click" data-veh="${v.id}"><td><b>${esc(v.plateNo)}</b></td><td>${esc(v.name)}${v.year ? ` <span class="small muted">${v.year}</span>` : ''}</td><td>${esc(v.type)}</td><td>${v.assignedTo ? `👤 ${esc(v.assignedTo)}` : esc(v.section || '—')}</td><td>${v.capacityTons ? n1(v.capacityTons) + ' t' : '—'}</td>
       <td>${esc(v.fuel)}</td><td>${esc(v.vipTagNo || '—')}</td><td class="num">${n0(v.lastOdometerKm)}</td>
       <td>${v.isActive ? (v.inUseBy ? `<span class="chip ok">Out with ${esc(v.inUseBy)}</span>` : '<span class="chip info">Available</span>') : '<span class="chip">Inactive</span>'}</td>
       <td><button class="ghost small" data-edit="${v.id}">Edit</button></td></tr>`).join('')
-      : '<tr><td colspan="9" class="empty">No vehicles yet. Add the vans and pickups.</td></tr>'}</tbody></table></div></div>`;
+      : '<tr><td colspan="10" class="empty">No vehicles yet. Add the vans and pickups, or import them from Excel.</td></tr>'}</tbody></table></div></div>`;
   const byId = Object.fromEntries(list.map((v) => [v.id, v]));
   $$('tr[data-veh]', box).forEach((r) => r.onclick = () => (location.hash = '#/fleetvehicle/' + r.dataset.veh));
   $$('[data-edit]', box).forEach((b) => b.onclick = (e) => { e.stopPropagation(); editFleetVehicle(byId[b.dataset.edit]); });
   $('#addV', box).onclick = () => editFleetVehicle(null);
+  $('#impV', box).onclick = () => vehicleImport();
   $('#vip', box).onclick = () => $('#vipf', box).click();
   $('#trk', box).onclick = () => trackerImport();   // v0.15
   $('#vipf', box).onchange = async (e) => {
@@ -1295,8 +1297,61 @@ async function fleetVehicles(box) {
   };
 }
 
-function editFleetVehicle(v) {
+// ---------------------------------------------------------------- v0.17.16: vehicles from an Excel list (vans, pickups and Tarahum cars)
+function vehicleImport() {
+  const m = modal(tr('Import vehicles from Excel'), `<p class="muted">${tr('Choose the Excel list of vehicles. Vans and pickups go to the fleet with the section that uses them (or the person they are given to); company cars go to Tarahum cars, assigned to their person. You see everything first, nothing is saved until you press Import. A plate already in the system is updated, not added twice.')}</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><input type="file" id="viF" accept=".xlsx,.csv"><a class="sm" href="#" id="viT">⬇ ${tr('Empty template')}</a></div>
+    <div id="viL" style="margin-top:12px"></div>`, [{ label: tr('Close') }], { wide: true });
+  $('#viT', m).onclick = async (e) => { e.preventDefault(); saveBlob(await fetchBlob('/api/fleet/vehicles/import/template'), 'Tarahum vehicles - template.csv'); };
+  $('#viF', m).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const L = $('#viL', m); L.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+    const fd = new FormData(); fd.append('file', file);
+    let r; try { r = await api('/api/fleet/vehicles/import/preview', { method: 'POST', form: fd }); } catch (err) { L.innerHTML = `<div class="notice bad">${esc(err.message)}</div>`; return; }
+    const rows = r.rows, people = r.people;
+    const personSel = (x, i) => `<select data-p="${i}"><option value="">${x.kind === 'car' ? tr('— pool car (nobody) —') : tr('— nobody, the section uses it —')}</option>
+      ${x.candidates.length ? `<optgroup label="${esc(tr('Best matches for'))} “${esc(x.assignedText || '')}”">${x.candidates.map((c) => `<option value="${c.id}" ${c.id === x.assignedId ? 'selected' : ''}>${esc(c.name)} (${Math.round(c.score * 100)}%)</option>`).join('')}</optgroup>` : ''}
+      <optgroup label="${esc(tr('Everyone'))}">${people.map((p) => `<option value="${p.id}" ${p.id === x.assignedId && !x.candidates.some((c) => c.id === p.id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup></select>`;
+    const draw = () => {
+      const n = (k) => rows.filter((x) => x.kind === k).length;
+      L.innerHTML = `<div class="tiles"><div class="tile"><div class="label">${tr('Fleet vans and pickups')}</div><div class="value">${n('fleet')}</div></div>
+        <div class="tile"><div class="label">${tr('Tarahum cars')}</div><div class="value">${n('car')}</div></div>
+        <div class="tile"><div class="label">${tr('Already in the system')}</div><div class="value">${rows.filter((x) => x.action === 'update').length}</div><div class="sub">${tr('updated')}</div></div>
+        <div class="tile ${rows.some((x) => x.action === 'skip') ? 'warn' : ''}"><div class="label">${tr('Need a plate')}</div><div class="value">${rows.filter((x) => x.action === 'skip').length}</div></div></div>
+      <div class="table-wrap" style="max-height:52vh"><table><thead><tr><th>✓</th><th>${tr('Goes to')}</th><th>${tr('Plate')}</th><th>${tr('Vehicle')}</th><th>${tr('Year')}</th><th>${tr('Section')}</th><th>${tr('Person')}</th><th>${tr('Active')}</th><th></th></tr></thead><tbody>
+      ${rows.map((x, i) => `<tr class="${x.action === 'skip' ? 'muted' : ''}"><td><input type="checkbox" data-inc="${i}" ${x.action !== 'skip' && x.inc !== false ? 'checked' : ''}></td>
+        <td><select data-k="${i}"><option value="fleet" ${x.kind === 'fleet' ? 'selected' : ''}>${tr('Fleet')}</option><option value="car" ${x.kind === 'car' ? 'selected' : ''}>${tr('Tarahum car')}</option></select></td>
+        <td><input data-pl="${i}" value="${esc(x.plate)}" style="width:110px" placeholder="${esc(tr('plate'))}"></td>
+        <td>${esc(x.name)}<div class="small muted">${esc(x.type)}</div></td><td>${x.year ?? '—'}</td>
+        <td>${x.kind === 'fleet' ? `<input data-s="${i}" value="${esc(x.section || '')}" style="width:140px">` : '—'}</td>
+        <td>${personSel(x, i)}</td><td><input type="checkbox" data-a="${i}" ${x.active ? 'checked' : ''}></td>
+        <td>${x.action === 'update' ? `<span class="chip info">${tr('update')}</span>` : x.action === 'skip' ? `<span class="chip warn">${tr('no plate')}</span>` : `<span class="chip ok">${tr('new')}</span>`}${x.note ? `<div class="small muted">${esc(tr(x.note))}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="primary" id="viGo">📥 ${tr('Import')} (<span id="viN"></span>)</button></div>`;
+      const count = () => { $('#viN', L).textContent = $$('[data-inc]', L).filter((c) => c.checked).length; };
+      $$('[data-inc]', L).forEach((c) => c.onchange = () => { rows[+c.dataset.inc].inc = c.checked; count(); });
+      $$('[data-k]', L).forEach((c) => c.onchange = () => { rows[+c.dataset.k].kind = c.value; rows[+c.dataset.k].type = c.value === 'car' ? 'Car' : (rows[+c.dataset.k].type === 'Car' ? 'Van' : rows[+c.dataset.k].type); draw(); });
+      $$('[data-pl]', L).forEach((c) => c.oninput = () => { const x = rows[+c.dataset.pl]; x.plate = c.value; const box = $(`[data-inc="${c.dataset.pl}"]`, L); if (c.value.replace(/[^A-Za-z0-9]/g, '').length >= 3 && x.action === 'skip') { x.action = 'new'; box.checked = true; x.inc = true; count(); } });
+      $$('[data-s]', L).forEach((c) => c.oninput = () => { rows[+c.dataset.s].section = c.value; });
+      $$('[data-p]', L).forEach((c) => c.onchange = () => { rows[+c.dataset.p].assignedId = c.value || null; });
+      $$('[data-a]', L).forEach((c) => c.onchange = () => { rows[+c.dataset.a].active = c.checked; });
+      count();
+      $('#viGo', L).onclick = (ev) => runBusy(ev.currentTarget, async () => {
+        const body = { rows: rows.map((x, i) => ({ kind: x.kind, plate: x.plate, name: x.name, make: x.make, model: x.model, year: x.year, type: x.type,
+          section: x.kind === 'fleet' && !x.assignedId ? (x.section || null) : null, assignedId: x.assignedId || null, active: !!x.active,
+          include: !!$(`[data-inc="${i}"]`, L)?.checked })) };
+        const res = await api('/api/fleet/vehicles/import/apply', { method: 'POST', body });
+        L.innerHTML = `<div class="notice ok">✓ <b>${res.added}</b> ${tr('added')} · <b>${res.updated}</b> ${tr('updated')} · ${res.skipped} ${tr('left out')}.</div>
+          <p class="small muted">${tr('Next: open each vehicle to add its ENOC tag, registration and insurance dates (or upload the papers in Vehicle care). Tarahum cars use a standard fuel figure until their bills measure it.')}</p>`;
+        route();
+      });
+    };
+    draw();
+  };
+}
+
+async function editFleetVehicle(v) {
   const isNew = !v;
+  const people = (await api('/api/fleet/fines/options').catch(() => ({ people: [] }))).people;   // v0.17.16: section / person it is given to
   v = v || { type: 'Pickup', fuel: 'Petrol', isActive: true, odometerDigitCount: 6 };
   modal(isNew ? 'Add vehicle' : 'Edit ' + v.plateNo, `<div class="form">
     ${field('Plate number', `<input name="plateNo" value="${esc(v.plateNo || '')}">`)}
@@ -1311,6 +1366,8 @@ function editFleetVehicle(v) {
     ${field('Fuel use L/100 km (only if no maker\'s figure or statement)', `<input name="lPer100Km" data-type="number" type="number" step="0.1" value="${v.lPer100Km ?? ''}" placeholder="pickup ~15">`)}
     ${field('Odometer digits', `<input name="odometerDigitCount" data-type="number" type="number" min="4" max="8" value="${v.odometerDigitCount ?? 6}">`)}
     ${field('Odometer display', `<select name="odometerDisplayType" data-type="nullable">${[['', 'Not sure'], ['DigitalSegment', 'LCD (segment digits)'], ['DigitalTft', 'Screen (TFT)'], ['Mechanical', 'Rolling numbers']].map(([k, l]) => opt(k, l, v.odometerDisplayType || '')).join('')}</select>`)}
+    ${field(tr('Section that uses it'), `<input name="section" data-type="nullable" value="${esc(v.section || '')}" placeholder="${esc(tr('e.g. In-Kind Donation'))}">`)}
+    ${field(tr('Given to (one person)'), `<select name="assignedToId" data-type="nullable"><option value="">${tr('— nobody, the section uses it —')}</option>${people.map((p) => opt(p.id, p.fullName, v.assignedToId)).join('')}</select>`)}
     <label class="check full"><input type="checkbox" name="isActive" ${v.isActive ? 'checked' : ''}> Active</label></div>`,
     [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
@@ -1321,7 +1378,7 @@ function editFleetVehicle(v) {
 }
 
 // ---------------------------------------------------------------- one vehicle: register, timeline, documents, costs (points 22-28)
-const REC_KINDS = ['Service', 'Repair', 'Tyres', 'Registration', 'Insurance', 'Permit', 'Purchase', 'Fine', 'Accident', 'Other'];
+const REC_KINDS = ['Service', 'Repair', 'Tyres', 'Registration', 'Insurance', 'Permit', 'Purchase', 'Fine', 'Accident', 'CarWash', 'Fuel', 'Other'];   // v0.17.15/16: car wash and petrol bills
 async function pageFleetVehicle(el, id) {
   const r = await api('/api/fleet/vehicles/' + id);
   const v = r.vehicle, c = r.lastYear;
@@ -1440,7 +1497,7 @@ const RQ_TONE = { Pending: 'warn', Arrived: 'info', Loading: 'info', Collected: 
 function jobEditor(j, drivers, done) {
   const isNew = !j?.id;
   j = j || {};
-  modal(isNew ? tr('Add donor') : tr('Edit') + ' ' + j.donorName, `<div class="form">
+  const em = modal(isNew ? tr('Add donor') : tr('Edit') + ' ' + j.donorName, `<div class="form">
     ${field('Date', `<input type="date" name="date" value="${esc(j.date || dubaiToday())}">`)}
     ${field('Driver', `<select name="driverId" data-type="nullable"><option value="">— not assigned —</option>${drivers.map((d) => opt(d.id, d.fullName, j.driverId)).join('')}</select>`)}
     ${field('Donor name', `<input name="donorName" value="${esc(j.donorName || '')}">`)}
@@ -1458,6 +1515,21 @@ function jobEditor(j, drivers, done) {
         const r = await api(isNew ? '/api/fleet/jobs' : '/api/fleet/jobs/' + j.id, { method: isNew ? 'POST' : 'PUT', body: f });
         close(); toast(tr('Saved'), 'ok'); done?.(r);
       } }]);
+  if (!isNew && j.id) driversByDistance(em, j.id);
+}
+
+/** v0.17.16 (agreed 27 Dec 2026): the driver list of a donor, nearest first (where the van is now, else his nearest stop, else Tarahum). */
+async function driversByDistance(m, jobId) {
+  const sel = m && $('select[name=driverId]', m); if (!sel) return;
+  let r; try { r = await api(`/api/fleet/jobs/${jobId}/nearest-drivers`); } catch { return; }
+  if (!r.hasLocation || !r.drivers?.length) return;
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">${tr('— not assigned —')}</option>` + r.drivers.map((d, i) =>
+    `<option value="${d.driverId}" ${d.driverId === cur ? 'selected' : ''}>${esc(d.name)} · ${d.km != null ? d.km + ' km' : '—'}${i === 0 ? ' · ' + tr('closest') : ''} · ${d.stopsLeft} ${tr('stops left')}</option>`).join('');
+  const best = r.drivers[0];
+  const hint = document.createElement('div'); hint.className = 'small dist-hint';
+  hint.innerHTML = `📍 ${tr('Sorted by distance')}: <b>${esc(best.name)}</b> ${tr('is closest')} (${best.km} km ${esc(tr(best.from))}, ${best.stopsLeft} ${tr('stops left')}).`;
+  sel.closest('.field, label, div')?.appendChild(hint);
 }
 
 async function fleetRequests(box, q) {

@@ -79,6 +79,7 @@ builder.Services.AddScoped<DemoDataService>();
 builder.Services.AddScoped<CardStatusService>();
 // v0.12 fleet collections, vehicle records and the online AI
 builder.Services.AddScoped<AiService>();
+builder.Services.AddScoped<AssistantReports>();   // v0.17.16
 builder.Services.AddSingleton<GeminiLiveStream>();
 builder.Services.AddScoped<FleetCollectionService>();
 builder.Services.AddScoped<FleetReportService>();

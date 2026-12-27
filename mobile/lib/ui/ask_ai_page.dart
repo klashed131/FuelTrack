@@ -1,0 +1,414 @@
+// v0.17.16 (agreed with Faraz Moula, 27 Dec 2026): Tarahum AI chat in the app - knows the screen it was opened from, makes
+// reports (tables), drafts notifications that are sent only after Send, listens (hold-free: tap the mic to start and stop),
+// answers aloud in the chosen voice when the question was spoken, and introduces itself once at the start of a chat.
+// (c) 2026 Faraz Moula. All rights reserved.
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/material.dart' hide Text;
+import 'package:flutter/services.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 't.dart';
+import '../api.dart';
+import '../i18n.dart';
+import 'theme.dart';
+import 'my_performance_page.dart';
+import 'my_trips_page.dart';
+import 'allowance_page.dart';
+import 'requests_page.dart';
+import 'notifications_page.dart';
+import 'settings_page.dart';
+import 'fuel_statement.dart';
+
+class _Msg {
+  final bool me;
+  String text;
+  final List<String> screens;
+  final Map<String, dynamic>? table;
+  final Map<String, dynamic>? notify;
+  final bool voice;
+  int? sent;
+  _Msg(this.me, this.text, {this.screens = const [], this.table, this.notify, this.voice = false});
+}
+
+/// A chat with Tarahum AI about the app, the person's work and Tarahum.
+class AskAiPage extends StatefulWidget {
+  final String? first;
+  /// The screen it was opened from (e.g. "performance", "trips", "fleet"), so the questions and answers fit that screen.
+  final String? page;
+  const AskAiPage({super.key, this.first, this.page});
+  @override
+  State<AskAiPage> createState() => _AskAiPageState();
+}
+
+class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
+  final _msgs = <_Msg>[];
+  List<String> _follow = [];
+  final _box = TextEditingController();
+  final _scroll = ScrollController();
+  bool _busy = false;
+  bool _listening = false;
+  bool _introduced = false;
+  List<String> _starters = const [];
+  final _rec = AudioRecorder();
+  DateTime? _recStart;
+  Timer? _tick;
+  final _tts = FlutterTts();
+  static const _store = FlutterSecureStorage();
+  String? _voiceName, _voiceLocale;
+  double _rate = .5;
+  late final AnimationController _orb = AnimationController(vsync: this, duration: const Duration(seconds: 6))..repeat();
+  late final AnimationController _dots = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.first != null) WidgetsBinding.instance.addPostFrameCallback((_) => _ask(widget.first!));
+    Api.get('/api/assistant/starters?lang=${AppLang.isAr ? 'ar' : 'en'}&page=${Uri.encodeComponent(widget.page ?? 'home')}').then((r) {
+      if (mounted) setState(() => _starters = ((r as List?) ?? const []).map((e) => '$e').toList());
+    }).catchError((_) {});
+    () async {
+      _voiceName = await _store.read(key: 'ai_voice_name'); _voiceLocale = await _store.read(key: 'ai_voice_locale');
+      _rate = double.tryParse(await _store.read(key: 'ai_voice_rate') ?? '') ?? .5;
+    }();
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel(); _rec.dispose(); _tts.stop(); _orb.dispose(); _dots.dispose();
+    super.dispose();
+  }
+
+  static const _screens = <String, (String, IconData)>{
+    'my-performance': ('My performance', Icons.emoji_events_outlined), 'leaderboard': ('Top of the month', Icons.leaderboard_outlined),
+    'trips': ('My trips', Icons.route_outlined), 'allowance': ('Vehicle allowance', Icons.payments_outlined), 'topups': ('Top-up requests', Icons.local_gas_station_outlined),
+    'statement': ('My fuel statement', Icons.account_balance_wallet_outlined), 'help': ('Help', Icons.help_outline),
+    'notifications': ('Notifications', Icons.notifications_outlined), 'settings': ('Settings', Icons.settings_outlined),
+  };
+  Widget? _page(String k) => switch (k) {
+        'my-performance' => const MyPerformancePage(), 'leaderboard' => const MyPerformancePage(top: true), 'trips' => const MyTripsPage(),
+        'allowance' => const AllowancePage(), 'topups' => const RequestsPage(), 'statement' => const FuelStatementPage(), 'help' => const HelpPage(),
+        'notifications' => const NotificationsPage(), 'settings' => const SettingsPage(), _ => null,
+      };
+
+  Future<void> _ask(String q, {bool voice = false, String? lang}) async {
+    q = q.trim();
+    if (q.isEmpty || _busy) return;
+    final first = _msgs.isEmpty;
+    final history = [for (final m in _msgs) {'role': m.me ? 'me' : 'ai', 'text': m.text}];
+    setState(() { _msgs.add(_Msg(true, q, voice: voice)); _busy = true; _follow = []; _box.clear(); });
+    _down();
+    _Msg ans;
+    try {
+      final r = await Api.post('/api/assistant/chat', {'question': q, 'history': history, 'lang': AppLang.isAr ? 'ar' : 'en', 'page': widget.page ?? 'app'});
+      ans = _Msg(false, '${r['answer']}'.replaceAll('**', ''),
+          screens: ((r['screens'] as List?) ?? const []).map((e) => '$e').where(_screens.containsKey).toList(),
+          table: r['table'] is Map ? Map<String, dynamic>.from(r['table']) : null,
+          notify: r['notify'] is Map ? Map<String, dynamic>.from(r['notify']) : null);
+      _follow = ((r['followUps'] as List?) ?? const []).map((e) => '$e').toList();
+    } catch (e) {
+      ans = _Msg(false, '${tr('Tarahum AI could not answer right now.')} $e');
+    }
+    // it introduces itself once at the start of a chat: written for a typed question, spoken for a spoken one
+    final intro = first && !_introduced;
+    _introduced = true;
+    if (intro && !voice) ans.text = '${tr("I'm Tarahum AI.")} ${ans.text}';
+    if (!mounted) return;
+    setState(() { _msgs.add(ans); _busy = false; });
+    _down();
+    if (voice) _speak(ans.text, intro: intro, lang: lang);
+  }
+
+  void _down() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent + 300, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+      });
+
+  // ---- voice in: tap the mic to start, tap again to stop (stops by itself after 60 s)
+  Future<void> _mic() async {
+    if (_listening) return _stopMic();
+    if (_busy) return;
+    if (!await _rec.hasPermission()) { if (mounted) snack(context, 'Allow the microphone for Tarahum Logistics in the phone settings.', error: true); return; }
+    await _tts.stop();
+    final dir = await getTemporaryDirectory();
+    final path = '${dir.path}/ask_${DateTime.now().millisecondsSinceEpoch}.wav';
+    await _rec.start(const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1), path: path);
+    HapticFeedback.mediumImpact();
+    _recStart = DateTime.now();
+    _tick = Timer.periodic(const Duration(milliseconds: 300), (_) {
+      if (!mounted) return;
+      setState(() {});
+      if (DateTime.now().difference(_recStart!).inSeconds >= 60) _stopMic();
+    });
+    setState(() => _listening = true);
+  }
+
+  Future<void> _stopMic() async {
+    _tick?.cancel();
+    final path = await _rec.stop();
+    final secs = DateTime.now().difference(_recStart ?? DateTime.now()).inMilliseconds / 1000;
+    setState(() => _listening = false);
+    if (path == null || secs < 0.7) return;
+    setState(() => _busy = true);
+    try {
+      final r = await Api.multipart('/api/assistant/voice', {}, path, field: 'file');
+      setState(() => _busy = false);
+      await _ask('${r['text']}', voice: true, lang: '${r['lang'] ?? ''}');
+    } catch (e) {
+      if (mounted) { setState(() => _busy = false); snack(context, '$e', error: true); }
+    } finally {
+      unawaited(File(path).delete().then((_) => null).catchError((_) => null));
+    }
+  }
+
+  // ---- voice out
+  Future<void> _speak(String text, {bool intro = false, String? lang}) async {
+    final ar = RegExp(r'[\u0600-\u06FF]').hasMatch(text);
+    final ur = ar && RegExp(r'[ٹڈڑںےۓ]').hasMatch(text);
+    final want = (lang != null && lang.isNotEmpty) ? lang : (ur ? 'ur' : ar ? 'ar' : 'en');
+    final locale = {'ar': 'ar-SA', 'ur': 'ur-PK', 'hi': 'hi-IN'}[want] ?? 'en-US';
+    final hello = want == 'ar' ? 'مرحباً، أنا تراحم AI. ' : want == 'ur' ? 'السلام علیکم، میں تراحم AI ہوں۔ ' : "Hello, I'm Tarahum AI. ";
+    await _tts.stop();
+    if (_voiceName != null && _voiceLocale != null && _voiceLocale!.toLowerCase().startsWith(want)) {
+      await _tts.setVoice({'name': _voiceName!, 'locale': _voiceLocale!});
+    } else {
+      await _tts.setLanguage(locale);
+    }
+    await _tts.setSpeechRate(_rate);
+    await _tts.speak((intro ? hello : '') + text.replaceAll(RegExp(r'[*#•]'), ''));
+  }
+
+  Future<void> _voiceSettings() async {
+    final all = ((await _tts.getVoices) as List? ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final list = all.where((v) => RegExp(r'^(en|ar|ur|hi)').hasMatch('${v['locale']}')).toList()
+      ..sort((a, b) => '${a['locale']}${a['name']}'.compareTo('${b['locale']}${b['name']}'));
+    if (!mounted) return;
+    await showModalBottomSheet(context: context, showDragHandle: true, isScrollControlled: true, builder: (c) => StatefulBuilder(builder: (c, set) => SafeArea(child: SizedBox(
+      height: MediaQuery.of(c).size.height * .7,
+      child: Column(children: [
+        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Row(children: [
+          const Icon(Icons.record_voice_over_outlined, color: Brand.primary), const SizedBox(width: 8),
+          Text('Voice', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)), const Spacer(),
+          Text('Speed', style: const TextStyle(color: Brand.ink2)),
+          SizedBox(width: 130, child: Slider(value: _rate, min: .3, max: .7, onChanged: (v) { set(() => _rate = v); _store.write(key: 'ai_voice_rate', value: '$v'); })),
+        ])),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Spoken questions are answered aloud; typed questions in writing.', style: const TextStyle(color: Brand.ink2, fontSize: 12.5))),
+        const Divider(),
+        ListTile(leading: Icon(_voiceName == null ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary), title: Text('Automatic (matches the language)'),
+            onTap: () async { await _store.delete(key: 'ai_voice_name'); await _store.delete(key: 'ai_voice_locale'); set(() { _voiceName = null; _voiceLocale = null; }); }),
+        Expanded(child: ListView(children: [
+          for (final v in list)
+            ListTile(
+              dense: true,
+              leading: Icon(_voiceName == v['name'] ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary),
+              title: w(Text('${v['name']}')), subtitle: w(Text('${v['locale']}')),
+              trailing: IconButton(icon: const Icon(Icons.play_circle_outline), onPressed: () async {
+                await _tts.setVoice({'name': '${v['name']}', 'locale': '${v['locale']}'}); await _tts.setSpeechRate(_rate);
+                await _tts.speak('${v['locale']}'.startsWith('ar') ? 'مرحباً، أنا تراحم AI.' : "Hello, I'm Tarahum AI.");
+              }),
+              onTap: () async {
+                await _store.write(key: 'ai_voice_name', value: '${v['name']}'); await _store.write(key: 'ai_voice_locale', value: '${v['locale']}');
+                set(() { _voiceName = '${v['name']}'; _voiceLocale = '${v['locale']}'; });
+              },
+            ),
+        ])),
+      ]),
+    ))));
+  }
+
+  Widget w(Widget x) => x;
+
+  Future<void> _send(_Msg m, TextEditingController title, TextEditingController text) async {
+    final to = ((m.notify!['to'] as List?) ?? const []).map((e) => '${(e as Map)['id']}').toList();
+    try {
+      final r = await Api.post('/api/assistant/notify', {'to': to, 'title': title.text, 'text': text.text});
+      setState(() => m.sent = (r['sent'] as num?)?.toInt() ?? to.length);
+    } catch (e) { if (mounted) snack(context, '$e', error: true); }
+  }
+
+  // ---- drawing
+  Widget _orbW(double size) => AnimatedBuilder(animation: _orb, builder: (_, __) => Transform.rotate(
+        angle: _orb.value * 6.283,
+        child: Container(width: size, height: size, decoration: const BoxDecoration(shape: BoxShape.circle,
+            gradient: SweepGradient(colors: [Color(0xFF818CF8), Color(0xFF22D3EE), Color(0xFF34D399), Color(0xFFA78BFA), Color(0xFF818CF8)]))),
+      ));
+
+  Widget _typing(String label) => Row(children: [
+        _orbW(22), const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: Brand.line)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            for (var i = 0; i < 3; i++)
+              AnimatedBuilder(animation: _dots, builder: (_, __) {
+                final t = ((_dots.value - i * .15) % 1.0);
+                final up = t < .4 ? (t < .2 ? t / .2 : (.4 - t) / .2) : 0.0;
+                return Container(margin: const EdgeInsets.symmetric(horizontal: 2), width: 7, height: 7,
+                    transform: Matrix4.translationValues(0, -5 * up, 0),
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: [const Color(0xFF6366F1), const Color(0xFF0EA5E9), const Color(0xFF10B981)][i].withOpacity(.4 + .6 * up)));
+              }),
+            const SizedBox(width: 8),
+            Text(label, style: const TextStyle(color: Brand.ink2, fontSize: 12.5)),
+          ]),
+        ),
+      ]);
+
+  Widget _bubble(_Msg m, int i) {
+    final mw = MediaQuery.of(context).size.width * .84;
+    final body = Column(crossAxisAlignment: m.me ? CrossAxisAlignment.end : CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: BoxConstraints(maxWidth: mw),
+        decoration: BoxDecoration(
+          gradient: m.me ? const LinearGradient(colors: [Color(0xFF4F46E5), Color(0xFF0284C7)]) : null,
+          color: m.me ? null : Colors.white,
+          borderRadius: BorderRadiusDirectional.only(topStart: Radius.circular(m.me ? 16 : 4), topEnd: Radius.circular(m.me ? 4 : 16),
+              bottomStart: const Radius.circular(16), bottomEnd: const Radius.circular(16)).resolve(Directionality.of(context)),
+          border: m.me ? null : Border.all(color: Brand.line),
+          boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 4, offset: Offset(0, 1))],
+        ),
+        child: SelectableText(m.text + (m.voice ? '  🎤' : ''), style: TextStyle(color: m.me ? Colors.white : Brand.ink, height: 1.4)),
+      ),
+      if (!m.me) Row(mainAxisSize: MainAxisSize.min, children: [
+        IconButton(visualDensity: VisualDensity.compact, iconSize: 18, tooltip: tr('Listen'), icon: const Icon(Icons.volume_up_outlined, color: Brand.ink2), onPressed: () => _speak(m.text)),
+        IconButton(visualDensity: VisualDensity.compact, iconSize: 18, tooltip: tr('Copy'), icon: const Icon(Icons.copy_rounded, color: Brand.ink2),
+            onPressed: () { Clipboard.setData(ClipboardData(text: m.text)); snack(context, 'Copied'); }),
+      ]),
+      if (m.table != null) _tableW(m.table!),
+      if (m.notify != null) _notifyW(m),
+      if (m.screens.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final k in m.screens)
+          ActionChip(avatar: Icon(_screens[k]!.$2, size: 16, color: Brand.ok), label: Text('${tr(_screens[k]!.$1)} →'),
+              onPressed: () { final p = _page(k); if (p != null) Navigator.push(context, MaterialPageRoute(builder: (_) => p)); }),
+      ])),
+    ]);
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('m$i'), tween: Tween(begin: 0, end: 1), duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic,
+      builder: (_, v, child) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 12 * (1 - v)), child: child)),
+      child: Padding(padding: const EdgeInsets.only(bottom: 12), child: Row(
+        mainAxisAlignment: m.me ? MainAxisAlignment.end : MainAxisAlignment.start, crossAxisAlignment: CrossAxisAlignment.start,
+        children: [if (!m.me) ...[Padding(padding: const EdgeInsets.only(top: 6), child: _orbW(22)), const SizedBox(width: 8)], Flexible(child: body)],
+      )),
+    );
+  }
+
+  Widget _tableW(Map<String, dynamic> t) {
+    final cols = ((t['columns'] as List?) ?? const []).map((e) => '$e').toList();
+    final rows = ((t['rows'] as List?) ?? const []).map((r) => (r as List).toList()).toList();
+    String cell(dynamic v) => v == null ? '' : v is num ? (v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2)) : '$v';
+    return Container(
+      margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.all(10),
+      constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * .84),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE0E7FF))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('📊 ${t['title']}', style: const TextStyle(fontWeight: FontWeight.w800)),
+        Text('${t['subtitle'] ?? ''} · ${rows.length} ${tr('rows')}', style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+        const SizedBox(height: 6),
+        if (rows.isEmpty) Text('Nothing found for this period.', style: const TextStyle(color: Brand.ink2))
+        else ConstrainedBox(constraints: const BoxConstraints(maxHeight: 320), child: SingleChildScrollView(child: SingleChildScrollView(scrollDirection: Axis.horizontal,
+          child: DataTable(
+            headingRowHeight: 34, dataRowMinHeight: 30, dataRowMaxHeight: 40, columnSpacing: 14, horizontalMargin: 6,
+            headingRowColor: WidgetStateProperty.all(const Color(0xFFEEF2FF)),
+            columns: [for (final c in cols) DataColumn(label: Text(c, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)))],
+            rows: [for (final r in rows.take(150)) DataRow(cells: [for (final v in r) DataCell(w(Text(cell(v), style: const TextStyle(fontSize: 12))))])],
+          )))),
+        if (rows.length > 150) Text('Showing 150 rows here; open the portal for the PDF and Excel.', style: const TextStyle(color: Brand.ink2, fontSize: 11.5)),
+      ]),
+    );
+  }
+
+  Widget _notifyW(_Msg m) {
+    final n = m.notify!;
+    if (m.sent != null) {
+      return Container(margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFA7F3D0))),
+          child: Text('✓ ${tr('Sent to')} ${m.sent} ${tr(m.sent == 1 ? 'person' : 'people')}', style: const TextStyle(color: Color(0xFF047857), fontWeight: FontWeight.w700)));
+    }
+    final to = ((n['to'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final title = TextEditingController(text: '${n['title'] ?? ''}'), text = TextEditingController(text: '${n['text'] ?? ''}');
+    return StatefulBuilder(builder: (c, set) => Container(
+      margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.all(10),
+      constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * .84),
+      decoration: BoxDecoration(color: const Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFFDE68A))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('🔔 ${tr('Notification draft')} – ${tr('not sent yet')}', style: const TextStyle(fontWeight: FontWeight.w800)),
+        const SizedBox(height: 6),
+        if (to.isEmpty) Text('Nobody found. Write the full name and ask again.', style: const TextStyle(color: Brand.bad))
+        else Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final p in to) InputChip(label: w(Text('${p['name']}')), onDeleted: () => set(() { (n['to'] as List).removeWhere((x) => (x as Map)['id'] == p['id']); })),
+        ]),
+        const SizedBox(height: 6),
+        TextField(controller: title, decoration: const InputDecoration(isDense: true)),
+        const SizedBox(height: 6),
+        TextField(controller: text, minLines: 2, maxLines: 5, decoration: const InputDecoration(isDense: true)),
+        const SizedBox(height: 8),
+        Align(alignment: AlignmentDirectional.centerEnd, child: FilledButton.icon(
+          onPressed: to.isEmpty ? null : () => _send(m, title, text), icon: const Icon(Icons.send, size: 18), label: w(Text('${tr('Send')} (${to.length})')))),
+      ]),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final secs = _listening && _recStart != null ? DateTime.now().difference(_recStart!).inSeconds : 0;
+    return Scaffold(
+      backgroundColor: const Color(0xFFF4F6FF),
+      appBar: AppBar(
+        flexibleSpace: Container(decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF312E81), Color(0xFF4338CA), Color(0xFF0369A1)]))),
+        foregroundColor: Colors.white,
+        title: Row(children: [_orbW(26), const SizedBox(width: 10), Text('Tarahum AI', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))]),
+        actions: [
+          IconButton(tooltip: tr('Voice'), icon: const Icon(Icons.record_voice_over_outlined), onPressed: _voiceSettings),
+          IconButton(tooltip: tr('New chat'), icon: const Icon(Icons.refresh), onPressed: () { _tts.stop(); setState(() { _msgs.clear(); _follow = []; _introduced = false; }); }),
+        ],
+      ),
+      body: Column(children: [
+        Expanded(child: ListView(controller: _scroll, padding: const EdgeInsets.all(16), children: [
+          if (_msgs.isEmpty) ...[
+            TweenAnimationBuilder<double>(tween: Tween(begin: 0, end: 1), duration: const Duration(milliseconds: 400),
+              builder: (_, v, child) => Opacity(opacity: v, child: Transform.scale(scale: .95 + .05 * v, child: child)),
+              child: Panel(child: Row(children: [
+                _orbW(44), const SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Hello 👋', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                  Text("I'm Tarahum AI. I can answer, make reports, draft messages and translate. Type or tap 🎤 to speak.", style: const TextStyle(color: Brand.ink2)),
+                ])),
+              ]))),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (var i = 0; i < _starters.length; i++)
+                TweenAnimationBuilder<double>(tween: Tween(begin: 0, end: 1), duration: Duration(milliseconds: 300 + i * 90),
+                  builder: (_, v, child) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 8 * (1 - v)), child: child)),
+                  child: ActionChip(label: w(Text(_starters[i])), onPressed: () => _ask(_starters[i]))),
+            ]),
+          ],
+          for (var i = 0; i < _msgs.length; i++) _bubble(_msgs[i], i),
+          if (_busy) _typing(tr(_listening ? 'Listening…' : 'Thinking…')),
+          if (_follow.isNotEmpty && !_busy) Wrap(spacing: 8, runSpacing: 8, children: [for (final f in _follow) ActionChip(label: w(Text(f)), onPressed: () => _ask(f))]),
+        ])),
+        SafeArea(top: false, child: Container(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+          decoration: const BoxDecoration(color: Colors.white, boxShadow: [BoxShadow(color: Color(0x140F172A), blurRadius: 10, offset: Offset(0, -2))]),
+          child: Row(children: [
+            GestureDetector(
+              onTap: _mic,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 250), width: 46, height: 46,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: _listening ? Brand.bad : const Color(0xFFEEF2FF),
+                    boxShadow: _listening ? [BoxShadow(color: Brand.bad.withOpacity(.45), blurRadius: 4.0 + (secs % 2) * 10, spreadRadius: (secs % 2) * 4.0)] : null),
+                child: Icon(_listening ? Icons.stop_rounded : Icons.mic_none_rounded, color: _listening ? Colors.white : Brand.primary),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: TextField(controller: _box, minLines: 1, maxLines: 4, textInputAction: TextInputAction.send, onSubmitted: (v) => _ask(v),
+                decoration: InputDecoration(hintText: _listening ? '${tr('Listening… tap ■ to stop')}  0:${secs.toString().padLeft(2, '0')}' : tr('Type or speak your question…'),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)), contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10)))),
+            const SizedBox(width: 8),
+            IconButton.filled(onPressed: _busy ? null : () => _ask(_box.text), icon: const Icon(Icons.send_rounded)),
+          ]),
+        )),
+      ]),
+    );
+  }
+}

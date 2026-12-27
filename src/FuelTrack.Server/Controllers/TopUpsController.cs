@@ -16,7 +16,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/topups")]
-public class TopUpsController(AppDbContext db, TopUpService topUps, AccessService access, SettingsService settings, FileStorage files, FuelStatementService statements) : ControllerBase
+public class TopUpsController(AppDbContext db, TopUpService topUps, AccessService access, SettingsService settings, FileStorage files, FuelStatementService statements, AuditService audit) : ControllerBase
 {
     private static readonly TopUpStatus[] OpenStatuses =
         { TopUpStatus.PendingJustification, TopUpStatus.PendingApproval, TopUpStatus.InfoRequested, TopUpStatus.ManagerApproved, TopUpStatus.Approved };
@@ -218,7 +218,22 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
         if (action == TopUpService.Action.Approve && r.RequiresJustification && string.IsNullOrWhiteSpace(r.Justification) && string.IsNullOrWhiteSpace(req.Note))
             return BadRequest(new { message = "This request is above the limits and has no explanation. Add a note explaining why you approve it." });
 
-        await topUps.DecideAsync(r, User.UserId(), action, string.IsNullOrWhiteSpace(req.Note) ? null : req.Note.Trim(), req.Amount, ct);
+        // v0.17.16 (agreed with Faraz Moula, 27 Dec 2026): the amount approved is the amount to LOAD and cannot go above the rule
+        // (requested − Tarahum fuel used for personal km). A manager can lower it; only an admin or super user can raise it, with a reason.
+        decimal? storeAmount = null;
+        if (action == TopUpService.Action.Approve && req.Amount is decimal a && a > 0)
+        {
+            var deduct = r.SettleMethod == "ReduceTopUp" ? r.OwedAed ?? 0 : 0;
+            var rule = TopUpService.LoadAed(r);
+            if (a > rule + 0.5m)
+            {
+                if (!CanOverride()) return BadRequest(new { message = RuleText(r, rule, deduct) + " Only an admin or super user can approve more." });
+                if (string.IsNullOrWhiteSpace(req.Note)) return BadRequest(new { message = $"You are approving {a:0} AED, more than the {rule:0} AED the rules allow. Write the reason in the note." });
+                audit.Log(User.UserId(), "TopUpOverRule", nameof(TopUpRequest), r.Id, $"approved {a:0} AED to load, rule {rule:0} AED: {req.Note!.Trim()}");
+            }
+            storeAmount = a + deduct;   // stored as the request amount, so the load = this − the personal fuel, as before (no double deduction)
+        }
+        await topUps.DecideAsync(r, User.UserId(), action, string.IsNullOrWhiteSpace(req.Note) ? null : req.Note.Trim(), storeAmount, ct);
         await db.SaveChangesAsync(ct);
         return NoContent();
     }
@@ -233,11 +248,24 @@ public class TopUpsController(AppDbContext db, TopUpService topUps, AccessServic
         if (r.Kind != RequestKind.TopUp) return BadRequest(new { message = "This is a fuel reimbursement: mark it processed instead of loading the card." });
         var (can, why) = await topUps.CanActAsync(r, User.UserId(), User.EffectiveRole(), ct);
         if (!can) return BadRequest(new { message = why });
-        var amount = req.AmountAed is > 0 ? req.AmountAed.Value : r.RequestedAmountAed;
+        var amount = req.AmountAed is > 0 ? req.AmountAed.Value : TopUpService.LoadAed(r);
+        var ruleLoad = TopUpService.LoadAed(r);
+        if (amount > ruleLoad + 0.5m)   // v0.17.16: the card is loaded with the approved amount, not more
+        {
+            if (!CanOverride()) return BadRequest(new { message = $"The approved amount to load is {ruleLoad:0} AED. Only an admin or super user can load more." });
+            if (string.IsNullOrWhiteSpace(req.Note)) return BadRequest(new { message = $"You are loading {amount:0} AED, more than the approved {ruleLoad:0} AED. Write the reason in the note." });
+            audit.Log(User.UserId(), "TopUpOverRule", nameof(TopUpRequest), r.Id, $"loaded {amount:0} AED, approved {ruleLoad:0} AED: {req.Note!.Trim()}");
+        }
         await topUps.CompleteAsync(r, User.UserId(), amount, req.Reference, req.Note, ct);
         await db.SaveChangesAsync(ct);
         return NoContent();
     }
+
+    private bool CanOverride() => User.IsInRole(nameof(UserRole.Admin)) || User.IsInRole(nameof(UserRole.Developer));   // Developer = super user
+
+    private static string RuleText(TopUpRequest r, decimal rule, decimal deduct) => deduct > 0
+        ? $"The most that can be approved is {rule:0} AED: requested {r.RequestedAmountAed:0} AED − {deduct:0.##} AED of Tarahum fuel used for personal km."
+        : $"The most that can be approved is the requested {rule:0} AED.";
 
     // ----- Supporting documents (receipts, approvals, emails, photos) -----
 
