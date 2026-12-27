@@ -31,7 +31,7 @@ public class UsageReportController(AppDbContext db, AccessService access, Places
             t.OfficialLitres ?? (t.IsPersonal ? 0 : t.EstimatedLitres ?? 0), t.PersonalLitres ?? (t.IsPersonal ? t.EstimatedLitres ?? 0 : 0),
             t.OfficialCostAed ?? (t.IsPersonal ? 0 : t.EstimatedCostAed ?? 0), t.PersonalCostAed ?? (t.IsPersonal ? t.EstimatedCostAed ?? 0 : 0),
             t.AvgSpeedKmh, t.MaxSpeedKmh, t.DrivingMinutes, t.IdleMinutes, t.LongIdleCount, t.HarshBrakeCount, t.HarshAccelCount,
-            t.Over120Count, t.Over120Minutes, t.NightMinutes, t.DrivingScore, t.IsPersonal)).ToListAsync(ct);
+            t.Over120Count, t.Over120Minutes, t.NightMinutes, t.DrivingScore, t.IsPersonal, t.Vehicle!.PlateNumber)).ToListAsync(ct);
         var stays = await places.StaysBeforeAsync(trips.Select(t => (t.Id, t.EmployeeId, t.StartUtc, t.StartLat, t.StartLng)).ToList(), ct);
 
         var byDay = trips.GroupBy(t => t.StartUtc.AddHours(4).Date).OrderByDescending(g => g.Key).Select(g => new
@@ -53,7 +53,7 @@ public class UsageReportController(AppDbContext db, AccessService access, Places
         // v0.17.17 (asked 27 Dec 2026): every figure on the report opens the trips behind it
         var list = trips.OrderByDescending(t => t.StartUtc).Select(t => new
         {
-            id = t.Id, t.EmployeeId, name = t.Name, utc = t.StartUtc, day = t.StartUtc.AddHours(4).ToString("yyyy-MM-dd"), from = t.StartPlace, to = t.EndPlace,
+            id = t.Id, t.EmployeeId, name = t.Name, plate = t.Plate, utc = t.StartUtc, day = t.StartUtc.AddHours(4).ToString("yyyy-MM-dd"), from = t.StartPlace, to = t.EndPlace,
             km = Math.Round(t.Km, 1), workKm = Math.Round(t.OffKm, 1), personalKm = Math.Round(t.PerKm, 1), litres = Math.Round(t.Litres, 1), aed = Math.Round(t.Cost, 2),
             workAed = Math.Round(t.OffAed, 2), personalAed = Math.Round(t.PerAed, 2),
             avg = t.AvgSpeedKmh, top = t.MaxSpeedKmh, driving = t.DrivingMinutes, idle = t.IdleMinutes, longIdles = t.LongIdleCount, brakes = t.HarshBrakeCount, accels = t.HarshAccelCount,
@@ -65,7 +65,7 @@ public class UsageReportController(AppDbContext db, AccessService access, Places
     private record Row(Guid Id, Guid EmployeeId, string Name, DateTime StartUtc, double StartLat, double StartLng, string? StartPlace, string? EndPlace,
         double Km, double Litres, decimal Cost, double OffKm, double PerKm, double OffL, double PerL, decimal OffAed, decimal PerAed,
         double? AvgSpeedKmh, double? MaxSpeedKmh, double? DrivingMinutes, double? IdleMinutes, int LongIdleCount, int HarshBrakeCount, int HarshAccelCount,
-        int Over120Count, double Over120Minutes, double NightMinutes, int? DrivingScore, bool IsPersonal);
+        int Over120Count, double Over120Minutes, double NightMinutes, int? DrivingScore, bool IsPersonal, string? Plate = null);
 
     private static object Summary(List<Row> l)
     {

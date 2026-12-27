@@ -2458,12 +2458,13 @@ function usageDrill(trips, kind, emp, day, label) {
   if (sortBy) list = list.sort((a, b) => kind === 'behaviour' ? (a.score ?? 999) - (b.score ?? 999) : (b[sortBy] ?? 0) - (a[sortBy] ?? 0));
   const who = emp ? (trips.find((t) => t.employeeId === emp) || {}).name : null;
   const sub = [who, day ? fmtDate(day + 'T08:00:00Z') : label].filter(Boolean).join(' · ');
-  const showName = !emp && new Set(list.map((t) => t.employeeId)).size > 1;
+  const showName = true;   // v0.17.18: the driver and the plate always show
   const m = modal(tr(title), `<div class="muted" style="margin-bottom:8px">${esc(sub)} · <b>${list.length}</b> ${tr('trips')} <span class="small">· ${tr('click a trip to open it')}</span></div>
-    ${list.length ? `<div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>${tr('Date')}</th>${showName ? `<th>${tr('Staff')}</th>` : ''}<th>${tr('From → To')}</th>${cols.map((c) => `<th class="num">${tr(DRILL_COL[c][0])}</th>`).join('')}</tr></thead>
-    <tbody>${list.map((t) => `<tr class="click" data-trip="${t.id}"><td>${fmtDT(t.utc)}</td>${showName ? `<td>${esc(t.name)}</td>` : ''}<td class="small">${esc(t.from || '—')} → ${esc(t.to || '—')}${t.personal ? ` <span class="chip warn">${tr('personal')}</span>` : ''}</td>
+    ${list.length ? `<div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>${tr('Date')}</th>${showName ? `<th>${tr('Driver')}</th><th>${tr('Plate')}</th>` : ''}<th>${tr('From → To')}</th>${cols.map((c) => `<th class="num">${tr(DRILL_COL[c][0])}</th>`).join('')}</tr></thead>
+    <tbody>${list.map((t) => `<tr class="click" data-trip="${t.id}"><td>${fmtDT(t.utc)}</td>${showName ? `<td><b>${esc(t.name)}</b></td><td class="nowrap">${esc(t.plate || '—')}</td>` : ''}<td class="small">${esc(t.from || '—')} → ${esc(t.to || '—')}${t.personal ? ` <span class="chip warn">${tr('personal')}</span>` : ''}</td>
       ${cols.map((c) => `<td class="num">${DRILL_COL[c][1](t)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No trips for this.')}</div>`}`,
     [{ label: tr('Close') }], { wide: true });
+  m.querySelector('.modal')?.classList.add('xl');
   $$('[data-trip]', m).forEach((r) => r.onclick = () => { m.remove?.(); document.querySelectorAll('.modal-back').forEach((b) => b.remove()); location.hash = '#/trip/' + r.dataset.trip; });
 }
 

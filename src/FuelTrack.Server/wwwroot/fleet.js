@@ -1302,6 +1302,7 @@ function vehicleImport() {
   const m = modal(tr('Import vehicles from Excel'), `<p class="muted">${tr('Choose the Excel list of vehicles. Vans and pickups go to the fleet with the section that uses them (or the person they are given to); company cars go to Tarahum cars, assigned to their person. You see everything first, nothing is saved until you press Import. A plate already in the system is updated, not added twice.')}</p>
     <div class="row" style="gap:8px;flex-wrap:wrap"><input type="file" id="viF" accept=".xlsx,.csv"><a class="sm" href="#" id="viT">⬇ ${tr('Empty template')}</a></div>
     <div id="viL" style="margin-top:12px"></div>`, [{ label: tr('Close') }], { wide: true });
+  m.querySelector('.modal')?.classList.add('xl');
   $('#viT', m).onclick = async (e) => { e.preventDefault(); saveBlob(await fetchBlob('/api/fleet/vehicles/import/template'), 'Tarahum vehicles - template.csv'); };
   $('#viF', m).onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -1309,7 +1310,7 @@ function vehicleImport() {
     const fd = new FormData(); fd.append('file', file);
     let r; try { r = await api('/api/fleet/vehicles/import/preview', { method: 'POST', form: fd }); } catch (err) { L.innerHTML = `<div class="notice bad">${esc(err.message)}</div>`; return; }
     const rows = r.rows, people = r.people;
-    const personSel = (x, i) => `<select data-p="${i}"><option value="">${x.kind === 'car' ? tr('— pool car (nobody) —') : tr('— nobody, the section uses it —')}</option>
+    const personSel = (x, i) => `<select data-p="${i}" style="max-width:230px"><option value="">${x.kind === 'car' ? tr('— pool car (nobody) —') : tr('— nobody, the section uses it —')}</option>
       ${x.candidates.length ? `<optgroup label="${esc(tr('Best matches for'))} “${esc(x.assignedText || '')}”">${x.candidates.map((c) => `<option value="${c.id}" ${c.id === x.assignedId ? 'selected' : ''}>${esc(c.name)} (${Math.round(c.score * 100)}%)</option>`).join('')}</optgroup>` : ''}
       <optgroup label="${esc(tr('Everyone'))}">${people.map((p) => `<option value="${p.id}" ${p.id === x.assignedId && !x.candidates.some((c) => c.id === p.id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup></select>`;
     const draw = () => {

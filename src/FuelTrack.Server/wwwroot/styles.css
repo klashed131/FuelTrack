@@ -1477,3 +1477,10 @@ html[dir=rtl] .tai-send svg { transform: scaleX(-1); }
 tr.drill:hover td, td.drill:hover, div.drill:hover { background: #eef2ff; }
 td.drill { text-decoration: underline dotted #a5b4fc; text-underline-offset: 3px; }
 .bad-t { color: #dc2626; }
+/* v0.17.18: wide pop-ups use the screen and never scroll sideways */
+.modal.wide { max-width: min(1180px, 96vw); }
+.modal.wide.xl { max-width: min(1320px, 97vw); }
+.modal .table-wrap { margin: 0; overflow-x: auto; }
+.modal .table-wrap table { width: 100%; }
+.modal .table-wrap td, .modal .table-wrap th { white-space: normal; }
+.modal .table-wrap td.nowrap, .modal .table-wrap td:first-child { white-space: nowrap; }
