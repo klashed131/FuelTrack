@@ -36,6 +36,7 @@ dependencies:
   record: ^6.1.0
   flutter_tts: ^4.2.3   # v0.17.16: Tarahum AI reads answers aloud (voice picker)
   audioplayers: ^6.1.0   # v0.17.17: natural voices (Gemini) for Tarahum AI
+  share_plus: ^10.1.4   # v0.17.19: AI report PDF and Excel to Files, WhatsApp, Mail
 
 flutter:
   uses-material-design: true

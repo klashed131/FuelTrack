@@ -7,6 +7,9 @@ import 'dart:io';
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'dart:typed_data';
+import 'package:webview_flutter/webview_flutter.dart';
+import 'package:share_plus/share_plus.dart';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -368,17 +371,71 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
         Text('📊 ${t['title']}', style: const TextStyle(fontWeight: FontWeight.w800)),
         Text('${t['subtitle'] ?? ''} · ${rows.length} ${tr('rows')}', style: const TextStyle(color: Brand.ink2, fontSize: 12)),
         const SizedBox(height: 6),
+        // v0.17.19: View, PDF and Excel as on the portal
+        if (rows.isNotEmpty) Wrap(spacing: 6, runSpacing: 6, children: [
+          _expBtn('View', null, const Color(0xFFF1F5F9), const Color(0xFF0F172A), () => _export(t, 'html')),
+          _expBtn('PDF', Icons.download_rounded, const Color(0xFF2563EB), Colors.white, () => _export(t, 'pdf')),
+          _expBtn('Excel', Icons.download_rounded, const Color(0xFF15803D), Colors.white, () => _export(t, 'xlsx')),
+        ]),
+        const SizedBox(height: 8),
         if (rows.isEmpty) Text('Nothing found for this period.', style: const TextStyle(color: Brand.ink2))
-        else ConstrainedBox(constraints: const BoxConstraints(maxHeight: 320), child: SingleChildScrollView(child: SingleChildScrollView(scrollDirection: Axis.horizontal,
-          child: DataTable(
-            headingRowHeight: 34, dataRowMinHeight: 30, dataRowMaxHeight: 40, columnSpacing: 14, horizontalMargin: 6,
-            headingRowColor: WidgetStateProperty.all(const Color(0xFFEEF2FF)),
-            columns: [for (final c in cols) DataColumn(label: Text(c, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)))],
-            rows: [for (final r in rows.take(150)) DataRow(cells: [for (final v in r) DataCell(w(Text(cell(v), style: const TextStyle(fontSize: 12))))])],
-          )))),
-        if (rows.length > 150) Text('Showing 150 rows here; open the portal for the PDF and Excel.', style: const TextStyle(color: Brand.ink2, fontSize: 11.5)),
+        else ConstrainedBox(constraints: const BoxConstraints(maxHeight: 360), child: SingleChildScrollView(child: Table(
+          // all columns fit the width and long text wraps: no sideways scrolling
+          columnWidths: {for (var i = 0; i < cols.length; i++) i: FlexColumnWidth(cols[i].toLowerCase().contains('item') || cols[i].toLowerCase().contains('name') || cols[i].toLowerCase().contains('note') ? 2.2 : 1)},
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          children: [
+            TableRow(decoration: const BoxDecoration(color: Color(0xFFEEF2FF)), children: [
+              for (final c in cols) Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  child: w(Text(c.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11, color: Color(0xFF64748B), letterSpacing: .4)))),
+            ]),
+            for (final r in rows.take(150)) TableRow(decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9)))), children: [
+              for (var i = 0; i < cols.length; i++) Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  child: w(Text(i < r.length ? cell(r[i]) : '', style: const TextStyle(fontSize: 12.5)))),
+            ]),
+          ],
+        ))),
+        if (rows.length > 150) Text('Showing 150 rows here; the PDF and Excel have all rows.', style: const TextStyle(color: Brand.ink2, fontSize: 11.5)),
       ]),
     );
+  }
+
+  Widget _expBtn(String label, IconData? icon, Color bg, Color fg, Future<void> Function() on) => _BusyBtn(label: label, icon: icon, bg: bg, fg: fg, on: on);
+
+  Map<String, dynamic> _model(Map<String, dynamic> t) {
+    final cols = ((t['columns'] as List?) ?? const []).map((e) => '$e').toList();
+    final rows = ((t['rows'] as List?) ?? const []).map((r) => (r as List).map((v) => v == null ? '' : '$v').toList()).toList();
+    return {'title': t['title'], 'subtitle': t['subtitle'], 'lang': AppLang.code.value, 'fileName': t['title'],
+      'sections': [{'heading': t['title'], 'columns': [for (final c in cols) {'h': c}], 'rows': [for (final r in rows) {'cells': r}]}],
+      'note': 'Made by Tarahum AI from the system data.'};
+  }
+
+  /// View opens the report inside the app; PDF and Excel open the share sheet (Save to Files, WhatsApp, Mail…).
+  Future<void> _export(Map<String, dynamic> t, String fmt) async {
+    final m = _model(t);
+    try {
+      if (fmt == 'html') {
+        final html = utf8.decode(await Api.postBytes('/api/export?format=html', m));
+        if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => _DocViewPage(title: '${t['title']}', html: html)));
+        return;
+      }
+      List<int> bytes;
+      var ext = fmt;
+      try { bytes = await Api.postBytes('/api/export?format=$fmt', m); }
+      catch (_) {
+        if (fmt != 'pdf') rethrow;
+        // the server PC could not print a PDF: open the report page, where it can be printed or shared as PDF
+        final html = utf8.decode(await Api.postBytes('/api/export?format=html', m));
+        if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => _DocViewPage(title: '${t['title']}', html: html, printPdf: true)));
+        return;
+      }
+      final safe = '${t['title'] ?? 'Report'}'.replaceAll(RegExp(r'[^A-Za-z0-9 _\-\u0600-\u06FF]'), '').trim();
+      final f = File('${(await getTemporaryDirectory()).path}/${safe.isEmpty ? 'Report' : safe}.$ext');
+      await f.writeAsBytes(bytes, flush: true);
+      final box = context.findRenderObject() as RenderBox?;
+      await Share.shareXFiles([XFile(f.path)], sharePositionOrigin: box == null ? null : box.localToGlobal(Offset.zero) & box.size);
+    } catch (e) {
+      if (mounted) snack(context, '${tr('Could not make the file')}: $e', error: true);
+    }
   }
 
   Widget _notifyW(_Msg m) {
@@ -501,7 +558,14 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
             ],
             for (var i = 0; i < _msgs.length; i++) _bubble(_msgs[i], i),
             if (_busy) _typing(tr(_listening ? 'Listening…' : 'Thinking…')),
-            if (_follow.isNotEmpty && !_busy) Wrap(spacing: 6, runSpacing: 6, children: [for (var i = 0; i < _follow.length; i++) _chip(_follow[i], i)]),
+            // follow-up questions: full-width pills, as on the portal
+            if (_follow.isNotEmpty && !_busy) for (var i = 0; i < _follow.length; i++) Padding(padding: const EdgeInsets.only(top: 8), child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1), duration: Duration(milliseconds: 300 + i * 90),
+              builder: (_, v, child) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 8 * (1 - v)), child: child)),
+              child: InkWell(onTap: () => _ask(_follow[i]), borderRadius: BorderRadius.circular(20), child: Container(
+                width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(color: const Color(0xCCEEF2FF), borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFFC7D2FE))),
+                child: Text(_follow[i], textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF3730A3), fontSize: 13.5, fontWeight: FontWeight.w600)))))),
           ]),
         )),
         SafeArea(top: false, child: Container(
@@ -675,4 +739,59 @@ class _TarahumAiCornerState extends State<TarahumAiCorner> with TickerProviderSt
       ]),
     );
   }
+}
+
+
+class _BusyBtn extends StatefulWidget {
+  final String label; final IconData? icon; final Color bg, fg; final Future<void> Function() on;
+  const _BusyBtn({required this.label, this.icon, required this.bg, required this.fg, required this.on});
+  @override
+  State<_BusyBtn> createState() => _BusyBtnState();
+}
+
+class _BusyBtnState extends State<_BusyBtn> {
+  bool _b = false;
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: _b ? null : () async { setState(() => _b = true); try { await widget.on(); } finally { if (mounted) setState(() => _b = false); } },
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(color: widget.bg, borderRadius: BorderRadius.circular(10), border: Border.all(color: widget.bg == const Color(0xFFF1F5F9) ? const Color(0xFFE2E8F0) : widget.bg)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (_b) SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: widget.fg))
+            else if (widget.icon != null) Icon(widget.icon, size: 16, color: widget.fg),
+            if (_b || widget.icon != null) const SizedBox(width: 6),
+            Text(tr(widget.label), style: TextStyle(color: widget.fg, fontWeight: FontWeight.w700, fontSize: 13)),
+          ]),
+        ),
+      );
+}
+
+class _DocViewPage extends StatefulWidget {
+  final String title, html; final bool printPdf;
+  const _DocViewPage({required this.title, required this.html, this.printPdf = false});
+  @override
+  State<_DocViewPage> createState() => _DocViewPageState();
+}
+
+class _DocViewPageState extends State<_DocViewPage> {
+  final _c = WebViewController();
+  @override
+  void initState() {
+    super.initState();
+    _c.setJavaScriptMode(JavaScriptMode.unrestricted);
+    _c.loadHtmlString(widget.html);
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(widget.title), actions: [
+          IconButton(tooltip: tr('Print or save as PDF'), icon: const Icon(Icons.print_outlined), onPressed: () => _c.runJavaScript('window.print()')),
+        ]),
+        body: Column(children: [
+          if (widget.printPdf) Container(width: double.infinity, color: const Color(0xFFFFFBEB), padding: const EdgeInsets.all(10),
+              child: Text('Tap the printer button, then share or save as PDF.', style: const TextStyle(fontSize: 12.5))),
+          Expanded(child: WebViewWidget(controller: _c)),
+        ]),
+      );
 }
