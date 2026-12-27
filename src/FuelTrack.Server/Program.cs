@@ -263,6 +263,7 @@ app.Use(async (ctx, next) =>
 });
 app.UseSwagger();
 app.UseSwaggerUI(c => c.DocumentTitle = "FuelTrack API");
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });   // v0.17.22: Tarahum AI live voice call
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();

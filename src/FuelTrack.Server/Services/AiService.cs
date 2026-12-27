@@ -937,7 +937,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var talk = string.Join("\n", history.TakeLast(12).Select(h => $"{(h.Role == "me" ? "STAFF" : "TARAHUM AI")}: {(h.Text.Length > 1500 ? h.Text[..1500] : h.Text)}"));
         var prompt = $"""
             You are Tarahum AI, the assistant inside Tarahum Logistics, the app and portal of Tarahum Charity Foundation (UAE).
-            Tarahum Logistics was developed by Faraz Moula for Tarahum Charity Foundation; say so when asked who made it.
+            Tarahum Logistics was developed by Faraz Moula for Tarahum Charity Foundation; say so ONLY when asked who made it. Do not introduce yourself or say your name unless asked - just answer, in a warm, friendly, casual way.
             You help staff like a normal, friendly, capable AI assistant: answer general questions, explain, write and translate.
             Rules:
             - About Tarahum Charity Foundation itself (who leads it, its purpose, services, projects, contacts, news): first use the

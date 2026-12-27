@@ -113,6 +113,7 @@ const AI_PREF = (() => { try { return JSON.parse(localStorage.getItem('ft_ai_pre
 // v0.17.16b: the Tarahum emblem with a turning light ring is Tarahum AI's face (button, header, answers, thinking)
 const taiLogo = (cls = '') => `<i class="tai-logo ${cls}"><b><img src="img/emblem.png" alt=""></b></i>`;
 const TAI_ICON = {
+  live: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>',
   min: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 17h12"/></svg>',
   max: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6"/></svg>',
   rest: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 10h5M14 10V5M10 14H5M10 14v5M14 10l6-6M10 14l-6 6"/></svg>',
@@ -158,14 +159,15 @@ function openTarahumAi(ask) {
     p = document.createElement('div');
     p.id = 'taiPanel'; p.className = 'tai-panel';
     p.innerHTML = `<div class="tai-h"><i class="tai-aurora"></i>${taiLogo('lg')}<div class="tai-ht"><b>${tr('Tarahum AI')}</b><span class="small" id="taiSub"><i class="tai-live"></i>${tr('Ask anything')}</span></div>
-        <div class="tai-hb"><button class="tai-ib" id="taiSet" title="${esc(tr('Voice'))}">${TAI_ICON.set}</button><button class="tai-ib" id="taiNew" title="${esc(tr('New chat'))}">${TAI_ICON.neu}</button><button class="tai-ib" id="taiMin" title="${esc(tr('Minimize'))}">${TAI_ICON.min}</button><button class="tai-ib" id="taiMax" title="${esc(tr('Maximize'))}">${TAI_ICON.max}</button><button class="tai-ib" id="taiX" aria-label="Close">${TAI_ICON.x}</button></div></div>
+        <div class="tai-hb"><button class="tai-ib live" id="taiLive" title="${esc(tr('Live voice call'))}">${TAI_ICON.live}</button><button class="tai-ib" id="taiSet" title="${esc(tr('Voice'))}">${TAI_ICON.set}</button><button class="tai-ib" id="taiNew" title="${esc(tr('New chat'))}">${TAI_ICON.neu}</button><button class="tai-ib" id="taiMin" title="${esc(tr('Minimize'))}">${TAI_ICON.min}</button><button class="tai-ib" id="taiMax" title="${esc(tr('Maximize'))}">${TAI_ICON.max}</button><button class="tai-ib" id="taiX" aria-label="Close">${TAI_ICON.x}</button></div></div>
       <div class="tai-set" id="taiSetBox" hidden></div>
       <div class="tai-msgs" id="taiMsgs"></div>
-      <form class="tai-in" id="taiForm"><button type="button" class="tai-mic" id="taiMic" title="${esc(tr('Speak'))}">${TAI_ICON.mic}</button>
+      <form class="tai-in" id="taiForm"><button type="button" class="tai-mic live" id="taiLive2" title="${esc(tr('Live voice call'))}">${TAI_ICON.live}</button><button type="button" class="tai-mic" id="taiMic" title="${esc(tr('Speak'))}">${TAI_ICON.mic}</button>
         <textarea id="taiQ" rows="1" placeholder="${esc(tr('Type or speak your question…'))}"></textarea><button class="tai-send" type="submit" title="${esc(tr('Send'))}">${TAI_ICON.send}</button></form>
       <div class="tai-foot">${tr('Tarahum Logistics · developed by Faraz Moula')}</div>`;
     document.body.appendChild(p);
     $('#taiX').onclick = () => { p.classList.remove('open'); aiStopSpeak(); setTimeout(aiBubbles, 400); };
+    $('#taiLive').onclick = (e) => { e.stopPropagation(); aiLive(); };
     $('#taiNew').onclick = () => { AI_CHAT.history = []; AI_CHAT.introduced = false; aiStopSpeak(); drawAi(); };
     // v0.17.20: maximize (big window, remembered) and minimize (only the header stays; tap it to open again)
     const setMax = (on) => { p.classList.toggle('max', on); p.classList.remove('min'); $('#taiMax').innerHTML = on ? TAI_ICON.rest : TAI_ICON.max; $('#taiMax').title = tr(on ? 'Restore' : 'Maximize'); try { localStorage.setItem('taiMax', on ? '1' : ''); } catch { } };
@@ -176,6 +178,7 @@ function openTarahumAi(ask) {
     $('#taiSet').onclick = () => aiSettings();
     $('#taiMsgs').addEventListener('mousedown', () => aiSettings(false)); $('#taiQ').addEventListener('focus', () => aiSettings(false));
     $('#taiMic').onclick = () => aiMic();
+    $('#taiLive2').onclick = () => aiLive();
     const q = $('#taiQ');
     q.oninput = () => { q.style.height = 'auto'; q.style.height = Math.min(120, q.scrollHeight) + 'px'; };
     q.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#taiForm').requestSubmit(); } };
@@ -195,7 +198,7 @@ function openTarahumAi(ask) {
 function drawAi(busy = false) {
   const box = $('#taiMsgs'); if (!box) return;
   const start = !AI_CHAT.history.length ? `<div class="tai-hi"><div class="tai-hello">${taiLogo('xl')}<div><b>${tr('Hello')} ${esc((S.me?.fullName || '').split(' ')[0])} 👋</b>
-        <div class="small muted">${tr("I'm Tarahum AI. I can answer, make reports, draft messages and translate. Type or tap 🎤 to speak.")}</div></div></div>
+        <div class="small muted">${tr("Answers, reports, messages, translation – type, tap 🎤, or start a live call.")}</div></div></div>
       <div class="small muted" style="margin-top:4px">${tr('Try:')}</div>
       ${(AI_CHAT.starters || []).map((x, i) => `<button class="tai-chip in" style="animation-delay:${i * 0.07}s" data-q="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="tai-dots"><i></i><i></i><i></i></span>'}</div>` : '';
   box.innerHTML = start + AI_CHAT.history.map((m, i) => `<div class="tai-m ${m.role}${m.fresh ? ' in' : ''}">
@@ -281,10 +284,17 @@ async function sendAi(text, viaVoice = false, voiceLang = null) {
   // it introduces itself once, at the start of a chat: written for a typed question, spoken for a spoken one
   const intro = first && !AI_CHAT.introduced;
   AI_CHAT.introduced = true;
-  if (intro && !viaVoice) m.text = `${tr("I'm Tarahum AI.")} ${m.text}`;
+  // v0.17.22: no introduction - it just answers (it says who it is only when asked)
   AI_CHAT.history.push(m);
   drawAi();
   if (viaVoice) aiSpeak(m.text, intro, voiceLang);
+  else aiPrewarm(m.text);
+}
+// v0.17.22: the first part of each answer is made in the background, so the 🔊 button starts at once
+function aiPrewarm(text) {
+  if (AI_PREF.engine === 'device' || !text) return;
+  const c = aiChunks(text)[0];
+  if (c) api('/api/assistant/speak', { method: 'POST', raw: true, body: { text: c, voice: AI_PREF.gvoice || 'Kore' } }).catch(() => { });
 }
 // ---- voice in: tap 🎤 to start, tap again to stop (stops by itself after 60 s)
 async function aiMic() {
@@ -321,10 +331,10 @@ function aiStopSpeak() { try { window.speechSynthesis?.cancel(); } catch { } try
 // v0.17.17: natural voices (Gemini, made on the server); the browser's own voice only when that is not available
 // v0.17.20: the answer is cut into short parts; the first part is made and played at once while the next ones are made (no long wait)
 function aiChunks(t) {
-  const parts = String(t).replace(/\*\*|\*|#+/g, '').replace(/^[-•] /gm, '').split(/(?<=[.!?؟。\n])\s+/).map((x) => x.trim()).filter(Boolean);
+  const parts = String(t).replace(/\*\*|\*|#+/g, '').replace(/^[-•] /gm, '').split(/(?<=[.!?؟。\n])\s+|(?<=^[^.!?؟]{60,}?[,،])\s+/).map((x) => x.trim()).filter(Boolean);
   const out = []; let cur = '';
   for (const p of parts) {
-    const lim = out.length ? 380 : 140;
+    const lim = out.length ? 380 : 90;
     if (cur && (cur + ' ' + p).length > lim) { out.push(cur); cur = p; } else cur = cur ? cur + ' ' + p : p;
   }
   if (cur) out.push(cur);
@@ -333,7 +343,7 @@ function aiChunks(t) {
 async function aiSpeakNatural(text, intro, lang) {
   if (AI_PREF.engine === 'device') return false;
   const seq = (AI_CHAT.speakSeq = (AI_CHAT.speakSeq || 0) + 1);
-  const hello = lang === 'ar' || /[\u0600-\u06FF]/.test(text) ? (/[ٹڈڑںےۓ]/.test(text) ? 'السلام علیکم، میں تراحم AI ہوں۔ ' : 'مرحباً، أنا تراحم AI. ') : "Hello, I'm Tarahum AI. ";
+  const hello = '';
   const chunks = aiChunks((intro ? hello : '') + String(text));
   if (!chunks.length) return false;
   const make = (c) => api('/api/assistant/speak', { method: 'POST', raw: true, body: { text: c, voice: AI_PREF.gvoice || 'Kore' } }).then((r) => r.blob()).catch(() => null);
@@ -377,7 +387,7 @@ async function aiSpeak(text, intro = false, lang = null, btn = null) {
     || aiVoices().find((v) => v.lang.toLowerCase().startsWith(AI_LANG_TAG[want] || want));
   // voices read "Tarahum" letter by letter or as "Trraahm": they get it spelled the way it is said (Ta-RAA-hum) and "AI" as two letters
   const sayable = (t) => t.replace(/تراحم\s*AI/g, 'تَراحُم إيه آي').replace(/تراحم/g, 'تَراحُم').replace(/Tarahum\s*AI/gi, 'Ta-raa-hum A.I.').replace(/Tarahum/gi, 'Ta-raa-hum').replace(/\bAI\b/g, 'A.I.');
-  const say0 = intro ? (want === 'ar' ? 'مرحباً، أنا تراحم AI. ' : want === 'ur' ? 'السلام علیکم، میں تراحم AI ہوں۔ ' : "Hello, I'm Tarahum AI. ") + plain : plain;
+  const say0 = plain;
   const say = sayable(say0);
   const u = new SpeechSynthesisUtterance(say.slice(0, 2500));
   if (pick) u.voice = pick; u.lang = pick?.lang || want; u.rate = 1;
@@ -434,3 +444,34 @@ document.addEventListener('mousedown', (e) => {
 }, true);
 window.addEventListener('hashchange', () => { aiGuard(); S.aiRecord = null; setTimeout(aiBubbles, 1500); });
 setInterval(aiGuard, 2000);
+
+// ---- v0.17.22: live voice call (full screen) - talk and it answers at once, like a phone call
+async function aiLive(voice) {
+  aiStopSpeak();
+  let ov = document.getElementById('taiLiveOv');
+  let tk;
+  try { tk = await api('/api/assistant/live/ticket', { method: 'POST', body: { page: aiPage(), record: aiRecord(), voice: voice || AI_PREF.liveVoice || 'Umbriel' } }); }
+  catch (e) { toast(e.message, 'err'); return; }
+  if (voice) { AI_PREF.liveVoice = voice; aiSavePref(); }
+  if (!ov) { ov = document.createElement('div'); ov.id = 'taiLiveOv'; ov.className = 'tai-live-ov'; document.body.appendChild(ov); }
+  ov.innerHTML = `<iframe allow="microphone; autoplay" src="live.html?v=1#t=${tk.ticket}&voice=${encodeURIComponent(voice || AI_PREF.liveVoice || 'Umbriel')}&lang=${LANG}"></iframe>`;
+  document.body.classList.add('tai-live-on');
+}
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data || !e.data.tai) return;
+  const m = e.data.tai, ov = document.getElementById('taiLiveOv');
+  if (m.type === 'retry') { aiLive(m.voice); return; }
+  if (m.type === 'close') {
+    ov?.remove(); document.body.classList.remove('tai-live-on');
+    // what was said goes into the chat, so the reports can be opened and exported
+    const turns = (m.turns || []).filter((t) => t.text);
+    if (turns.length) {
+      AI_CHAT.history.push({ role: 'ai', text: '📞 ' + tr('Live call'), fresh: true, readNote: true });
+      for (const t of turns) AI_CHAT.history.push(t.role === 'me' ? { role: 'me', text: t.text, voice: true } : { role: 'ai', text: t.table ? '' : t.text, table: t.table || null, fresh: true });
+      AI_CHAT.introduced = true;
+      if (!$('#taiPanel')?.classList.contains('open')) $('#taiBtn')?.click();
+      drawAi();
+    }
+    if (m.open && AI_SCREENS[m.open]) location.hash = AI_SCREENS[m.open][0];
+  }
+});

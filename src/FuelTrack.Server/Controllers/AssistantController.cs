@@ -16,7 +16,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/assistant")]
-public class AssistantController(AppDbContext db, AiService ai, FuelStatementService statements, IServiceProvider sp, AssistantReports reports, AccessService access, AuditService audit) : ControllerBase
+public partial class AssistantController(AppDbContext db, AiService ai, FuelStatementService statements, IServiceProvider sp, AssistantReports reports, AccessService access, AuditService audit) : ControllerBase
 {
     /// <summary>Screens Tarahum AI can point to. The app and the portal open them.</summary>
     public static readonly string[] Screens =

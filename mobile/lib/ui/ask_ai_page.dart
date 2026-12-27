@@ -20,6 +20,7 @@ import 't.dart';
 import '../api.dart';
 import '../i18n.dart';
 import '../app_state.dart';
+import 'live_call_page.dart';
 import 'theme.dart';
 import 'my_performance_page.dart';
 import 'my_trips_page.dart';
@@ -141,9 +142,11 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     // it introduces itself once at the start of a chat: written for a typed question, spoken for a spoken one
     final intro = first && !_introduced;
     _introduced = true;
-    if (intro && !voice) ans.text = '${tr("I'm Tarahum AI.")} ${ans.text}';
+    // v0.17.22: no introduction - it just answers
     if (!mounted) return;
     setState(() { _msgs.add(ans); _busy = false; });
+    // v0.17.22: the first part of the answer is made in the background, so 🔊 starts at once
+    if (!voice && !_device && ans.text.isNotEmpty) { final c = _chunks(ans.text); if (c.isNotEmpty) Api.postBytes('/api/assistant/speak', {'text': c.first, 'voice': _gvoice}).catchError((_) => <int>[]); }
     _down();
     if (voice) _speak(ans.text, intro: intro, lang: lang);
   }
@@ -172,7 +175,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     final parts = t.replaceAll(RegExp(r'[*#]'), '').replaceAll(RegExp(r'^[-•] ', multiLine: true), '').split(RegExp(r'(?<=[.!?؟\n])\s+')).map((x) => x.trim()).where((x) => x.isNotEmpty);
     final out = <String>[]; var cur = '';
     for (final p in parts) {
-      final lim = out.isEmpty ? 140 : 380;
+      final lim = out.isEmpty ? 90 : 380;
       if (cur.isNotEmpty && ('$cur $p').length > lim) { out.add(cur); cur = p; } else { cur = cur.isEmpty ? p : '$cur $p'; }
     }
     if (cur.isNotEmpty) out.add(cur);
@@ -237,6 +240,27 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     } catch (_) {}
   }
 
+  /// v0.17.22: the live voice call; afterwards what was said (and the reports) is in the chat.
+  Future<void> _live() async {
+    _seq++; await _tts.stop(); await _player.stop();
+    if (!mounted) return;
+    final r = await LiveCallPage.open(context, page: widget.page);
+    if (r == null || !mounted) return;
+    final turns = r.turns.where((t) => '${t['text'] ?? ''}'.isNotEmpty || t['table'] != null).toList();
+    if (turns.isNotEmpty) {
+      setState(() {
+        _msgs.add(_Msg(false, '📞 ${tr('Live call')}')..readNote = true);
+        for (final t in turns) {
+          if (t['role'] == 'me') { _msgs.add(_Msg(true, '${t['text']}', voice: true)); }
+          else { _msgs.add(_Msg(false, t['table'] != null ? '' : '${t['text']}', table: t['table'] is Map ? Map<String, dynamic>.from(t['table'] as Map) : null)); }
+        }
+        _introduced = true; _follow = [];
+      });
+      _down();
+    }
+    if (r.open != null) { final p = _page(r.open!); if (p != null && mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => p)); }
+  }
+
   Future<void> _toggleLoud() async {
     setState(() => _loud = !_loud);
     await _store.write(key: 'ai_loud', value: _loud ? '1' : '0');
@@ -252,7 +276,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     final seq = ++_seq;
     if (!_device || voice != null) {
       final ar = RegExp(r'[\u0600-\u06FF]').hasMatch(text);
-      final hello = ar ? 'مرحباً، أنا تراحم AI. ' : "Hello, I'm Tarahum AI. ";
+      const hello = '';
       final chunks = _chunks((intro ? hello : '') + text);
       Future<List<int>?> make(String c) => Api.postBytes('/api/assistant/speak', {'text': c, 'voice': voice ?? _gvoice}).then<List<int>?>((b) => b).catchError((_) => null);
       final jobs = <Future<List<int>?>>[if (chunks.isNotEmpty) make(chunks[0]), if (chunks.length > 1) make(chunks[1])];
@@ -284,7 +308,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     final ur = ar && RegExp(r'[ٹڈڑںےۓ]').hasMatch(text);
     final want = (lang != null && lang.isNotEmpty) ? lang : (ur ? 'ur' : ar ? 'ar' : 'en');
     final locale = {'ar': 'ar-SA', 'ur': 'ur-PK', 'hi': 'hi-IN'}[want] ?? 'en-US';
-    final hello = want == 'ar' ? 'مرحباً، أنا تراحم AI. ' : want == 'ur' ? 'السلام علیکم، میں تراحم AI ہوں۔ ' : "Hello, I'm Tarahum AI. ";
+    const hello = '';
     if (want != 'en' && !(_voiceLocale?.toLowerCase().startsWith(want) ?? false)) {
       final has = await _tts.isLanguageAvailable(locale) == true;
       if (!has) { if (mounted) snack(context, want == 'ur' ? 'This iPhone has no Urdu voice. Choose a natural voice (Kore, Puck…) in Voice settings.' : 'This iPhone has no voice for this language. Choose a natural voice in Voice settings.', error: true); return; }
@@ -628,7 +652,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
                     Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       w(Text('${tr('Hello')} $first 👋', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
                       const SizedBox(height: 2),
-                      Text("I'm Tarahum AI. I can answer, make reports, draft messages and translate. Type or tap 🎤 to speak.", style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+                      Text("Answers, reports, messages, translation – type, tap 🎤, or start a live call.", style: const TextStyle(color: Brand.ink2, fontSize: 13)),
                     ])),
                   ]),
                 )),
@@ -654,6 +678,12 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
           decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Color(0xFFEEF2F7)))),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Row(children: [
+              GestureDetector(
+                onTap: _live,
+                child: Container(width: 44, height: 44, margin: const EdgeInsetsDirectional.only(end: 8),
+                  decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [Color(0xFF4F46E5), Color(0xFF0284C7)])),
+                  child: const Icon(Icons.graphic_eq_rounded, color: Colors.white)),
+              ),
               GestureDetector(
                 onTap: _mic,
                 child: AnimatedContainer(

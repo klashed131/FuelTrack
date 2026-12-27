@@ -10,7 +10,7 @@ for k in CFBundleDisplayName NSCameraUsageDescription NSLocationWhenInUseUsageDe
 
 pb "Add :CFBundleDisplayName string Tarahum Logistics"
 pb "Add :NSCameraUsageDescription string 'Tarahum Logistics uses the camera to read your odometer and fuel receipts.'"
-pb "Add :NSMicrophoneUsageDescription string 'Hold the talk button to record a short voice note about a donor or an item, instead of typing.'"
+pb "Add :NSMicrophoneUsageDescription string 'Talk to Tarahum AI (live call or voice questions) and record short voice notes about donors or items.'"
 pb "Add :NSPhotoLibraryUsageDescription string 'Tarahum Logistics lets you choose a photo of a fuel invoice or your car registration card.'"
 pb "Add :NSLocationWhenInUseUsageDescription string 'Tarahum Logistics records the route of your work trips to calculate distance and fuel.'"
 pb "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Allow Always so Tarahum Logistics keeps recording while the phone is locked: during work trips, a collection day, or working hours while you have a Tarahum car (as your staff agreement says).'"

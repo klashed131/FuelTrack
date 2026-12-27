@@ -1,0 +1,360 @@
+// v0.17.22 (agreed with Faraz Moula, 27 Dec 2026): Tarahum AI live voice call - talk and it answers at once, like talking
+// to a person: no buttons, it notices when you stop, you can interrupt it, any language. The phone or browser talks to this
+// server; this server talks to Google's Gemini Live (the Gemini key never leaves the server). During the call it can make
+// reports from the system data and draft notifications (sent only when the person taps Send).
+// (c) 2026 Faraz Moula. All rights reserved.
+using System.Collections.Concurrent;
+using System.Net.WebSockets;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Auth;
+using FuelTrack.Server.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Controllers;
+
+public partial class AssistantController
+{
+    record LiveTicket(ClaimsPrincipal User, string? Page, string? Record, string? Voice, DateTime Utc);
+    static readonly ConcurrentDictionary<string, LiveTicket> liveTickets = new();
+    static volatile string? liveModelOk;
+
+    /// <summary>The newest live voice models first; the first one this Gemini key may use is remembered.</summary>
+    static readonly string[] LiveModels = { "gemini-live-1", "gemini-3.8-live", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-2.5-flash-native-audio-preview-09-2025" };
+
+    /// <summary>Calm, natural voices for the call (Gemini voice names).</summary>
+    public static readonly (string Name, string En)[] LiveVoices =
+    {
+        ("Umbriel", "Easy-going, calm — recommended (male)"),
+        ("Sulafat", "Warm (female)"),
+        ("Achird", "Friendly (male)"),
+        ("Vindemiatrix", "Gentle (female)"),
+        ("Achernar", "Soft (female)"),
+        ("Callirrhoe", "Easy-going (female)"),
+        ("Algieba", "Smooth (male)"),
+        ("Despina", "Smooth (female)"),
+        ("Schedar", "Even (male)"),
+        ("Zubenelgenubi", "Casual (male)"),
+        ("Sadaltager", "Knowledgeable (male)"),
+        ("Charon", "Informative, deep (male)"),
+        ("Rasalgethi", "Informative (male)"),
+        ("Gacrux", "Mature (female)"),
+        ("Iapetus", "Clear (male)"),
+        ("Erinome", "Clear (female)"),
+        ("Kore", "Firm (female)"),
+        ("Orus", "Firm (male)"),
+        ("Alnilam", "Firm (male)"),
+        ("Aoede", "Breezy (female)"),
+        ("Leda", "Youthful (female)"),
+        ("Zephyr", "Bright (female)"),
+        ("Autonoe", "Bright (female)"),
+        ("Puck", "Upbeat (male)"),
+        ("Laomedeia", "Upbeat (female)"),
+        ("Sadachbia", "Lively (male)"),
+        ("Pulcherrima", "Forward (female)"),
+        ("Fenrir", "Excitable (male)"),
+        ("Enceladus", "Breathy (male)"),
+        ("Algenib", "Gravelly (male)"),
+    };
+
+
+    public record LiveStart(string? Page, string? Record, string? Voice);
+
+    /// <summary>A one-minute ticket for opening the call (the call page cannot send the sign-in header).</summary>
+    [HttpPost("live/ticket")]
+    public async Task<IActionResult> LiveTicketCreate(LiveStart r, CancellationToken ct)
+    {
+        var s = await ai.GetSettingsAsync(ct);
+        if (string.IsNullOrWhiteSpace(s.GeminiApiKey))
+            return BadRequest(new { message = "The live call needs the Google Gemini key. An admin adds it in Settings → Tarahum AI." });
+        foreach (var old in liveTickets.Where(x => DateTime.UtcNow - x.Value.Utc > TimeSpan.FromMinutes(2)).Select(x => x.Key).ToList()) liveTickets.TryRemove(old, out _);
+        var t = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+        liveTickets[t] = new LiveTicket(User, r.Page, r.Record, LiveVoices.Any(v => v.Name == r.Voice) ? r.Voice : "Umbriel", DateTime.UtcNow);
+        // the person's facts are worked out now, so the call can start talking at once
+        _ = ContextAsync(false, CancellationToken.None);
+        return Ok(new { ticket = t, voices = LiveVoices.Select(v => new { name = v.Name, label = v.En }) });
+    }
+
+    [HttpGet("live")]
+    [AllowAnonymous]
+    public async Task Live([FromQuery] string t, CancellationToken ct)
+    {
+        if (!HttpContext.WebSockets.IsWebSocketRequest) { Response.StatusCode = 400; return; }
+        if (string.IsNullOrEmpty(t) || !liveTickets.TryRemove(t, out var tk) || DateTime.UtcNow - tk.Utc > TimeSpan.FromMinutes(1)) { Response.StatusCode = 401; return; }
+        HttpContext.User = tk.User;
+        using var phone = await HttpContext.WebSockets.AcceptWebSocketAsync();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, HttpContext.RequestAborted);
+        var key = (await ai.GetSettingsAsync(cts.Token)).GeminiApiKey!;
+        var me = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), cts.Token);
+        var first = (me.FullName ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+
+        ClientWebSocket? g = null; string? model = null; string? lastErr = null;
+        foreach (var m in LiveModels.OrderBy(x => x == liveModelOk ? 0 : 1))
+        {
+            try
+            {
+                var ws = new ClientWebSocket();
+                ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                await ws.ConnectAsync(new Uri("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + Uri.EscapeDataString(key)), cts.Token);
+                await SendJson(ws, Setup(m, tk.Voice!, first, me), cts.Token);
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(cts.Token); wait.CancelAfter(TimeSpan.FromSeconds(8));
+                var reply = await ReceiveText(ws, wait.Token);
+                if (reply != null && reply.Contains("setupComplete")) { g = ws; model = m; liveModelOk = m; break; }
+                lastErr = ws.CloseStatusDescription ?? reply;
+                ws.Dispose();
+            }
+            catch (Exception ex) when (!cts.IsCancellationRequested) { lastErr = ex.Message; }
+        }
+        if (g == null)
+        {
+            ProblemLog.Current?.Report("live-voice", "Tarahum AI", "The live voice call could not start", lastErr ?? "No answer from Google Gemini Live.", "#/settings");
+            await SendJson(phone, new JsonObject { ["error"] = "The live call could not start. Check the Gemini key in Settings → Tarahum AI, or try again in a minute." }, cts.Token);
+            await phone.CloseAsync(WebSocketCloseStatus.NormalClosure, "no live model", CancellationToken.None);
+            return;
+        }
+        await SendJson(phone, new JsonObject { ["ready"] = true, ["model"] = model, ["voice"] = tk.Voice }, cts.Token);
+        audit.Log(me.Id, "AiLiveCall", "Employee", me.Id, model);
+        await db.SaveChangesAsync(cts.Token);
+
+        // the person's facts and the open page are given straight after the call opens (they are usually ready already)
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var facts = await ContextAsync(false, cts.Token);
+                var page = await PageContextAsync(tk.Page, tk.Record, cts.Token);
+                var text = "BACKGROUND FACTS for this call (do not read them out; use them to answer):\n" + facts + (page is null ? "" : "\nTHE SCREEN THE PERSON HAS OPEN: " + page);
+                await SendJson(g, new JsonObject { ["clientContent"] = new JsonObject { ["turns"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = text }) }), ["turnComplete"] = false } }, cts.Token);
+            }
+            catch { }
+        });
+
+        var send = new SemaphoreSlim(1, 1);
+        async Task ToPhone(string json) { await send.WaitAsync(); try { if (phone.State == WebSocketState.Open) await phone.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, cts.Token); } finally { send.Release(); } }
+
+        // phone -> Gemini (microphone sound, typed words) and the person's taps (send a drafted message)
+        var up = Task.Run(async () =>
+        {
+            try
+            {
+                while (!cts.IsCancellationRequested && phone.State == WebSocketState.Open)
+                {
+                    var msg = await ReceiveText(phone, cts.Token, 512 * 1024);
+                    if (msg is null) break;
+                    if (msg.StartsWith("{\"realtimeInput\"") || msg.StartsWith("{\"clientContent\"")) { await g.SendAsync(Encoding.UTF8.GetBytes(msg), WebSocketMessageType.Text, true, cts.Token); continue; }
+                    var j = JsonNode.Parse(msg);
+                    if (j?["send"] is JsonObject s) await ToPhone((await SendDraftAsync(me, s, cts.Token)).ToJsonString());
+                }
+            }
+            catch { }
+            cts.Cancel();
+        });
+
+        // Gemini -> phone (the voice, the words on screen); tool calls are done here with the person's own access
+        var down = Task.Run(async () =>
+        {
+            try
+            {
+                while (!cts.IsCancellationRequested && g.State == WebSocketState.Open)
+                {
+                    var msg = await ReceiveText(g, cts.Token, 8 * 1024 * 1024);
+                    if (msg is null) break;
+                    if (msg.Contains("\"toolCall\""))
+                    {
+                        var calls = JsonNode.Parse(msg)?["toolCall"]?["functionCalls"]?.AsArray() ?? new JsonArray();
+                        var answers = new JsonArray();
+                        foreach (var c in calls)
+                        {
+                            var (forAi, forScreen) = await ToolAsync(me, c?["name"]?.GetValue<string>() ?? "", c?["args"] as JsonObject ?? new JsonObject(), cts.Token);
+                            if (forScreen != null) await ToPhone(new JsonObject { ["ui"] = forScreen }.ToJsonString());
+                            answers.Add(new JsonObject { ["id"] = c?["id"]?.GetValue<string>(), ["name"] = c?["name"]?.GetValue<string>(), ["response"] = forAi });
+                        }
+                        await SendJson(g, new JsonObject { ["toolResponse"] = new JsonObject { ["functionResponses"] = answers } }, cts.Token);
+                        continue;
+                    }
+                    await ToPhone(msg);
+                }
+                if (g.CloseStatus is { } cs && cs != WebSocketCloseStatus.NormalClosure)
+                    await ToPhone(new JsonObject { ["error"] = "The call ended (" + (g.CloseStatusDescription ?? cs.ToString()) + "). Tap to talk again." }.ToJsonString());
+            }
+            catch { }
+            cts.Cancel();
+        });
+
+        try { await Task.WhenAny(up, down); } catch { }
+        cts.Cancel();
+        try { if (g.State == WebSocketState.Open) await g.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None); } catch { }
+        try { if (phone.State == WebSocketState.Open) await phone.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None); } catch { }
+        g.Dispose();
+    }
+
+    JsonObject Setup(string model, string voice, string first, Employee me)
+    {
+        var anyone = CanNotifyAnyone(me);
+        var rules = $"""
+            You are Tarahum AI, the voice assistant of Tarahum Logistics at Tarahum Charity Foundation in Dubai, on a live voice call with {me.FullName} (call them {first}).
+            HOW YOU TALK: friendly, casual, smooth and warm - like a good colleague chatting face to face - natural and relaxed, never robotic, never like reading a document.
+            Keep answers short and spoken: one to three sentences, then let them talk. Use everyday words, contractions and small natural reactions ("Sure", "Okay", "Got it", "Mm, let me check").
+            Never read out lists, tables, symbols, links or long numbers digit by digit; say the key point and offer more. Round figures the way people say them.
+            Answer immediately. If you need a moment for a tool, say a few words first ("One second, let me pull that up").
+            If they interrupt, stop and listen. If you did not catch something, ask briefly.
+            LANGUAGE: always answer in the language they speak right now - English, Arabic (UAE-friendly), Urdu, Hindi or any other - and switch when they switch. Do not mix in English words in brackets.
+            Do not introduce yourself, do not say your name and never mention who built the app - just talk. Only if they ask who you are: you are Tarahum A I (in Arabic: تراحم); only if they ask who made it: Faraz Moula.
+            WHAT YOU KNOW: background facts about this person, their work and the system are given to you at the start of the call. Use only those facts and the tools for figures - never guess numbers. If something is not there, say so and say where in the app to look.
+            TOOLS: make_report shows a report on their screen from the real system data (only what they may see) - then tell them the headline in one or two sentences.
+            think_deeper: use it for hard questions, calculations, comparisons or advice - say "Let me think about that for a second" first.
+            open_screen: puts a button on the call screen to open that part of the app.
+            Google Search is available for news, prices, weather and general questions - use it whenever the answer depends on today's facts.
+            You can also translate, explain, write messages, summarise, brainstorm and chat about anything, like a smart friend - and stay useful for their work.
+            draft_notification puts a message draft on the screen; it is sent ONLY when they tap Send on the screen - say so. {(anyone ? "They may message anyone." : "They may message only their own manager.")}
+            You cannot change, approve, delete or pay anything; for that, tell them which screen to open.
+            """;
+        var tools = new JsonArray(new JsonObject
+        {
+            ["functionDeclarations"] = new JsonArray(
+                new JsonObject
+                {
+                    ["name"] = "make_report",
+                    ["description"] = "Show a report on the person's screen from the system data. Kinds: " + string.Join(" | ", AssistantReports.Kinds),
+                    ["parameters"] = new JsonObject
+                    {
+                        ["type"] = "OBJECT",
+                        ["properties"] = new JsonObject
+                        {
+                            ["kind"] = new JsonObject { ["type"] = "STRING", ["description"] = "the report kind (the word before the colon)" },
+                            ["from"] = new JsonObject { ["type"] = "STRING", ["description"] = "first day yyyy-MM-dd (optional, default this month)" },
+                            ["to"] = new JsonObject { ["type"] = "STRING", ["description"] = "last day yyyy-MM-dd (optional)" },
+                            ["sortBy"] = new JsonObject { ["type"] = "STRING", ["description"] = "column name to sort by (optional)" },
+                            ["desc"] = new JsonObject { ["type"] = "BOOLEAN" },
+                            ["filter"] = new JsonObject { ["type"] = "STRING", ["description"] = "a word to keep only matching rows, e.g. a person's name or a plate (optional)" },
+                            ["top"] = new JsonObject { ["type"] = "INTEGER" },
+                            ["title"] = new JsonObject { ["type"] = "STRING" },
+                        },
+                        ["required"] = new JsonArray("kind"),
+                    },
+                },
+                new JsonObject
+                {
+                    ["name"] = "open_screen",
+                    ["description"] = "Offer a button on the call screen that opens a screen of the app. Screens: " + string.Join(" | ", Screens),
+                    ["parameters"] = new JsonObject { ["type"] = "OBJECT", ["properties"] = new JsonObject { ["screen"] = new JsonObject { ["type"] = "STRING", ["description"] = "the screen key (the word before the colon)" } }, ["required"] = new JsonArray("screen") },
+                },
+                new JsonObject
+                {
+                    ["name"] = "think_deeper",
+                    ["description"] = "For hard questions about this person's data, rules of the system, calculations, comparisons, advice or anything that needs careful reasoning: asks Tarahum AI's deep model and returns its answer for you to say in short spoken words.",
+                    ["parameters"] = new JsonObject { ["type"] = "OBJECT", ["properties"] = new JsonObject { ["question"] = new JsonObject { ["type"] = "STRING", ["description"] = "the full question, in English" } }, ["required"] = new JsonArray("question") },
+                },
+                new JsonObject
+                {
+                    ["name"] = "draft_notification",
+                    ["description"] = "Put a notification draft on the screen for the person to check and send.",
+                    ["parameters"] = new JsonObject
+                    {
+                        ["type"] = "OBJECT",
+                        ["properties"] = new JsonObject
+                        {
+                            ["to"] = new JsonObject { ["type"] = "ARRAY", ["items"] = new JsonObject { ["type"] = "STRING" }, ["description"] = "names of people, or groups: all drivers, all helpers, all supervisors, my team, everyone" },
+                            ["title"] = new JsonObject { ["type"] = "STRING" },
+                            ["text"] = new JsonObject { ["type"] = "STRING" },
+                        },
+                        ["required"] = new JsonArray("to", "text"),
+                    },
+                }),
+        });
+        tools.Add(new JsonObject { ["googleSearch"] = new JsonObject() });   // news, prices, weather, general knowledge
+        var setup = new JsonObject
+        {
+            ["model"] = "models/" + model,
+            ["generationConfig"] = new JsonObject
+            {
+                ["responseModalities"] = new JsonArray("AUDIO"),
+                ["speechConfig"] = new JsonObject { ["voiceConfig"] = new JsonObject { ["prebuiltVoiceConfig"] = new JsonObject { ["voiceName"] = voice } } },
+            },
+            ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = rules }) },
+            ["tools"] = tools,
+            ["inputAudioTranscription"] = new JsonObject(),
+            ["outputAudioTranscription"] = new JsonObject(),
+            ["contextWindowCompression"] = new JsonObject { ["slidingWindow"] = new JsonObject() },
+        };
+        if (model.StartsWith("gemini-2.5")) ((JsonObject)setup["generationConfig"]!)["enableAffectiveDialog"] = true;
+        return new JsonObject { ["setup"] = setup };
+    }
+
+    async Task<(JsonObject ForAi, JsonObject? ForScreen)> ToolAsync(Employee me, string name, JsonObject a, CancellationToken ct)
+    {
+        string? S(string k) => a[k] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
+        try
+        {
+            if (name == "make_report")
+            {
+                int? top = a["top"] is JsonValue tv && tv.TryGetValue<int>(out var n) ? n : null;
+                bool desc = a["desc"] is JsonValue dv && dv.TryGetValue<bool>(out var b) && b;
+                var t = await reports.RunAsync(User, new AssistantReports.Request(S("kind") ?? "trips", S("from"), S("to"), S("sortBy"), desc, S("filter"), top, S("title")), ct);
+                if (t is null) return (new JsonObject { ["result"] = "That report is not available for this person." }, null);
+                var preview = new StringBuilder($"{t.Title} ({t.Subtitle}): {t.Rows.Count} rows. Columns: {string.Join(", ", t.Columns)}.\n");
+                foreach (var r in t.Rows.Take(25)) preview.AppendLine(string.Join(" | ", r.Select(x => x?.ToString() ?? "")));
+                if (t.Note != null) preview.AppendLine(t.Note);
+                return (new JsonObject { ["result"] = "Shown on the screen. Data: " + preview }, new JsonObject { ["table"] = JsonSerializer.SerializeToNode(t, new JsonSerializerOptions(JsonSerializerDefaults.Web)) });
+            }
+            if (name == "open_screen")
+            {
+                var key = (S("screen") ?? "").Split(':')[0].Trim();
+                var hit = Screens.FirstOrDefault(x => x.StartsWith(key + ":"));
+                if (hit is null) return (new JsonObject { ["result"] = "There is no such screen." }, null);
+                return (new JsonObject { ["result"] = "A button to open it is on the screen now." }, new JsonObject { ["screen"] = new JsonObject { ["key"] = key, ["label"] = hit.Split(':', 2)[1].Trim() } });
+            }
+            if (name == "think_deeper")
+            {
+                var q = S("question") ?? "";
+                var facts = await ContextAsync(false, ct);
+                var x = await ai.ChatAsync(facts, new List<AiService.ChatTurn>(), q + "\n(Answer in plain short sentences that can be spoken; no tables.)", false, Screens, ct, null, AssistantReports.Kinds, CanNotifyAnyone(me));
+                return (new JsonObject { ["result"] = x?.Answer ?? "No answer right now." }, null);
+            }
+            if (name == "draft_notification")
+            {
+                var asked = (a["to"] as JsonArray)?.Select(x => x?.ToString() ?? "").Where(x => x != "").ToList() ?? new();
+                var to = await RecipientsAsync(me, asked, ct);
+                if (to.Count == 0) return (new JsonObject { ["result"] = "No matching people were found; ask who it should go to." }, null);
+                var draft = new JsonObject { ["title"] = S("title") ?? "Message", ["text"] = S("text") ?? "", ["to"] = new JsonArray(to.Select(x => (JsonNode)new JsonObject { ["id"] = x.Id.ToString(), ["name"] = x.Name }).ToArray()) };
+                return (new JsonObject { ["result"] = $"Draft shown on the screen for {to.Count} people ({string.Join(", ", to.Take(5).Select(x => x.Name))}{(to.Count > 5 ? "…" : "")}). It is sent only when they tap Send." }, new JsonObject { ["notify"] = draft });
+            }
+        }
+        catch (Exception ex) { return (new JsonObject { ["result"] = "That did not work: " + ex.Message }, null); }
+        return (new JsonObject { ["result"] = "Unknown tool." }, null);
+    }
+
+    async Task<JsonObject> SendDraftAsync(Employee me, JsonObject s, CancellationToken ct)
+    {
+        var ids = (s["to"] as JsonArray)?.Select(x => Guid.TryParse(x?.ToString(), out var id) ? id : Guid.Empty).Where(x => x != Guid.Empty).Distinct().ToList() ?? new();
+        var text = s["text"]?.ToString()?.Trim() ?? ""; var title = (s["title"]?.ToString() ?? "Message").Trim();
+        if (ids.Count == 0 || text == "" || ids.Count > 300 || text.Length > 1500) return new JsonObject { ["sent"] = 0, ["message"] = "Choose who gets it and write the message." };
+        var ok = CanNotifyAnyone(me) ? ids : ids.Where(id => id == me.ManagerId).ToList();
+        foreach (var id in ok) audit.Notify(id, null, title, $"{text}\n— {me.FullName} (sent with Tarahum AI)");
+        audit.Log(me.Id, "AiNotificationSent", "Employee", me.Id, $"{ok.Count} people (live call): {title}");
+        await db.SaveChangesAsync(ct);
+        return new JsonObject { ["sent"] = ok.Count };
+    }
+
+    static Task SendJson(WebSocket ws, JsonNode j, CancellationToken ct) => ws.SendAsync(Encoding.UTF8.GetBytes(j.ToJsonString()), WebSocketMessageType.Text, true, ct);
+
+    /// <summary>One whole message as text (Gemini sends its JSON as binary frames too); null when the socket closed.</summary>
+    static async Task<string?> ReceiveText(WebSocket ws, CancellationToken ct, int max = 8 * 1024 * 1024)
+    {
+        var buf = new byte[64 * 1024];
+        using var ms = new MemoryStream();
+        while (true)
+        {
+            var r = await ws.ReceiveAsync(buf, ct);
+            if (r.MessageType == WebSocketMessageType.Close) return null;
+            ms.Write(buf, 0, r.Count);
+            if (ms.Length > max) return null;
+            if (r.EndOfMessage) return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        }
+    }
+}

@@ -1501,3 +1501,11 @@ td.drill { text-decoration: underline dotted #a5b4fc; text-underline-offset: 3px
 .office-pin img { width: 34px; height: 34px; border-radius: 10px; background: #fff; padding: 3px; box-shadow: 0 0 0 2px #4f46e5, 0 6px 14px rgba(15,23,42,.3); }
 .office-pin span { font: 700 11.5px/1 Inter, system-ui, sans-serif; color: #1e1b4b; background: rgba(255,255,255,.92); padding: 4px 7px; border-radius: 8px; box-shadow: 0 2px 6px rgba(15,23,42,.18); }
 .fx-far .office-pin span { display: none; }
+
+/* v0.17.22: Tarahum AI live voice call (full screen) */
+.tai-live-ov { position: fixed; inset: 0; z-index: 99999; background: #0b1023; animation: taiLiveIn .35s ease; }
+.tai-live-ov iframe { width: 100%; height: 100%; border: 0; display: block; }
+@keyframes taiLiveIn { from { opacity: 0; transform: scale(.98); } }
+body.tai-live-on { overflow: hidden; }
+.tai-mic.live { background: linear-gradient(135deg, #4f46e5, #0284c7) !important; color: #fff !important; border-color: transparent !important; }
+.tai-ib.live { background: rgba(56,189,248,.28) !important; border-color: rgba(125,211,252,.6) !important; }
