@@ -28,7 +28,7 @@ class Onboarding {
 
   /// Runs any step the employee still has to do. Returns true when the employee may record trips
   /// (agreement signed, or not required for this account). Safe to call often.
-  static Future<bool> ensure(BuildContext context, {bool showTour = true, bool forTrip = false}) async {
+  static Future<bool> ensure(BuildContext context, {bool showTour = true, bool forTrip = false, bool agreementOnly = false}) async {
     if (_running) return false;
     _running = true;
     try {
@@ -53,6 +53,7 @@ class Onboarding {
         st = Map<String, dynamic>.from(await Api.get('/api/onboarding'));
       }
       await LocalDb.put('agreementSigned', true);
+      if (agreementOnly) return true;   // v0.17.21: fleet drivers and helpers (Tarahum vans): the agreement only
       var tripsBlocked = false;
       if (st['needsCar'] == true && st['noCarForWork'] != true) {
         if (!context.mounted) return false;

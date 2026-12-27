@@ -966,6 +966,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
               "answer" say the draft is ready and they can check it and press Send. {(canNotifyAnyone ? "" : "This person may only notify their own manager.")} Otherwise notify = null.
             - TRANSLATION: when asked to translate, give the translation in "answer" (the language asked; Urdu in Urdu script).
             - PAGE: when the question is about "this", "here" or what is on screen, use the CURRENT PAGE section below.
+            - Urdu, Arabic or other non-English answers: write naturally and correctly in that language only; do not add English words in brackets (write "تراحم AI", not "(Tarahum AI)"); keep English only for plate numbers, names of screens and figures.
             - Be short and clear: a few sentences or short bullet points. Answer in {(arabic ? "Arabic (simple, UAE-friendly)" : "the language the staff member writes or speaks in (English, Arabic, Urdu, Hindi or any other)")}.
             - followUps: 2-3 short next questions that fit THIS person: their role, their weakest score part and open items in the
               facts, and what was just discussed (e.g. a driver late at many donors: "Why was I late on Tuesday?"; a helper with slow

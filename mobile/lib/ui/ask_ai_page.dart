@@ -180,6 +180,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
   }
 
   int _seq = 0;
+  String? _voiceErr;
 
   void _down() => WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent + 300, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
@@ -266,19 +267,28 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
         final sub2 = _player.onPlayerStateChanged.listen((st) { if (st == PlayerState.stopped && !done.isCompleted) done.complete(); });
         try {
           await _player.setPlaybackRate(_rate * 2);
-          await _player.play(BytesSource(Uint8List.fromList(b)));
+          // iPhone: a WAV plays reliably from a file with its .wav name (raw bytes were refused, so the phone voice was used every time)
+          final f = File('${(await getTemporaryDirectory()).path}/tai_${seq}_$i.wav');
+          await f.writeAsBytes(b, flush: true);
+          await _player.play(DeviceFileSource(f.path, mimeType: 'audio/wav'));
           played++;
           await done.future;
-        } catch (_) {} finally { await sub.cancel(); await sub2.cancel(); }
+        } catch (e) { _voiceErr = '$e'; break; } finally { await sub.cancel(); await sub2.cancel(); }
         if (seq != _seq) return;
       }
       if (played > 0) return;
+      if (mounted) snack(context, _voiceErr != null ? '${tr('The natural voice could not play')}: $_voiceErr' : tr('The natural voice is not available from the server right now; using the phone voice.'), error: _voiceErr != null);
+      _voiceErr = null;
     }
     final ar = RegExp(r'[\u0600-\u06FF]').hasMatch(text);
     final ur = ar && RegExp(r'[ٹڈڑںےۓ]').hasMatch(text);
     final want = (lang != null && lang.isNotEmpty) ? lang : (ur ? 'ur' : ar ? 'ar' : 'en');
     final locale = {'ar': 'ar-SA', 'ur': 'ur-PK', 'hi': 'hi-IN'}[want] ?? 'en-US';
     final hello = want == 'ar' ? 'مرحباً، أنا تراحم AI. ' : want == 'ur' ? 'السلام علیکم، میں تراحم AI ہوں۔ ' : "Hello, I'm Tarahum AI. ";
+    if (want != 'en' && !(_voiceLocale?.toLowerCase().startsWith(want) ?? false)) {
+      final has = await _tts.isLanguageAvailable(locale) == true;
+      if (!has) { if (mounted) snack(context, want == 'ur' ? 'This iPhone has no Urdu voice. Choose a natural voice (Kore, Puck…) in Voice settings.' : 'This iPhone has no voice for this language. Choose a natural voice in Voice settings.', error: true); return; }
+    }
     if (_voiceName != null && _voiceLocale != null && _voiceLocale!.toLowerCase().startsWith(want)) {
       await _tts.setVoice({'name': _voiceName!, 'locale': _voiceLocale!});
     } else {
@@ -319,12 +329,12 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
             onTap: () async { await _store.write(key: 'ai_gvoice', value: '${v['name']}'); await _store.write(key: 'ai_device', value: '0'); set(() { _gvoice = '${v['name']}'; _device = false; }); },
           ),
         Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Text('Device voice', style: const TextStyle(fontWeight: FontWeight.w800, color: Brand.ink2))),
-        ListTile(leading: Icon(_voiceName == null ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary), title: Text('Automatic (matches the language)'),
+        ListTile(leading: Icon(_device && _voiceName == null ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary), title: Text('Automatic (matches the language)'),
             onTap: () async { await _store.delete(key: 'ai_voice_name'); await _store.delete(key: 'ai_voice_locale'); await _store.write(key: 'ai_device', value: '1'); set(() { _voiceName = null; _voiceLocale = null; _device = true; }); }),
           for (final v in list)
             ListTile(
               dense: true,
-              leading: Icon(_voiceName == v['name'] ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary),
+              leading: Icon(_device && _voiceName == v['name'] ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary),
               title: w(Text('${v['name']}')), subtitle: w(Text('${v['locale']}')),
               trailing: IconButton(icon: const Icon(Icons.play_circle_outline), onPressed: () async {
                 await _tts.setVoice({'name': '${v['name']}', 'locale': '${v['locale']}'}); await _tts.setSpeechRate(_rate);
@@ -341,6 +351,15 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
   }
 
   Widget w(Widget x) => x;
+
+  /// Urdu and Arabic answers are laid out right to left (English names inside them stay in the right order).
+  static TextDirection _dir(String t) {
+    for (final r in t.runes) {
+      if ((r >= 0x0600 && r <= 0x06FF) || (r >= 0x0750 && r <= 0x077F) || (r >= 0xFB50 && r <= 0xFEFF)) return TextDirection.rtl;
+      if ((r >= 0x41 && r <= 0x5A) || (r >= 0x61 && r <= 0x7A)) return TextDirection.ltr;
+    }
+    return TextDirection.ltr;
+  }
 
   Future<void> _send(_Msg m, TextEditingController title, TextEditingController text) async {
     final to = ((m.notify!['to'] as List?) ?? const []).map((e) => '${(e as Map)['id']}').toList();
@@ -398,7 +417,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
           border: m.me ? null : Border.all(color: Brand.line),
           boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 4, offset: Offset(0, 1))],
         ),
-        child: SelectableText(m.text + (m.voice ? '  🎤' : ''), style: TextStyle(color: m.me ? Colors.white : Brand.ink, height: 1.4)),
+        child: SelectableText(m.text + (m.voice ? '  🎤' : ''), textDirection: _dir(m.text), style: TextStyle(color: m.me ? Colors.white : Brand.ink, height: 1.4)),
       ),
       if (!m.me) Row(mainAxisSize: MainAxisSize.min, children: [
         IconButton(visualDensity: VisualDensity.compact, iconSize: 18, tooltip: tr('Listen'), icon: const Icon(Icons.volume_up_outlined, color: Brand.ink2), onPressed: () => _speak(m.text)),
@@ -629,7 +648,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
               child: InkWell(onTap: () => _ask(_follow[i]), borderRadius: BorderRadius.circular(20), child: Container(
                 width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(color: const Color(0xCCEEF2FF), borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFFC7D2FE))),
-                child: Text(_follow[i], textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF3730A3), fontSize: 13.5, fontWeight: FontWeight.w600)))))),
+                child: Directionality(textDirection: _dir(_follow[i]), child: Text(_follow[i], textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF3730A3), fontSize: 13.5, fontWeight: FontWeight.w600))))))),
           ]),
         )),
         SafeArea(top: false, child: Container(

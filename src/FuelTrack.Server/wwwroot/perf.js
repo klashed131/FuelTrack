@@ -199,12 +199,12 @@ function drawAi(busy = false) {
       <div class="small muted" style="margin-top:4px">${tr('Try:')}</div>
       ${(AI_CHAT.starters || []).map((x, i) => `<button class="tai-chip in" style="animation-delay:${i * 0.07}s" data-q="${esc(x)}">${esc(x)}</button>`).join('') || '<span class="tai-dots"><i></i><i></i><i></i></span>'}</div>` : '';
   box.innerHTML = start + AI_CHAT.history.map((m, i) => `<div class="tai-m ${m.role}${m.fresh ? ' in' : ''}">
-      ${m.role === 'ai' ? taiLogo('sm') : ''}<div class="tai-mc"><div class="tai-b">${m.role === 'ai' ? fmtAi(m.text) : esc(m.text)}${m.voice ? ' <span class="tai-vtag">🎤</span>' : ''}</div>
+      ${m.role === 'ai' ? taiLogo('sm') : ''}<div class="tai-mc"><div class="tai-b" dir="auto">${m.role === 'ai' ? fmtAi(m.text) : esc(m.text)}${m.voice ? ' <span class="tai-vtag">🎤</span>' : ''}</div>
       ${m.role === 'ai' && m.text ? `<div class="tai-tools"><button class="tai-tb" data-say="${i}" title="${esc(tr('Listen'))}">${TAI_ICON.say}</button><button class="tai-tb" data-copy="${i}" title="${esc(tr('Copy'))}">${TAI_ICON.copy}</button></div>` : ''}
       ${m.table ? aiTableHtml(m.table, i) : ''}
       ${m.notify ? aiNotifyHtml(m.notify, i) : ''}
       ${m.screens?.length ? `<div class="tai-acts">${m.screens.filter((s) => AI_SCREENS[s]).map((s) => `<a class="tai-go" href="${AI_SCREENS[s][0]}">${esc(tr(AI_SCREENS[s][1]))} →</a>`).join('')}</div>` : ''}
-      ${m.followUps?.length && i === AI_CHAT.history.length - 1 ? `<div class="tai-acts">${m.followUps.map((f) => `<button class="tai-chip" data-q="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}</div></div>`).join('')
+      ${m.followUps?.length && i === AI_CHAT.history.length - 1 ? `<div class="tai-acts">${m.followUps.map((f) => `<button class="tai-chip" dir="auto" data-q="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}</div></div>`).join('')
     + (busy ? `<div class="tai-m ai in">${taiLogo('sm busy')}<div class="tai-mc"><div class="tai-b tai-typing"><span class="tai-dots"><i></i><i></i><i></i></span> <span class="small muted">${esc(busy === 'voice' ? tr('Listening to your voice…') : tr('Thinking…'))}</span></div></div></div>` : '');
   AI_CHAT.history.forEach((m) => { m.fresh = false; });
   $$('[data-q]', box).forEach((b) => b.onclick = () => sendAi(b.dataset.q));

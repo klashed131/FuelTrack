@@ -631,7 +631,7 @@ function renderLogin() {
       const f = readForm(e.target); delete f[''];
       const tokens = await api('/api/auth/login', { method: 'POST', body: { employeeNo: f.employeeNo, password: f.password } });
       saveAuth(tokens);
-      S.me = await api('/api/auth/me');
+      S.me = await api('/api/auth/me'); S.onb = null;
       authStore().setItem('ft_me', JSON.stringify(S.me));
       if (S.me.mustChangePassword) changePassword(true);
       if (!location.hash || location.hash === '#/login') location.hash = isOffice() ? '#/overview' : '#/me';

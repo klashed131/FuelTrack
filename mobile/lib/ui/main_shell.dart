@@ -22,6 +22,7 @@ import 'settings_page.dart';
 import 't.dart';
 import 'team_page.dart';
 import 'theme.dart';
+import 'onboarding_page.dart';
 import 'my_performance_page.dart';
 import 'fuel_statement.dart' show AskAiPage;
 
@@ -144,6 +145,11 @@ class _FleetShellState extends State<FleetShell> {
     super.initState();
     // new assignments from the office: phone alert while the app is active, on any tab
     _alerts = Timer.periodic(const Duration(seconds: 90), (_) { if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) FleetAlerts.check().catchError((_) => <Map<String, dynamic>>[]); });
+    // v0.17.21: drivers and helpers sign the agreement too (the fleet screens never asked them)
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Future.delayed(const Duration(milliseconds: 600));
+      if (mounted) await Onboarding.ensure(context, showTour: false, agreementOnly: true);
+    });
   }
 
   @override
