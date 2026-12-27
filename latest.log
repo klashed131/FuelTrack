@@ -186,5 +186,8 @@ warning • Unused import: 'package:ft_vision/ft_vision.dart'. Try removing the 
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:128:53 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:184:28 • deprecated_member_use
 
-127 issues found. (ran in 20.8s)
+127 issues found. (ran in 21.5s)
 == Build
+           xcodebuild: error: Could not resolve package dependencies:
+219:           2026-12-27 14:21:14.236 xcodebuild[3592:13570] Writing error result bundle to /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/ResultBundle_2026-27-12_14-21-0014.xcresult
+220:           xcodebuild: error: Could not resolve package dependencies:
