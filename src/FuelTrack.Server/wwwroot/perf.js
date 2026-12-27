@@ -113,6 +113,9 @@ const AI_PREF = (() => { try { return JSON.parse(localStorage.getItem('ft_ai_pre
 // v0.17.16b: the Tarahum emblem with a turning light ring is Tarahum AI's face (button, header, answers, thinking)
 const taiLogo = (cls = '') => `<i class="tai-logo ${cls}"><b><img src="img/emblem.png" alt=""></b></i>`;
 const TAI_ICON = {
+  min: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 17h12"/></svg>',
+  max: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6"/></svg>',
+  rest: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 10h5M14 10V5M10 14H5M10 14v5M14 10l6-6M10 14l-6 6"/></svg>',
   set: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
   neu: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   x: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
@@ -155,7 +158,7 @@ function openTarahumAi(ask) {
     p = document.createElement('div');
     p.id = 'taiPanel'; p.className = 'tai-panel';
     p.innerHTML = `<div class="tai-h"><i class="tai-aurora"></i>${taiLogo('lg')}<div class="tai-ht"><b>${tr('Tarahum AI')}</b><span class="small" id="taiSub"><i class="tai-live"></i>${tr('Ask anything')}</span></div>
-        <div class="tai-hb"><button class="tai-ib" id="taiSet" title="${esc(tr('Voice'))}">${TAI_ICON.set}</button><button class="tai-ib" id="taiNew" title="${esc(tr('New chat'))}">${TAI_ICON.neu}</button><button class="tai-ib" id="taiX" aria-label="Close">${TAI_ICON.x}</button></div></div>
+        <div class="tai-hb"><button class="tai-ib" id="taiSet" title="${esc(tr('Voice'))}">${TAI_ICON.set}</button><button class="tai-ib" id="taiNew" title="${esc(tr('New chat'))}">${TAI_ICON.neu}</button><button class="tai-ib" id="taiMin" title="${esc(tr('Minimize'))}">${TAI_ICON.min}</button><button class="tai-ib" id="taiMax" title="${esc(tr('Maximize'))}">${TAI_ICON.max}</button><button class="tai-ib" id="taiX" aria-label="Close">${TAI_ICON.x}</button></div></div>
       <div class="tai-set" id="taiSetBox" hidden></div>
       <div class="tai-msgs" id="taiMsgs"></div>
       <form class="tai-in" id="taiForm"><button type="button" class="tai-mic" id="taiMic" title="${esc(tr('Speak'))}">${TAI_ICON.mic}</button>
@@ -164,6 +167,12 @@ function openTarahumAi(ask) {
     document.body.appendChild(p);
     $('#taiX').onclick = () => { p.classList.remove('open'); aiStopSpeak(); setTimeout(aiBubbles, 400); };
     $('#taiNew').onclick = () => { AI_CHAT.history = []; AI_CHAT.introduced = false; aiStopSpeak(); drawAi(); };
+    // v0.17.20: maximize (big window, remembered) and minimize (only the header stays; tap it to open again)
+    const setMax = (on) => { p.classList.toggle('max', on); p.classList.remove('min'); $('#taiMax').innerHTML = on ? TAI_ICON.rest : TAI_ICON.max; $('#taiMax').title = tr(on ? 'Restore' : 'Maximize'); try { localStorage.setItem('taiMax', on ? '1' : ''); } catch { } };
+    try { if (localStorage.getItem('taiMax') === '1') setMax(true); } catch { }
+    $('#taiMax').onclick = (e) => { e.stopPropagation(); setMax(!p.classList.contains('max')); };
+    $('#taiMin').onclick = (e) => { e.stopPropagation(); p.classList.toggle('min'); $('#taiMin').title = tr(p.classList.contains('min') ? 'Open' : 'Minimize'); };
+    $('.tai-h', p).addEventListener('click', (e) => { if (p.classList.contains('min') && !e.target.closest('.tai-ib')) { p.classList.remove('min'); $('#taiMin').title = tr('Minimize'); } });
     $('#taiSet').onclick = () => aiSettings();
     $('#taiMsgs').addEventListener('mousedown', () => aiSettings(false)); $('#taiQ').addEventListener('focus', () => aiSettings(false));
     $('#taiMic').onclick = () => aiMic();
@@ -419,7 +428,7 @@ logout = function (...a) { unmountTarahumAi(); return _logout0(...a); };
 // v0.17.16b: a click anywhere outside the chat closes it (not inside a dialog or a document it opened)
 document.addEventListener('mousedown', (e) => {
   const p = $('#taiPanel');
-  if (!p || !p.classList.contains('open')) return;
+  if (!p || !p.classList.contains('open') || p.classList.contains('min')) return; // a minimized chat stays while you work on the page
   if (e.target.closest('#taiPanel, #taiBtn, #taiPop, .modal-back, .toast, #toasts, .doc-view')) return;
   p.classList.remove('open'); aiStopSpeak(); setTimeout(aiBubbles, 400);
 }, true);

@@ -1484,3 +1484,14 @@ td.drill { text-decoration: underline dotted #a5b4fc; text-underline-offset: 3px
 .modal .table-wrap table { width: 100%; }
 .modal .table-wrap td, .modal .table-wrap th { white-space: normal; }
 .modal .table-wrap td.nowrap, .modal .table-wrap td:first-child { white-space: nowrap; }
+
+/* v0.17.20: Tarahum AI maximize / minimize */
+.tai-panel { transition: width .25s ease, height .25s ease; }
+.tai-panel.max { width: min(1100px, calc(100vw - 40px)); height: calc(100vh - 40px); }
+.tai-panel.max .tai-msgs { padding-inline: 28px; }
+.tai-panel.min { height: auto !important; width: min(420px, calc(100vw - 24px)); }
+.tai-ht b, .tai-ht span { white-space: nowrap; }
+.tai-hb { flex-shrink: 0; }
+.tai-hb .tai-ib { margin-inline-start: 4px; }
+.tai-panel.min > :not(.tai-h) { display: none !important; }
+.tai-panel.min .tai-h { cursor: pointer; }
