@@ -251,6 +251,14 @@ function fmtAi(t) {
     .replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m.replace(/\n/g, '')}</ul>`).replace(/\n/g, '<br>');
 }
 async function sendAi(text, viaVoice = false, voiceLang = null) {
+  const last = [...AI_CHAT.history].reverse().find((x) => x.role === 'ai' && !x.readNote);
+  if (last && AI_READ_RE.test(text)) {
+    AI_CHAT.history.push({ role: 'me', text, voice: viaVoice, fresh: true });
+    AI_CHAT.history.push({ role: 'ai', text: '🔊 ' + tr('Reading it to you now. Tap ■ on the speaker to stop.'), readNote: true, fresh: true });
+    drawAi();
+    aiSpeak(aiReadable(last));
+    return;
+  }
   const first = !AI_CHAT.history.length;
   AI_CHAT.history.push({ role: 'me', text, voice: viaVoice, fresh: true });
   drawAi(true);
@@ -302,17 +310,50 @@ const AI_LANG_TAG = { ar: 'ar', en: 'en', ur: 'ur', hi: 'hi' };
 function aiVoices() { return (window.speechSynthesis?.getVoices() || []); }
 function aiStopSpeak() { try { window.speechSynthesis?.cancel(); } catch { } try { AI_CHAT.audio?.pause(); } catch { } AI_CHAT.audio = null; AI_CHAT.speakSeq = (AI_CHAT.speakSeq || 0) + 1; }
 // v0.17.17: natural voices (Gemini, made on the server); the browser's own voice only when that is not available
+// v0.17.20: the answer is cut into short parts; the first part is made and played at once while the next ones are made (no long wait)
+function aiChunks(t) {
+  const parts = String(t).replace(/\*\*|\*|#+/g, '').replace(/^[-•] /gm, '').split(/(?<=[.!?؟。\n])\s+/).map((x) => x.trim()).filter(Boolean);
+  const out = []; let cur = '';
+  for (const p of parts) {
+    const lim = out.length ? 380 : 140;
+    if (cur && (cur + ' ' + p).length > lim) { out.push(cur); cur = p; } else cur = cur ? cur + ' ' + p : p;
+  }
+  if (cur) out.push(cur);
+  return out.slice(0, 12);
+}
 async function aiSpeakNatural(text, intro, lang) {
   if (AI_PREF.engine === 'device') return false;
   const seq = (AI_CHAT.speakSeq = (AI_CHAT.speakSeq || 0) + 1);
   const hello = lang === 'ar' || /[\u0600-\u06FF]/.test(text) ? (/[ٹڈڑںےۓ]/.test(text) ? 'السلام علیکم، میں تراحم AI ہوں۔ ' : 'مرحباً، أنا تراحم AI. ') : "Hello, I'm Tarahum AI. ";
-  try {
-    const blob = await (await api('/api/assistant/speak', { method: 'POST', raw: true, body: { text: (intro ? hello : '') + String(text).replace(/\*\*|\*|#+/g, ''), voice: AI_PREF.gvoice || 'Kore' } })).blob();
-    if (!blob.size || seq !== AI_CHAT.speakSeq) return blob.size > 0;
+  const chunks = aiChunks((intro ? hello : '') + String(text));
+  if (!chunks.length) return false;
+  const make = (c) => api('/api/assistant/speak', { method: 'POST', raw: true, body: { text: c, voice: AI_PREF.gvoice || 'Kore' } }).then((r) => r.blob()).catch(() => null);
+  const jobs = [make(chunks[0])];
+  if (chunks[1]) jobs.push(make(chunks[1]));
+  for (let i = 0; i < chunks.length; i++) {
+    const blob = await jobs[i];
+    if (seq !== AI_CHAT.speakSeq) return true;
+    if (!blob || !blob.size) return i > 0;
+    if (chunks[i + 2]) jobs.push(make(chunks[i + 2]));
     const a = new Audio(URL.createObjectURL(blob)); a.playbackRate = AI_PREF.rate || 1; AI_CHAT.audio = a;
     $$('.tai-tb.speaking').forEach((b) => b.classList.remove('speaking'));
-    await a.play(); return true;
-  } catch { return false; }
+    try { await a.play(); } catch { return i > 0; }
+    await new Promise((res) => { a.onended = res; a.onpause = res; a.onerror = res; });
+    if (seq !== AI_CHAT.speakSeq) return true;
+  }
+  return true;
+}
+// v0.17.20: "read me the report / read it" reads the last answer (and its table) aloud instead of asking the AI again
+const AI_READ_RE = /^\s*(please\s+|can you\s+|could you\s+)?(read|speak|say)\b(\s+(it|this|that|me|out|aloud|loud|again|the|report|table|answer|list|to me|for me|please))*\s*[.!?]*\s*$|^\s*(اقرأ|اقرا|إقرأ|اقرئ)(\s|لي|ها|ه|التقرير|الجدول)*\s*[.!؟]*\s*$|پڑھ/i;
+function aiReadable(m) {
+  let t = m.text || '';
+  if (m.table && m.table.rows?.length) {
+    const rows = aiRows(m), cols = m.table.columns || [];
+    t += `\n${m.table.title}. ${rows.length} ${tr('rows')}.`;
+    rows.slice(0, 10).forEach((r, i) => { t += `\n${i + 1}. ` + cols.map((c, j) => r[j] == null || r[j] === '' ? '' : `${tr(c)}: ${r[j]}`).filter(Boolean).join(', ') + '.'; });
+    if (rows.length > 10) t += `\n${tr('And')} ${rows.length - 10} ${tr('more rows. The full list is in the PDF or Excel.')}`;
+  }
+  return t;
 }
 async function aiSpeak(text, intro = false, lang = null, btn = null) {
   aiStopSpeak();

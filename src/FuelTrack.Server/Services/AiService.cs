@@ -1196,6 +1196,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         ("Charon", "Charon – deep, informative (male)", "شارون – عميق (ذكر)"), ("Puck", "Puck – upbeat (male)", "باك – حيوي (ذكر)"),
         ("Orus", "Orus – firm (male)", "أوروس – واثق (ذكر)"), ("Iapetus", "Iapetus – clear (male)", "يابيتوس – واضح (ذكر)"),
     };
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> SpeechCache = new();
+    static volatile string? lastTtsModel;
     static readonly string[] TtsModels = { "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts" };
 
     /// <summary>The text as a WAV file in a natural voice, or null when Gemini is not set or cannot speak now (the browser voice is used then).</summary>
@@ -1204,6 +1206,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var s = await GetSettingsAsync(ct);
         if (string.IsNullOrWhiteSpace(s.GeminiApiKey) || string.IsNullOrWhiteSpace(text)) return null;
         var v = Voices.Any(x => x.Name == voice) ? voice! : "Kore";
+        // v0.17.20: the same sentence in the same voice (voice tests, the hello, "read it again") plays at once from memory
+        var key = v + "|" + text;
+        if (SpeechCache.TryGetValue(key, out var hit)) return hit;
         var prompt = "Read this aloud in a natural, warm, friendly voice, at a relaxed conversational pace, in the language it is written in. " +
             "\"Tarahum\" is an Arabic name said ta-RAA-hum (تراحم); \"AI\" is said as the two letters A. I.\n\n" + (text.Length > 1800 ? text[..1800] : text);
         var body = JsonSerializer.Serialize(new
@@ -1211,7 +1216,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             contents = new[] { new { parts = new[] { new { text = prompt } } } },
             generationConfig = new { responseModalities = new[] { "AUDIO" }, speechConfig = new { voiceConfig = new { prebuiltVoiceConfig = new { voiceName = v } } } },
         });
-        foreach (var model in TtsModels)
+        foreach (var model in TtsModels.OrderBy(m => m == lastTtsModel ? 0 : 1))
         {
             try
             {
@@ -1230,7 +1235,11 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 var rate = 24000;
                 var mt = inl.TryGetProperty("mimeType", out var mm) ? mm.GetString() ?? "" : "";
                 if (System.Text.RegularExpressions.Regex.Match(mt, @"rate=(\d+)") is { Success: true } rm) rate = int.Parse(rm.Groups[1].Value);
-                return Wav(pcm, rate);
+                var wav = Wav(pcm, rate);
+                lastTtsModel = model;
+                if (SpeechCache.Count > 300) SpeechCache.Clear();
+                SpeechCache[key] = wav;
+                return wav;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogWarning(ex, "Gemini voice {Model}", model); }
         }

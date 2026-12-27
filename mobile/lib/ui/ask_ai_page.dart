@@ -37,6 +37,7 @@ class _Msg {
   final Map<String, dynamic>? notify;
   final bool voice;
   int? sent;
+  bool readNote = false;
   _Msg(this.me, this.text, {this.screens = const [], this.table, this.notify, this.voice = false});
 }
 
@@ -92,7 +93,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    _tick?.cancel(); _rec.dispose(); _tts.stop(); _player.dispose(); _orb.dispose(); _dots.dispose();
+    _seq++; _tick?.cancel(); _rec.dispose(); _tts.stop(); _player.dispose(); _orb.dispose(); _dots.dispose();
     super.dispose();
   }
 
@@ -111,6 +112,17 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
   Future<void> _ask(String q, {bool voice = false, String? lang}) async {
     q = q.trim();
     if (q.isEmpty || _busy) return;
+    // v0.17.20: "read me the report / read it" reads the last answer and its table aloud instead of asking again
+    final last = _msgs.reversed.where((m) => !m.me && !m.readNote).firstOrNull;
+    if (last != null && _readRe.hasMatch(q)) {
+      setState(() {
+        _msgs.add(_Msg(true, q, voice: voice)); _box.clear(); _follow = [];
+        _msgs.add(_Msg(false, '🔊 ${tr('Reading it to you now. Tap ■ on the speaker to stop.')}')..readNote = true);
+      });
+      _down();
+      _speak(_readable(last));
+      return;
+    }
     final first = _msgs.isEmpty;
     final history = [for (final m in _msgs) {'role': m.me ? 'me' : 'ai', 'text': m.text}];
     setState(() { _msgs.add(_Msg(true, q, voice: voice)); _busy = true; _follow = []; _box.clear(); });
@@ -135,6 +147,39 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     _down();
     if (voice) _speak(ans.text, intro: intro, lang: lang);
   }
+
+  static final _readRe = RegExp(r'^\s*(please\s+|can you\s+|could you\s+)?(read|speak|say)\b(\s+(it|this|that|me|out|aloud|loud|again|the|report|table|answer|list|to me|for me|please))*\s*[.!?]*\s*$|^\s*(اقرأ|اقرا|إقرأ|اقرئ)(\s|لي|ها|ه|التقرير|الجدول)*\s*[.!؟]*\s*$|پڑھ', caseSensitive: false);
+
+  String _readable(_Msg m) {
+    var t = m.text;
+    final tb = m.table;
+    final rows = ((tb?['rows'] as List?) ?? const []).map((r) => (r as List).toList()).toList();
+    if (tb != null && rows.isNotEmpty) {
+      final cols = ((tb['columns'] as List?) ?? const []).map((e) => '$e').toList();
+      t += '\n${tb['title']}. ${rows.length} ${tr('rows')}.';
+      for (var i = 0; i < rows.length && i < 10; i++) {
+        final parts = <String>[];
+        for (var j = 0; j < cols.length && j < rows[i].length; j++) { final v = rows[i][j]; if (v != null && '$v'.isNotEmpty) parts.add('${tr(cols[j])}: $v'); }
+        t += '\n${i + 1}. ${parts.join(', ')}.';
+      }
+      if (rows.length > 10) t += '\n${tr('And')} ${rows.length - 10} ${tr('more rows. The full list is in the PDF or Excel.')}';
+    }
+    return t;
+  }
+
+  /// v0.17.20: short parts — the first one is made and played at once while the next ones are made (no long wait)
+  static List<String> _chunks(String t) {
+    final parts = t.replaceAll(RegExp(r'[*#]'), '').replaceAll(RegExp(r'^[-•] ', multiLine: true), '').split(RegExp(r'(?<=[.!?؟\n])\s+')).map((x) => x.trim()).where((x) => x.isNotEmpty);
+    final out = <String>[]; var cur = '';
+    for (final p in parts) {
+      final lim = out.isEmpty ? 140 : 380;
+      if (cur.isNotEmpty && ('$cur $p').length > lim) { out.add(cur); cur = p; } else { cur = cur.isEmpty ? p : '$cur $p'; }
+    }
+    if (cur.isNotEmpty) out.add(cur);
+    return out.take(12).toList();
+  }
+
+  int _seq = 0;
 
   void _down() => WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent + 300, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
@@ -199,16 +244,35 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
   }
 
   Future<void> _speak(String text, {bool intro = false, String? lang, String? voice}) async {
+    _seq++;
     await _tts.stop(); await _player.stop();
     await _route();
     // v0.17.17: a natural voice first (Gemini, made on the server); the phone's own voice when that is not available
+    final seq = ++_seq;
     if (!_device || voice != null) {
       final ar = RegExp(r'[\u0600-\u06FF]').hasMatch(text);
       final hello = ar ? 'مرحباً، أنا تراحم AI. ' : "Hello, I'm Tarahum AI. ";
-      try {
-        final b = await Api.postBytes('/api/assistant/speak', {'text': (intro ? hello : '') + text.replaceAll(RegExp(r'[*#•]'), ''), 'voice': voice ?? _gvoice});
-        if (b.isNotEmpty) { await _player.setPlaybackRate(_rate * 2); await _player.play(BytesSource(Uint8List.fromList(b))); return; }
-      } catch (_) {}
+      final chunks = _chunks((intro ? hello : '') + text);
+      Future<List<int>?> make(String c) => Api.postBytes('/api/assistant/speak', {'text': c, 'voice': voice ?? _gvoice}).then<List<int>?>((b) => b).catchError((_) => null);
+      final jobs = <Future<List<int>?>>[if (chunks.isNotEmpty) make(chunks[0]), if (chunks.length > 1) make(chunks[1])];
+      var played = 0;
+      for (var i = 0; i < chunks.length; i++) {
+        final b = await jobs[i];
+        if (seq != _seq) return;
+        if (b == null || b.isEmpty) break;
+        if (i + 2 < chunks.length) jobs.add(make(chunks[i + 2]));
+        final done = Completer<void>();
+        final sub = _player.onPlayerComplete.listen((_) { if (!done.isCompleted) done.complete(); });
+        final sub2 = _player.onPlayerStateChanged.listen((st) { if (st == PlayerState.stopped && !done.isCompleted) done.complete(); });
+        try {
+          await _player.setPlaybackRate(_rate * 2);
+          await _player.play(BytesSource(Uint8List.fromList(b)));
+          played++;
+          await done.future;
+        } catch (_) {} finally { await sub.cancel(); await sub2.cancel(); }
+        if (seq != _seq) return;
+      }
+      if (played > 0) return;
     }
     final ar = RegExp(r'[\u0600-\u06FF]').hasMatch(text);
     final ur = ar && RegExp(r'[ٹڈڑںےۓ]').hasMatch(text);
@@ -504,8 +568,8 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
               ])),
               _glassBtn(_loud ? Icons.volume_up_rounded : Icons.phone_in_talk_rounded, _loud ? 'Loudspeaker' : 'Earpiece', _toggleLoud, on2: !_loud),
               _glassBtn(Icons.tune_rounded, 'Voice', _voiceSettings),
-              _glassBtn(Icons.edit_outlined, 'New chat', () { _tts.stop(); _player.stop(); setState(() { _msgs.clear(); _follow = []; _introduced = false; }); }),
-              _glassBtn(Icons.close_rounded, 'Close', () { _tts.stop(); _player.stop(); Navigator.maybePop(context); }),
+              _glassBtn(Icons.edit_outlined, 'New chat', () { _seq++; _tts.stop(); _player.stop(); setState(() { _msgs.clear(); _follow = []; _introduced = false; }); }),
+              _glassBtn(Icons.close_rounded, 'Close', () { _seq++; _tts.stop(); _player.stop(); Navigator.maybePop(context); }),
             ]),
           )),
         ]),
