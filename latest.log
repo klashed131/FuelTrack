@@ -1,6 +1,6 @@
 == Flutter
 Flutter 3.50.4 • channel stable • https://github.com/flutter/flutter.git
-Framework • revision fd84ba6db8 (8 days ago) • 2026-12-18 15:50:26 -0800
+Framework • revision fd84ba6db8 (9 days ago) • 2026-12-18 15:50:26 -0800
 Engine • hash 6aa67838bbe1e919781ec2a6ce134be17d726f7e (revision 9cd60c2018) (11 days ago) • 2026-12-15 23:03:13.000Z
 Tools • Dart 3.14.4 • DevTools 2.61.0
 == Create iOS project files
@@ -69,6 +69,9 @@ warning • Unused import: 'ui/home_page.dart'. Try removing the import directiv
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/allowance_page.dart:105:44 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/approvals_page.dart:2:1 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/approvals_page.dart:105:40 • deprecated_member_use
+   info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:7:1 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:249:157 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:399:73 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/camera_page.dart:4:1 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/camera_page.dart:267:54 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/car_picker.dart:2:1 • deprecated_member_use
@@ -86,20 +89,22 @@ warning • The value of the field '_aiReady' isn't used. Try removing the field
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:9:1 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:51:44 • deprecated_member_use
    info • 'value' is deprecated and shouldn't be used. Use initialValue instead. This will set the initial value for the form field. This feature was deprecated after v3.33.0-1.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:260:9 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:510:50 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:596:76 • deprecated_member_use
-warning • The '!' will have no effect because the receiver can't be null. Try removing the '!' operator • lib/ui/fleet_pages.dart:682:19 • unnecessary_non_null_assertion
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:711:50 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:1483:51 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:1516:37 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:517:50 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:612:76 • deprecated_member_use
+warning • The '!' will have no effect because the receiver can't be null. Try removing the '!' operator • lib/ui/fleet_pages.dart:704:19 • unnecessary_non_null_assertion
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:733:50 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:1505:51 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_pages.dart:1538:37 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/fleet_today.dart:5:1 • deprecated_member_use
 warning • Unused import: '../db.dart'. Try removing the import directive • lib/ui/fleet_today.dart:10:8 • unused_import
 warning • The value of the field '_fresh' isn't used. Try removing the field, or using it • lib/ui/fleet_today.dart:46:14 • unused_field
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/fuel_statement.dart:4:1 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fuel_statement.dart:93:42 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fuel_statement.dart:112:48 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fuel_statement.dart:235:48 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fuel_statement.dart:235:139 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fuel_statement.dart:94:42 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fuel_statement.dart:113:48 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fuel_statement.dart:236:48 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/fuel_statement.dart:236:139 • deprecated_member_use
+  error • The method 'AskAiPage' isn't defined for the type '_HelpPageState'. Try correcting the name to the name of an existing method, or defining a method named 'AskAiPage' • lib/ui/fuel_statement.dart:329:117 • undefined_method
+  error • The name 'AskAiPage' isn't a class. Try correcting the name to match an existing class • lib/ui/fuel_statement.dart:333:94 • creation_with_non_type
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/hold_to_talk.dart:7:1 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/hold_to_talk.dart:128:24 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/hold_to_talk.dart:130:43 • deprecated_member_use
@@ -165,8 +170,64 @@ warning • Unused import: 'package:ft_vision/ft_vision.dart'. Try removing the 
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:128:53 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:184:28 • deprecated_member_use
 
-108 issues found. (ran in 16.9s)
+113 issues found. (ran in 18.0s)
+!! analyzer reported errors (see above)
 == Build
-== Package .ipa
--rw-r--r--  1 runner  staff  11969377 Dec 26 17:11 build/FuelTrack.ipa
-== BUILD OK
+               AD_HOC_CODE_SIGNING_ALLOWED = NO
+               COCOAPODS_PARALLEL_CODE_SIGN = true
+               CODE_SIGNING_ALLOWED = YES
+               CODE_SIGNING_REQUIRED = YES
+               CODE_SIGN_CONTEXT_CLASS = XCiPhoneOSCodeSignContext
+               CODE_SIGN_IDENTITY = iPhone Developer
+               CODE_SIGN_INJECT_BASE_ENTITLEMENTS = YES
+[        ] executing: [/Users/runner/work/FuelTrack/FuelTrack/mobile/ios/] xcrun xcodebuild -clonedSourcePackagesDirPath /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages -configuration Release VERBOSE_SCRIPT_LOGGING=YES -workspace Runner.xcworkspace -scheme Runner BUILD_DIR=/Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios -sdk iphoneos -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY="" -resultBundlePath /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/flutter_tools.V1oeoF/flutter_ios_build_temp_dir3pKLcp/temporary_xcresult_bundle -resultBundleVersion 3 FLUTTER_SUPPRESS_ANALYTICS=true COMPILER_INDEX_STORE_ENABLE=NO
+                 /Applications/Xcode_26.3.app/Contents/Developer/usr/bin/xcodebuild -clonedSourcePackagesDirPath /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages -configuration Release VERBOSE_SCRIPT_LOGGING=YES -workspace Runner.xcworkspace -scheme Runner BUILD_DIR=/Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios -sdk iphoneos -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO "CODE_SIGNING_IDENTITY=\"\"" -resultBundlePath /var/folders/kl/lhh6k5f533nfshpqxfwsbm7r0000gn/T/flutter_tools.V1oeoF/flutter_ios_build_temp_dir3pKLcp/temporary_xcresult_bundle -resultBundleVersion 3 FLUTTER_SUPPRESS_ANALYTICS=true COMPILER_INDEX_STORE_ENABLE=NO
+                 CODE_SIGNING_ALLOWED = NO
+                 CODE_SIGNING_IDENTITY = ""
+                 CODE_SIGNING_REQUIRED = NO
+                 export AD_HOC_CODE_SIGNING_ALLOWED=NO
+                 export COCOAPODS_PARALLEL_CODE_SIGN=true
+                 export CODE_SIGNING_ALLOWED=NO
+                 export CODE_SIGNING_IDENTITY="\"\""
+                 export CODE_SIGNING_REQUIRED=NO
+                 export CODE_SIGN_CONTEXT_CLASS=XCiPhoneOSCodeSignContext
+                 export CODE_SIGN_ENTITLEMENTS=
+                 export CODE_SIGN_IDENTITY="iPhone Developer"
+                 export CODE_SIGN_INJECT_BASE_ENTITLEMENTS=YES
+                 export CODE_SIGN_KEYCHAIN=
+                 export CODE_SIGN_LOCAL_EXECUTION_IDENTITY=
+                 export CODE_SIGN_RESOURCE_RULES_IN_BUNDLE=
+                 export CODE_SIGN_STYLE=
+                 export OTHER_CODE_SIGN_FLAGS=
+                 export SWIFT_STDLIB_TOOL_CODE_SIGN_IDENTITY=
+                 export SWIFT_STDLIB_TOOL_OTHER_CODE_SIGN_FLAGS=
+                 export SigningCert=
+             note: Building targets in dependency order
+                 export AD_HOC_CODE_SIGNING_ALLOWED\=NO
+                 export COCOAPODS_PARALLEL_CODE_SIGN\=true
+                 export CODE_SIGNING_ALLOWED\=NO
+                 export CODE_SIGNING_IDENTITY\=\"\"
+                 export CODE_SIGNING_REQUIRED\=NO
+                 export CODE_SIGN_CONTEXT_CLASS\=XCiPhoneOSCodeSignContext
+                 export CODE_SIGN_IDENTITY\=iPhone\ Developer
+                 export CODE_SIGN_INJECT_BASE_ENTITLEMENTS\=YES
+             [  +26 ms] /Users/runner/hostedtoolcache/flutter/stable-3.50.4-x64/flutter/bin/cache/dart-sdk/bin/dartaotruntime /Users/runner/hostedtoolcache/flutter/stable-3.50.4-x64/flutter/bin/cache/dart-sdk/bin/snapshots/frontend_server_aot.dart.snapshot --sdk-root /Users/runner/hostedtoolcache/flutter/stable-3.50.4-x64/flutter/bin/cache/artifacts/engine/common/flutter_patched_sdk_product/ --target=flutter --no-print-incremental-dependencies -DFLUTTER_BUILD_NAME=0.17.16 -DFLUTTER_BUILD_NUMBER=143 -DFLUTTER_VERSION=3.50.4 -DFLUTTER_CHANNEL=stable -DFLUTTER_GIT_URL=https://github.com/flutter/flutter.git -DFLUTTER_FRAMEWORK_REVISION=fd84ba6db8 -DFLUTTER_ENGINE_REVISION=9cd60c2018 -DFLUTTER_DART_VERSION=3.14.4 -Ddart.vm.profile=false -Ddart.vm.product=true --delete-tostring-package-uri=dart:ui --delete-tostring-package-uri=package:flutter --aot --tfa --target-os ios --packages /Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/package_config.json --output-dill /Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/flutter_build/63e02d7097a342bf67159451dc49920a/app.dill --depfile /Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/flutter_build/63e02d7097a342bf67159451dc49920a/kernel_snapshot_program.d --source file:///Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/flutter_build/dart_plugin_registrant.dart --source package:flutter/src/dart_plugin_registrant.dart -Dflutter.dart_plugin_registrant=file:///Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/flutter_build/dart_plugin_registrant.dart --verbosity=error --recorded-uses=/Users/runner/work/FuelTrack/FuelTrack/mobile/.dart_tool/flutter_build/63e02d7097a342bf67159451dc49920a/recorded_uses.json package:fueltrack/main.dart
+             ** BUILD FAILED **
+             3- Make sure a 'Development Team' is selected under Signing & Capabilities > Team. 
+1098:           This will become an error in a future version of Flutter. Please contact the plugin maintainers to request Swift Package Manager adoption.
+1315:[   +1 ms] Error output from CocoaPods:
+6141:             ScanDependencies /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/geolocator_apple.build/Release-iphoneos/geolocator_apple.build/Objects-normal/arm64/ErrorCodes.o /Users/runner/.pub-cache/hosted/pub.dev/geolocator_apple-2.5.0/darwin/geolocator_apple/Sources/geolocator_apple/Constants/ErrorCodes.m normal arm64 object
+6204:             CompileC /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/geolocator_apple.build/Release-iphoneos/geolocator_apple.build/Objects-normal/arm64/ErrorCodes.o /Users/runner/.pub-cache/hosted/pub.dev/geolocator_apple-2.5.0/darwin/geolocator_apple/Sources/geolocator_apple/Constants/ErrorCodes.m normal arm64 objective-c co
+6394:             SwiftCompile normal arm64 Compiling\ resource_bundle_accessor.swift,\ AuthenticationChallengeResponse.swift,\ AuthenticationChallengeResponseProxyAPIDelegate.swift,\ ColorProxyAPIDelegate.swift,\ ErrorProxyAPIDelegate.swift,\ FlutterAssetManager.swift,\ FlutterViewFactory.swift,\ FrameInfoProxyAPIDelegate.swift,\ GetTrustResultResponse.swift,\ GetTrustResultResponseProxyAPIDelega
+6841:             SwiftDriverJobDiscovery normal arm64 Compiling resource_bundle_accessor.swift, AuthenticationChallengeResponse.swift, AuthenticationChallengeResponseProxyAPIDelegate.swift, ColorProxyAPIDelegate.swift, ErrorProxyAPIDelegate.swift, FlutterAssetManager.swift, FlutterViewFactory.swift, FrameInfoProxyAPIDelegate.swift, GetTrustResultResponse.swift, GetTrustResultResponseProxyAPIDeleg
+7814:             ScanDependencies /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/SDWebImage.build/Release-iphoneos/SDWebImage.build/Objects-normal/arm64/SDWebImageError.o /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages/checkouts/SDWebImage/SDWebImage/Core/SDWebImageError.m normal arm64 objective-c com.apple.
+7828:             CompileC /Users/runner/Library/Developer/Xcode/DerivedData/Runner-boctcxafxiahflaibwshkstkzjpq/Build/Intermediates.noindex/SDWebImage.build/Release-iphoneos/SDWebImage.build/Objects-normal/arm64/SDWebImageError.o /Users/runner/work/FuelTrack/FuelTrack/mobile/build/ios/SourcePackages/checkouts/SDWebImage/SDWebImage/Core/SDWebImageError.m normal arm64 objective-c com.apple.compiler
+10475:             [  +26 ms] /Users/runner/hostedtoolcache/flutter/stable-3.50.4-x64/flutter/bin/cache/dart-sdk/bin/dartaotruntime /Users/runner/hostedtoolcache/flutter/stable-3.50.4-x64/flutter/bin/cache/dart-sdk/bin/snapshots/frontend_server_aot.dart.snapshot --sdk-root /Users/runner/hostedtoolcache/flutter/stable-3.50.4-x64/flutter/bin/cache/artifacts/engine/common/flutter_patched_sdk_product/
+10570:             [+2337 ms] lib/ui/fuel_statement.dart:333:94: Error: Not a constant expression.
+10573:             [        ] lib/ui/fuel_statement.dart:329:117: Error: The method 'AskAiPage' isn't defined for the type '_HelpPageState'.
+10683:             "errorCount" : 1,
+10684:             "errors" : [
+10715:                 "message" : "Main actor-isolated static method 'cleanCrop(_:box:)' cannot be called from outside of the actor; this is an error in the Swift 6 language mode",
+10721:                 "message" : "Main actor-isolated static method 'fit(_:maxSide:)' cannot be called from outside of the actor; this is an error in the Swift 6 language mode",
+10745:           Provisioning Profile. Please ensure that a Development Team is selected by:
+10764:[   +6 ms] Encountered error while building for device.
