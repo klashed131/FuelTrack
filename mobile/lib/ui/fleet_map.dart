@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:webview_flutter/webview_flutter.dart';
 import 't.dart';
 import 'theme.dart';
+import 'office_layer.dart';
 
 const _html = r'''<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
@@ -15,6 +16,7 @@ const _html = r'''<!DOCTYPE html><html><head><meta name="viewport" content="widt
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
 <style>html,body,#m{margin:0;height:100%;background:#e8eef3}
+.ofc{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font:700 11px system-ui;color:#1e1b4b;background:#fff;border:2px solid #4f46e5;border-radius:9px;padding:4px 7px;box-shadow:0 3px 8px rgba(0,0,0,.3)}
 .dk{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.92) saturate(.55)}
 .pin{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 12px -apple-system,sans-serif;color:#fff;border:2px solid #fff;transform:translate(-50%,-50%);box-shadow:0 0 10px rgba(0,0,0,.5)}
 .van{position:relative;transform:translate(-50%,-50%)}.van .p{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:#3b82f6;opacity:.35;animation:p 2s infinite}
@@ -29,8 +31,10 @@ var map=L.map('m',{zoomControl:false,attributionControl:true}).setView([25.2321,
   var en=function(){(m.getStyle().layers||[]).forEach(function(l){if(l.type!=='symbol')return;var tf=m.getLayoutProperty(l.id,'text-field');
    if(tf!=null&&JSON.stringify(tf).indexOf('name')>=0)m.setLayoutProperty(l.id,'text-field',['coalesce',['get','name:en'],['get','name_en'],['get','name']]);});};
   m.on('style.load',en);}catch(e){osm();}})();
-var layer=L.layerGroup().addTo(map),fitted=false;
+var layer=L.layerGroup().addTo(map),fitted=false,office=null;
 function setData(d){layer.clearLayers();var pts=[];
+ if(d.office&&!office){office=L.layerGroup().addTo(map);L.circle([d.office.lat,d.office.lng],{radius:d.office.r||500,color:'#818cf8',weight:1.5,dashArray:'5 6',fillColor:'#6366f1',fillOpacity:.08,interactive:false}).addTo(office);
+  L.marker([d.office.lat,d.office.lng],{icon:L.divIcon({className:'',iconSize:[0,0],html:'<div class="ofc">🏢 Tarahum office</div>'})}).addTo(office);}
  if(d.route&&d.route.length>1){var ll=d.route.map(function(p){return[p.lat,p.lng]});L.polyline(ll,{color:'#22d3ee',weight:4,opacity:.85}).addTo(layer);L.polyline(ll,{color:'#22d3ee',weight:12,opacity:.15}).addTo(layer);pts=pts.concat(ll);}
  (d.stops||[]).forEach(function(s){if(s.lat==null)return;var c=s.state=='done'?'#16a34a':s.state=='next'?'#2563eb':'#475569';
   L.marker([s.lat,s.lng],{icon:L.divIcon({className:'',iconSize:[0,0],html:'<div class="pin" style="background:'+c+'">'+s.n+'</div>'})}).addTo(layer);pts.push([s.lat,s.lng]);});
@@ -59,6 +63,8 @@ class FleetRouteMap extends StatefulWidget {
             'state': !const {'Pending', 'Arrived', 'Loading'}.contains(j['status']) ? 'done' : j['id'] == nextId ? 'next' : 'later',
           }
       ],
+      if (d['officeLat'] is num) 'office': {'lat': d['officeLat'], 'lng': d['officeLng'], 'r': Office.where.value?.$2 ?? 500}
+      else if (Office.where.value != null) 'office': {'lat': Office.where.value!.$1.latitude, 'lng': Office.where.value!.$1.longitude, 'r': Office.where.value!.$2},
       if (d['last'] is Map && d['status'] == 'Active')
         'van': {'lat': d['last']['lat'], 'lng': d['last']['lng'], 'heading': (d['live'] as Map?)?['heading']},
     };
@@ -75,6 +81,7 @@ class _FleetRouteMapState extends State<FleetRouteMap> {
   @override
   void initState() {
     super.initState();
+    Office.load().then((_) { if (_ready) _push(); });
     _c
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFF0B1220))

@@ -15,6 +15,7 @@ import '../fleet_service.dart';
 import '../i18n.dart';
 import 't.dart';
 import 'theme.dart';
+import 'office_layer.dart';
 
 /// Opens the in-app map when the place has a location; otherwise Google Maps with the map link or address (as before).
 Future<void> openNavigation(BuildContext context, Map j, {String? title}) async {
@@ -170,6 +171,7 @@ class _NavMapPageState extends State<NavMapPage> {
             if (_tomtom && _traffic)
               TileLayer(urlTemplate: '$base/api/map/tile/traffic/{z}/{x}/{y}.png', tileProvider: NetworkTileProvider(headers: headers),
                   userAgentPackageName: 'ae.tarahum.fueltrack', maxZoom: 20),
+            const OfficeLayer(),
             if (passed.length >= 2) PolylineLayer(polylines: [Polyline(points: passed, strokeWidth: 6, color: const Color(0xFF94A3B8))]),
             if (ahead.length >= 2) PolylineLayer(polylines: [
               Polyline(points: ahead, strokeWidth: 10, color: Colors.white),

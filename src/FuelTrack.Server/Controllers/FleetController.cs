@@ -382,7 +382,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         foreach (var s in stops.Where(s => s.JobId is null && s.Minutes >= UnexplainedMinutes))
         {
             if (s.ToUtc <= day.StartUtc.AddMinutes(2)) continue;                                   // before he left
-            if (GeoMath.HaversineKm(s.Lat, s.Lng, rs.OfficeLat, rs.OfficeLng) * 1000 < 400) continue;   // at the base
+            if (GeoMath.HaversineKm(s.Lat, s.Lng, rs.OfficeLat, rs.OfficeLng) * 1000 <= rs.OfficeRadiusM) continue;   // at the base
             if (places.Any(p => GeoMath.HaversineKm(s.Lat, s.Lng, p.Lat, p.Lng) * 1000 <= Math.Max(p.RadiusM, 150))) continue;
             if (jobs.Any(j => j.Lat is double la && j.Lng is double lo && GeoMath.HaversineKm(s.Lat, s.Lng, la, lo) * 1000 < ArrivedNearM)) continue;
             var inside = pts.Where(p => p.Utc >= s.FromUtc && p.Utc <= s.ToUtc).ToList();
@@ -1258,7 +1258,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var current = running && openUnload is null ? FleetCollectionService.Current(jobs) : null;
         if (running && current is not null) { try { await fleet.ServerEtaAsync(d, current, ct); } catch { } }   // v0.13.54
         var office = await settings.GetAsync();
-        var live = running ? await LiveStatusAsync(d, current, ct, openUnload, office.OfficeLat, office.OfficeLng) : null;
+        var live = running ? await LiveStatusAsync(d, current, ct, openUnload, office.OfficeLat, office.OfficeLng, office.OfficeRadiusM) : null;
         var attention = detail || running ? Attention(d, jobs, items, current) : null;
         var times = jobs.Select(j => FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc)).ToList();
         var dk = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc);
@@ -1308,9 +1308,11 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     // ------------------------------------------------------------------ v0.13.4: live status and attention list
     /// <summary>Green / yellow / red for the live map (agreed 20 Dec 2026, looser limits): yellow from 20 minutes behind the plan or
     /// stopped 20+ min away from a donor; red from 45 minutes, or no signal for 10+ minutes. Also the heading and the next stop.</summary>
-    private async Task<object> LiveStatusAsync(FleetDay d, FleetJob? current, CancellationToken ct, FleetUnload? unload = null, double oLat = 0, double oLng = 0)
+    private async Task<object> LiveStatusAsync(FleetDay d, FleetJob? current, CancellationToken ct, FleetUnload? unload = null, double oLat = 0, double oLng = 0, double oRadiusM = 500)
     {
         var now = DateTime.UtcNow;
+        // v0.17.21: within the office radius the van is "at the office"
+        var atOffice = d.LastLat is double ol && d.LastLng is double og && (oLat != 0 || oLng != 0) && GeoMath.HaversineKm(ol, og, oLat, oLng) * 1000 <= oRadiusM;
         var silent = d.LastSeenUtc is DateTime ls ? (now - ls).TotalMinutes : (now - d.StartUtc).TotalMinutes;
         double? late = null;
         if (current is { Status: FleetJobStatus.Pending, LegStartUtc: DateTime legStart, LegPlannedMinutes: double planned })
@@ -1367,7 +1369,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             var (uKm, uMin) = UnloadLeft(unload, d, oLat, oLng);
             return new
             {
-                color, reasons, lateMinutes = (double?)null, stoppedAwayMinutes = stoppedAway, silentMinutes = Math.Round(silent), heading, unloading = true,
+                color, reasons, lateMinutes = (double?)null, stoppedAwayMinutes = stoppedAway, silentMinutes = Math.Round(silent), heading, unloading = true, atOffice,
                 next = new { id = unload.Id, donorName = unload.ArrivedUtc is null ? "Tarahum office (unload)" : "Unloading at the office", address = (string?)null,
                     lat = (double?)oLat, lng = (double?)oLng, status = unload.ArrivedUtc is null ? "Unload" : "Unloading", etaMinutes = (double?)null,
                     kmLeft = uKm, minutesLeft = uMin, arriveUtc = uMin is double m ? now.AddMinutes(m) : (DateTime?)null, traffic = false },
@@ -1375,7 +1377,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         }
         return new
         {
-            color, reasons, lateMinutes = late, stoppedAwayMinutes = stoppedAway, silentMinutes = Math.Round(silent), heading,
+            color, reasons, lateMinutes = late, stoppedAwayMinutes = stoppedAway, silentMinutes = Math.Round(silent), heading, atOffice,
             next = current is null ? null : new { current.Id, current.DonorName, current.Address, current.Lat, current.Lng, status = current.Status.ToString(), etaMinutes = etaMin,
                 kmLeft = leg?.km, minutesLeft = leg?.min, arriveUtc = leg is { } lg ? now.AddMinutes(lg.min) : (DateTime?)null, traffic },
         };

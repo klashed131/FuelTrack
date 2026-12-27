@@ -94,7 +94,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         var u = await OpenUnloadAsync(day.Id, ct);
         if (u is null || u.ArrivedUtc != null) return;
         var s = await settings.GetAsync();
-        var hit = pts.Where(p => p.utc > u.StartUtc.AddMinutes(1) && GeoMath.HaversineKm(p.lat, p.lng, s.OfficeLat, s.OfficeLng) * 1000 <= 300)
+        var hit = pts.Where(p => p.utc > u.StartUtc.AddMinutes(1) && GeoMath.HaversineKm(p.lat, p.lng, s.OfficeLat, s.OfficeLng) * 1000 <= s.OfficeRadiusM)
             .OrderBy(p => p.utc).FirstOrDefault();
         if (hit == default) return;
         u.ArrivedUtc = DateTime.SpecifyKind(hit.utc, DateTimeKind.Utc); u.ArrivedAuto = true; u.UpdatedUtc = DateTime.UtcNow;

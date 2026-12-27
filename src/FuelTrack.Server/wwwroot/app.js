@@ -2080,6 +2080,15 @@ async function pageSettings(el) {
             <div class="full small muted">${tr('Choose a folder inside OneDrive or Google Drive on the server PC: the drive app then uploads each night\'s copy (database and photos) to the cloud. If the folder is missing, it shows on the Problems page.')}</div>
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button id="bkSave">Save folder</button><button class="primary" id="bkRun">Back up now</button></div></div>
           ${bk.files.length ? `<details style="margin-top:10px"><summary class="small">Backup files (${bk.files.length})</summary><ul class="small">${bk.files.map((f) => `<li>${esc(f.name)} · ${f.sizeMb} MB</li>`).join('')}</ul></details>` : ''}</div>` : ''}
+        ${isAdmin() ? `<div class="card"><h2>🏢 ${tr('Tarahum office location')}</h2>
+          <p class="muted small">${tr('Shown on every map. A car or van within the radius is at the office (trips start and end there, unloading is noticed, stops there are not counted).')}</p>
+          <div id="offMap" style="height:220px;border-radius:12px;margin:8px 0"></div>
+          <div class="form" id="off">
+            ${field('Google Maps link of the office', '<input id="offLink" placeholder="https://maps.app.goo.gl/…">', 'full')}
+            ${field('At the office within (metres)', '<input id="offR" type="number" min="100" max="3000" step="50">')}
+            ${field('Or type the coordinates (lat, lng)', '<input id="offLL" placeholder="25.23, 55.56">')}
+            <div class="full small muted" id="offState">…</div>
+            <div class="full"><button class="primary" id="offSave">${tr('Save office location')}</button></div></div></div>` : ''}
         ${isAdmin() ? `<div class="card"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
           <div class="form" id="aif">
@@ -2113,6 +2122,24 @@ async function pageSettings(el) {
     const file = $('#logo').files[0]; if (file) fd.append('logo', file);
     try { await api('/api/branding', { method: 'POST', form: fd }); await loadBranding(); toast('Branding saved', 'ok'); route(); } catch (e) { fail(e); }
   };
+  if ($('#off')) {
+    let offMap = null, offMk = null;
+    const showOff = (o) => {
+      $('#offLink').value = o.link || ''; $('#offR').value = Math.round(o.radiusM || 500);
+      $('#offState').innerHTML = `${o.fromLink ? '✓ ' + tr('Read from the link') : tr('Set by hand')} · <a href="https://www.google.com/maps?q=${o.lat},${o.lng}" target="_blank" rel="noopener">${o.lat.toFixed(6)}, ${o.lng.toFixed(6)}</a>`;
+      if (typeof L === 'undefined') return;
+      if (!offMap) { offMap = L.map($('#offMap'), { scrollWheelZoom: false }); addBaseMap(offMap); }
+      offMap.setView([o.lat, o.lng], 15);
+      offMk?.remove(); offMk = L.circle([o.lat, o.lng], { radius: o.radiusM || 500, color: '#16a34a', weight: 2, fill: false }).addTo(offMap);
+    };
+    OFFICE_P = null;
+    api('/api/office').then(showOff).catch(() => ($('#offState').textContent = ''));
+    $('#offSave').onclick = (e) => runBusy(e.currentTarget, async () => {
+      const ll = $('#offLL').value.split(/[,\s]+/).map(Number).filter((x) => !isNaN(x) && x);
+      const body = { link: $('#offLink').value.trim() || null, radiusM: +$('#offR').value || null, lat: ll.length === 2 ? ll[0] : null, lng: ll.length === 2 ? ll[1] : null };
+      try { const o = await api('/api/admin/office', { method: 'POST', body }); OFFICE_P = null; showOff(o); $('#offLL').value = ''; toast(tr('Office location saved'), 'ok'); } catch (err) { fail(err); }
+    });
+  }
   if ($('#save')) $('#save').onclick = async () => {
     const f = readForm($('#sf'));
     const body = { ...s, ...f,

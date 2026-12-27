@@ -12,6 +12,8 @@ public class PlacesService(AppDbContext db)
 {
     public const double HomeRadiusM = 200, SameSpotM = 300;
     private List<Place>? _places;
+    private FuelTrack.Core.Rules.RuleSettings? _rules;
+    public const string OfficeName = "Tarahum office";
 
     public async Task<List<Place>> AllAsync(CancellationToken ct = default) =>
         _places ??= await db.Places.AsNoTracking().Where(p => p.IsActive).ToListAsync(ct);
@@ -20,6 +22,9 @@ public class PlacesService(AppDbContext db)
     public async Task<string?> NameAsync(double? lat, double? lng, double? homeLat, double? homeLng, CancellationToken ct = default)
     {
         if (lat is not double la || lng is not double lo) return null;
+        // v0.17.21: anywhere within the office radius (500 m) is the Tarahum office
+        _rules ??= await new SettingsService(db).GetAsync();
+        if (_rules.AtOffice(la, lo)) return OfficeName;
         if (homeLat is double hl && homeLng is double hg && GeoMath.HaversineKm(la, lo, hl, hg) * 1000 <= HomeRadiusM) return "Home";
         return (await AllAsync(ct))
             .Select(p => (p, d: GeoMath.HaversineKm(la, lo, p.Lat, p.Lng) * 1000))
@@ -42,8 +47,9 @@ public class PlacesService(AppDbContext db)
             if (i < 0) clusters.Add((p.Lat, p.Lng, 1));
             else { var c = clusters[i]; clusters[i] = ((c.Lat * c.Visits + p.Lat) / (c.Visits + 1), (c.Lng * c.Visits + p.Lng) / (c.Visits + 1), c.Visits + 1); }
         }
+        var rules = _rules ??= await new SettingsService(db).GetAsync();
         return clusters.Where(c => c.Visits >= 3
-                && NoPlaceNear(places, c) && !(me.HomeLat is double hl && me.HomeLng is double hg && GeoMath.HaversineKm(c.Lat, c.Lng, hl, hg) * 1000 <= HomeRadiusM))
+                && NoPlaceNear(places, c) && !rules.AtOffice(c.Lat, c.Lng) && !(me.HomeLat is double hl && me.HomeLng is double hg && GeoMath.HaversineKm(c.Lat, c.Lng, hl, hg) * 1000 <= HomeRadiusM))
             .OrderByDescending(c => c.Visits).Take(3).ToList();
 
         static bool NoPlaceNear(List<Place> places, (double Lat, double Lng, int Visits) c) =>

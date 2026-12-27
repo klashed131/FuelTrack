@@ -249,7 +249,7 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
             while (j + 1 < pts.Count && GeoMath.HaversineKm(pts[i].Lat, pts[i].Lng, pts[j + 1].Lat, pts[j + 1].Lng) <= 0.15) j++;
             if ((pts[j].Utc - pts[i].Utc).TotalMinutes >= s.WorkVisitMinutes && j > i)
             {
-                var atOffice = GeoMath.HaversineKm(pts[i].Lat, pts[i].Lng, s.OfficeLat, s.OfficeLng) <= 0.3;
+                var atOffice = GeoMath.HaversineKm(pts[i].Lat, pts[i].Lng, s.OfficeLat, s.OfficeLng) * 1000 <= s.OfficeRadiusM;
                 if (!atOffice) visits.Add(new Visit(i, j, pts[i].Lat, pts[i].Lng));
                 i = j + 1;
             }
@@ -314,7 +314,7 @@ public class TripProcessor(AppDbContext db, PriceService prices, SettingsService
             var lastVisit = visits.Count > 0 ? visits[^1] : null;
             lastLeg = (lastVisit is null ? gpsKm : PathKm(pts, lastVisit.To, pts.Count - 1)) * scale;
             var (fLat, fLng) = lastVisit is null ? (pts[0].Lat, pts[0].Lng) : (lastVisit.Lat, lastVisit.Lng);
-            var atOffice = GeoMath.HaversineKm(fLat, fLng, s.OfficeLat, s.OfficeLng) <= 0.3;
+            var atOffice = GeoMath.HaversineKm(fLat, fLng, s.OfficeLat, s.OfficeLng) * 1000 <= s.OfficeRadiusM;
             var r = atOffice ? (Km: (double?)0, TollFree: true) : await routes.TollFreeKmAsync(fLat, fLng, s.OfficeLat, s.OfficeLng, ct);
             routeBack = r.Km;
             if (r.Km is null) notes.Add("Route service unavailable — the home part is counted as work for now and will be rechecked.");

@@ -4,6 +4,22 @@
 // Fleet drivers and helpers: their own schedule (today, past, future) and their working days.
 // (c) 2026 Faraz Moula. All rights reserved.
 
+// v0.17.21: the Tarahum office is on every map (its logo and the 500 m "at the office" circle)
+let OFFICE_P = null;
+const officeInfo = () => (OFFICE_P ||= (typeof api === 'function' ? api('/api/office') : Promise.reject()).catch(() => { OFFICE_P = null; return null; }));
+if (typeof L !== 'undefined') L.Map.addInitHook(function () {
+  const map = this;
+  officeInfo().then((o) => {
+    if (!o || !o.lat || map._officeShown) return;
+    map._officeShown = true;
+    const pane = map.getPane('officePane') || map.createPane('officePane'); pane.style.zIndex = 590;
+    L.circle([o.lat, o.lng], { radius: o.radiusM || 500, color: '#4f46e5', weight: 1.5, dashArray: '5 6', fillColor: '#6366f1', fillOpacity: 0.07, interactive: false }).addTo(map);
+    L.marker([o.lat, o.lng], { pane: 'officePane', title: tr('Tarahum office'), keyboard: false,
+      icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="office-pin"><img src="img/emblem.png" alt=""><span>${esc(tr('Tarahum office'))}</span></div>` }) })
+      .bindTooltip(`${esc(tr('Tarahum office'))} · ${tr('cars within')} ${Math.round(o.radiusM || 500)} m ${tr('are at the office')}`).addTo(map);
+  });
+});
+
 const JOB_STATUS = {
   Pending: ['info', 'Planned'], Arrived: ['warn', 'Waiting for donor'], Loading: ['warn', 'Loading'], Collected: ['ok', 'Collected'],
   NotAvailable: ['warn', 'Not available'], Rescheduled: ['warn', 'Rescheduled'], Cancelled: ['bad', 'Cancelled'], Rejected: ['bad', 'Rejected'],
@@ -548,7 +564,7 @@ async function fleetToday(box) {
       <a class="fx-kpi" href="#/fleet?t=drivers"><span>${tr('Items today')}</span><b>${n0(all.reduce((a, d) => a + (d.itemsCollected || 0), 0))}</b><em>${n0(all.reduce((a, d) => a + (d.itemsRejected || 0), 0))} ${tr('rejected')}</em></a>
       <a class="fx-kpi hi" href="#/fleet?t=reports&k=summary"><span>${tr('Value this month')}</span><b>${monthValue >= 10000 ? n1(monthValue / 1000) + 'k' : n0(monthValue)}</b><em>${tr('AED, estimated')}</em></a>`;
     $('#lmList').innerHTML = live.length ? [...live].sort((a, b) => ({ red: 0, yellow: 1 }[a.live?.color] ?? 2) - ({ red: 0, yellow: 1 }[b.live?.color] ?? 2)).map((d) => `<div class="fx-van" data-fly="${d.id}">
-        <div class="fx-van-h"><b>${esc(d.vehicle?.plateNo || '')}</b> ${fxChip(d.live?.color === 'red' ? 'bad' : d.live?.color === 'yellow' ? 'warn' : 'ok', d.live?.color === 'red' ? tr('Late') : d.live?.color === 'yellow' ? tr('Behind') : tr('On time'))}</div>
+        <div class="fx-van-h"><b>${esc(d.vehicle?.plateNo || '')}</b> ${fxChip(d.live?.color === 'red' ? 'bad' : d.live?.color === 'yellow' ? 'warn' : 'ok', d.live?.color === 'red' ? tr('Late') : d.live?.color === 'yellow' ? tr('Behind') : tr('On time'))}${d.live?.atOffice ? ' ' + fxChip('info', '🏢 ' + tr('At the office')) : ''}</div>
         <div class="small">${esc(d.driverName || '')} · ${d.live?.next ? `${tr(d.live.next.status === 'Pending' ? 'driving to' : 'at')} <b>${esc(d.live.next.donorName)}</b>` : tr('all donors done')}</div>${legText(d.live?.next) ? `<div class="fx-leg">→ ${legText(d.live.next)}</div>` : ''}
         <div class="small muted">${d.jobsDone}/${d.jobsTotal} ${tr('donors')} · ${d.last ? (d.last.minutesAgo < 1 ? tr('just now') : n0(d.last.minutesAgo) + ' min ago') : '—'}</div>
         <div class="fx-van-a">${d.driverPhone ? `<a href="tel:${esc(d.driverPhone)}">${tr('Call')}</a>` : ''}<a href="#/fleet?t=drivers&day=${d.id}">${tr('Open day')} →</a></div></div>`).join('')

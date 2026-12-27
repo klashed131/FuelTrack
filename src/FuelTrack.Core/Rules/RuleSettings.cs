@@ -42,6 +42,14 @@ public record RuleSettings
     /// <summary>Tarahum office location: trips to/from home are measured against the route back to here.</summary>
     public double OfficeLat { get; init; } = 25.2321436;
     public double OfficeLng { get; init; } = 55.5612512;
+    /// <summary>v0.17.21: a car or van within this distance of the office is "at the office" (metres).</summary>
+    public double OfficeRadiusM { get; init; } = 500;
+    /// <summary>v0.17.21: the Google Maps link of the office; the server reads the location from it.</summary>
+    public string? OfficeMapLink { get; init; } = "https://maps.app.goo.gl/ugA356eGmAncZoaz6";
+    /// <summary>The link the saved location was read from (when it differs from OfficeMapLink, it is read again).</summary>
+    public string? OfficeLinkResolved { get; init; }
+    /// <summary>True when (lat, lng) is within the office radius.</summary>
+    public bool AtOffice(double? lat, double? lng) => lat is double a && lng is double b && FuelTrack.Core.Calc.GeoMath.HaversineKm(a, b, OfficeLat, OfficeLng) * 1000 <= OfficeRadiusM;
     /// <summary>A stop at least this long at one place counts as a work visit (minutes).</summary>
     public int WorkVisitMinutes { get; init; } = 10;
     /// <summary>Bills ÷ odometer km over at least this distance give the car's measured consumption (km).</summary>

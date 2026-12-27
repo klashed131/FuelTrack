@@ -33,6 +33,7 @@ public class DonorLocator(IServiceScopeFactory scopes, IHttpClientFactory http, 
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await OfficeAsync(db, ct);
         var from = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4)).AddDays(-3);
         var retry = DateTime.UtcNow.AddHours(-6);
         var jobs = await db.FleetJobs.Where(j => j.Lat == null && j.Date >= from
@@ -63,6 +64,27 @@ public class DonorLocator(IServiceScopeFactory scopes, IHttpClientFactory http, 
     }
 
     private static string Digits(string? s) => new((s ?? "").Where(char.IsDigit).ToArray());
+
+    private static DateTime officeTried = DateTime.MinValue;
+    /// <summary>v0.17.21: the office location is read from its Google Maps link (Settings) the first time and whenever the link changes.</summary>
+    public async Task<bool> OfficeAsync(AppDbContext db, CancellationToken ct, bool force = false)
+    {
+        var svc = new SettingsService(db);
+        var r = await svc.GetAsync();
+        if (string.IsNullOrWhiteSpace(r.OfficeMapLink) || (r.OfficeLinkResolved == r.OfficeMapLink && !force)) return true;
+        if (!force && DateTime.UtcNow - officeTried < TimeSpan.FromMinutes(30)) return false;
+        officeTried = DateTime.UtcNow;
+        var hit = await LocateAsync(r.OfficeMapLink, null, ct);
+        if (hit is not { } h || h.Item3)
+        {
+            ProblemLog.Current?.Report("office-location", "Settings", "The office location could not be read from its Google Maps link",
+                "Open Settings → Office location and paste the link again, or type the coordinates.", "#/settings");
+            return false;
+        }
+        await svc.SaveAsync(r with { OfficeLat = Math.Round(h.Item1, 7), OfficeLng = Math.Round(h.Item2, 7), OfficeLinkResolved = r.OfficeMapLink });
+        log.LogInformation("Office location set from its map link: {Lat},{Lng}", h.Item1, h.Item2);
+        return true;
+    }
 
     private static bool InUae(double la, double lo) => la is > 22 and < 27 && lo is > 51 and < 57;
 
