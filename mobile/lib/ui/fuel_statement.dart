@@ -14,6 +14,7 @@ import 'requests_page.dart';
 import 'notifications_page.dart';
 import 'settings_page.dart';
 export 'ask_ai_page.dart';   // v0.17.16: Tarahum AI chat moved to its own file
+import 'ask_ai_page.dart';
 
 double _n(Map? m, String k) => (m?[k] as num?)?.toDouble() ?? 0;
 String _l(double v) => v.toStringAsFixed(v >= 100 ? 0 : 1);
