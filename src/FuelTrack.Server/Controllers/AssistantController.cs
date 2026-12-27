@@ -305,7 +305,7 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
         {
             "topups" => L(("Should I approve this request?", "هل أوافق على هذا الطلب؟"), ("How was the amount to load worked out?", "كيف حُسب المبلغ المطلوب تعبئته؟"), ("Explain the open findings in this request", "اشرح الملاحظات المفتوحة في هذا الطلب")),
             "trips" or "trip" => L(("Why does this trip show these km?", "لماذا تظهر هذه الكيلومترات في الرحلة؟"), ("Make a report of my trips this month", "أعدّ تقريراً برحلاتي هذا الشهر"), ("Which trips have findings?", "أي الرحلات عليها ملاحظات؟")),
-            "receipts" or "fuel-bills" => L(("Which fuel bills need a check?", "أي فواتير الوقود تحتاج مراجعة؟"), ("Total fuel bills this month by person", "مجموع فواتير الوقود هذا الشهر لكل شخص")),
+            "fuel-bills" => L(("Which fuel bills need a check?", "أي فواتير الوقود تحتاج مراجعة؟"), ("Total fuel bills this month by person", "مجموع فواتير الوقود هذا الشهر لكل شخص")),
             "findings" => L(("Explain the critical findings", "اشرح الملاحظات الحرجة"), ("Report of open findings by person", "تقرير الملاحظات المفتوحة لكل شخص")),
             "reports" => L(("Fuel by person this month, sorted by fuel bills", "الوقود لكل شخص هذا الشهر مرتباً حسب الفواتير"), ("Top-up requests this month", "طلبات التعبئة هذا الشهر")),
             "care" => L(("Is this vehicle worth keeping?", "هل تستحق هذه المركبة الإبقاء عليها؟"), ("What is due for this vehicle (papers, oil, service)?", "ما المستحق لهذه المركبة (الأوراق، الزيت، الصيانة)؟"), ("Fleet van costs this year, highest first", "تكاليف مركبات الأسطول هذا العام، الأعلى أولاً")),
@@ -322,6 +322,10 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
             "employees" => L(("Whose driving licence runs out soon?", "من تنتهي رخصة قيادته قريباً؟"), ("How do I add a new employee?", "كيف أضيف موظفاً جديداً؟")),
             "allowance" => L(("How is the vehicle allowance worked out?", "كيف يُحسب بدل المركبة؟")),
             "settings" or "problems" => L(("What does this problem mean and how do I fix it?", "ماذا تعني هذه المشكلة وكيف أصلحها؟")),
+            "overview" => L(("What needs my attention today?", "ما الذي يحتاج انتباهي اليوم؟"), ("Fuel by person this month, sorted by fuel bills", "الوقود لكل شخص هذا الشهر مرتباً حسب الفواتير"), ("Top-up requests waiting for approval", "طلبات التعبئة بانتظار الاعتماد")),
+            "receipts" or "bills" => L(("Which fuel bills need a check?", "أي فواتير الوقود تحتاج مراجعة؟"), ("Total fuel bills this month by person", "مجموع فواتير الوقود هذا الشهر لكل شخص")),
+            "cars" => L(("Which Tarahum cars have papers running out?", "أي سيارات تراحم تنتهي أوراقها قريباً؟"), ("How do I import vehicles from Excel?", "كيف أستورد المركبات من Excel؟")),
+            "cards" or "prices" => L(("How are fuel prices used in the calculations?", "كيف تُستخدم أسعار الوقود في الحسابات؟")),
             "me" or "" or "home" => L(("Do I owe Tarahum any fuel?", "هل أدين لتراحم بأي وقود؟"), ("Make a report of my trips this month", "أعدّ تقريراً برحلاتي هذا الشهر")),
             _ => Array.Empty<(string, string)>(),
         };

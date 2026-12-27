@@ -176,7 +176,11 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
       await _tts.setLanguage(locale);
     }
     await _tts.setSpeechRate(_rate);
-    await _tts.speak((intro ? hello : '') + text.replaceAll(RegExp(r'[*#•]'), ''));
+    // voices misread "Tarahum": it is spelled the way it is said (Ta-RAA-hum) and "AI" as two letters
+    String sayable(String t) => t.replaceAll(RegExp(r'تراحم\s*AI'), 'تَراحُم إيه آي').replaceAll('تراحم', 'تَراحُم')
+        .replaceAll(RegExp(r'Tarahum\s*AI', caseSensitive: false), 'Ta-raa-hum A.I.').replaceAll(RegExp(r'Tarahum', caseSensitive: false), 'Ta-raa-hum')
+        .replaceAll(RegExp(r'\bAI\b'), 'A.I.');
+    await _tts.speak(sayable((intro ? hello : '') + text.replaceAll(RegExp(r'[*#•]'), '')));
   }
 
   Future<void> _voiceSettings() async {
@@ -205,7 +209,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
               title: w(Text('${v['name']}')), subtitle: w(Text('${v['locale']}')),
               trailing: IconButton(icon: const Icon(Icons.play_circle_outline), onPressed: () async {
                 await _tts.setVoice({'name': '${v['name']}', 'locale': '${v['locale']}'}); await _tts.setSpeechRate(_rate);
-                await _tts.speak('${v['locale']}'.startsWith('ar') ? 'مرحباً، أنا تراحم AI.' : "Hello, I'm Tarahum AI.");
+                await _tts.speak('${v['locale']}'.startsWith('ar') ? 'مرحباً، أنا تَراحُم إيه آي.' : "Hello, I'm Ta-raa-hum A.I.");
               }),
               onTap: () async {
                 await _store.write(key: 'ai_voice_name', value: '${v['name']}'); await _store.write(key: 'ai_voice_locale', value: '${v['locale']}');
@@ -228,14 +232,21 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
   }
 
   // ---- drawing
-  Widget _orbW(double size) => AnimatedBuilder(animation: _orb, builder: (_, __) => Transform.rotate(
-        angle: _orb.value * 6.283,
-        child: Container(width: size, height: size, decoration: const BoxDecoration(shape: BoxShape.circle,
-            gradient: SweepGradient(colors: [Color(0xFF818CF8), Color(0xFF22D3EE), Color(0xFF34D399), Color(0xFFA78BFA), Color(0xFF818CF8)]))),
-      ));
+  // the Tarahum emblem with a turning light ring is Tarahum AI's face
+  Widget _orbW(double size, {bool busy = false}) => SizedBox(width: size + 4, height: size + 4, child: Stack(alignment: Alignment.center, children: [
+        AnimatedBuilder(animation: _orb, builder: (_, __) => Transform.rotate(
+          angle: _orb.value * 6.283 * (busy ? 4 : 1),
+          child: Container(width: size + 4, height: size + 4, decoration: BoxDecoration(borderRadius: BorderRadius.circular(size * .32),
+              gradient: const SweepGradient(colors: [Color(0xFF38BDF8), Color(0xFF6366F1), Color(0xFFA855F7), Color(0xFFF59E0B), Color(0xFF38BDF8)]),
+              boxShadow: [BoxShadow(color: const Color(0xFF6366F1).withOpacity(.35), blurRadius: size * .3)])),
+        )),
+        Container(width: size, height: size, padding: EdgeInsets.all(size * .1),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(size * .3)),
+            child: Image.asset('assets/brand/emblem.png', fit: BoxFit.contain)),
+      ]));
 
   Widget _typing(String label) => Row(children: [
-        _orbW(22), const SizedBox(width: 8),
+        _orbW(22, busy: true), const SizedBox(width: 8),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: Brand.line)),
