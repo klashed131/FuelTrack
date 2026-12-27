@@ -771,9 +771,10 @@ class _TarahumAiCornerState extends State<TarahumAiCorner> with TickerProviderSt
         if (_show) ...[
           GestureDetector(
             onTap: () { _hidden.add(widget.page); setState(() => _show = false); },
-            child: Container(width: 28, height: 28, margin: const EdgeInsets.only(bottom: 6),
-              decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: Brand.line), boxShadow: const [BoxShadow(color: Color(0x1A0F172A), blurRadius: 8)]),
-              child: const Icon(Icons.close, size: 14, color: Brand.ink2)),
+            child: Container(width: 30, height: 30, margin: const EdgeInsets.only(bottom: 8), alignment: Alignment.center,
+              decoration: BoxDecoration(shape: BoxShape.circle, gradient: const LinearGradient(colors: [Color(0xFF1E1B4B), Color(0xFF1E3A5F)]),
+                  border: Border.all(color: const Color(0x66A5B4FC)), boxShadow: const [BoxShadow(color: Color(0x334F46E5), blurRadius: 10, offset: Offset(0, 3))]),
+              child: const Icon(Icons.close_rounded, size: 16, color: Colors.white)),
           ),
           for (var i = 0; i < _q.length; i++)
             TweenAnimationBuilder<double>(
