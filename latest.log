@@ -1,7 +1,7 @@
 == Flutter
 Flutter 3.50.4 • channel stable • https://github.com/flutter/flutter.git
 Framework • revision fd84ba6db8 (9 days ago) • 2026-12-18 15:50:26 -0800
-Engine • hash 6aa67838bbe1e919781ec2a6ce134be17d726f7e (revision 9cd60c2018) (11 days ago) • 2026-12-15 23:03:13.000Z
+Engine • hash 6aa67838bbe1e919781ec2a6ce134be17d726f7e (revision 9cd60c2018) (12 days ago) • 2026-12-15 23:03:13.000Z
 Tools • Dart 3.14.4 • DevTools 2.61.0
 == Create iOS project files
 Flutter is deprecating support for Intel-based Macs. A future version of Flutter will require an Apple Silicon Mac to build applications.
@@ -73,14 +73,15 @@ warning • Unused import: 'ui/home_page.dart'. Try removing the import directiv
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/approvals_page.dart:105:40 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:7:1 • deprecated_member_use
 warning • Unused import: 'dart:typed_data'. Try removing the import directive • lib/ui/ask_ai_page.dart:9:8 • unused_import
-warning • The value of the field '_rate' isn't used. Try removing the field, or using it • lib/ui/ask_ai_page.dart:74:10 • unused_field
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:377:68 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:396:157 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:559:59 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:559:169 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:581:54 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:662:75 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:697:140 • deprecated_member_use
+warning • The value of the field '_rate' isn't used. Try removing the field, or using it • lib/ui/ask_ai_page.dart:75:10 • unused_field
+warning • The value of the local variable 'ar' isn't used. Try removing the variable or using it • lib/ui/ask_ai_page.dart:278:13 • unused_local_variable
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:401:68 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:420:157 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:583:59 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:583:169 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:605:54 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:692:75 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:727:140 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/camera_page.dart:4:1 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/camera_page.dart:267:54 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/car_picker.dart:2:1 • deprecated_member_use
@@ -123,6 +124,7 @@ warning • Unused import: 'settings_page.dart'. Try removing the import directi
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/hold_to_talk.dart:130:43 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/home_page.dart:6:1 • deprecated_member_use
 warning • Unused import: 'package:sqflite/sqflite.dart'. Try removing the import directive • lib/ui/home_page.dart:9:8 • unused_import
+   info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/live_call_page.dart:5:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/live_item_camera.dart:12:1 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/live_item_camera.dart:195:87 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/live_item_camera.dart:196:62 • deprecated_member_use
@@ -186,8 +188,8 @@ warning • Unused import: 'package:ft_vision/ft_vision.dart'. Try removing the 
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:128:53 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:184:28 • deprecated_member_use
 
-127 issues found. (ran in 28.6s)
+129 issues found. (ran in 27.8s)
 == Build
 == Package .ipa
--rw-r--r--  1 runner  staff  12235888 Dec 27 14:36 build/FuelTrack.ipa
+-rw-r--r--  1 runner  staff  12243667 Dec 27 20:06 build/FuelTrack.ipa
 == BUILD OK
