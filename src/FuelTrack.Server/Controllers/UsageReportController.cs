@@ -50,7 +50,16 @@ public class UsageReportController(AppDbContext db, AccessService access, Places
                 avgMinutes = g.Select(t => trips.Where(n => n.EmployeeId == t.EmployeeId && n.StartUtc > t.StartUtc).Select(n => stays.GetValueOrDefault(n.Id)).FirstOrDefault())
                     .Where(s => s is not null).Select(s => s!.Minutes).DefaultIfEmpty().Average() is double av ? Math.Round(av) : 0,
             }).OrderByDescending(x => x.visits).Take(10).ToList();
-        return Ok(new { summary = Summary(trips), byDay, byStaff, places = visits });
+        // v0.17.17 (asked 27 Dec 2026): every figure on the report opens the trips behind it
+        var list = trips.OrderByDescending(t => t.StartUtc).Select(t => new
+        {
+            id = t.Id, t.EmployeeId, name = t.Name, utc = t.StartUtc, day = t.StartUtc.AddHours(4).ToString("yyyy-MM-dd"), from = t.StartPlace, to = t.EndPlace,
+            km = Math.Round(t.Km, 1), workKm = Math.Round(t.OffKm, 1), personalKm = Math.Round(t.PerKm, 1), litres = Math.Round(t.Litres, 1), aed = Math.Round(t.Cost, 2),
+            workAed = Math.Round(t.OffAed, 2), personalAed = Math.Round(t.PerAed, 2),
+            avg = t.AvgSpeedKmh, top = t.MaxSpeedKmh, driving = t.DrivingMinutes, idle = t.IdleMinutes, longIdles = t.LongIdleCount, brakes = t.HarshBrakeCount, accels = t.HarshAccelCount,
+            over120 = t.Over120Count, over120Min = t.Over120Minutes, night = t.NightMinutes, score = t.DrivingScore, personal = t.IsPersonal,
+        });
+        return Ok(new { summary = Summary(trips), byDay, byStaff, places = visits, trips = list });
     }
 
     private record Row(Guid Id, Guid EmployeeId, string Name, DateTime StartUtc, double StartLat, double StartLng, string? StartPlace, string? EndPlace,

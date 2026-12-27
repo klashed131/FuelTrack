@@ -1188,6 +1188,66 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         return await TranslateAsync(text, ct) ?? new Translation(null, text, text, text);
     }
 
+    /// <summary>v0.17.17: natural voices for Tarahum AI (Gemini text-to-speech, the same voices as Google's own apps).</summary>
+    public static readonly (string Name, string En, string Ar)[] Voices =
+    {
+        ("Kore", "Kore – calm, clear (female)", "كوري – هادئ وواضح (أنثى)"), ("Aoede", "Aoede – warm, friendly (female)", "أويدي – دافئ وودود (أنثى)"),
+        ("Leda", "Leda – young, bright (female)", "ليدا – شاب ومشرق (أنثى)"), ("Despina", "Despina – smooth (female)", "ديسبينا – ناعم (أنثى)"),
+        ("Charon", "Charon – deep, informative (male)", "شارون – عميق (ذكر)"), ("Puck", "Puck – upbeat (male)", "باك – حيوي (ذكر)"),
+        ("Orus", "Orus – firm (male)", "أوروس – واثق (ذكر)"), ("Iapetus", "Iapetus – clear (male)", "يابيتوس – واضح (ذكر)"),
+    };
+    static readonly string[] TtsModels = { "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts" };
+
+    /// <summary>The text as a WAV file in a natural voice, or null when Gemini is not set or cannot speak now (the browser voice is used then).</summary>
+    public async Task<byte[]?> SpeakAsync(string text, string? voice, CancellationToken ct = default)
+    {
+        var s = await GetSettingsAsync(ct);
+        if (string.IsNullOrWhiteSpace(s.GeminiApiKey) || string.IsNullOrWhiteSpace(text)) return null;
+        var v = Voices.Any(x => x.Name == voice) ? voice! : "Kore";
+        var prompt = "Read this aloud in a natural, warm, friendly voice, at a relaxed conversational pace, in the language it is written in. " +
+            "\"Tarahum\" is an Arabic name said ta-RAA-hum (تراحم); \"AI\" is said as the two letters A. I.\n\n" + (text.Length > 1800 ? text[..1800] : text);
+        var body = JsonSerializer.Serialize(new
+        {
+            contents = new[] { new { parts = new[] { new { text = prompt } } } },
+            generationConfig = new { responseModalities = new[] { "AUDIO" }, speechConfig = new { voiceConfig = new { prebuiltVoiceConfig = new { voiceName = v } } } },
+        });
+        foreach (var model in TtsModels)
+        {
+            try
+            {
+                var http = httpFactory.CreateClient("ai");
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
+                { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+                req.Headers.Add("x-goog-api-key", s.GeminiApiKey.Trim());
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(TimeSpan.FromSeconds(45));
+                using var res = await http.SendAsync(req, cts.Token);
+                var json = await res.Content.ReadAsStringAsync(cts.Token);
+                if (!res.IsSuccessStatusCode) { log.LogWarning("Gemini voice {Model}: {Status} {Body}", model, (int)res.StatusCode, json.Length > 300 ? json[..300] : json); continue; }
+                using var d = JsonDocument.Parse(json);
+                var part = d.RootElement.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts")[0];
+                if (!part.TryGetProperty("inlineData", out var inl)) continue;
+                var pcm = Convert.FromBase64String(inl.GetProperty("data").GetString() ?? "");
+                var rate = 24000;
+                var mt = inl.TryGetProperty("mimeType", out var mm) ? mm.GetString() ?? "" : "";
+                if (System.Text.RegularExpressions.Regex.Match(mt, @"rate=(\d+)") is { Success: true } rm) rate = int.Parse(rm.Groups[1].Value);
+                return Wav(pcm, rate);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogWarning(ex, "Gemini voice {Model}", model); }
+        }
+        return null;
+    }
+
+    static byte[] Wav(byte[] pcm, int rate)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write("RIFF"u8.ToArray()); w.Write(36 + pcm.Length); w.Write("WAVE"u8.ToArray());
+        w.Write("fmt "u8.ToArray()); w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2); w.Write((short)2); w.Write((short)16);
+        w.Write("data"u8.ToArray()); w.Write(pcm.Length); w.Write(pcm);
+        w.Flush();
+        return ms.ToArray();
+    }
+
     /// <summary>v0.17.16: a spoken chat question in any language → the words as said (Gemini listens; Claude does not take audio).</summary>
     public async Task<(string Text, string Lang)?> ChatVoiceAsync(byte[] audio, string mime, CancellationToken ct = default)
     {

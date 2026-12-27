@@ -102,6 +102,20 @@ public class AssistantController(AppDbContext db, AiService ai, FuelStatementSer
         return Ok(new { sent = ok.Count });
     }
 
+    public record SpeakReq(string Text, string? Voice);
+
+    /// <summary>v0.17.17: an answer read aloud in a natural voice (WAV). 204 when no natural voice is available (the device voice is used).</summary>
+    [HttpPost("speak")]
+    public async Task<IActionResult> Speak(SpeakReq r, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(r.Text)) return BadRequest(new { message = "Nothing to read." });
+        var wav = await ai.SpeakAsync(r.Text.Trim(), r.Voice, ct);
+        return wav is null ? NoContent() : File(wav, "audio/wav");
+    }
+
+    [HttpGet("voices")]
+    public IActionResult Voices([FromQuery] string? lang) => Ok(AiService.Voices.Select(v => new { name = v.Name, label = lang == "ar" ? v.Ar : v.En }));
+
     /// <summary>A spoken question → its words (any language), to send to the chat.</summary>
     [HttpPost("voice")]
     [RequestSizeLimit(15_000_000)]

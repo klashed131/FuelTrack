@@ -127,6 +127,9 @@ public class DataCleanupService(AppDbContext db, FileStorage files, AuditService
 
     // ----- fresh start -----
 
+    // v0.17.17 (asked by Faraz Moula, 27 Dec 2026): the person ticks what to delete; settings, keys, staff, vehicles, cards and prices are never deleted
+    public record Part(string Key, string Label, string Detail, int Count);
+
     public async Task<object> CountsAsync(CancellationToken ct) => new
     {
         donors = (await DonorsAsync(ct)).Count,
@@ -138,11 +141,33 @@ public class DataCleanupService(AppDbContext db, FileStorage files, AuditService
         topUps = await db.TopUpRequests.CountAsync(ct),
         readings = await db.OdometerReadings.CountAsync(ct),
         fines = await db.FleetFines.CountAsync(ct),
+        parts = await PartsAsync(ct),
     };
 
-    /// <summary>Backs up the database and the files, then deletes all collection and fuel history.</summary>
-    public async Task<string> FreshStartAsync(Guid actorId, CancellationToken ct)
+    public async Task<List<Part>> PartsAsync(CancellationToken ct) => new()
     {
+        new("donors", "Donor visits and collections", "donor visits, collected items and their photos, calls, voice notes, collection reports", await db.FleetJobs.CountAsync(ct)),
+        new("donorPins", "Saved donor map locations", "the remembered map pin of each donor", await db.FleetDonorPins.CountAsync(ct)),
+        new("fleetDays", "Driver working days and GPS", "working days, GPS route, stops, unloading, helper ratings, odometer photos, tracker imports", await db.FleetDays.CountAsync(ct)),
+        new("fleetFuel", "ENOC statement fuel fills", "fills read from the ENOC VIP statements", await db.FleetFuelFills.CountAsync(ct)),
+        new("fines", "Road fines", "uploaded fines and their documents", await db.FleetFines.CountAsync(ct)),
+        new("trips", "Staff trips and GPS", "trips, GPS points, stops, odometer readings and photos, findings on trips", await db.Trips.CountAsync(ct)),
+        new("bills", "Fuel bills", "fuel bills and their photos, findings on bills", await db.FuelReceipts.CountAsync(ct)),
+        new("topups", "Top-up and reimbursement requests", "requests, their documents and findings", await db.TopUpRequests.CountAsync(ct)),
+        new("cards", "Card top-ups and fuel settlements", "loaded top-ups and paid-back / own fuel records (card balances start again)", await db.CardTopUps.CountAsync(ct) + await db.FuelSettlements.CountAsync(ct)),
+        new("allowance", "Vehicle allowance approvals", "approved and paid allowances", await db.AllowanceApprovals.CountAsync(ct)),
+        new("custody", "Tarahum car take / return", "who took and returned Tarahum cars", await db.VehicleCustodies.CountAsync(ct)),
+        new("notifications", "Notifications", "everyone's notifications", await db.Notifications.CountAsync(ct)),
+        new("problems", "Problems page entries", "the list on the Problems page", await db.SystemProblems.CountAsync(ct)),
+    };
+
+    /// <summary>Backs up the database and the files, then deletes only the parts that were ticked.</summary>
+    public async Task<string> FreshStartAsync(Guid actorId, CancellationToken ct, IReadOnlyCollection<string>? parts = null)
+    {
+        var all = (await PartsAsync(ct)).Select(p => p.Key).ToHashSet();
+        var pick = (parts is { Count: > 0 } ? parts.Where(all.Contains) : all).ToHashSet();
+        if (pick.Count == 0) throw new InvalidOperationException("Tick at least one part to delete.");
+        bool On(string k) => pick.Contains(k);
         var stamp = DateTime.Now.ToString("yyyy-MM-dd_HHmm");
         var folder = Path.Combine(config["Backup:Folder"] ?? @"C:\FuelTrack\backups", "fresh-start-" + stamp);
         Directory.CreateDirectory(folder);
@@ -173,12 +198,14 @@ public class DataCleanupService(AppDbContext db, FileStorage files, AuditService
         }
         if (!File.Exists(bak) || new FileInfo(bak).Length == 0) throw new InvalidOperationException("The database backup could not be made, so nothing was deleted.");
 
-        // 2) copy the files that will be deleted
-        var dirs = new[]
-        {
-            files.Under("photos", "odometer"), files.Under("photos", "receipt"), files.Under("photos", "fleet"), files.Under("photos", "fleetitem"),
-            files.Under("documents", "topups"), files.Under("documents", "fines"), files.Under("voice"), files.Under("reports", "collections"),
-        };
+        // 2) copy the files of the ticked parts
+        var dirs = new List<string>();
+        if (On("trips")) dirs.Add(files.Under("photos", "odometer"));
+        if (On("bills")) dirs.Add(files.Under("photos", "receipt"));
+        if (On("fleetDays")) dirs.Add(files.Under("photos", "fleet"));
+        if (On("donors")) { dirs.Add(files.Under("photos", "fleetitem")); dirs.Add(files.Under("voice")); dirs.Add(files.Under("reports", "collections")); }
+        if (On("topups")) dirs.Add(files.Under("documents", "topups"));
+        if (On("fines")) dirs.Add(files.Under("documents", "fines"));
         var root = files.Under();
         var copied = 0;
         foreach (var d in dirs.Where(Directory.Exists))
@@ -189,50 +216,86 @@ public class DataCleanupService(AppDbContext db, FileStorage files, AuditService
                 File.Copy(f, dest, true); copied++;
             }
 
-        // 3) delete (one transaction: all or nothing)
-        var before = await CountsAsync(ct);
+        // 3) delete (one transaction: all or nothing). What is kept no longer points at what was deleted.
         db.Database.SetCommandTimeout(TimeSpan.FromMinutes(15));
         db.ChangeTracker.Clear();
         await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            // collections (fleet)
-            await db.FleetCalls.ExecuteDeleteAsync(ct);
-            await db.VoiceNotes.ExecuteDeleteAsync(ct);
-            await db.FleetItems.ExecuteDeleteAsync(ct);
-            await db.FleetHelperRatings.ExecuteDeleteAsync(ct);
-            await db.FleetReports.ExecuteDeleteAsync(ct);
-            await db.FleetStops.ExecuteDeleteAsync(ct);
-            await db.FleetPoints.ExecuteDeleteAsync(ct);
-            await db.FleetDutyPoints.ExecuteDeleteAsync(ct);
-            await db.FleetFines.ExecuteDeleteAsync(ct);
-            await db.FleetJobs.ExecuteDeleteAsync(ct);
-            await db.FleetUnloads.ExecuteDeleteAsync(ct);
-            await db.FleetDays.ExecuteDeleteAsync(ct);
-            await db.FleetDonorPins.ExecuteDeleteAsync(ct);
-            await db.FleetFuelFills.ExecuteDeleteAsync(ct);
-            // fuel (staff cars and cards)
-            await db.GpsPoints.ExecuteDeleteAsync(ct);
-            await db.TripStops.ExecuteDeleteAsync(ct);
-            await db.Flags.ExecuteDeleteAsync(ct);
-            await db.FuelSettlements.ExecuteDeleteAsync(ct);
-            await db.CardTopUps.ExecuteDeleteAsync(ct);
-            await db.Notifications.ExecuteDeleteAsync(ct);
-            await db.OdometerReadings.ExecuteDeleteAsync(ct);
-            await db.FuelReceipts.ExecuteDeleteAsync(ct);
-            await db.Trips.ExecuteDeleteAsync(ct);
-            await db.TopUpRequests.ExecuteDeleteAsync(ct);
-            await db.AllowanceApprovals.ExecuteDeleteAsync(ct);
-            // v0.15
-            await db.VehicleCustodies.ExecuteDeleteAsync(ct);
-            await db.TrackerPoints.ExecuteDeleteAsync(ct);
-            await db.TrackerImports.ExecuteDeleteAsync(ct);
-            await db.SystemProblems.ExecuteDeleteAsync(ct);
-            // the fuel statement starts again from the next odometer reading
-            var start = await db.AppSettings.FirstOrDefaultAsync(s => s.Key == "FuelRules.v2.StartUtc", ct);
-            if (start is null) db.AppSettings.Add(new AppSetting { Key = "FuelRules.v2.StartUtc", Value = DateTime.UtcNow.ToString("o") });
-            else start.Value = DateTime.UtcNow.ToString("o");
-            audit.Log(actorId, "FreshStart", "System", null, $"Backup: {folder}");
+            if (On("donors"))
+            {
+                await db.FleetCalls.ExecuteDeleteAsync(ct);
+                await db.VoiceNotes.ExecuteDeleteAsync(ct);
+                await db.FleetItems.ExecuteDeleteAsync(ct);
+                await db.FleetReports.ExecuteDeleteAsync(ct);
+                await db.FleetJobs.ExecuteDeleteAsync(ct);
+                if (!On("fleetDays"))
+                {
+                    await db.FleetStops.Where(x => x.JobId != null).ExecuteUpdateAsync(u => u.SetProperty(x => x.JobId, (Guid?)null), ct);
+                    await db.FleetUnloads.Where(x => x.AfterJobId != null).ExecuteUpdateAsync(u => u.SetProperty(x => x.AfterJobId, (Guid?)null), ct);
+                }
+            }
+            if (On("donorPins")) await db.FleetDonorPins.ExecuteDeleteAsync(ct);
+            if (On("fleetDays"))
+            {
+                await db.FleetHelperRatings.ExecuteDeleteAsync(ct);
+                await db.FleetStops.ExecuteDeleteAsync(ct);
+                await db.FleetPoints.ExecuteDeleteAsync(ct);
+                await db.FleetDutyPoints.ExecuteDeleteAsync(ct);
+                await db.FleetUnloads.ExecuteDeleteAsync(ct);
+                if (!On("donors"))
+                {
+                    await db.FleetReports.ExecuteDeleteAsync(ct);
+                    await db.FleetJobs.Where(x => x.DayId != null).ExecuteUpdateAsync(u => u.SetProperty(x => x.DayId, (Guid?)null), ct);
+                    await db.FleetItems.Where(x => x.DayId != null).ExecuteUpdateAsync(u => u.SetProperty(x => x.DayId, (Guid?)null), ct);
+                }
+                if (!On("fines")) await db.FleetFines.Where(x => x.SuggestedDayId != null).ExecuteUpdateAsync(u => u.SetProperty(x => x.SuggestedDayId, (Guid?)null), ct);
+                await db.FleetDays.ExecuteDeleteAsync(ct);
+                await db.TrackerPoints.ExecuteDeleteAsync(ct);
+                await db.TrackerImports.ExecuteDeleteAsync(ct);
+            }
+            if (On("fleetFuel")) await db.FleetFuelFills.ExecuteDeleteAsync(ct);
+            if (On("fines")) await db.FleetFines.ExecuteDeleteAsync(ct);
+            if (On("trips"))
+            {
+                await db.Flags.Where(x => x.TripId != null).ExecuteDeleteAsync(ct);
+                await db.GpsPoints.ExecuteDeleteAsync(ct);
+                await db.TripStops.ExecuteDeleteAsync(ct);
+                if (!On("custody"))
+                {
+                    await db.VehicleCustodies.ExecuteUpdateAsync(u => u.SetProperty(x => x.TakenReadingId, (Guid?)null).SetProperty(x => x.ReturnedReadingId, (Guid?)null), ct);
+                }
+                await db.OdometerReadings.ExecuteDeleteAsync(ct);
+                await db.Trips.ExecuteDeleteAsync(ct);
+            }
+            if (On("bills"))
+            {
+                await db.Flags.Where(x => x.ReceiptId != null).ExecuteDeleteAsync(ct);
+                await db.FuelReceipts.ExecuteDeleteAsync(ct);
+            }
+            if (On("topups"))
+            {
+                await db.Flags.Where(x => x.TopUpRequestId != null).ExecuteDeleteAsync(ct);
+                if (!On("cards"))
+                {
+                    await db.CardTopUps.Where(x => x.TopUpRequestId != null).ExecuteUpdateAsync(u => u.SetProperty(x => x.TopUpRequestId, (Guid?)null), ct);
+                    await db.FuelSettlements.Where(x => x.TopUpRequestId != null).ExecuteUpdateAsync(u => u.SetProperty(x => x.TopUpRequestId, (Guid?)null), ct);
+                }
+                await db.TopUpRequests.ExecuteDeleteAsync(ct);
+            }
+            if (On("cards")) { await db.FuelSettlements.ExecuteDeleteAsync(ct); await db.CardTopUps.ExecuteDeleteAsync(ct); }
+            if (On("allowance")) await db.AllowanceApprovals.ExecuteDeleteAsync(ct);
+            if (On("custody")) await db.VehicleCustodies.ExecuteDeleteAsync(ct);
+            if (On("notifications")) await db.Notifications.ExecuteDeleteAsync(ct);
+            if (On("problems")) await db.SystemProblems.ExecuteDeleteAsync(ct);
+            // the fuel statement starts again from the next odometer reading (only when its history was deleted)
+            if (On("trips") || On("bills") || On("cards"))
+            {
+                var start = await db.AppSettings.FirstOrDefaultAsync(s => s.Key == "FuelRules.v2.StartUtc", ct);
+                if (start is null) db.AppSettings.Add(new AppSetting { Key = "FuelRules.v2.StartUtc", Value = DateTime.UtcNow.ToString("o") });
+                else start.Value = DateTime.UtcNow.ToString("o");
+            }
+            audit.Log(actorId, "FreshStart", "System", null, $"Deleted: {string.Join(", ", pick)}. Backup: {folder}");
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
         });
@@ -241,8 +304,9 @@ public class DataCleanupService(AppDbContext db, FileStorage files, AuditService
         foreach (var d in dirs.Where(Directory.Exists))
             try { Directory.Delete(d, true); } catch (Exception ex) { log.LogWarning(ex, "Fresh start: could not remove {Dir}", d); }
 
-        log.LogWarning("Fresh start done by {Actor}. Backup in {Folder}", actorId, folder);
-        return $"Fresh start done. Backup saved in {folder} (database and {copied} file{(copied == 1 ? "" : "s")}). Now enter each fuel card's real balance.";
+        log.LogWarning("Fresh start ({Parts}) done by {Actor}. Backup in {Folder}", string.Join(",", pick), actorId, folder);
+        return $"Done. Deleted: {pick.Count} part{(pick.Count == 1 ? "" : "s")}. Nothing in settings was touched. Backup saved in {folder} (database and {copied} file{(copied == 1 ? "" : "s")})." +
+            (On("cards") ? " Now enter each fuel card's real balance." : "");
     }
 
     private static bool TryDelete(string path)

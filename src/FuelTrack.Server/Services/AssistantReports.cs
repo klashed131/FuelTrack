@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FuelTrack.Server.Services;
 
-public class AssistantReports(AppDbContext db, AccessService access, FleetVehicleService fleetVehicles)
+public class AssistantReports(AppDbContext db, AccessService access, FleetVehicleService fleetVehicles, SpeedService speed)
 {
     /// <summary>The reports the AI may choose from (key: what it is). Shown to the AI in its prompt.</summary>
     public static readonly string[] Kinds =
@@ -21,6 +21,7 @@ public class AssistantReports(AppDbContext db, AccessService access, FleetVehicl
         "fleet-drivers: per fleet driver (supervisors/admins): working days, km, donors collected, not available, fuel AED, fines",
         "donors: donor collections one per row (supervisors/admins): date, donor, area, status, driver, items",
         "fines: road fines (supervisors/admins): date, plate, violation, AED, driver, status",
+        "speeding: per fleet driver (supervisors/admins): top speed, minutes above the road speed limit, minutes over 120 km/h, harsh braking, sudden starts, night driving - use for any speeding / safe driving / driving behaviour report",
         "vehicle-costs: fleet van costs (supervisors/admins): fuel, maintenance, renewals, other, km, AED per km",
         "todo: the supervisors' open to-do items (supervisors/admins)",
     };
@@ -46,7 +47,7 @@ public class AssistantReports(AppDbContext db, AccessService access, FleetVehicl
         var period = $"{from:d MMM yyyy} – {to:d MMM yyyy}";
         Table? tb = null;
         var kind = (r.Kind ?? "").Trim().ToLowerInvariant();
-        if (kind.StartsWith("fleet") || kind is "donors" or "fines" or "vehicle-costs" or "todo")
+        if (kind.StartsWith("fleet") || kind is "donors" or "fines" or "vehicle-costs" or "todo" or "speeding")
             if (!fleetOk) return new Table("Not available", "", new() { "Note" }, new() { new() { "This report is for fleet supervisors and admins." } }, null);
 
         switch (kind)
@@ -98,19 +99,29 @@ public class AssistantReports(AppDbContext db, AccessService access, FleetVehicl
             }
             case "fleet-drivers":
             {
-                var days = await db.FleetDays.AsNoTracking().Where(x => x.StartUtc >= fu && x.StartUtc < tu)
-                    .Select(x => new { x.DriverId, x.StartOdometerKm, x.EndOdometerKm, x.GpsKm, x.FuelCostAed }).ToListAsync(ct);
+                // v0.17.17: the day's km as the drivers' scores work it out (a misread odometer photo no longer gives a million km)
+                var days = (await db.FleetDays.AsNoTracking().Where(x => x.StartUtc >= fu && x.StartUtc < tu).ToListAsync(ct))
+                    .Select(x => new { x.DriverId, Km = FuelTrack.Core.Calc.FleetCalc.DayKm(x.StartOdometerKm, x.EndOdometerKm, x.AiStartKm, x.AiEndKm, x.GpsKm, x.StartUtc, x.EndUtc).Km, x.FuelCostAed }).ToList();
                 var jobs = await db.FleetJobs.AsNoTracking().Where(x => x.Date >= from && x.Date <= to && x.DriverId != null).Select(x => new { x.DriverId, x.Status }).ToListAsync(ct);
                 var fines = await db.FleetFines.AsNoTracking().Where(x => x.DriverId != null && x.Status == "Confirmed" && x.OccurredUtc >= fu && x.OccurredUtc < tu).Select(x => new { x.DriverId, x.AmountAed }).ToListAsync(ct);
                 tb = new Table("Fleet drivers", period, new() { "Driver", "Days", "Km", "Collected", "Not available", "Fuel AED", "Fines", "Fines AED" },
                     days.Select(x => x.DriverId).Distinct().Select(id =>
                     {
                         var d = days.Where(x => x.DriverId == id).ToList();
-                        var km = d.Sum(x => x.EndOdometerKm is double e && e > x.StartOdometerKm ? e - x.StartOdometerKm : x.GpsKm);
+                        var km = d.Sum(x => x.Km);
                         var fi = fines.Where(x => x.DriverId == id).ToList();
                         return new List<object?> { N(id), d.Count, Math.Round(km), jobs.Count(x => x.DriverId == id && x.Status == FleetJobStatus.Collected),
                             jobs.Count(x => x.DriverId == id && x.Status == FleetJobStatus.NotAvailable), Math.Round(d.Sum(x => x.FuelCostAed ?? 0), 2), fi.Count, Math.Round(fi.Sum(x => x.AmountAed ?? 0), 2) };
                     }).ToList(), null);
+                break;
+            }
+            case "speeding":
+            {
+                var l = await new FuelTrack.Server.Controllers.FleetInsightsController(db, speed).SpeedingAsync(from, to, ct);
+                tb = new Table("Driver speeding and driving", period, new() { "Driver", "Days", "Km", "Top speed km/h", "Minutes over road limit", "Minutes over 120 km/h", "Over limit per 100 km", "Harsh braking", "Sudden starts", "Night minutes" },
+                    l.Select(x => new List<object?> { N(x.DriverId), x.Days, x.Km, x.TopKmh is double tk ? Math.Round(tk) : null, x.OverLimitMin, x.Over120Min,
+                        x.Km > 5 ? Math.Round(x.OverLimitMin * 100 / x.Km, 1) : null, x.HarshBrakes, x.HarshAccels, x.NightMin }).OrderByDescending(r => r[4] is double d ? d : 0).ToList(),
+                    "Road limits come from TomTom when its key is set; otherwise 100 km/h is used for vans.");
                 break;
             }
             case "donors":

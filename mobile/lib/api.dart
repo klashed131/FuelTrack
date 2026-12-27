@@ -225,6 +225,16 @@ class Api {
     return jsonDecode(r.body);
   }
 
+  /// v0.17.17: POST that returns a file (e.g. Tarahum AI's spoken answer); empty when the server has none (204).
+  static Future<List<int>> postBytes(String path, Object body) async {
+    if (baseUrl == null && !await findServer()) throw ApiException('Server not reachable.');
+    Future<http.Response> go() => _http.post(Uri.parse('$baseUrl$path'), headers: _headers, body: jsonEncode(body)).timeout(const Duration(seconds: 60));
+    var r = await go();
+    if ((r.statusCode == 401 || r.statusCode == 403) && await _tryRefresh()) r = await go();
+    if (r.statusCode >= 400) throw ApiException(_message(r) ?? 'Server error (${r.statusCode})', r.statusCode);
+    return r.bodyBytes;
+  }
+
   /// Downloads a file (e.g. an invoice photo) with the sign-in token.
   static Future<List<int>> bytes(String path) async {
     if (baseUrl == null && !await findServer()) throw ApiException('Server not reachable.');

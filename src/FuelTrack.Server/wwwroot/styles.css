@@ -1457,3 +1457,23 @@ html[dir=rtl] .tai-btn { padding: 8px 8px 8px 18px; }
 .tai-send:hover { filter: brightness(1.08); }
 html[dir=rtl] .tai-send svg { transform: scaleX(-1); }
 .tai-foot { background: rgba(255,255,255,.95); padding: 0 0 8px; }
+/* v0.17.17 */
+.tai-set[hidden] { display: none !important; }
+.tai-ib.on { background: rgba(255,255,255,.28); border-color: rgba(255,255,255,.5); }
+.tai-h .tai-ht b { font-size: 17px; font-weight: 800; line-height: 1.2; }
+.tai-h .tai-ht .small { font-size: 12.5px; font-weight: 500; }
+.tai-hb { align-self: center; }
+.tai-tb.speaking { color: #4f46e5; animation: taiLive .8s infinite; }
+.tai-b { font-size: 14px; line-height: 1.55; }
+.tai-chip { font-size: 12.5px; padding: 5px 12px; }
+.tai-hello b { font-size: 15px; }
+.cl-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; margin: 8px 0; }
+.cl-part { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 12px; cursor: pointer; background: #fff; }
+.cl-part.on { border-color: #ef4444; background: #fef2f2; }
+.cl-part small { display: block; color: #64748b; margin-top: 2px; } .cl-part input { margin-top: 3px; }
+/* v0.17.17: report figures open the data behind them */
+.drill { cursor: pointer; transition: background .15s, box-shadow .15s; }
+.tile.drill:hover { box-shadow: 0 6px 18px rgba(79,70,229,.15); border-color: #c7d2fe; }
+tr.drill:hover td, td.drill:hover, div.drill:hover { background: #eef2ff; }
+td.drill { text-decoration: underline dotted #a5b4fc; text-underline-offset: 3px; }
+.bad-t { color: #dc2626; }

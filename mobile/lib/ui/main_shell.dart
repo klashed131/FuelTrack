@@ -5,6 +5,7 @@ import '../app_state.dart';
 import '../fleet_service.dart';
 import '../i18n.dart';
 import 'allowance_page.dart';
+import 'ask_ai_page.dart';
 import 'approvals_page.dart';
 import 'dart:async';
 import 'fleet_pages.dart';
@@ -54,6 +55,7 @@ class _MainShellState extends State<MainShell> {
       body: Stack(children: [
         Offstage(offstage: _tab != 0, child: TickerMode(enabled: _tab == 0, child: const HomePage())),
         if (_tab != 0) other(),
+        TarahumAiCorner(page: const ['home', 'trips', 'allowance', 'topups', 'me'][_tab.clamp(0, 4)]),   // v0.17.17: same corner as the portal
       ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
@@ -186,7 +188,7 @@ class _FleetShellState extends State<FleetShell> {
         ),
     };
     return Scaffold(
-      body: page,
+      body: Stack(children: [page, TarahumAiCorner(page: const ['fleet', 'fleet?t=schedule', 'fleet?t=drivers', 'me'][_tab.clamp(0, 3)])]),   // v0.17.17
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         height: 68,

@@ -245,6 +245,21 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         return f;
     }
 
+    /// <summary>v0.17.17: speeding and driving per driver for Tarahum AI's speeding report (same figures as the drivers' scores).</summary>
+    public record SpeedRow(Guid DriverId, int Days, double Km, double? TopKmh, double OverLimitMin, double Over120Min, int HarshBrakes, int HarshAccels, double NightMin);
+    [NonAction]
+    public async Task<List<SpeedRow>> SpeedingAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var fu = from.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = to.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
+        var days = await db.FleetDays.AsNoTracking().Where(d => d.StartUtc >= fu && d.StartUtc < tu).ToListAsync(ct);
+        var facts = new List<(Guid Drv, DayFacts F)>();
+        foreach (var d in days) facts.Add((d.DriverId, await FactsAsync(d, ct)));
+        return facts.GroupBy(x => x.Drv).Select(g => new SpeedRow(g.Key, g.Count(), Math.Round(g.Sum(x => x.F.Km)),
+            g.Max(x => x.F.Speed?.TopKmh), Math.Round(g.Sum(x => x.F.OverSpeedMin), 1),
+            Math.Round(g.Sum(x => x.F.Speed?.Bands is { Length: > 0 } b ? b[^1] : 0), 1),
+            g.Sum(x => x.F.HarshBrakes), g.Sum(x => x.F.HarshAccels), Math.Round(g.Sum(x => x.F.NightMin)))).ToList();
+    }
+
     public record Perf(Guid Id, string Name, int Days, int Visited, int Collected, int OnTime, int WithOutcome, int Late, double? AvgMinutes,
         int Items, decimal ValueAed, double Km, double Litres, decimal FuelAed, double? KmPerL, double OverSpeedPer100, double HarshPer100,
         double BrakesPer100, double AccelsPer100, double IdlePct, double NightPct, double? CollectedPct, double? OnTimePct, int? Score,

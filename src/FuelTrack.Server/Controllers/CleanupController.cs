@@ -13,7 +13,7 @@ public class CleanupController(DataCleanupService cleanup) : ControllerBase
 {
     public record DeleteDonors(List<string> Keys);
     public record CardBalance(Guid CardId, decimal BalanceAed);
-    public record FreshStart(string Confirm);
+    public record FreshStart(string Confirm, List<string>? Parts = null);
 
     [HttpGet("donors")]
     public async Task<IActionResult> Donors(CancellationToken ct) => Ok(await cleanup.DonorsAsync(ct));
@@ -39,7 +39,7 @@ public class CleanupController(DataCleanupService cleanup) : ControllerBase
     public async Task<IActionResult> Fresh([FromBody] FreshStart body, CancellationToken ct)
     {
         if (!string.Equals(body.Confirm?.Trim(), "DELETE", StringComparison.Ordinal)) return BadRequest(new { error = "Type DELETE in capitals to confirm." });
-        try { return Ok(new { message = await cleanup.FreshStartAsync(User.UserId(), ct) }); }
+        try { return Ok(new { message = await cleanup.FreshStartAsync(User.UserId(), ct, body.Parts) }); }
         catch (Exception ex) { return BadRequest(new { error = "Fresh start stopped: " + ex.Message + " Nothing was deleted." }); }
     }
 }

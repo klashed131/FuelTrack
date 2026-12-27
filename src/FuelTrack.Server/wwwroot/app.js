@@ -1978,11 +1978,11 @@ async function pageCleanup(el) {
       </tbody></table></div>
       <div style="margin-top:10px"><button class="primary" id="clCards">${tr('Save balances')}</button></div></div>
     <div class="card cl-danger"><h2>3 · ${tr('Fresh start (go-live)')}</h2>
-      <p>${tr('Deletes all collections and fuel history so you can start with real data:')}</p>
-      <div class="cl-counts">${[['visits', 'Donor visits'], ['items', 'Items'], ['days', 'Collection days'], ['trips', 'Trips'], ['bills', 'Fuel bills'], ['topUps', 'Top-up requests'], ['readings', 'Odometer readings'], ['fines', 'Fines']]
-        .map(([k, l]) => `<div><b>${n0(counts[k])}</b><span>${tr(l)}</span></div>`).join('')}</div>
-      <p class="small">${tr('Also deleted: pictures, voice notes, GPS, stops, findings, notifications, card top-ups and saved collection reports.')}<br>
-      <b>${tr('Kept:')}</b> ${tr('staff accounts and passwords, cars and their fuel rates, fuel cards, places, fuel prices, settings and keys (AI, TomTom).')}</p>
+      <p>${tr('Tick what to delete. Everything else stays as it is.')}</p>
+      <div class="cl-parts">${(counts.parts || []).map((p) => `<label class="cl-part"><input type="checkbox" class="cl-pk" value="${p.key}">
+        <span><b>${esc(tr(p.label))}</b> <span class="chip ${p.count ? 'warn' : ''}">${n0(p.count)}</span><small>${esc(tr(p.detail))}</small></span></label>`).join('')}</div>
+      <div class="row" style="gap:8px;margin:6px 0"><button class="sm" id="clPAll">${tr('Tick all')}</button><button class="sm" id="clPNone">${tr('Untick all')}</button></div>
+      <p class="small"><b>${tr('Never deleted:')}</b> ${tr('settings and keys (AI, TomTom, Tripo), About Tarahum, staff accounts and passwords, vehicles and Tarahum cars, fuel cards, places, fuel prices, agreements.')}</p>
       <div class="notice">${tr('First a full backup is saved on the server (database and pictures). If the backup fails, nothing is deleted. Ask everyone to open the app and sync before you do this.')}</div>
       <div class="cl-bar"><input id="clConfirm" placeholder="${esc(tr('Type DELETE to confirm'))}" style="max-width:240px"><button class="danger" id="clFresh" disabled>${tr('Back up and start fresh')}</button></div>
       <div id="clOut"></div></div>`;
@@ -2011,16 +2011,22 @@ async function pageCleanup(el) {
     try { const r = await api('/api/admin/cleanup/cards', { method: 'POST', body }); toast(r.message, 'ok'); route(); } catch (e) { fail(e); }
   };
   const conf = $('#clConfirm', el), fresh = $('#clFresh', el);
-  conf.oninput = () => { fresh.disabled = conf.value.trim() !== 'DELETE'; };
+  const parts = () => $$('.cl-pk', el).filter((c) => c.checked).map((c) => c.value);
+  const upd = () => { fresh.disabled = conf.value.trim() !== 'DELETE' || !parts().length; fresh.textContent = `${tr('Back up and delete ticked')} (${parts().length})`; };
+  conf.oninput = upd; $$('.cl-pk', el).forEach((c) => c.onchange = () => { c.closest('.cl-part').classList.toggle('on', c.checked); upd(); });
+  $('#clPAll', el).onclick = () => { $$('.cl-pk', el).forEach((c) => { c.checked = true; c.closest('.cl-part').classList.add('on'); }); upd(); };
+  $('#clPNone', el).onclick = () => { $$('.cl-pk', el).forEach((c) => { c.checked = false; c.closest('.cl-part').classList.remove('on'); }); upd(); };
+  upd();
   fresh.onclick = async () => {
-    if (!confirm(tr('Last check: delete ALL collections and fuel history after the backup?'))) return;
+    const names = $$('.cl-pk', el).filter((c) => c.checked).map((c) => c.closest('.cl-part').querySelector('b').textContent);
+    if (!confirm(`${tr('Last check: after the backup, delete these?')}\n\n${names.join('\n')}`)) return;
     fresh.disabled = true; fresh.innerHTML = `<span class="spin"></span> ${tr('Backing up and deleting… (a few minutes)')}`;
     try {
-      const r = await api('/api/admin/cleanup/fresh-start', { method: 'POST', body: { confirm: conf.value.trim() } });
+      const r = await api('/api/admin/cleanup/fresh-start', { method: 'POST', body: { confirm: conf.value.trim(), parts: parts() } });
       $('#clOut', el).innerHTML = `<div class="notice ok" style="margin-top:10px">${esc(r.message)}</div>`;
       toast(tr('Fresh start done'), 'ok');
       setTimeout(() => route(), 2500);
-    } catch (e) { fail(e); fresh.disabled = false; fresh.textContent = tr('Back up and start fresh'); }
+    } catch (e) { fail(e); upd(); }
   };
 }
 
@@ -2365,10 +2371,17 @@ async function pageReports(el, _id, q) {
   const fmtSum = (c, v) => (v == null ? '' : /AED|Difference|balance|used|since|Requested|Loaded/i.test(c[0]) ? aed(v) : /Km|Litres/.test(c[0]) ? n1(v) : n0(v));
   $('#rpt').innerHTML = rows.length
     ? `<div class="table-wrap"><table class="rpt"><thead><tr>${shown.map((c) => `<th class="${c[2].includes('num') ? 'num' : ''}">${c[0]}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((r) => `<tr>${shown.map((c) => `<td class="${c[2]}">${c[1](r) ?? ''}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tbody>${rows.map((r, i) => `<tr data-ri="${i}">${shown.map((c) => `<td class="${c[2]}">${c[1](r) ?? ''}</td>`).join('')}</tr>`).join('')}</tbody>
       ${sums.some((x) => x != null) ? `<tfoot><tr>${shown.map((c, i) => `<td class="${c[2]}">${i === 0 ? `<b>Total · ${rows.length}</b>` : sums[i] != null ? `<b>${fmtSum(c, sums[i])}</b>` : ''}</td>`).join('')}</tr></tfoot>` : ''}
       </table></div>`
     : '<div class="empty">Nothing in this period.</div>';
+  // v0.17.17 (asked 27 Dec 2026): each row opens what it is about (the trip, the finding's trip or bill, the request, the person)
+  const target = (r) => type === 'trips' && r.id ? '#/trip/' + r.id
+    : type === 'findings' ? (r.tripId ? '#/trip/' + r.tripId : r.receiptId ? '#/bills' : r.topUpRequestId ? '#/topups?open=' + r.topUpRequestId : null)
+    : type === 'topups' && r.id ? '#/topups?open=' + r.id
+    : type === 'bills' && (r.tripId || r.id) ? (r.tripId ? '#/trip/' + r.tripId : '#/bills')
+    : r.employeeId ? '#/driver/' + r.employeeId : null;
+  $$('#rpt tr[data-ri]').forEach((tr0) => { const go2 = target(rows[+tr0.dataset.ri]); if (!go2) return; tr0.classList.add('click', 'drill'); tr0.title = tr('Open'); tr0.onclick = (e) => { if (e.target.closest('a,button')) return; location.hash = go2; }; });
   // v0.13.27: View · PDF · Excel (the same table, Tarahum page, logo top right)
   exportButtons($('#csv'), () => {
     const csvCols = cols.filter((c) => c[3]);
@@ -2392,31 +2405,66 @@ const ratingChip = (r, sc) => (r == null ? '<span class="muted">—</span>' : `<
 
 function usageTiles(u, extra = '') {
   return `<div class="tiles">
-    <div class="tile"><div class="label" style="color:#1d4ed8">Tarahum use</div><div class="value">${n0(u.tarahumKm)} km</div><div class="sub">AED ${aed(u.tarahumAed)} · ${n1(u.tarahumLitres)} L</div></div>
-    <div class="tile"><div class="label" style="color:#9a3412">Personal use</div><div class="value">${n0(u.personalKm)} km</div><div class="sub">AED ${aed(u.personalAed)} · ${n1(u.personalLitres)} L</div></div>
-    <div class="tile"><div class="label">Petrol used</div><div class="value">${n1(u.litres)} L</div><div class="sub">${u.lPer100 != null ? n1(u.lPer100) + ' L / 100 km' : '—'} · AED ${aed(u.costAed)}</div></div>
-    <div class="tile"><div class="label">Average speed</div><div class="value">${u.avgSpeedKmh != null ? n0(u.avgSpeedKmh) + ' km/h' : '—'}</div><div class="sub">while moving · top ${u.topSpeedKmh != null ? n0(u.topSpeedKmh) : '—'}</div></div>
-    <div class="tile"><div class="label">Driving time</div><div class="value">${hm(u.drivingMinutes)}</div><div class="sub">${n0(u.trips)} trips · + ${hm(u.idleMinutes)} idling</div></div>
+    <div class="tile" data-drill="work"><div class="label" style="color:#1d4ed8">Tarahum use</div><div class="value">${n0(u.tarahumKm)} km</div><div class="sub">AED ${aed(u.tarahumAed)} · ${n1(u.tarahumLitres)} L</div></div>
+    <div class="tile" data-drill="personal"><div class="label" style="color:#9a3412">Personal use</div><div class="value">${n0(u.personalKm)} km</div><div class="sub">AED ${aed(u.personalAed)} · ${n1(u.personalLitres)} L</div></div>
+    <div class="tile" data-drill="fuel"><div class="label">Petrol used</div><div class="value">${n1(u.litres)} L</div><div class="sub">${u.lPer100 != null ? n1(u.lPer100) + ' L / 100 km' : '—'} · AED ${aed(u.costAed)}</div></div>
+    <div class="tile" data-drill="speed"><div class="label">Average speed</div><div class="value">${u.avgSpeedKmh != null ? n0(u.avgSpeedKmh) + ' km/h' : '—'}</div><div class="sub">while moving · top ${u.topSpeedKmh != null ? n0(u.topSpeedKmh) : '—'}</div></div>
+    <div class="tile" data-drill="time"><div class="label">Driving time</div><div class="value">${hm(u.drivingMinutes)}</div><div class="sub">${n0(u.trips)} trips · + ${hm(u.idleMinutes)} idling</div></div>
     ${extra}</div>`;
 }
 
 function behaviourCard(u) {
   return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2 style="margin:0">Driving behaviour</h2>${ratingChip(u.rating, u.score != null ? u.score + ' / 100' : null)}</div>
     <table class="kv" style="margin-top:8px">
-      <tr><td>Over 120 km/h</td><td class="num"><b>${u.over120Count}</b> ${tr('times')} · ${hm(u.over120Minutes)}</td></tr>
-      <tr><td>Harsh braking</td><td class="num"><b>${u.harshBrakes}</b> ${tr('times')}</td></tr>
-      <tr><td>Harsh acceleration</td><td class="num"><b>${u.harshAccels}</b> ${tr('times')}</td></tr>
-      <tr><td>Idling over 5 minutes</td><td class="num"><b>${u.longIdles}</b> ${tr('times')} · ${hm(u.idleMinutes)}</td></tr>
-      <tr><td>Driving after 10 pm</td><td class="num">${hm(u.nightMinutes)}</td></tr></table>
+      <tr data-drill="over120"><td>Over 120 km/h</td><td class="num"><b>${u.over120Count}</b> ${tr('times')} · ${hm(u.over120Minutes)}</td></tr>
+      <tr data-drill="brakes"><td>Harsh braking</td><td class="num"><b>${u.harshBrakes}</b> ${tr('times')}</td></tr>
+      <tr data-drill="accels"><td>Harsh acceleration</td><td class="num"><b>${u.harshAccels}</b> ${tr('times')}</td></tr>
+      <tr data-drill="idle"><td>Idling over 5 minutes</td><td class="num"><b>${u.longIdles}</b> ${tr('times')} · ${hm(u.idleMinutes)}</td></tr>
+      <tr data-drill="night"><td>Driving after 10 pm</td><td class="num">${hm(u.nightMinutes)}</td></tr></table>
     <div class="small muted" style="margin-top:8px">From the phone's GPS. Speeding, idling and night driving are measured; harsh braking and acceleration are estimates.</div></div>`;
 }
 
 function splitCard(u) {
   return `<div class="card"><h2>Tarahum vs personal</h2>${splitBar(u.tarahumKm, u.personalKm, 14)}
     <div class="grid two" style="margin-top:12px;gap:12px">
-      <div><div class="small" style="color:#1d4ed8;font-weight:700">Tarahum</div><div style="font-size:20px;font-weight:800">${n1(u.tarahumKm)} km</div><div class="small muted">${n1(u.tarahumLitres)} L · AED ${aed(u.tarahumAed)}</div></div>
-      <div><div class="small" style="color:#9a3412;font-weight:700">Personal</div><div style="font-size:20px;font-weight:800">${n1(u.personalKm)} km</div><div class="small muted">${n1(u.personalLitres)} L · AED ${aed(u.personalAed)}</div></div></div>
+      <div data-drill="work"><div class="small" style="color:#1d4ed8;font-weight:700">Tarahum</div><div style="font-size:20px;font-weight:800">${n1(u.tarahumKm)} km</div><div class="small muted">${n1(u.tarahumLitres)} L · AED ${aed(u.tarahumAed)}</div></div>
+      <div data-drill="personal"><div class="small" style="color:#9a3412;font-weight:700">Personal</div><div style="font-size:20px;font-weight:800">${n1(u.personalKm)} km</div><div class="small muted">${n1(u.personalLitres)} L · AED ${aed(u.personalAed)}</div></div></div>
     <div class="small muted" style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">${tr('Allowance')}: ${u.allowanceTrips} ${tr('qualifying trips (10 km or more)')} · AED ${aed(u.allowanceTrips * u.allowancePerTripAed)}</div></div>`;
+}
+
+const DRILL = {
+  all: ['Trips', (t) => true, null, ['km', 'workKm', 'personalKm', 'aed']],
+  work: ['Tarahum (work) trips', (t) => t.workKm > 0, 'workKm', ['workKm', 'workAed']],
+  personal: ['Personal trips', (t) => t.personalKm > 0, 'personalKm', ['personalKm', 'personalAed']],
+  fuel: ['Petrol used by trip', (t) => true, 'litres', ['km', 'litres', 'aed']],
+  speed: ['Speed by trip (fastest first)', (t) => t.top != null, 'top', ['km', 'avg', 'top']],
+  time: ['Driving time by trip', (t) => t.driving != null, 'driving', ['km', 'driving', 'idle']],
+  over120: ['Trips over 120 km/h', (t) => t.over120 > 0, 'over120Min', ['top', 'over120', 'over120Min']],
+  brakes: ['Trips with harsh braking', (t) => t.brakes > 0, 'brakes', ['km', 'brakes', 'top']],
+  accels: ['Trips with harsh acceleration', (t) => t.accels > 0, 'accels', ['km', 'accels', 'top']],
+  idle: ['Trips with idling over 5 minutes', (t) => t.longIdles > 0, 'idle', ['longIdles', 'idle']],
+  night: ['Trips driven after 10 pm', (t) => t.night > 0, 'night', ['km', 'night']],
+  behaviour: ['Driving by trip (lowest score first)', (t) => t.score != null, 'score', ['top', 'over120', 'brakes', 'accels', 'score']],
+};
+const DRILL_COL = { km: ['Km', (t) => n1(t.km)], workKm: ['Tarahum km', (t) => n1(t.workKm)], personalKm: ['Personal km', (t) => n1(t.personalKm)], litres: ['Litres', (t) => n1(t.litres)],
+  aed: ['AED', (t) => aed(t.aed)], workAed: ['Tarahum AED', (t) => aed(t.workAed)], personalAed: ['Personal AED', (t) => aed(t.personalAed)],
+  avg: ['Avg km/h', (t) => t.avg != null ? n0(t.avg) : '—'], top: ['Top km/h', (t) => t.top != null ? `<b class="${t.top > 120 ? 'bad-t' : ''}">${n0(t.top)}</b>` : '—'],
+  driving: ['Driving', (t) => hm(t.driving)], idle: ['Idling', (t) => hm(t.idle)], over120: ['Times over 120', (t) => t.over120], over120Min: ['Time over 120', (t) => hm(t.over120Min)],
+  brakes: ['Harsh braking', (t) => t.brakes], accels: ['Harsh acceleration', (t) => t.accels], longIdles: ['Long idles', (t) => t.longIdles], night: ['After 10 pm', (t) => hm(t.night)],
+  score: ['Driving score', (t) => t.score ?? '—'] };
+function usageDrill(trips, kind, emp, day, label) {
+  const [title, keep, sortBy, cols] = DRILL[kind] || DRILL.all;
+  let list = trips.filter((t) => keep(t) && (!emp || t.employeeId === emp) && (!day || t.day === day));
+  if (sortBy) list = list.sort((a, b) => kind === 'behaviour' ? (a.score ?? 999) - (b.score ?? 999) : (b[sortBy] ?? 0) - (a[sortBy] ?? 0));
+  const who = emp ? (trips.find((t) => t.employeeId === emp) || {}).name : null;
+  const sub = [who, day ? fmtDate(day + 'T08:00:00Z') : label].filter(Boolean).join(' · ');
+  const showName = !emp && new Set(list.map((t) => t.employeeId)).size > 1;
+  const m = modal(tr(title), `<div class="muted" style="margin-bottom:8px">${esc(sub)} · <b>${list.length}</b> ${tr('trips')} <span class="small">· ${tr('click a trip to open it')}</span></div>
+    ${list.length ? `<div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>${tr('Date')}</th>${showName ? `<th>${tr('Staff')}</th>` : ''}<th>${tr('From → To')}</th>${cols.map((c) => `<th class="num">${tr(DRILL_COL[c][0])}</th>`).join('')}</tr></thead>
+    <tbody>${list.map((t) => `<tr class="click" data-trip="${t.id}"><td>${fmtDT(t.utc)}</td>${showName ? `<td>${esc(t.name)}</td>` : ''}<td class="small">${esc(t.from || '—')} → ${esc(t.to || '—')}${t.personal ? ` <span class="chip warn">${tr('personal')}</span>` : ''}</td>
+      ${cols.map((c) => `<td class="num">${DRILL_COL[c][1](t)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No trips for this.')}</div>`}`,
+    [{ label: tr('Close') }], { wide: true });
+  $$('[data-trip]', m).forEach((r) => r.onclick = () => { m.remove?.(); document.querySelectorAll('.modal-back').forEach((b) => b.remove()); location.hash = '#/trip/' + r.dataset.trip; });
 }
 
 async function usageReport(box, from, to, emp, label, people) {
@@ -2431,16 +2479,18 @@ async function usageReport(box, from, to, emp, label, people) {
     ${r.byStaff && r.byStaff.length ? `<div class="card"><h2>By staff</h2><div class="table-wrap"><table>
       <thead><tr><th>Staff</th><th style="width:26%">Split</th><th class="num">Trips</th><th class="num">Tarahum km</th><th class="num">Personal km</th><th class="num">Litres</th><th class="num">AED</th><th class="num">Avg km/h</th><th>Driving</th></tr></thead>
       <tbody>${r.byStaff.map((x) => `<tr class="click" data-emp="${x.employeeId}"><td><b>${esc(x.name)}</b></td><td>${splitBar(x.summary.tarahumKm, x.summary.personalKm, 8)}</td>
-        <td class="num">${x.summary.trips}</td><td class="num">${n1(x.summary.tarahumKm)}</td><td class="num">${n1(x.summary.personalKm)}</td><td class="num">${n1(x.summary.litres)}</td>
-        <td class="num">${aed(x.summary.costAed)}</td><td class="num">${x.summary.avgSpeedKmh != null ? n0(x.summary.avgSpeedKmh) : '—'}</td><td>${ratingChip(x.summary.rating, x.summary.score)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+        <td class="num" data-drill="all" data-e="${x.employeeId}">${x.summary.trips}</td><td class="num" data-drill="work" data-e="${x.employeeId}">${n1(x.summary.tarahumKm)}</td><td class="num" data-drill="personal" data-e="${x.employeeId}">${n1(x.summary.personalKm)}</td><td class="num" data-drill="fuel" data-e="${x.employeeId}">${n1(x.summary.litres)}</td>
+        <td class="num" data-drill="fuel" data-e="${x.employeeId}">${aed(x.summary.costAed)}</td><td class="num" data-drill="speed" data-e="${x.employeeId}">${x.summary.avgSpeedKmh != null ? n0(x.summary.avgSpeedKmh) : '—'}</td><td data-drill="behaviour" data-e="${x.employeeId}">${ratingChip(x.summary.rating, x.summary.score)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     ${r.byDay.length ? `<div class="card"><h2>Day by day</h2><div class="table-wrap"><table>
       <thead><tr><th>Day</th><th class="num">Trips</th><th class="num">Km</th><th class="num">Tarahum</th><th class="num">Personal</th><th class="num">Litres</th><th class="num">Avg km/h</th><th class="num">Driving</th><th>Places (time there)</th></tr></thead>
-      <tbody>${r.byDay.map((d) => `<tr><td>${fmtDate(d.day + 'T08:00:00Z')}</td><td class="num">${d.summary.trips}</td><td class="num">${n1(d.summary.km)}</td><td class="num">${n1(d.summary.tarahumKm)}</td>
+      <tbody>${r.byDay.map((d) => `<tr class="click" data-drill="all" data-d="${d.day}"><td>${fmtDate(d.day + 'T08:00:00Z')}</td><td class="num">${d.summary.trips}</td><td class="num">${n1(d.summary.km)}</td><td class="num">${n1(d.summary.tarahumKm)}</td>
         <td class="num">${n1(d.summary.personalKm)}</td><td class="num">${n1(d.summary.litres)}</td><td class="num">${d.summary.avgSpeedKmh != null ? n0(d.summary.avgSpeedKmh) : '—'}</td><td class="num">${hm(d.summary.drivingMinutes)}</td>
         <td class="small">${d.places.length ? d.places.map((p) => `${esc(p.name)} (${hm(p.minutes)})`).join(', ') : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     ${r.places.length ? `<div class="card"><h2>Most visited places</h2><div class="table-wrap"><table><thead><tr><th>Place</th><th class="num">Visits</th><th class="num">Average time there</th></tr></thead>
       <tbody>${r.places.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${p.visits}</td><td class="num">${p.avgMinutes ? hm(p.avgMinutes) : '—'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
-  $$('tr[data-emp]', box).forEach((t) => (t.onclick = () => { const h = new URLSearchParams(location.hash.split('?')[1] || ''); h.set('emp', t.dataset.emp); location.hash = '#/reports?' + h.toString(); }));
+  $$('tr[data-emp]', box).forEach((t) => (t.onclick = (e) => { if (e.target.closest('[data-drill]')) return; const h = new URLSearchParams(location.hash.split('?')[1] || ''); h.set('emp', t.dataset.emp); location.hash = '#/reports?' + h.toString(); }));
+  // v0.17.17 (asked 27 Dec 2026): every figure opens the trips behind it
+  $$('[data-drill]', box).forEach((x) => { x.classList.add('drill'); x.title = tr('Show the trips behind this'); x.onclick = (e) => { e.stopPropagation(); usageDrill(r.trips || [], x.dataset.drill, x.dataset.e, x.dataset.d, label); }; });
   exportButtons($('#csv'), () => {
     const head = [['Day'], ['Trips', 'int'], ['Km', 'dec1'], ['Tarahum km', 'dec1'], ['Personal km', 'dec1'], ['Litres', 'dec1'], ['AED', 'aed'], ['Tarahum AED', 'aed'], ['Personal AED', 'aed'],
       ['Avg km/h', 'int'], ['Top km/h', 'int'], ['Driving min', 'int'], ['Idle min', 'int'], ['Over 120 (times)', 'int'], ['Harsh braking', 'int'], ['Harsh acceleration', 'int'], ['Night min', 'int'], ['Driving score', 'int'], ['Places']];

@@ -6,6 +6,8 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
+import 'dart:typed_data';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
@@ -57,6 +59,10 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
   Timer? _tick;
   final _tts = FlutterTts();
   static const _store = FlutterSecureStorage();
+  final _player = AudioPlayer();
+  String _gvoice = 'Kore';   // v0.17.17: natural voice (Gemini); 'device' = the phone's own voices
+  bool _device = false;
+  List<Map<String, dynamic>> _natural = const [];
   String? _voiceName, _voiceLocale;
   double _rate = .5;
   late final AnimationController _orb = AnimationController(vsync: this, duration: const Duration(seconds: 6))..repeat();
@@ -72,12 +78,14 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     () async {
       _voiceName = await _store.read(key: 'ai_voice_name'); _voiceLocale = await _store.read(key: 'ai_voice_locale');
       _rate = double.tryParse(await _store.read(key: 'ai_voice_rate') ?? '') ?? .5;
+      _gvoice = await _store.read(key: 'ai_gvoice') ?? 'Kore'; _device = (await _store.read(key: 'ai_device')) == '1';
     }();
+    Api.get('/api/assistant/voices?lang=${AppLang.isAr ? 'ar' : 'en'}').then((r) { _natural = ((r as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList(); }).catchError((_) {});
   }
 
   @override
   void dispose() {
-    _tick?.cancel(); _rec.dispose(); _tts.stop(); _orb.dispose(); _dots.dispose();
+    _tick?.cancel(); _rec.dispose(); _tts.stop(); _player.dispose(); _orb.dispose(); _dots.dispose();
     super.dispose();
   }
 
@@ -163,13 +171,22 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
   }
 
   // ---- voice out
-  Future<void> _speak(String text, {bool intro = false, String? lang}) async {
+  Future<void> _speak(String text, {bool intro = false, String? lang, String? voice}) async {
+    await _tts.stop(); await _player.stop();
+    // v0.17.17: a natural voice first (Gemini, made on the server); the phone's own voice when that is not available
+    if (!_device || voice != null) {
+      final ar = RegExp(r'[\u0600-\u06FF]').hasMatch(text);
+      final hello = ar ? 'مرحباً، أنا تراحم AI. ' : "Hello, I'm Tarahum AI. ";
+      try {
+        final b = await Api.postBytes('/api/assistant/speak', {'text': (intro ? hello : '') + text.replaceAll(RegExp(r'[*#•]'), ''), 'voice': voice ?? _gvoice});
+        if (b.isNotEmpty) { await _player.setPlaybackRate(_rate * 2); await _player.play(BytesSource(Uint8List.fromList(b))); return; }
+      } catch (_) {}
+    }
     final ar = RegExp(r'[\u0600-\u06FF]').hasMatch(text);
     final ur = ar && RegExp(r'[ٹڈڑںےۓ]').hasMatch(text);
     final want = (lang != null && lang.isNotEmpty) ? lang : (ur ? 'ur' : ar ? 'ar' : 'en');
     final locale = {'ar': 'ar-SA', 'ur': 'ur-PK', 'hi': 'hi-IN'}[want] ?? 'en-US';
     final hello = want == 'ar' ? 'مرحباً، أنا تراحم AI. ' : want == 'ur' ? 'السلام علیکم، میں تراحم AI ہوں۔ ' : "Hello, I'm Tarahum AI. ";
-    await _tts.stop();
     if (_voiceName != null && _voiceLocale != null && _voiceLocale!.toLowerCase().startsWith(want)) {
       await _tts.setVoice({'name': _voiceName!, 'locale': _voiceLocale!});
     } else {
@@ -195,13 +212,23 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
           const Icon(Icons.record_voice_over_outlined, color: Brand.primary), const SizedBox(width: 8),
           Text('Voice', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)), const Spacer(),
           Text('Speed', style: const TextStyle(color: Brand.ink2)),
-          SizedBox(width: 130, child: Slider(value: _rate, min: .3, max: .7, onChanged: (v) { set(() => _rate = v); _store.write(key: 'ai_voice_rate', value: '$v'); })),
+          SizedBox(width: 130, child: Slider(value: _rate, min: .4, max: .65, onChanged: (v) { set(() => _rate = v); _store.write(key: 'ai_voice_rate', value: '$v'); })),
         ])),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Spoken questions are answered aloud; typed questions in writing.', style: const TextStyle(color: Brand.ink2, fontSize: 12.5))),
         const Divider(),
-        ListTile(leading: Icon(_voiceName == null ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary), title: Text('Automatic (matches the language)'),
-            onTap: () async { await _store.delete(key: 'ai_voice_name'); await _store.delete(key: 'ai_voice_locale'); set(() { _voiceName = null; _voiceLocale = null; }); }),
         Expanded(child: ListView(children: [
+        Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: Text('Natural voices (Tarahum AI)', style: const TextStyle(fontWeight: FontWeight.w800, color: Brand.primary))),
+        for (final v in _natural)
+          ListTile(
+            dense: true,
+            leading: Icon(!_device && _gvoice == v['name'] ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary),
+            title: w(Text('${v['label']}')),
+            trailing: IconButton(icon: const Icon(Icons.play_circle_outline), onPressed: () => _speak(AppLang.isAr ? 'هكذا سيبدو صوتي.' : 'This is how I will sound.', intro: true, voice: '${v['name']}')),
+            onTap: () async { await _store.write(key: 'ai_gvoice', value: '${v['name']}'); await _store.write(key: 'ai_device', value: '0'); set(() { _gvoice = '${v['name']}'; _device = false; }); },
+          ),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Text('Device voice', style: const TextStyle(fontWeight: FontWeight.w800, color: Brand.ink2))),
+        ListTile(leading: Icon(_voiceName == null ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary), title: Text('Automatic (matches the language)'),
+            onTap: () async { await _store.delete(key: 'ai_voice_name'); await _store.delete(key: 'ai_voice_locale'); await _store.write(key: 'ai_device', value: '1'); set(() { _voiceName = null; _voiceLocale = null; _device = true; }); }),
           for (final v in list)
             ListTile(
               dense: true,
@@ -212,8 +239,8 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
                 await _tts.speak('${v['locale']}'.startsWith('ar') ? 'مرحباً، أنا تَراحُم إيه آي.' : "Hello, I'm Ta-raa-hum A.I.");
               }),
               onTap: () async {
-                await _store.write(key: 'ai_voice_name', value: '${v['name']}'); await _store.write(key: 'ai_voice_locale', value: '${v['locale']}');
-                set(() { _voiceName = '${v['name']}'; _voiceLocale = '${v['locale']}'; });
+                await _store.write(key: 'ai_voice_name', value: '${v['name']}'); await _store.write(key: 'ai_voice_locale', value: '${v['locale']}'); await _store.write(key: 'ai_device', value: '1');
+                set(() { _voiceName = '${v['name']}'; _voiceLocale = '${v['locale']}'; _device = true; });
               },
             ),
         ])),
@@ -419,6 +446,125 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
             IconButton.filled(onPressed: _busy ? null : () => _ask(_box.text), icon: const Icon(Icons.send_rounded)),
           ]),
         )),
+      ]),
+    );
+  }
+}
+
+/// v0.17.17 (asked 27 Dec 2026): Tarahum AI's corner in the app, the same as the portal - the emblem button bottom-right on every
+/// screen, and two questions about that screen that pop up beside it (× hides them for that screen).
+class TarahumAiCorner extends StatefulWidget {
+  final String page;
+  const TarahumAiCorner({super.key, required this.page});
+  @override
+  State<TarahumAiCorner> createState() => _TarahumAiCornerState();
+}
+
+class _TarahumAiCornerState extends State<TarahumAiCorner> with TickerProviderStateMixin {
+  static final Map<String, List<String>> _cache = {};
+  static final Set<String> _hidden = {};
+  List<String> _q = const [];
+  bool _show = false;
+  late final AnimationController _ring = AnimationController(vsync: this, duration: const Duration(seconds: 4))..repeat();
+  late final AnimationController _glow = AnimationController(vsync: this, duration: const Duration(milliseconds: 3200))..repeat(reverse: true);
+
+  @override
+  void initState() { super.initState(); _load(); }
+  @override
+  void didUpdateWidget(TarahumAiCorner old) { super.didUpdateWidget(old); if (old.page != widget.page) { setState(() => _show = false); _load(); } }
+  @override
+  void dispose() { _ring.dispose(); _glow.dispose(); super.dispose(); }
+
+  Future<void> _load() async {
+    final p = widget.page;
+    if (_hidden.contains(p)) return;
+    var q = _cache[p];
+    if (q == null) {
+      try {
+        final r = await Api.get('/api/assistant/starters?lang=${AppLang.isAr ? 'ar' : 'en'}&page=${Uri.encodeComponent(p)}');
+        q = ((r as List?) ?? const []).map((e) => '$e').toList();
+        _cache[p] = q;
+      } catch (_) { return; }
+    }
+    await Future.delayed(const Duration(milliseconds: 1500));
+    if (!mounted || widget.page != p || _hidden.contains(p)) return;
+    setState(() { _q = q!.take(2).toList(); _show = _q.isNotEmpty; });
+  }
+
+  void _open([String? first]) {
+    setState(() => _show = false);
+    Navigator.push(context, PageRouteBuilder(
+      transitionDuration: const Duration(milliseconds: 320),
+      pageBuilder: (_, __, ___) => AskAiPage(page: widget.page, first: first),
+      transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: SlideTransition(
+          position: Tween(begin: const Offset(0, .08), end: Offset.zero).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)), child: child)),
+    ));
+  }
+
+  Widget _logo(double s) => SizedBox(width: s + 6, height: s + 6, child: Stack(alignment: Alignment.center, children: [
+        AnimatedBuilder(animation: _ring, builder: (_, __) => Transform.rotate(angle: _ring.value * 6.283, child: Container(
+          width: s + 6, height: s + 6,
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(s * .34), gradient: const SweepGradient(colors: [Color(0xFF38BDF8), Color(0xFF6366F1), Color(0xFFA855F7), Color(0xFFF59E0B), Color(0xFF38BDF8)])),
+        ))),
+        Container(width: s, height: s, padding: EdgeInsets.all(s * .11), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(s * .3)),
+            child: AnimatedBuilder(animation: _glow, builder: (_, child) => Transform.scale(scale: 1 + _glow.value * .06, child: child), child: Image.asset('assets/brand/emblem.png', fit: BoxFit.contain))),
+      ]));
+
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return PositionedDirectional(
+      end: 14, bottom: 14,
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+        if (_show) ...[
+          GestureDetector(
+            onTap: () { _hidden.add(widget.page); setState(() => _show = false); },
+            child: Container(width: 28, height: 28, margin: const EdgeInsets.only(bottom: 6),
+              decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: Brand.line), boxShadow: const [BoxShadow(color: Color(0x1A0F172A), blurRadius: 8)]),
+              child: const Icon(Icons.close, size: 14, color: Brand.ink2)),
+          ),
+          for (var i = 0; i < _q.length; i++)
+            TweenAnimationBuilder<double>(
+              key: ValueKey('${widget.page}$i'), tween: Tween(begin: 0, end: 1), duration: Duration(milliseconds: 380 + i * 180), curve: Curves.easeOutBack,
+              builder: (_, v, child) => Opacity(opacity: v.clamp(0, 1), child: Transform.translate(offset: Offset(0, 14 * (1 - v)), child: Transform.scale(scale: .9 + .1 * v, alignment: rtl ? Alignment.centerLeft : Alignment.centerRight, child: child))),
+              child: GestureDetector(
+                onTap: () => _open(_q[i]),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * .78),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFFE2E8F0)),
+                      boxShadow: const [BoxShadow(color: Color(0x1F0F172A), blurRadius: 18, offset: Offset(0, 6))]),
+                  child: Text(_q[i], style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: Brand.ink)),
+                ),
+              ),
+            ),
+        ],
+        AnimatedBuilder(
+          animation: _glow,
+          builder: (_, child) => Container(
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(40), boxShadow: [
+              BoxShadow(color: Color.lerp(const Color(0x664F46E5), const Color(0x660284C7), _glow.value)!, blurRadius: 18 + 8 * _glow.value, offset: const Offset(0, 6)),
+            ]),
+            child: child,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(40),
+              onTap: () => _open(),
+              child: Ink(
+                padding: const EdgeInsetsDirectional.fromSTEB(7, 7, 16, 7),
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(40), border: Border.all(color: const Color(0x5938BDF8)),
+                    gradient: const LinearGradient(colors: [Color(0xFF0F172A), Color(0xFF1E1B4B), Color(0xFF0C4A6E)])),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  _logo(30), const SizedBox(width: 9),
+                  Text('Tarahum AI', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
+                ]),
+              ),
+            ),
+          ),
+        ),
       ]),
     );
   }
