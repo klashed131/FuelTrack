@@ -84,7 +84,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     }).catchError((_) {});
     () async {
       _voiceName = await _store.read(key: 'ai_voice_name'); _voiceLocale = await _store.read(key: 'ai_voice_locale');
-      _rate = double.tryParse(await _store.read(key: 'ai_voice_rate') ?? '') ?? .5;
+      _rate = .5;
       _gvoice = await _store.read(key: 'ai_gvoice') ?? 'Kore'; _device = (await _store.read(key: 'ai_device')) == '1';
       _loud = (await _store.read(key: 'ai_loud')) != '0'; if (mounted) setState(() {});
     }();
@@ -266,7 +266,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
         final sub = _player.onPlayerComplete.listen((_) { if (!done.isCompleted) done.complete(); });
         final sub2 = _player.onPlayerStateChanged.listen((st) { if (st == PlayerState.stopped && !done.isCompleted) done.complete(); });
         try {
-          await _player.setPlaybackRate(_rate * 2);
+          await _player.setPlaybackRate(1.0);   // natural voices at their own natural pace
           // iPhone: a WAV plays reliably from a file with its .wav name (raw bytes were refused, so the phone voice was used every time)
           final f = File('${(await getTemporaryDirectory()).path}/tai_${seq}_$i.wav');
           await f.writeAsBytes(b, flush: true);
@@ -294,7 +294,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     } else {
       await _tts.setLanguage(locale);
     }
-    await _tts.setSpeechRate(_rate);
+    await _tts.setSpeechRate(0.5);   // the iPhone's normal speaking pace
     // voices misread "Tarahum": it is spelled the way it is said (Ta-RAA-hum) and "AI" as two letters
     String sayable(String t) => t.replaceAll(RegExp(r'تراحم\s*AI'), 'تَراحُم إيه آي').replaceAll('تراحم', 'تَراحُم')
         .replaceAll(RegExp(r'Tarahum\s*AI', caseSensitive: false), 'Ta-raa-hum A.I.').replaceAll(RegExp(r'Tarahum', caseSensitive: false), 'Ta-raa-hum')
@@ -313,8 +313,6 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
         Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Row(children: [
           const Icon(Icons.record_voice_over_outlined, color: Brand.primary), const SizedBox(width: 8),
           Text('Voice', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)), const Spacer(),
-          Text('Speed', style: const TextStyle(color: Brand.ink2)),
-          SizedBox(width: 130, child: Slider(value: _rate, min: .4, max: .65, onChanged: (v) { set(() => _rate = v); _store.write(key: 'ai_voice_rate', value: '$v'); })),
         ])),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Spoken questions are answered aloud; typed questions in writing.', style: const TextStyle(color: Brand.ink2, fontSize: 12.5))),
         const Divider(),
@@ -337,7 +335,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
               leading: Icon(_device && _voiceName == v['name'] ? Icons.radio_button_checked : Icons.radio_button_off, color: Brand.primary),
               title: w(Text('${v['name']}')), subtitle: w(Text('${v['locale']}')),
               trailing: IconButton(icon: const Icon(Icons.play_circle_outline), onPressed: () async {
-                await _tts.setVoice({'name': '${v['name']}', 'locale': '${v['locale']}'}); await _tts.setSpeechRate(_rate);
+                await _tts.setVoice({'name': '${v['name']}', 'locale': '${v['locale']}'}); await _tts.setSpeechRate(0.5);
                 await _tts.speak('${v['locale']}'.startsWith('ar') ? 'مرحباً، أنا تَراحُم إيه آي.' : "Hello, I'm Ta-raa-hum A.I.");
               }),
               onTap: () async {

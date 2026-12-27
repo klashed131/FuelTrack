@@ -344,7 +344,7 @@ async function aiSpeakNatural(text, intro, lang) {
     if (seq !== AI_CHAT.speakSeq) return true;
     if (!blob || !blob.size) return i > 0;
     if (chunks[i + 2]) jobs.push(make(chunks[i + 2]));
-    const a = new Audio(URL.createObjectURL(blob)); a.playbackRate = AI_PREF.rate || 1; AI_CHAT.audio = a;
+    const a = new Audio(URL.createObjectURL(blob)); a.playbackRate = 1; AI_CHAT.audio = a;
     $$('.tai-tb.speaking').forEach((b) => b.classList.remove('speaking'));
     try { await a.play(); } catch { return i > 0; }
     await new Promise((res) => { a.onended = res; a.onpause = res; a.onerror = res; });
@@ -380,7 +380,7 @@ async function aiSpeak(text, intro = false, lang = null, btn = null) {
   const say0 = intro ? (want === 'ar' ? 'مرحباً، أنا تراحم AI. ' : want === 'ur' ? 'السلام علیکم، میں تراحم AI ہوں۔ ' : "Hello, I'm Tarahum AI. ") + plain : plain;
   const say = sayable(say0);
   const u = new SpeechSynthesisUtterance(say.slice(0, 2500));
-  if (pick) u.voice = pick; u.lang = pick?.lang || want; u.rate = AI_PREF.rate || 1;
+  if (pick) u.voice = pick; u.lang = pick?.lang || want; u.rate = 1;
   ss.speak(u);
 }
 function aiSettings(force) {
@@ -396,11 +396,11 @@ function aiSettings(force) {
         ${nat.length ? `<optgroup label="${esc(tr('Natural voices (Tarahum AI)'))}">${nat.map((v) => `<option value="g:${esc(v.name)}" ${AI_PREF.engine !== 'device' && (AI_PREF.gvoice || 'Kore') === v.name ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</optgroup>` : ''}
         ${groups.map(([l, list]) => `<optgroup label="${esc(tr('Device voice'))} · ${esc({ en: 'English', ar: 'العربية', ur: 'اردو', hi: 'हिन्दी' }[l])}">${list.map((v) => `<option value="d:${esc(v.voiceURI)}" ${AI_PREF.engine === 'device' && v.voiceURI === AI_PREF.voice ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</optgroup>`).join('')}</select>
         <button class="sm" id="taiTry">▶ ${tr('Try')}</button></div>
-      <div class="tai-set-r"><b>${tr('Speed')}</b><input type="range" id="taiRate" min="0.8" max="1.3" step="0.05" value="${AI_PREF.rate || 1}"></div>
+
       <div class="small muted">${tr('Spoken questions are answered aloud; typed questions in writing.')}</div>`;
     $('#taiVoice').onchange = (e) => { const [k, v] = [e.target.value.slice(0, 1), e.target.value.slice(2)];
       if (k === 'g') { AI_PREF.engine = 'natural'; AI_PREF.gvoice = v; } else { AI_PREF.engine = 'device'; AI_PREF.voice = v; } aiSavePref(); };
-    $('#taiRate').oninput = (e) => { AI_PREF.rate = +e.target.value; aiSavePref(); };
+
     $('#taiTry').onclick = (e) => aiSpeak(LANG === 'ar' ? 'هكذا سيبدو صوتي عندما أقرأ لك الإجابات.' : 'This is how I will sound when I read answers to you.', true, null, e.currentTarget);
   };
   draw();
