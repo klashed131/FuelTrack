@@ -28,7 +28,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
     private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
     // v0.17.29 (asked 28 Dec 2026): supervisors see drivers, helpers and themselves; only the head of supervisors (and admins, managers) see the other supervisors
     private async Task<bool> SeesSupervisorsAsync(Employee me) =>
-        User.IsAdmin() || User.Role() == UserRole.Manager || (me.FleetRole == FleetRole.Supervisor && (await new SettingsService(db).GetAsync()).HeadSupervisorId == me.Id);
+        User.IsAdmin() || User.Role() == UserRole.Manager || (me.FleetRole == FleetRole.Supervisor && (await new SettingsService(db).GetAsync()).IsHeadNow(me.Id));
     private bool IsOffice(Employee me) => me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
 
     /// <summary>My own performance (any staff member).</summary>
@@ -47,8 +47,27 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         var who = await db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct);
         if (who is null) return NotFound();
         var seesSups = await SeesSupervisorsAsync(me);
-        if (!CanSee(me, who) && !(seesSups && who.FleetRole == FleetRole.Supervisor)) return Forbid();
+        var sectionStaff = me.FleetRole == FleetRole.Supervisor && who.FleetRole == FleetRole.None && await db.JobAssignments.AnyAsync(a => a.EmployeeId == who.Id, ct);   // v0.17.32
+        if (!CanSee(me, who) && !sectionStaff && !(seesSups && who.FleetRole == FleetRole.Supervisor)) return Forbid();
         return Ok(Hide(await ForAsync(who, from, to, ct), who.FleetRole == FleetRole.Supervisor && !seesSups));
+    }
+
+    /// <summary>v0.17.32: staff in job roles outside the fleet (display, reception, assisting) with their scores - for supervisors and admins.</summary>
+    [HttpGet("performance/section-staff")]
+    public async Task<IActionResult> SectionStaff([FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!(me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager)) return Forbid();
+        var ids = await db.JobAssignments.AsNoTracking().Select(a => a.EmployeeId).Distinct().ToListAsync(ct);
+        var people = await db.Employees.AsNoTracking().Where(e => ids.Contains(e.Id) && e.IsActive && e.FleetRole == FleetRole.None).OrderBy(e => e.FullName).ToListAsync(ct);
+        var rows = new List<object>();
+        foreach (var e in people)
+        {
+            var p = await ForAsync(e, from, to, ct);
+            rows.Add(new { e.Id, name = e.FullName, role = p.Role, score = p.Score, rating = p.Rating });
+        }
+        var (f, t) = FleetInsightsController.Period(from, to);
+        return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), staff = rows });
     }
 
     /// <summary>A supervisor who is not the head is not told where he stands among the other supervisors.</summary>
@@ -68,8 +87,8 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         var fs = f.ToString("yyyy-MM-dd"); var ts = t.ToString("yyyy-MM-dd");
         switch (e.FleetRole)
         {
-            case FleetRole.Driver: return await DriverAsync(e, f, t, ct);
-            case FleetRole.Helper: return await HelperAsync(e, f, t, ct);
+            case FleetRole.Driver: return await WithRolesAsync(await DriverAsync(e, f, t, ct), e, f, t, true, ct);
+            case FleetRole.Helper: return await WithRolesAsync(await HelperAsync(e, f, t, ct), e, f, t, true, ct);
             case FleetRole.Supervisor:
             {
                 var all = await SupervisorsAsync(f, t, ct);
@@ -84,8 +103,26 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
                 return new MyPerf(e.Id, e.FullName, "Supervisor", fs, ts, p?.Score, RatingOf(p?.Score), rank.pos, rank.of,
                     p?.Parts ?? new(), p?.Indicators ?? new(), p?.Summary ?? new(), Tips(p?.Parts ?? new()), trend);
             }
-            default: return await StaffAsync(e, f, t, ct);
+            default: return await WithRolesAsync(await StaffAsync(e, f, t, ct), e, f, t, false, ct);
         }
+    }
+
+    /// <summary>v0.17.32: adds the person's job roles to a driver's, helper's or staff member's score (staff: roles only).</summary>
+    private async Task<MyPerf> WithRolesAsync(MyPerf p, Employee e, DateOnly f, DateOnly t, bool baseCounts, CancellationToken ct)
+    {
+        var rules = await new SettingsService(db).GetAsync();
+        var rs = await new WorkService(db).ScoreAsync(e.Id, f, t, rules, ct);
+        if (rs.Count == 0) return p;
+        var b = Blend(p.Score, p.Parts, p.Indicators, p.Summary, rs, baseCounts);
+        var trend = new List<object>();
+        for (var k = 5; k >= 0; k--)
+        {
+            var m0 = new DateOnly(t.Year, t.Month, 1).AddMonths(-k); var m1 = m0.AddMonths(1).AddDays(-1);
+            var r2 = await new WorkService(db).ScoreAsync(e.Id, m0, m1, rules, ct);
+            trend.Add(new { month = m0.ToString("yyyy-MM"), score = r2.Count == 0 ? null : Blend(null, new(), new(), new(), r2, false).Score });
+        }
+        return p with { Role = baseCounts ? p.Role : string.Join(" · ", rs.Select(r => r.Role)), Score = b.Score, Rating = RatingOf(b.Score), Rank = baseCounts ? p.Rank : null, Of = baseCounts ? p.Of : null,
+            Parts = b.Parts, Indicators = b.Ind, Summary = b.Sum, Tips = Tips(b.Parts), Trend = baseCounts ? p.Trend : trend };
     }
 
     private static (int? pos, int? of) Rank(IEnumerable<(Guid id, int? score)> all, Guid me)
@@ -121,6 +158,14 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
                 "vpapers" => "Upload the mulkiya and insurance of every vehicle - Tarahum AI fills the details - and add what is still missing.",
                 "supteam" => "Go through the team overview every Thursday and agree with each supervisor what must be done by Monday.",
                 "care" => "Check the vehicle before and after use, load and drive carefully, and report any damage straight away.",
+                "job:beneficiaries" => "Tell Tarahum AI each evening how many beneficiaries you served (from the BMS register), so every day counts.",
+                "job:received" => "Receive the items from the warehouse team on the same day and say so to Tarahum AI or tick it in the daily form.",
+                "job:area_ready" => "Before leaving, refill and arrange the area for the next day and tick 'Area ready' (a photo helps).",
+                "job:eligibility_checks" => "Log the beneficiaries you checked in BMS at reception each day.",
+                "job:calls" => "Log every donor call or message you attend - accepted and rejected - e.g. tell Tarahum AI 'today 12 calls, 9 accepted, 3 rejected'.",
+                "job:donors_added" => "Add each accepted donor to the schedule straight after the call, with the map pin and the items.",
+                "job:rating" => "Ask your supervisor what you could do better; the monthly rating is part of your score.",
+                "job:helped" => "Tick each day you helped the section you were given, and ask that section for feedback.",
                 _ => $"Work on '{p.Label}'.",
             });
         if (tips.Count == 0 && parts.Any(p => p.Points is not null)) tips.Add("Keep it up: every part of your score is good.");
@@ -379,23 +424,74 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             }
             return new SupPerf(s.Id, s.FullName, score, parts, ind, summary);
         }).ToList();
-        if (rules.HeadSupervisorId is Guid head && list.FirstOrDefault(x => x.Id == head) is { } h)
+        // v0.17.32 (agreed 28 Dec 2026): the head's part goes to whoever led the team on each day - the head, or the person acting
+        // for him while he is on leave (in proportion to the days). A person on leave for the whole period is not scored.
+        var lastDay = t < Today() ? t : Today();
+        var dayList = Enumerable.Range(0, Math.Max(0, lastDay.DayNumber - f.DayNumber + 1)).Select(i => f.AddDays(i)).Where(SupervisorTodo.WorkDay).ToList();
+        bool OnLeave(Guid id, DateOnly d) => rules.Acting.Any(a => a.ForId == id && a.From <= d && a.To >= d);
+        Guid? HeadOn(DateOnly d) => rules.HeadSupervisorId is Guid hh ? (rules.ActingFor(hh, d) ?? hh) : null;
+        for (var li = 0; li < list.Count; li++)
+            if (dayList.Count > 0 && dayList.All(d => OnLeave(list[li].Id, d)))
+                list[li] = list[li] with { Score = null, Summary = new() { "On leave for the whole period - not scored." } };
+        foreach (var hid in dayList.Select(HeadOn).OfType<Guid>().Distinct().ToList())
         {
-            var others = list.Where(x => x.Id != head && x.Score != null).Select(x => x.Score!.Value).ToList();
+            if (list.FirstOrDefault(x => x.Id == hid) is not { } h || h.Score is null) continue;
+            var share = dayList.Count == 0 ? 1.0 : dayList.Count(d => HeadOn(d) == hid) / (double)dayList.Count;
+            var acting = hid != rules.HeadSupervisorId;
+            var others = list.Where(x => x.Id != hid && x.Id != rules.HeadSupervisorId && x.Score != null).Select(x => x.Score!.Value).ToList();
             if (others.Count > 0)
             {
                 var teamAvg = (int)Math.Round(others.Average());
-                var parts = h.Parts.Select(p => p with { Weight = (int)Math.Round(p.Weight * 0.7) }).ToList();
-                parts.Insert(0, new Part("supteam", "His supervisors' results", 30, teamAvg, "The average score of the supervisors and the inspector he leads"));
+                var hw = (int)Math.Max(1, Math.Round(30 * share));
+                var parts = h.Parts.Select(p => p with { Weight = (int)Math.Round(p.Weight * (100 - hw) / 100.0) }).ToList();
+                parts.Insert(0, new Part("supteam", acting ? "Team results while acting head" : "His supervisors' results", hw, teamAvg,
+                    acting ? $"Acting head of supervisors on {Math.Round(share * 100)}% of the working days: the average score of the team he led" : "The average score of the supervisors and the inspector he leads"));
                 var ws = parts.Where(p => p.Points != null).Sum(p => p.Weight);
                 int? score = ws > 0 ? (int)Math.Round(parts.Where(p => p.Points != null).Sum(p => p.Points!.Value * p.Weight) / (double)ws) : null;
                 var ind = h.Indicators.ToList(); ind.Insert(0, new("Team of supervisors", $"{teamAvg} / 100", null, Tone(teamAvg), $"{others.Count} people"));
-                var sum = h.Summary.ToList(); sum.Insert(0, $"As head of supervisors, his team's average score is {teamAvg}.");
+                var sum = h.Summary.ToList(); sum.Insert(0, acting ? $"Acting head of supervisors: the team's average score is {teamAvg}." : $"As head of supervisors, his team's average score is {teamAvg}.");
                 list[list.IndexOf(h)] = h with { Score = score, Parts = parts, Indicators = ind, Summary = sum };
             }
         }
+        var work = new WorkService(db);   // v0.17.32: job roles (e.g. the head's donor calls)
+        for (var li = 0; li < list.Count; li++)
+        {
+            if (list[li].Score is null && list[li].Summary.FirstOrDefault()?.StartsWith("On leave") == true) continue;
+            var rs = await work.ScoreAsync(list[li].Id, f, t, rules, ct);
+            if (rs.Count == 0) continue;
+            var b = Blend(list[li].Score, list[li].Parts, list[li].Indicators, list[li].Summary, rs, true);
+            list[li] = list[li] with { Score = b.Score, Parts = b.Parts, Indicators = b.Ind, Summary = b.Sum };
+        }
         return list;
     }
+    private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+
+    /// <summary>v0.17.32 (agreed 28 Dec 2026): a person's job roles (display, reception, assisting, donor calls) are added to the score:
+    /// each role weighs its share (e.g. 25%), the rest stays for the fleet job; staff without a fleet job are scored on their roles only.</summary>
+    private (int? Score, List<Part> Parts, List<Indicator> Ind, List<string> Sum) Blend(int? baseScore, List<Part> baseParts, List<Indicator> baseInd, List<string> baseSum,
+        List<WorkService.RoleScore> roles, bool baseCounts)
+    {
+        if (roles.Count == 0) return (baseScore, baseParts, baseInd, baseSum);
+        var roleShare = Math.Min(100, roles.Sum(r => r.SharePct));
+        var baseW = baseCounts && baseScore != null ? Math.Max(0, 100 - roleShare) : 0;
+        var parts = new List<Part>();
+        if (baseW > 0) parts.AddRange(baseParts.Select(p => p with { Weight = Math.Max(1, (int)Math.Round(p.Weight * baseW / 100.0)) }));
+        var tot = roles.Sum(r => r.SharePct);
+        foreach (var r in roles)
+        {
+            var rw = (100 - baseW) * r.SharePct / (double)Math.Max(1, tot);
+            var iw = r.Parts.Sum(p => p.Weight);
+            parts.AddRange(r.Parts.Select(p => new Part(p.Key, roles.Count > 1 || baseW > 0 ? $"{r.Role}: {p.Label}" : p.Label, Math.Max(1, (int)Math.Round(rw * p.Weight / Math.Max(1, iw))), p.Points, p.Meaning)));
+        }
+        var ws = parts.Where(p => p.Points != null).Sum(p => p.Weight);
+        int? score = ws > 0 ? (int)Math.Round(parts.Where(p => p.Points != null).Sum(p => p.Points!.Value * p.Weight) / (double)ws) : null;
+        var ind = roles.SelectMany(r => r.Indicators.Select(i => new Indicator(i.Label, i.Value, null, Tone(i.Points), i.Note ?? $"{r.Role} · {r.Days} working days"))).ToList();
+        if (baseW > 0) ind.AddRange(baseInd);
+        var sum = roles.Select(r => r.Score is int sc ? $"{r.Role}: {sc} / 100 over {r.Days} working days." : $"{r.Role}: nothing logged yet - tell Tarahum AI what you did today, or fill the daily form.").ToList();
+        if (baseW > 0) sum.AddRange(baseSum);
+        return (score, parts, ind, sum);
+    }
+
     private static int? Round(double? v) => v is null ? null : (int)Math.Round(Math.Clamp(v.Value, 0, 100));
 
     [HttpGet("fleet/supervisors-performance")]

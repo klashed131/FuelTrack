@@ -241,7 +241,7 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
                 }
             }
             // v0.17.27: late tasks go to the head of supervisors first (3 days / 5 pm), then to the admin (5 days / 7 pm)
-            var head = rules.HeadSupervisorId;
+            var head = rules.HeadNow;   // v0.17.32: whoever acts for the head while he is on leave
             var toHead = t.Kind == "Plan" ? now.Hour >= 17 : overdueDays >= 3;
             var toAdmin = head is null ? toHead : t.Kind == "Plan" ? now.Hour >= 19 : overdueDays >= 5;
             var hs = (t.RemindedStages ?? "").Contains("head!") || stages.Contains("head!");
@@ -295,7 +295,7 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
                         var oldest = older.Min(x => x.Date);
                         var body = $"{older.Sum(x => x.Count)} collected items are still not received at the warehouse (oldest from {oldest:d MMM}). Please finish the receiving list today.";
                         foreach (var id in receivers) audit.Notify(id, null, "Warehouse receiving overdue", body, link);
-                        if (rules.HeadSupervisorId is Guid hd && !receivers.Contains(hd)) audit.Notify(hd, null, "Warehouse receiving overdue", body, link);
+                        if (rules.HeadNow is Guid hd && !receivers.Contains(hd)) audit.Notify(hd, null, "Warehouse receiving overdue", body, link);
                         var late2 = older.Where(x => x.Date <= today.AddDays(-2)).ToList();
                         if (late2.Count > 0) audit.Notify(null, UserRole.Admin, "Warehouse receiving 2+ days late",
                             $"{late2.Sum(x => x.Count)} items collected 2 or more days ago are still not received at the warehouse.", link);
@@ -321,7 +321,7 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
                                $"cost {n.CostAed:N0} AED (fuel {n.FuelAed:N0}, maintenance {n.MaintenanceAed:N0}, papers {n.RenewalsAed:N0}). Open the report for the details and the PDF.";
                     var link = $"#/fleet?t=reports&k=weekly&to={today:yyyy-MM-dd}";
                     audit.Notify(null, UserRole.Admin, "Weekly collections report", body, link);
-                    if (rules.HeadSupervisorId is Guid hd) audit.Notify(hd, null, "Weekly collections report", body, link);
+                    if (rules.HeadNow is Guid hd) audit.Notify(hd, null, "Weekly collections report", body, link);
                     db.AppSettings.Add(new AppSetting { Key = wkey, Value = DateTime.UtcNow.ToString("o") });
                     await db.SaveChangesAsync(ct);
                 }
@@ -329,7 +329,7 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
             }
         }
         // v0.17.27 (agreed 28 Dec 2026): Thursday afternoon summary for the head of supervisors, to arrange the work with the team by Monday
-        if (rules.HeadSupervisorId is Guid headId && now.DayOfWeek == DayOfWeek.Thursday && now.Hour >= 14)
+        if (rules.HeadNow is Guid headId && now.DayOfWeek == DayOfWeek.Thursday && now.Hour >= 14)
         {
             var key = "Head.Weekly." + today.ToString("yyyy-MM-dd");
             if (!await db.AppSettings.AnyAsync(x => x.Key == key, ct))

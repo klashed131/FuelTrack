@@ -886,7 +886,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (!IsOffice(me)) return Forbid();
         var d = ParseDate(r.Date);
         if (d is null || string.IsNullOrWhiteSpace(r.DonorName)) return BadRequest(new { message = "Date and donor name are needed." });
-        var job = new FleetJob();
+        var job = new FleetJob { CreatedById = me.Id };   // v0.17.32: counts as a donor call accepted by him
         Apply(job, r, d.Value);
         await fleet.ApplyPinAsync(job, ct);
         await LinkToRunningDayAsync(job, ct);
@@ -1071,7 +1071,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             var existing = await db.FleetJobs.FirstOrDefaultAsync(j => j.Date == d && j.DriverId == drv && j.DonorName == donor && j.Status == FleetJobStatus.Pending, ct);
             if (existing is null && drv is Guid nd) newFor[nd] = newFor.GetValueOrDefault(nd) + 1;
             if (existing is not null) { Apply(existing, req, d); existing.UpdatedUtc = DateTime.UtcNow; updated++; continue; }
-            var job = new FleetJob();
+            var job = new FleetJob { CreatedById = User.UserId() };
             Apply(job, req, d);
             await fleet.ApplyPinAsync(job, ct);
             await LinkToRunningDayAsync(job, ct);

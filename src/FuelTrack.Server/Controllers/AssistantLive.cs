@@ -146,6 +146,7 @@ public partial class AssistantController
             try
             {
                 var facts = await ContextAsync(false, cts.Token);
+                if (await new WorkService(db).AiFactsAsync(me.Id, cts.Token) is string wf) facts += "\n" + wf + "\nUse log_work to save what they tell you they did today.";   // v0.17.32
                 var page = await PageContextAsync(tk.Page, tk.Record, cts.Token);
                 var text = "BACKGROUND FACTS for this call (do not read them out; use them to answer):\n" + facts + (page is null ? "" : "\nTHE SCREEN THE PERSON HAS OPEN: " + page);
                 await ToGemini(new JsonObject { ["clientContent"] = new JsonObject { ["turns"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = text }) }), ["turnComplete"] = false } }.ToJsonString());
@@ -229,6 +230,8 @@ public partial class AssistantController
             open_screen: puts a button on the call screen to open that part of the app.
             Google Search is available for news, prices, weather and general questions - use it whenever the answer depends on today's facts.
             You can also translate, explain, write messages, summarise, brainstorm and chat about anything, like a smart friend - and stay useful for their work.
+            log_work saves what they did today (calls taken - accepted and rejected -, beneficiaries served, checks done, area ready) using the keys in MY DAILY WORK; confirm in a few words.
+            save_reminder keeps a reminder ("remind me at 4 to call Fatima") or a note; at = local Dubai time yyyy-MM-ddTHH:mm, or empty for a note.
             draft_notification puts a message draft on the screen; it is sent ONLY when they tap Send on the screen - say so. {(anyone ? "They may message anyone." : "They may message only their own manager.")}
             You cannot change, approve, delete or pay anything; for that, tell them which screen to open.
             """;
@@ -267,6 +270,31 @@ public partial class AssistantController
                     ["name"] = "think_deeper",
                     ["description"] = "For hard questions about this person's data, rules of the system, calculations, comparisons, advice or anything that needs careful reasoning: asks Tarahum AI's deep model and returns its answer for you to say in short spoken words.",
                     ["parameters"] = new JsonObject { ["type"] = "OBJECT", ["properties"] = new JsonObject { ["question"] = new JsonObject { ["type"] = "STRING", ["description"] = "the full question, in English" } }, ["required"] = new JsonArray("question") },
+                },
+                new JsonObject
+                {
+                    ["name"] = "log_work",
+                    ["description"] = "Save figures of the person's work today (or another recent day), using the keys of MY DAILY WORK. Check keys: 1 = done.",
+                    ["parameters"] = new JsonObject
+                    {
+                        ["type"] = "OBJECT",
+                        ["properties"] = new JsonObject
+                        {
+                            ["date"] = new JsonObject { ["type"] = "STRING", ["description"] = "yyyy-MM-dd, empty for today" },
+                            ["values"] = new JsonObject { ["type"] = "ARRAY", ["items"] = new JsonObject { ["type"] = "OBJECT", ["properties"] = new JsonObject {
+                                ["key"] = new JsonObject { ["type"] = "STRING" }, ["value"] = new JsonObject { ["type"] = "NUMBER" } }, ["required"] = new JsonArray("key", "value") } },
+                            ["note"] = new JsonObject { ["type"] = "STRING" },
+                        },
+                        ["required"] = new JsonArray("values"),
+                    },
+                },
+                new JsonObject
+                {
+                    ["name"] = "save_reminder",
+                    ["description"] = "Save a reminder (sent as a notification at that time) or a note.",
+                    ["parameters"] = new JsonObject { ["type"] = "OBJECT", ["properties"] = new JsonObject {
+                        ["text"] = new JsonObject { ["type"] = "STRING" }, ["at"] = new JsonObject { ["type"] = "STRING", ["description"] = "local Dubai time yyyy-MM-ddTHH:mm, empty for a note" } },
+                        ["required"] = new JsonArray("text") },
                 },
                 new JsonObject
                 {
@@ -336,6 +364,25 @@ public partial class AssistantController
                 var facts = await ContextAsync(false, ct);
                 var x = await ai.ChatAsync(facts, new List<AiService.ChatTurn>(), q + "\n(Answer in plain short sentences that can be spoken; no tables.)", false, Screens, ct, null, AssistantReports.Kinds, CanNotifyAnyone(me));
                 return (new JsonObject { ["result"] = x?.Answer ?? "No answer right now." }, null);
+            }
+            if (name == "log_work")
+            {
+                var vals = new Dictionary<string, decimal>();
+                foreach (var x in (a["values"] as JsonArray) ?? new JsonArray())
+                    if (x?["key"]?.ToString() is string k && decimal.TryParse(x["value"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var v)) vals[k] = v;
+                var w = new WorkService(db);
+                var d = DateOnly.TryParse(S("date"), out var wd) && wd <= WorkService.Today() && wd >= WorkService.Today().AddDays(-7) ? wd : WorkService.Today();
+                var n = await w.SaveAsync(me.Id, d, vals, S("note"), "ai", me.Id, ct);
+                var keys = string.Join(", ", (await w.DayAsync(me.Id, d, ct)).Select(k => k.Key));
+                return (new JsonObject { ["result"] = n > 0 ? $"Saved {n} figure(s) for {d:d MMM}." : $"Nothing saved: use these keys: {keys}" }, n > 0 ? new JsonObject { ["work"] = new JsonObject { ["date"] = d.ToString("yyyy-MM-dd"), ["saved"] = n } } : null);
+            }
+            if (name == "save_reminder")
+            {
+                DateTime? at = DateTime.TryParse(S("at"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var local) ? DateTime.SpecifyKind(local.AddHours(-4), DateTimeKind.Utc) : null;
+                if (at < DateTime.UtcNow) at = DateTime.UtcNow.AddMinutes(1);
+                db.WorkNotes.Add(new WorkNote { EmployeeId = me.Id, Text = S("text") ?? "Reminder", RemindUtc = at });
+                await db.SaveChangesAsync(ct);
+                return (new JsonObject { ["result"] = at is null ? "Note saved." : $"Reminder set for {at.Value.AddHours(4):HH:mm, d MMM}." }, null);
             }
             if (name == "draft_notification")
             {

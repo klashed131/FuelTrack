@@ -955,6 +955,8 @@ public class FleetJob : Entity
     public string? SiteNote { get; set; }
     public double? ExpectedLoadMin { get; set; }    // the whole visit: items + taking apart + the place
     public int EffortTries { get; set; }
+    /// <summary>v0.17.32: who added the donor (a call taken and accepted counts for him).</summary>
+    public Guid? CreatedById { get; set; }
     public DateOnly Date { get; set; }
     public Guid? DriverId { get; set; }
     public Guid? VehicleId { get; set; }
@@ -1178,4 +1180,59 @@ public class SupervisorTask : Entity
     public string? DoneNote { get; set; }
     public string? RemindedStages { get; set; }     // e.g. "30,7,1,od:2026-12-27"
     public DateTime? EscalatedUtc { get; set; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// v0.17.32 (agreed with Faraz Moula, 28 Dec 2026): job roles beyond the fleet (clothes and furniture display, reception eligibility
+// check, assisting staff, donor calls), each with its own duties and KPI weights. Employees are given one or more roles (with a
+// share of their score, and dates for a daily help assignment); what they did each day is in the work log, written by Tarahum AI
+// when they tell it, by the quick daily form, or counted by the system.
+
+/// <summary>A job role and its KPIs (KpisJson: [{key, label, labelAr, kind: count|check|rating|auto, target, weight, hint}]).</summary>
+public class JobRole : Entity
+{
+    public string Name { get; set; } = "";
+    public string? NameAr { get; set; }
+    public string? Description { get; set; }
+    public string KpisJson { get; set; } = "[]";
+    public bool IsActive { get; set; } = true;
+    public int SortOrder { get; set; }
+}
+
+/// <summary>An employee in a job role: SharePct of their score; From/To limit the days (a one-day help assignment has From = To).</summary>
+public class JobAssignment : Entity
+{
+    public Guid EmployeeId { get; set; }
+    public Guid JobRoleId { get; set; }
+    public int SharePct { get; set; } = 100;
+    public DateOnly? From { get; set; }
+    public DateOnly? To { get; set; }
+    public string? Note { get; set; }
+    public Guid? ById { get; set; }
+}
+
+/// <summary>One figure of one day's work (e.g. beneficiaries = 23, area_ready = 1, rating = 4). Source: ai | form | auto | rating.</summary>
+public class WorkLog : Entity
+{
+    public Guid EmployeeId { get; set; }
+    public DateOnly Date { get; set; }
+    public Guid? JobRoleId { get; set; }
+    public string Key { get; set; } = "";
+    public decimal Value { get; set; }
+    public string? Note { get; set; }
+    public string Source { get; set; } = "form";
+    public Guid? ById { get; set; }
+}
+
+/// <summary>v0.17.32: a reminder asked of Tarahum AI ("remind me at 4 pm to call the donor"), or a note kept on a donor or vehicle.</summary>
+public class WorkNote : Entity
+{
+    public Guid EmployeeId { get; set; }
+    public string Text { get; set; } = "";
+    public DateTime? RemindUtc { get; set; }
+    public DateTime? SentUtc { get; set; }
+    public string? OnKind { get; set; }      // donor | vehicle | null
+    public string? OnId { get; set; }        // donor job id / vehicle id
+    public string? OnName { get; set; }
+    public bool Done { get; set; }
 }

@@ -15,6 +15,8 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 't.dart';
 import '../api.dart';
@@ -39,7 +41,17 @@ class _Msg {
   final bool voice;
   int? sent;
   bool readNote = false;
+  // v0.17.32: what Tarahum AI saved or made from this answer
+  Map<String, dynamic>? work, reminder, donors, file;
+  List<_AiFile> files = const [];
+  String? done;
   _Msg(this.me, this.text, {this.screens = const [], this.table, this.notify, this.voice = false});
+}
+
+/// v0.17.32: a photo or PDF sent to Tarahum AI (vehicle papers, a bill, a fine, the ENOC statement, a donor list)
+class _AiFile {
+  final String path, name, mime;
+  _AiFile(this.path, this.name, this.mime);
 }
 
 /// A chat with Tarahum AI about the app, the person's work and Tarahum.
@@ -58,6 +70,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
   final _box = TextEditingController();
   final _scroll = ScrollController();
   bool _busy = false;
+  List<_AiFile> _files = [];
   bool _listening = false;
   bool _introduced = false;
   List<String> _starters = const [];
@@ -112,7 +125,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
 
   Future<void> _ask(String q, {bool voice = false, String? lang}) async {
     q = q.trim();
-    if (q.isEmpty || _busy) return;
+    if ((q.isEmpty && _files.isEmpty) || _busy) return;
     // v0.17.20: "read me the report / read it" reads the last answer and its table aloud instead of asking again
     final last = _msgs.reversed.where((m) => !m.me && !m.readNote).firstOrNull;
     if (last != null && _readRe.hasMatch(q)) {
@@ -126,15 +139,19 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     }
     final first = _msgs.isEmpty;
     final history = [for (final m in _msgs) {'role': m.me ? 'me' : 'ai', 'text': m.text}];
-    setState(() { _msgs.add(_Msg(true, q, voice: voice)); _busy = true; _follow = []; _box.clear(); });
+    final files = _files; _files = [];
+    setState(() { _msgs.add(_Msg(true, q.isEmpty ? '📎 ${files.map((f) => f.name).join(', ')}' : q, voice: voice)); _busy = true; _follow = []; _box.clear(); });
     _down();
     _Msg ans;
     try {
-      final r = await Api.post('/api/assistant/chat', {'question': q, 'history': history, 'lang': AppLang.isAr ? 'ar' : 'en', 'page': widget.page ?? 'app'});
+      final enc = [for (final f in files) {'name': f.name, 'mime': f.mime, 'data': base64Encode(await File(f.path).readAsBytes())}];
+      final r = await Api.post('/api/assistant/chat', {'question': q, 'history': history, 'lang': AppLang.isAr ? 'ar' : 'en', 'page': widget.page ?? 'app', 'files': enc});
+      Map<String, dynamic>? mp(String k) => r[k] is Map ? Map<String, dynamic>.from(r[k]) : null;
       ans = _Msg(false, '${r['answer']}'.replaceAll('**', ''),
           screens: ((r['screens'] as List?) ?? const []).map((e) => '$e').where(_screens.containsKey).toList(),
           table: r['table'] is Map ? Map<String, dynamic>.from(r['table']) : null,
-          notify: r['notify'] is Map ? Map<String, dynamic>.from(r['notify']) : null);
+          notify: r['notify'] is Map ? Map<String, dynamic>.from(r['notify']) : null)
+        ..work = mp('work')..reminder = mp('reminder')..donors = mp('donors')..file = mp('file')..files = files;
       _follow = ((r['followUps'] as List?) ?? const []).map((e) => '$e').toList();
     } catch (e) {
       ans = _Msg(false, '${tr('Tarahum AI could not answer right now.')} $e');
@@ -448,6 +465,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
       ]),
       if (m.table != null) _tableW(m.table!),
       if (m.notify != null) _notifyW(m),
+      if (m.work != null || m.reminder != null || m.donors != null || (m.file != null && m.file!['canFile'] == true && m.file!['kind'] != 'other')) _actW(m),
       if (m.screens.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Wrap(spacing: 6, runSpacing: 6, children: [
         for (final k in m.screens)
           ActionChip(avatar: Icon(_screens[k]!.$2, size: 16, color: Brand.ok), label: Text('${tr(_screens[k]!.$1)} →'),
@@ -541,6 +559,79 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     } catch (e) {
       if (mounted) snack(context, '${tr('Could not make the file')}: $e', error: true);
     }
+  }
+
+  // v0.17.32: the day's work and reminders are saved already; a donor list and a document wait for one tap
+  Widget _actW(_Msg m) {
+    Widget box(List<Widget> c) => Container(margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: const Color(0xFFF5F7FF), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE0E7FF))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: c));
+    if (m.done != null) return box([Text('✅ ${m.done}', style: const TextStyle(fontWeight: FontWeight.w700))]);
+    if (m.work != null) {
+      final ks = ((m.work!['kpis'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e)).toList();
+      return box([Text('✅ ${tr('Saved to your daily work')}', style: const TextStyle(fontWeight: FontWeight.w800)),
+        for (final k in ks) Text('• ${AppLang.isAr && k['labelAr'] != null ? k['labelAr'] : k['label']}: ${k['kind'] == 'check' ? ((k['value'] ?? 0) > 0 ? '✓' : '—') : (k['value'] ?? 0)}')]);
+    }
+    if (m.reminder != null) {
+      final at = DateTime.tryParse('${m.reminder!['remindUtc'] ?? ''}')?.toLocal();
+      return box([Text(at != null ? '⏰ ${tr('Reminder set')} · ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}' : '📝 ${tr('Note saved')}', style: const TextStyle(fontWeight: FontWeight.w800)),
+        Text('${m.reminder!['text']}')]);
+    }
+    if (m.donors != null) {
+      final d = m.donors!; final list = ((d['list'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e)).toList();
+      return box([Text('📋 ${tr('Donor list')} · ${list.length} · ${d['date']}${d['driverName'] != null ? ' · ${d['driverName']}' : ''}', style: const TextStyle(fontWeight: FontWeight.w800)),
+        for (final x in list.take(12)) Text('• ${x['name']}${(x['address'] ?? '') != '' ? ' – ${x['address']}' : ''}${(x['phone'] ?? '') != '' ? ' · ${x['phone']}' : ''}', style: const TextStyle(fontSize: 13)),
+        if (list.length > 12) Text('+${list.length - 12}', style: const TextStyle(color: Brand.ink2)),
+        const SizedBox(height: 8),
+        FilledButton.icon(icon: const Icon(Icons.playlist_add), label: Text('${tr('Add the donors')} (${list.length})'), onPressed: () async {
+          var n = 0;
+          for (final (i, x) in list.indexed) {
+            try { await Api.post('/api/fleet/jobs', {'date': d['date'], 'driverId': d['driverId'], 'donorName': x['name'], 'donorPhone': x['phone'], 'address': x['address'], 'mapLink': x['mapLink'], 'items': x['items'], 'notes': x['notes'], 'sequence': i + 1}); n++; }
+            catch (e) { if (mounted) snack(context, '${x['name']}: $e'); }
+          }
+          setState(() => m.done = '$n ${tr('donors added for')} ${d['date']}');
+        })]);
+    }
+    final f = m.file!;
+    final kind = '${f['kind']}';
+    final papers = kind == 'registration' || kind == 'insurance';
+    return box([
+      Text('🗂️ ${tr(const {'registration': 'Registration card (mulkiya)', 'insurance': 'Insurance', 'bill': 'Workshop / fuel bill', 'fine': 'Fine or Salik', 'enoc': 'ENOC VIP statement'}[kind] ?? 'Document')}${f['plate'] != null ? ' · ${f['plate']}' : ''}',
+          style: const TextStyle(fontWeight: FontWeight.w800)),
+      if (f['summary'] != null) Text('${f['summary']}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+      if (papers && f['vehicleId'] == null) Text(tr('The vehicle was not found: file it from Vehicle care > the vehicle > Papers.'), style: const TextStyle(color: Brand.warn, fontSize: 13)),
+      const SizedBox(height: 8),
+      if (!papers || f['vehicleId'] != null) FilledButton.icon(icon: const Icon(Icons.drive_folder_upload_outlined),
+        label: Text(tr(papers ? 'File it to the vehicle papers' : kind == 'bill' ? 'File the bill' : kind == 'fine' ? 'Add the fine' : 'Upload the statement')),
+        onPressed: () async {
+          try {
+            final path = m.files.first.path;
+            if (papers) { await Api.multipart('/api/care/vehicles/${f['vehicleId']}/papers', {'kind': kind == 'registration' ? 'Registration' : 'Insurance'}, path, field: 'files'); }
+            else if (kind == 'bill') { await Api.multipart('/api/care/bills', {}, path, field: 'files'); }
+            else if (kind == 'fine') { await Api.multipart('/api/fleet/fines/read', {}, path, field: 'files'); }
+            else { await Api.multipart('/api/fleet/vip-statement', {}, path, field: 'file'); }
+            setState(() => m.done = tr('Filed – Tarahum AI fills the details'));
+          } catch (e) { if (mounted) snack(context, '$e'); }
+        }),
+    ]);
+  }
+
+  Future<void> _attach() async {
+    final how = await showModalBottomSheet<String>(context: context, builder: (c) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      ListTile(leading: const Icon(Icons.photo_camera_outlined), title: Text(tr('Take a photo')), onTap: () => Navigator.pop(c, 'cam')),
+      ListTile(leading: const Icon(Icons.photo_library_outlined), title: Text(tr('Photo or screenshot')), onTap: () => Navigator.pop(c, 'gal')),
+      ListTile(leading: const Icon(Icons.picture_as_pdf_outlined), title: Text(tr('PDF file')), onTap: () => Navigator.pop(c, 'pdf')),
+    ])));
+    if (how == null) return;
+    final add = <_AiFile>[];
+    if (how == 'pdf') {
+      final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+      final p = r?.files.single.path; if (p != null) add.add(_AiFile(p, r!.files.single.name, 'application/pdf'));
+    } else {
+      final x = await ImagePicker().pickImage(source: how == 'cam' ? ImageSource.camera : ImageSource.gallery, maxWidth: 2200, imageQuality: 85);
+      if (x != null) add.add(_AiFile(x.path, x.name, 'image/jpeg'));
+    }
+    if (add.isNotEmpty) setState(() => _files = [..._files, ...add].take(3).toList());
   }
 
   Widget _notifyW(_Msg m) {
@@ -677,6 +768,10 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
           decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Color(0xFFEEF2F7)))),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (_files.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 6), child: Wrap(spacing: 6, children: [
+              for (final f in _files) InputChip(avatar: Icon(f.mime == 'application/pdf' ? Icons.picture_as_pdf_outlined : Icons.image_outlined, size: 16),
+                  label: Text(f.name.length > 22 ? '${f.name.substring(0, 22)}…' : f.name), onDeleted: () => setState(() => _files = _files.where((x) => x != f).toList())),
+            ])),
             Row(children: [
               GestureDetector(
                 onTap: _live,
@@ -693,7 +788,8 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
                   child: Icon(_listening ? Icons.stop_rounded : Icons.mic_none_rounded, color: _listening ? Colors.white : const Color(0xFF4338CA)),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
+              IconButton(tooltip: tr('Attach a photo or PDF'), onPressed: _busy ? null : _attach, icon: const Icon(Icons.attach_file_rounded, color: Color(0xFF4338CA))),
               Expanded(child: TextField(controller: _box, minLines: 1, maxLines: 4, textInputAction: TextInputAction.send, onSubmitted: (v) => _ask(v),
                   decoration: InputDecoration(
                     hintText: _listening ? '${tr('Listening… tap ■ to stop')}  0:${secs.toString().padLeft(2, '0')}' : tr('Type or speak your question…'),

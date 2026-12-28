@@ -77,7 +77,9 @@ public class AuthController(AppDbContext db, IPasswordHasher<Employee> hasher, A
     public async Task<ActionResult<MeDto>> Me()
     {
         var e = await db.Employees.AsNoTracking().FirstAsync(x => x.Id == User.UserId());
-        return new MeDto(e.Id, e.EmployeeNo, e.FullName, e.Role, e.Department, e.MustChangePassword, e.IsDriver, e.IsSuperUser || e.Role == UserRole.Developer, e.LocationConsentUtc, e.FleetRole, e.IsVehicleInspector);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));   // v0.17.32: in a job role today (My daily work)
+        var roles = await db.JobAssignments.AsNoTracking().AnyAsync(a => a.EmployeeId == e.Id && (a.From == null || a.From <= today) && (a.To == null || a.To >= today));
+        return new MeDto(e.Id, e.EmployeeNo, e.FullName, e.Role, e.Department, e.MustChangePassword, e.IsDriver, e.IsSuperUser || e.Role == UserRole.Developer, e.LocationConsentUtc, e.FleetRole, e.IsVehicleInspector, roles);
     }
 
     public const int MaxFailedLogins = 5, LockMinutes = 15;

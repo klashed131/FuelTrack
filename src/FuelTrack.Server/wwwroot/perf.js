@@ -163,8 +163,8 @@ function openTarahumAi(ask) {
         <div class="tai-hb"><button class="tai-ib" id="taiSet" title="${esc(tr('Voice'))}">${TAI_ICON.set}</button><button class="tai-ib" id="taiNew" title="${esc(tr('New chat'))}">${TAI_ICON.neu}</button><button class="tai-ib" id="taiMin" title="${esc(tr('Minimize'))}">${TAI_ICON.min}</button><button class="tai-ib" id="taiMax" title="${esc(tr('Maximize'))}">${TAI_ICON.max}</button><button class="tai-ib" id="taiX" aria-label="Close">${TAI_ICON.x}</button></div></div>
       <div class="tai-set" id="taiSetBox" hidden></div>
       <div class="tai-msgs" id="taiMsgs"></div>
-      <form class="tai-in" id="taiForm"><button type="button" class="tai-mic live" id="taiLive2" title="${esc(tr('Live voice call'))}">${TAI_ICON.live}</button><button type="button" class="tai-mic" id="taiMic" title="${esc(tr('Speak'))}">${TAI_ICON.mic}</button>
-        <textarea id="taiQ" rows="1" placeholder="${esc(tr('Type or speak your question…'))}"></textarea><button class="tai-send" type="submit" title="${esc(tr('Send'))}">${TAI_ICON.send}</button></form>
+      <form class="tai-in" id="taiForm"><button type="button" class="tai-mic live" id="taiLive2" title="${esc(tr('Live voice call'))}">${TAI_ICON.live}</button><button type="button" class="tai-mic" id="taiMic" title="${esc(tr('Speak'))}">${TAI_ICON.mic}</button><button type="button" class="tai-mic" id="taiAtt" title="${esc(tr('Attach a photo or PDF'))}" aria-label="${esc(tr('Attach a photo or PDF'))}">📎</button><input type="file" id="taiFile" accept="image/*,application/pdf" multiple hidden>
+        <div class="tai-files" id="taiFiles" hidden></div><textarea id="taiQ" rows="1" placeholder="${esc(tr('Type or speak your question…'))}"></textarea><button class="tai-send" type="submit" title="${esc(tr('Send'))}">${TAI_ICON.send}</button></form>
       <div class="tai-foot">${tr('Tarahum Logistics · developed by Faraz Moula')}</div>`;
     document.body.appendChild(p);
     $('#taiX').onclick = () => { p.classList.remove('open'); aiStopSpeak(); setTimeout(aiBubbles, 400); };
@@ -182,7 +182,12 @@ function openTarahumAi(ask) {
     const q = $('#taiQ');
     q.oninput = () => { q.style.height = 'auto'; q.style.height = Math.min(120, q.scrollHeight) + 'px'; };
     q.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#taiForm').requestSubmit(); } };
-    $('#taiForm').onsubmit = (e) => { e.preventDefault(); const t = q.value.trim(); if (t) { q.value = ''; q.style.height = ''; sendAi(t); } };
+    $('#taiForm').onsubmit = (e) => { e.preventDefault(); const t = q.value.trim(); if (t || AI_CHAT.files?.length) { q.value = ''; q.style.height = ''; sendAi(t); } };
+    // v0.17.32: photos and PDFs (vehicle papers, bills, fines, ENOC statement, a donor list) - also pasted screenshots
+    const addFiles = (list) => { AI_CHAT.files = [...(AI_CHAT.files || []), ...[...list].filter((f) => /^image\/|pdf$/.test(f.type) && f.size < 12e6)].slice(0, 3); aiFilesDraw(); };
+    $('#taiAtt').onclick = () => $('#taiFile').click();
+    $('#taiFile').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+    q.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } });
   }
   // questions for the page on screen, plus one general one
   const page = aiPage(), key = page.split('&')[0];
@@ -206,6 +211,7 @@ function drawAi(busy = false) {
       ${m.role === 'ai' && m.text ? `<div class="tai-tools"><button class="tai-tb" data-say="${i}" title="${esc(tr('Listen'))}">${TAI_ICON.say}</button><button class="tai-tb" data-copy="${i}" title="${esc(tr('Copy'))}">${TAI_ICON.copy}</button></div>` : ''}
       ${m.table ? aiTableHtml(m.table, i) : ''}
       ${m.notify ? aiNotifyHtml(m.notify, i) : ''}
+      ${m.work ? aiWorkHtml(m.work) : ''}${m.reminder ? aiReminderHtml(m.reminder) : ''}${m.donors ? aiDonorsHtml(m.donors, i) : ''}${m.file ? aiFileHtml(m.file, i) : ''}
       ${m.screens?.length ? `<div class="tai-acts">${m.screens.filter((s) => AI_SCREENS[s]).map((s) => `<a class="tai-go" href="${AI_SCREENS[s][0]}">${esc(tr(AI_SCREENS[s][1]))} →</a>`).join('')}</div>` : ''}
       ${m.followUps?.length && i === AI_CHAT.history.length - 1 ? `<div class="tai-acts">${m.followUps.map((f) => `<button class="tai-chip" dir="auto" data-q="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}</div></div>`).join('')
     + (busy ? `<div class="tai-m ai in">${taiLogo('sm busy')}<div class="tai-mc"><div class="tai-b tai-typing"><span class="tai-dots"><i></i><i></i><i></i></span> <span class="small muted">${esc(busy === 'voice' ? tr('Listening to your voice…') : tr('Thinking…'))}</span></div></div></div>` : '');
@@ -216,6 +222,11 @@ function drawAi(busy = false) {
   $$('[data-tsort]', box).forEach((th) => th.onclick = () => { const m = AI_CHAT.history[+th.dataset.m]; const c = +th.dataset.tsort; m.sort = { c, d: m.sort?.c === c ? !m.sort.d : true }; drawAi(); });
   $$('[data-texp]', box).forEach((ph) => { const m = AI_CHAT.history[+ph.dataset.texp]; exportButtons(ph, async () => aiTableModel(m.table)); });
   $$('[data-nsend]', box).forEach((b) => b.onclick = () => aiSendNotify(+b.dataset.nsend, b));
+  $$('[data-dpick]', box).forEach((c) => c.onchange = () => { const [i, k] = c.dataset.dpick.split(':').map(Number); AI_CHAT.history[i].donors.pick[k] = c.checked; });
+  $$('[data-dadd]', box).forEach((b) => b.onclick = () => aiAddDonors(+b.dataset.dadd, b));
+  $$('[data-ffile]', box).forEach((b) => b.onclick = () => aiFileIt(+b.dataset.ffile, b));
+  const vs = $$('select[id^="ffVeh"]', box);
+  if (vs.length) (AI_CHAT.vehs ||= api('/api/care/vehicles').then((r) => (r.vehicles || r || []))).then((list) => vs.forEach((sel) => { if (sel.options.length < 2) sel.innerHTML += list.map((v) => `<option value="${v.id}">${esc(v.plate)} · ${esc(v.name || '')}</option>`).join(''); })).catch(() => { });
   $$('[data-nrm]', box).forEach((b) => b.onclick = () => { const [i, k] = b.dataset.nrm.split(':').map(Number); AI_CHAT.history[i].notify.to.splice(k, 1); drawAi(); });
   box.scrollTop = box.scrollHeight;
 }
@@ -258,6 +269,72 @@ async function aiSendNotify(i, btn) {
   try { const r = await api('/api/assistant/notify', { method: 'POST', body: { to: n.to.map((x) => x.id), title: n.title, text: n.text } }); n.sent = r.sent; drawAi(); }
   catch (e) { toast(e.message, 'err'); btn.disabled = false; btn.textContent = tr('Send'); }
 }
+// ---- v0.17.32 (agreed 28 Dec 2026): Tarahum AI saves the day's work, reminders and notes, makes donor lists and files documents
+function aiFilesDraw() {
+  const el = $('#taiFiles'); if (!el) return;
+  const fs = AI_CHAT.files || [];
+  el.hidden = !fs.length;
+  el.innerHTML = fs.map((f, k) => `<span class="tai-fchip">${/pdf$/.test(f.type) ? '📄' : '🖼️'} ${esc(f.name.slice(0, 28))}<button type="button" data-frm="${k}" aria-label="${esc(tr('Remove'))}">×</button></span>`).join('');
+  $$('[data-frm]', el).forEach((b) => b.onclick = () => { AI_CHAT.files.splice(+b.dataset.frm, 1); aiFilesDraw(); });
+}
+function aiWorkHtml(w) {
+  const v = (k) => k.kind === 'check' ? (k.value > 0 ? '✓' : '—') : (k.value ?? 0);
+  return `<div class="tai-rep in"><b>✅ ${tr('Saved to your daily work')}</b> <span class="small muted">${fmtDate(w.date + 'T08:00:00Z')}</span>
+    <ul class="small" style="margin:6px 0 4px 18px">${(w.kpis || []).map((k) => `<li>${esc(LANG === 'ar' && k.labelAr ? k.labelAr : k.label)}: <b>${v(k)}</b></li>`).join('')}</ul>
+    <a class="tai-go" href="#/me?work=${w.date}">${tr('Open the daily form')} →</a></div>`;
+}
+function aiReminderHtml(r) {
+  return `<div class="tai-rep in"><b>${r.remindUtc ? '⏰ ' + tr('Reminder set') : '📝 ' + tr('Note saved')}</b>${r.remindUtc ? ` · ${fmtDT(r.remindUtc)}` : ''}<div class="small">${esc(r.text)}${r.onName ? ` · <b>${esc(r.onName)}</b>` : ''}</div></div>`;
+}
+function aiDonorsHtml(d, i) {
+  if (d.added) return `<div class="tai-rep in"><b>✅ ${d.added} ${tr('donors added for')} ${fmtDate(d.date + 'T08:00:00Z')}</b> <a class="tai-go" href="#/fleet?t=donors&date=${d.date}">${tr('Open donors')} →</a></div>`;
+  return `<div class="tai-rep in"><b>📋 ${tr('Donor list')}</b> · ${d.list.length} ${tr('donors')}
+    <div class="row" style="gap:6px;margin:6px 0;flex-wrap:wrap"><label class="small">${tr('Date')} <input type="date" id="dnDate${i}" value="${d.date}"></label>
+      <span class="small">${tr('Driver')}: <b>${esc(d.driverName || d.asked || tr('not given yet'))}</b></span></div>
+    <div class="tai-rep-t"><table><thead><tr><th></th><th>${tr('Donor')}</th><th>${tr('Phone')}</th><th>${tr('Area')}</th><th>${tr('Items')}</th></tr></thead><tbody>
+    ${d.list.map((x, k) => `<tr><td><input type="checkbox" data-dpick="${i}:${k}" ${d.pick[k] ? 'checked' : ''} style="width:auto"></td><td>${esc(x.name)}${x.mapLink ? ' 📍' : ''}</td><td>${esc(x.phone || '')}</td><td>${esc(x.address || '')}</td><td class="small">${esc(x.items || '')}</td></tr>`).join('')}</tbody></table></div>
+    <div class="row" style="justify-content:flex-end;margin-top:6px"><button class="sm primary" data-dadd="${i}">${tr('Add the ticked donors')}</button></div></div>`;
+}
+async function aiAddDonors(i, btn) {
+  const d = AI_CHAT.history[i].donors;
+  d.date = $(`#dnDate${i}`)?.value || d.date;
+  const list = d.list.filter((_, k) => d.pick[k]);
+  if (!list.length) return toast(tr('Tick at least one donor.'), 'err');
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+  let n = 0;
+  for (const [k, x] of list.entries()) {
+    try { await api('/api/fleet/jobs', { method: 'POST', body: { date: d.date, driverId: d.driverId || null, donorName: x.name, donorPhone: x.phone, address: x.address, mapLink: x.mapLink, items: x.items, notes: x.notes, sequence: k + 1 } }); n++; }
+    catch (e) { toast(`${x.name}: ${e.message}`, 'err'); }
+  }
+  d.added = n; drawAi();
+}
+const AI_FILE_KIND = { registration: 'Registration card (mulkiya)', insurance: 'Insurance', bill: 'Workshop / fuel bill', fine: 'Fine or Salik', enoc: 'ENOC VIP statement', other: 'Document' };
+function aiFileHtml(f, i) {
+  if (f.done) return `<div class="tai-rep in"><b>✅ ${esc(f.done)}</b></div>`;
+  if (!f.canFile || f.kind === 'other') return '';
+  const needsCar = ['registration', 'insurance'].includes(f.kind);
+  return `<div class="tai-rep in"><b>🗂️ ${tr(AI_FILE_KIND[f.kind] || 'Document')}</b>${f.plate ? ` · <span class="chip ok">${esc(f.plate)}</span>` : f.plateRead ? ` · <span class="chip warn">${esc(f.plateRead)} – ${tr('vehicle not found')}</span>` : ''}
+    ${f.summary ? `<div class="small muted">${esc(f.summary)}</div>` : ''}
+    ${needsCar && !f.vehicleId ? `<div class="small" style="margin-top:6px">${tr('Choose the vehicle:')} <select id="ffVeh${i}"><option value="">…</option></select></div>` : ''}
+    <div class="row" style="justify-content:flex-end;margin-top:6px"><button class="sm primary" data-ffile="${i}">${tr(needsCar ? 'File it to the vehicle papers' : f.kind === 'bill' ? 'File the bill' : f.kind === 'fine' ? 'Add the fine' : 'Upload the statement')}</button></div></div>`;
+}
+async function aiFileIt(i, btn) {
+  const f = AI_CHAT.history[i].file;
+  const vid = f.vehicleId || $(`#ffVeh${i}`)?.value;
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+  try {
+    const fd = new FormData();
+    if (['registration', 'insurance'].includes(f.kind)) {
+      if (!vid) throw new Error(tr('Choose the vehicle first.'));
+      fd.append('kind', f.kind === 'registration' ? 'Registration' : 'Insurance'); f.blobs.forEach((b) => fd.append('files', b));
+      const r = await api(`/api/care/vehicles/${vid}/papers`, { method: 'POST', form: fd });
+      f.done = `${tr('Filed to the vehicle papers')}${r.filled?.length ? ' · ' + tr('filled') + ': ' + r.filled.map((x) => tr(x)).join(', ') : ''}`;
+    } else if (f.kind === 'bill') { f.blobs.forEach((b) => fd.append('files', b)); const r = await api('/api/care/bills', { method: 'POST', form: fd }); f.done = r.map((x) => `${x.plate || tr('vehicle not found')} · ${x.kind || ''} · ${x.costAed ?? ''} AED`).join('; '); }
+    else if (f.kind === 'fine') { f.blobs.forEach((b) => fd.append('files', b)); const r = await api('/api/fleet/fines/read', { method: 'POST', form: fd }); f.done = `${r.added} ${tr('fines read')}`; }
+    else if (f.kind === 'enoc') { fd.append('file', f.blobs[0]); const r = await api('/api/fleet/vip-statement', { method: 'POST', form: fd }); f.done = r.message || `${r.added} ${tr('fills added')}`; }
+    drawAi();
+  } catch (e) { toast(e.message, 'err'); btn.disabled = false; btn.textContent = tr('Try again'); }
+}
 function fmtAi(t) {
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>').replace(/^[-•] (.*)$/gm, '<li>$1</li>')
     .replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m.replace(/\n/g, '')}</ul>`).replace(/\n/g, '<br>');
@@ -272,14 +349,17 @@ async function sendAi(text, viaVoice = false, voiceLang = null) {
     return;
   }
   const first = !AI_CHAT.history.length;
-  AI_CHAT.history.push({ role: 'me', text, voice: viaVoice, fresh: true });
+  const files = AI_CHAT.files || []; AI_CHAT.files = []; aiFilesDraw();
+  AI_CHAT.history.push({ role: 'me', text: text || (files.length ? '📎 ' + files.map((f) => f.name).join(', ') : ''), voice: viaVoice, fresh: true, fileNames: files.map((f) => f.name) });
   drawAi(true);
   let m;
   try {
+    const enc = await Promise.all(files.map((f) => new Promise((ok, no) => { const rd = new FileReader(); rd.onload = () => ok({ name: f.name, mime: f.type, data: String(rd.result).split(',')[1] }); rd.onerror = no; rd.readAsDataURL(f); })));
     const r = await api('/api/assistant/chat', { method: 'POST', body: { question: text, history: AI_CHAT.history.slice(0, -1).map((m) => ({ role: m.role, text: m.text })),
-      lang: LANG, page: aiPage(), record: aiRecord() } });
+      lang: LANG, page: aiPage(), record: aiRecord(), files: enc } });
     m = { role: 'ai', text: r.answer, followUps: r.followUps, screens: r.screens, table: r.table || null,
-      notify: r.notify ? { ...r.notify, to: [...(r.notify.to || [])] } : null, fresh: true };
+      notify: r.notify ? { ...r.notify, to: [...(r.notify.to || [])] } : null, fresh: true,
+      work: r.work || null, reminder: r.reminder || null, donors: r.donors ? { ...r.donors, pick: r.donors.list.map(() => true) } : null, file: r.file ? { ...r.file, blobs: files } : null };
   } catch (e) { m = { role: 'ai', text: e.message || tr('Tarahum AI is not available right now.'), fresh: true }; }
   // it introduces itself once, at the start of a chat: written for a typed question, spoken for a spoken one
   const intro = first && !AI_CHAT.introduced;

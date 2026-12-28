@@ -69,7 +69,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit) :
         }).Where(g => g.items.Any()).ToList();
         var r = await new Services.SettingsService(db).GetAsync();
         var meId = User.UserId();
-        var canDelete = User.IsAdmin() || meId == r.HeadSupervisorId || meId == r.WarehouseReceiverId || meId == r.WarehouseBackupId;
+        var canDelete = User.IsAdmin() || r.IsHeadNow(meId) || meId == r.WarehouseReceiverId || meId == r.WarehouseBackupId;
         return Ok(new { date = d.ToString("yyyy-MM-dd"), pending, canDelete, groups,
             total = items.Sum(i => i.Count), received = items.Where(i => i.ReceiveStatus == "Received").Sum(i => i.ReceivedCount ?? i.Count),
             open = items.Count(i => i.ReceiveStatus == null), missing = items.Where(i => i.ReceiveStatus == "Missing").Sum(i => i.Count - (i.ReceivedCount ?? 0)),
@@ -108,7 +108,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit) :
         if (!await OfficeAsync(ct)) return Forbid();
         var rules = await new Services.SettingsService(db).GetAsync();
         var meId = User.UserId();
-        if (!(User.IsAdmin() || meId == rules.HeadSupervisorId || meId == rules.WarehouseReceiverId || meId == rules.WarehouseBackupId))
+        if (!(User.IsAdmin() || rules.IsHeadNow(meId) || meId == rules.WarehouseReceiverId || meId == rules.WarehouseBackupId))
             return StatusCode(403, new { message = "Only the warehouse receiver, the head of supervisors or an admin can delete items." });
         if (!string.Equals(r.Confirm?.Trim(), "DELETE", StringComparison.OrdinalIgnoreCase)) return BadRequest(new { message = "Type DELETE to confirm." });
         if (string.IsNullOrWhiteSpace(r.Reason)) return BadRequest(new { message = "Write why the items are deleted." });

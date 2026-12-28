@@ -7,7 +7,7 @@ namespace FuelTrack.Server.Contracts;
 public record LoginRequest(string EmployeeNo, string Password);
 public record RefreshRequest(string RefreshToken);
 public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
-public record MeDto(Guid Id, string EmployeeNo, string FullName, UserRole Role, string? Department, bool MustChangePassword, bool IsDriver, bool IsSuperUser = false, DateTime? LocationConsentUtc = null, FleetRole FleetRole = FleetRole.None, bool IsVehicleInspector = false);
+public record MeDto(Guid Id, string EmployeeNo, string FullName, UserRole Role, string? Department, bool MustChangePassword, bool IsDriver, bool IsSuperUser = false, DateTime? LocationConsentUtc = null, FleetRole FleetRole = FleetRole.None, bool IsVehicleInspector = false, bool HasJobRoles = false);
 
 // ---------- Sync (phone → server) ----------
 public record SyncPush(

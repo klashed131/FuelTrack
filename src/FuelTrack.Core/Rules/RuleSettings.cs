@@ -52,6 +52,16 @@ public record RuleSettings
     /// <summary>v0.17.31 (agreed 28 Dec 2026): who receives the collected items at the warehouse (reminders go to them), and a backup.</summary>
     public Guid? WarehouseReceiverId { get; init; }
     public Guid? WarehouseBackupId { get; init; }
+    /// <summary>v0.17.32 (agreed 28 Dec 2026): someone acting for a person on leave (e.g. Farid for Majid): he gets that person's
+    /// tasks, reminders, team view and KPIs for the dates; the person on leave is not scored for those days.</summary>
+    public List<ActingRow> Acting { get; init; } = new();
+    /// <summary>Who acts for this person on that day (null = nobody).</summary>
+    public Guid? ActingFor(Guid? id, DateOnly day) => id is Guid g ? Acting.FirstOrDefault(a => a.ForId == g && a.From <= day && a.To >= day)?.EmployeeId : null;
+    /// <summary>The head of supervisors today: the person acting for him while he is on leave, otherwise the head.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Guid? HeadNow => ActingFor(HeadSupervisorId, DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4))) ?? HeadSupervisorId;
+    /// <summary>The head and whoever acts for him today (both may see the team).</summary>
+    public bool IsHeadNow(Guid id) => id == HeadNow || id == HeadSupervisorId;
     /// <summary>v0.17.21: a car or van within this distance of the office is "at the office" (metres).</summary>
     public double OfficeRadiusM { get; init; } = 500;
     /// <summary>v0.17.21: the Google Maps link of the office; the server reads the location from it.</summary>
@@ -70,3 +80,6 @@ public record RuleSettings
         /// <summary>Server addresses the app tries in order (office LAN first, then internet).</summary>
     public string[] ServerAddresses { get; init; } = { "http://fueltrack-server.local:5080" };
 }
+
+/// <summary>v0.17.32: EmployeeId acts for ForId (on leave) from From to To (inclusive).</summary>
+public record ActingRow(Guid EmployeeId, Guid ForId, DateOnly From, DateOnly To, string? Note = null);

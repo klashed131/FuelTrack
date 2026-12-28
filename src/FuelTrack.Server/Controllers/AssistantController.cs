@@ -29,18 +29,29 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
     };
 
     public record Turn(string Role, string Text);
-    public record Ask(string Question, List<Turn>? History, string? Lang, string? Page = null, string? Record = null);
+    public record AskFile(string Name, string Mime, string Data);
+    public record Ask(string Question, List<Turn>? History, string? Lang, string? Page = null, string? Record = null, List<AskFile>? Files = null);
 
     [HttpPost("chat")]
     public async Task<IActionResult> Chat(Ask r, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(r.Question) || r.Question.Length > 2000) return BadRequest(new { message = "Type a question (up to 2000 characters)." });
+        // v0.17.32: up to 3 photos or PDFs (documents, donor lists); a pasted list may be long
+        var files = new List<(byte[] Data, string Mime)>();
+        foreach (var f in (r.Files ?? new()).Take(3))
+        {
+            try { var b = Convert.FromBase64String(f.Data); if (b.Length <= 12_000_000 && (f.Mime.StartsWith("image/") || f.Mime == "application/pdf")) files.Add((b, f.Mime)); } catch { }
+        }
+        var question = string.IsNullOrWhiteSpace(r.Question) && files.Count > 0 ? "Read the attached file and tell me what it is." : r.Question ?? "";
+        if (string.IsNullOrWhiteSpace(question) || question.Length > 8000) return BadRequest(new { message = "Type a question (up to 8000 characters)." });
         var ar = r.Lang == "ar";
         var context = await ContextAsync(ar, ct);
+        var work = new WorkService(db);
+        if (await work.AiFactsAsync(User.UserId(), ct) is string wf) context += "\n" + wf;   // fresh, not cached
         var history = (r.History ?? new()).Where(x => !string.IsNullOrWhiteSpace(x.Text)).Select(x => new AiService.ChatTurn(x.Role, x.Text)).ToList();
         var me = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
         var anyone = CanNotifyAnyone(me);
-        var a = await ai.ChatAsync(context, history, r.Question.Trim(), ar, Screens, ct, await PageContextAsync(r.Page, r.Record, ct), AssistantReports.Kinds, anyone);
+        var office = me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
+        var a = await ai.ChatAsync(context, history, question.Trim(), ar, Screens, ct, await PageContextAsync(r.Page, r.Record, ct), AssistantReports.Kinds, anyone, files.ToArray(), office);
         if (a is null) return Ok(new { answer = ar ? "تراحم AI غير متاح الآن. حاول بعد قليل." : "Tarahum AI is not available right now. Please try again in a moment.", followUps = Array.Empty<string>(), screens = Array.Empty<string>() });
         // v0.17.16: the report is made from the real data (only what this person may see); the notification is a draft until Send
         AssistantReports.Table? table = null;
@@ -52,7 +63,61 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
             var to = await RecipientsAsync(me, nq.To, ct);
             draft = new { title = nq.Title, text = nq.Text, to = to.Select(x => new { id = x.Id, name = x.Name }), asked = nq.To };
         }
-        return Ok(new { answer = a.Answer, followUps = a.FollowUps, screens = a.Screens, table, notify = draft });
+        // v0.17.32: the day's work is saved at once; reminders and notes too; a donor list and a document wait for one tap
+        object? workSaved = null, reminder = null, donors = null, file = null;
+        if (a.Work is { } w)
+        {
+            var d = DateOnly.TryParse(w.Date, out var wd) && wd <= WorkService.Today() && wd >= WorkService.Today().AddDays(-7) ? wd : WorkService.Today();
+            var n = await work.SaveAsync(me.Id, d, w.Values, w.Note, "ai", me.Id, ct);
+            if (n > 0) workSaved = new { date = d.ToString("yyyy-MM-dd"), kpis = (await work.DayAsync(me.Id, d, ct)).Where(k => w.Values.ContainsKey(k.Key) || k.Key == "calls" && (w.Values.ContainsKey("calls_accepted") || w.Values.ContainsKey("calls_rejected"))) };
+        }
+        if (a.Reminder is { } rm)
+        {
+            DateTime? at = DateTime.TryParse(rm.At, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var local) ? DateTime.SpecifyKind(local.AddHours(-4), DateTimeKind.Utc) : null;
+            if (at < DateTime.UtcNow) at = DateTime.UtcNow.AddMinutes(1);
+            string? onId = null, onName = rm.OnName;
+            if (rm.OnKind == "vehicle" && !string.IsNullOrWhiteSpace(rm.OnName))
+            {
+                var digits = new string(rm.OnName.Where(char.IsDigit).ToArray());
+                var v = digits.Length >= 3 ? (await db.FleetVehicles.AsNoTracking().Select(x => new { x.Id, x.PlateNo }).ToListAsync(ct)).FirstOrDefault(x => new string(x.PlateNo.Where(char.IsDigit).ToArray()) == digits) : null;
+                if (v is not null) { onId = v.Id.ToString(); onName = v.PlateNo; }
+            }
+            if (rm.OnKind == "donor" && !string.IsNullOrWhiteSpace(rm.OnName))
+            {
+                var nm = rm.OnName.Trim();
+                var j = await db.FleetJobs.AsNoTracking().Where(x => x.DonorName.Contains(nm) && x.Date >= WorkService.Today().AddDays(-30)).OrderByDescending(x => x.Date).FirstOrDefaultAsync(ct);
+                if (j is not null) { onId = j.Id.ToString(); onName = j.DonorName; }
+            }
+            var note = new WorkNote { EmployeeId = me.Id, Text = rm.Text.Trim(), RemindUtc = at, OnKind = rm.OnKind is "donor" or "vehicle" ? rm.OnKind : null, OnId = onId, OnName = onName };
+            db.WorkNotes.Add(note);
+            await db.SaveChangesAsync(ct);
+            reminder = new { note.Id, note.Text, remindUtc = note.RemindUtc, note.OnKind, note.OnName };
+        }
+        if (a.Donors is { } dn && office)
+        {
+            Guid? driverId = null; string? driverName = null;
+            if (!string.IsNullOrWhiteSpace(dn.Driver))
+            {
+                var words = dn.Driver.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var drv = (await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Driver).Select(e => new { e.Id, e.FullName }).ToListAsync(ct))
+                    .FirstOrDefault(e => words.All(x => e.FullName.ToLowerInvariant().Contains(x)));
+                driverId = drv?.Id; driverName = drv?.FullName;
+            }
+            var date = DateOnly.TryParse(dn.Date, out var dd) ? dd : WorkService.Today().AddDays(1);
+            donors = new { date = date.ToString("yyyy-MM-dd"), driverId, driverName, asked = dn.Driver, list = dn.List };
+        }
+        if (a.File is { } fl)
+        {
+            Guid? vid = null; string? plate = null;
+            var digits = new string((fl.Plate ?? "").Where(char.IsDigit).ToArray());
+            if (digits.Length >= 3)
+            {
+                var v = (await db.FleetVehicles.AsNoTracking().Select(x => new { x.Id, x.PlateNo }).ToListAsync(ct)).FirstOrDefault(x => new string(x.PlateNo.Where(char.IsDigit).ToArray()) == digits);
+                vid = v?.Id; plate = v?.PlateNo;
+            }
+            file = new { kind = fl.Kind, plateRead = fl.Plate, vehicleId = vid, plate, summary = fl.Summary, canFile = office };
+        }
+        return Ok(new { answer = a.Answer, followUps = a.FollowUps, screens = a.Screens, table, notify = draft, work = workSaved, reminder, donors, file });
     }
 
     // ------------------------------------------------------------------ v0.17.16 (agreed 27 Dec 2026): notifications, voice, page awareness
@@ -236,8 +301,8 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
                     sb.AppendLine($"- Driver {d.Name}: score {d.Score}, days {d.Days}, on time {d.OnTime}/{d.Timed}, collected {d.Collected}/{d.Assigned}, km {d.Km:0}, speeding {d.OverLimitMin:0.#} min, top {d.TopKmh:0} km/h, fines {d.Fines}");
                 foreach (var h in helpers.Where(h => h.Days > 0).OrderByDescending(h => h.Score))
                     sb.AppendLine($"- Helper {h.Name}: score {h.Score}, days {h.Days}/{h.WorkingDays}, loading {(h.SpeedPct is null ? "being estimated" : $"{h.ActualMin:0} min for {h.ExpectedMin:0} expected")}, {h.Kg:0} kg, taken apart {h.TakenApart}");
-                var headId = (await new SettingsService(db).GetAsync()).HeadSupervisorId;   // v0.17.29: the head of supervisors sees his team too
-                if (User.IsAdmin() || User.Role() == UserRole.Manager || headId == me.Id)
+                var rulesH = await new SettingsService(db).GetAsync();   // v0.17.29: the head of supervisors sees his team too
+                if (User.IsAdmin() || User.Role() == UserRole.Manager || rulesH.IsHeadNow(me.Id))
                     foreach (var s in await perf.SupervisorsAsync(f, t, ct))
                         sb.AppendLine($"- Supervisor {s.Name}: score {s.Score}; " + string.Join(", ", s.Parts.Select(p => $"{p.Label} {p.Points?.ToString() ?? "-"}")));
             }

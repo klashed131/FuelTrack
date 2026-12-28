@@ -110,6 +110,8 @@ class MorePage extends StatelessWidget {
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
         item(Icons.auto_awesome, 'Tarahum AI', 'Ask anything: your work, the app, Tarahum', const AskAiPage()),   // v0.16
         item(Icons.emoji_events_outlined, 'My performance', 'Your score, tips and Top of the month', const MyPerformancePage()),
+        if (AppState.I.me?['hasJobRoles'] == true)   // v0.17.32: display, reception, assisting staff and donor calls
+          item(Icons.task_alt, 'My daily work', 'What you did today - or just tell Tarahum AI', const PortalPage(route: 'work', title: 'My daily work')),
         item(Icons.receipt_long, 'Fuel bill', 'Photo of a fuel receipt', const ReceiptPage()),
         item(Icons.request_quote_outlined, 'Fuel reimbursement', 'Fuel you paid yourself', const ReimbursementPage()),
         item(Icons.edit_calendar_outlined, 'Forgot to record a trip?', 'Add it later for approval', const MissedTripPage()),
@@ -178,6 +180,8 @@ class _FleetShellState extends State<FleetShell> {
             for (final (icon, title, sub, Widget p) in <(IconData, String, String, Widget)>[
               (Icons.auto_awesome, 'Tarahum AI', 'Ask anything: your work, the app, Tarahum', const AskAiPage()),   // v0.16
               (Icons.emoji_events_outlined, 'My performance', 'Your score, tips and Top of the month', const MyPerformancePage()),
+              if (AppState.I.me?['hasJobRoles'] == true)
+                (Icons.task_alt, 'My daily work', 'What you did today - or just tell Tarahum AI', const PortalPage(route: 'work', title: 'My daily work')),
               if (AppState.I.me?['isVehicleInspector'] == true)
                 (Icons.build_circle_outlined, 'Vehicle care', 'Weekly inspections and checklist', const PortalPage(route: 'care', title: 'Vehicle care')),
               (Icons.notifications_outlined, 'Notifications', 'Updates and alerts', const NotificationsPage()),
@@ -284,6 +288,8 @@ class _SupervisorShellState extends State<SupervisorShell> {
         const SectionTitle('Me'),
         item(Icons.auto_awesome, 'Tarahum AI', 'Ask anything, or start a live call', const AskAiPage()),
         item(Icons.emoji_events_outlined, 'My performance', 'Your score, tips and Top of the month', const MyPerformancePage()),
+        if (AppState.I.me?['hasJobRoles'] == true)
+          item(Icons.task_alt, 'My daily work', 'What you did today - or just tell Tarahum AI', const PortalPage(route: 'work', title: 'My daily work')),
         item(Icons.notifications_outlined, 'Notifications', 'Updates, approvals and alerts', const NotificationsPage()),
         item(Icons.settings_outlined, 'Settings', 'Language, password, app version', const SettingsPage()),
       ]),

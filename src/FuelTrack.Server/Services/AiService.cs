@@ -970,19 +970,37 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
 
     // ================================================================== v0.16: Tarahum AI chat (everyone, app and portal)
     public record ChatTurn(string Role, string Text);
-    public record ChatAnswer(string Answer, List<string> FollowUps, List<string> Screens, ChatReport? Report = null, ChatNotify? Notify = null);
+    public record ChatAnswer(string Answer, List<string> FollowUps, List<string> Screens, ChatReport? Report = null, ChatNotify? Notify = null,
+        ChatWork? Work = null, ChatDonors? Donors = null, ChatReminder? Reminder = null, ChatFile? File = null);
+    // v0.17.32 (agreed 28 Dec 2026): Tarahum AI logs the day's work, makes a donor list, keeps reminders and notes, and files documents
+    public record ChatWork(string? Date, Dictionary<string, decimal> Values, string? Note);
+    public record ChatDonor(string Name, string? Phone, string? Address, string? MapLink, string? Items, string? Notes);
+    public record ChatDonors(string? Date, string? Driver, List<ChatDonor> List);
+    public record ChatReminder(string Text, string? At, string? OnKind, string? OnName);
+    public record ChatFile(string Kind, string? Plate, string? Summary);
     // v0.17.16 (agreed 27 Dec 2026): the AI can ask for a report (the server makes it) and draft a notification (sent only after the person presses Send)
     public record ChatReport(string Kind, string? From, string? To, string? SortBy, bool Desc, string? Filter, int? Top, string? Title);
     public record ChatNotify(List<string> To, string Title, string Text);
     private static readonly Dictionary<string, JsonElement> ChatSchema = Schema("""
-        {"type":"object","additionalProperties":false,"required":["answer","followUps","screens","needWeb","report","notify"],"properties":{
+        {"type":"object","additionalProperties":false,"required":["answer","followUps","screens","needWeb","report","notify","workLog","donors","reminder","file"],"properties":{
           "answer":{"type":"string"},"followUps":{"type":"array","items":{"type":"string"}},"screens":{"type":"array","items":{"type":"string"}},
           "needWeb":{"type":"boolean"},
           "report":{"type":["object","null"],"additionalProperties":false,"required":["kind","from","to","sortBy","desc","filter","top","title"],"properties":{
             "kind":{"type":"string"},"from":{"type":["string","null"]},"to":{"type":["string","null"]},"sortBy":{"type":["string","null"]},"desc":{"type":"boolean"},
             "filter":{"type":["string","null"]},"top":{"type":["integer","null"]},"title":{"type":["string","null"]}}},
           "notify":{"type":["object","null"],"additionalProperties":false,"required":["to","title","text"],"properties":{
-            "to":{"type":"array","items":{"type":"string"}},"title":{"type":"string"},"text":{"type":"string"}}}}}
+            "to":{"type":"array","items":{"type":"string"}},"title":{"type":"string"},"text":{"type":"string"}}},
+          "workLog":{"type":["object","null"],"additionalProperties":false,"required":["date","values","note"],"properties":{
+            "date":{"type":["string","null"]},"note":{"type":["string","null"]},
+            "values":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["key","value"],"properties":{"key":{"type":"string"},"value":{"type":"number"}}}}}},
+          "donors":{"type":["object","null"],"additionalProperties":false,"required":["date","driver","list"],"properties":{
+            "date":{"type":["string","null"]},"driver":{"type":["string","null"]},
+            "list":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","phone","address","mapLink","items","notes"],"properties":{
+              "name":{"type":"string"},"phone":{"type":["string","null"]},"address":{"type":["string","null"]},"mapLink":{"type":["string","null"]},"items":{"type":["string","null"]},"notes":{"type":["string","null"]}}}}}},
+          "reminder":{"type":["object","null"],"additionalProperties":false,"required":["text","at","onKind","onName"],"properties":{
+            "text":{"type":"string"},"at":{"type":["string","null"]},"onKind":{"type":["string","null"]},"onName":{"type":["string","null"]}}},
+          "file":{"type":["object","null"],"additionalProperties":false,"required":["kind","plate","summary"],"properties":{
+            "kind":{"type":"string"},"plate":{"type":["string","null"]},"summary":{"type":["string","null"]}}}}}
         """);
     /// <summary>v0.17.16: words that show the question wants a report or deeper analysis (the stronger model answers those).</summary>
     static readonly string[] DeepWords = { "report", "table", "list all", "compare", "analys", "analyz", "sorted", "sort by", "rank", "excel", "pdf", "summary of", "breakdown",
@@ -992,8 +1010,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         "website", "tarahum.ae", "search", "google", "internet", "law", "rule in uae", "رئيس", "مدير عام", "أخبار", "اخبار", "سعر", "من هو", "من هي", "الطقس", "موقع", "ابحث" };
 
     public async Task<ChatAnswer?> ChatAsync(string context, IReadOnlyList<ChatTurn> history, string question, bool arabic, IReadOnlyCollection<string> screens, CancellationToken ct = default,
-        string? pageContext = null, IReadOnlyCollection<string>? reportKinds = null, bool canNotifyAnyone = false)
+        string? pageContext = null, IReadOnlyCollection<string>? reportKinds = null, bool canNotifyAnyone = false,
+        (byte[] Data, string Mime)[]? files = null, bool office = false)
     {
+        files ??= [];
+        var donorRule = office
+            ? "when the person pastes or sends (text, a WhatsApp message, a photo or a screenshot) donors to collect from, fill 'donors' with the date (YYYY-MM-DD; tomorrow if they say tomorrow), the driver's name if given, and each donor (name, phone, area/address, Google Maps link if any, items, notes). Copy phone numbers and links exactly. It is NOT added yet: in 'answer' say they can check the list and press Add."
+            : "this person cannot add donors: donors = null.";
         var talk = string.Join("\n", history.TakeLast(12).Select(h => $"{(h.Role == "me" ? "STAFF" : "TARAHUM AI")}: {(h.Text.Length > 1500 ? h.Text[..1500] : h.Text)}"));
         var prompt = $"""
             You are Tarahum AI, the assistant inside Tarahum Logistics, the app and portal of Tarahum Charity Foundation (UAE).
@@ -1024,6 +1047,20 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
               written, or a group: "my manager", "all drivers", "all helpers", "all supervisors", "all staff"), a short title and a
               short, polite message in the language the recipients use (English unless asked otherwise). It is NOT sent yet: in
               "answer" say the draft is ready and they can check it and press Send. {(canNotifyAnyone ? "" : "This person may only notify their own manager.")} Otherwise notify = null.
+            - DAILY WORK: when the person tells what they did (e.g. "today 14 calls, 10 accepted, 4 rejected", "served 23 beneficiaries",
+              "the area is ready", "I checked 18 people at reception"), fill "workLog" with the date (YYYY-MM-DD, today unless they say
+              another day) and values using ONLY the keys in MY DAILY WORK below (check keys: 1 = done, 0 = not done; for calls give
+              calls_accepted and calls_rejected when they say them). It is saved straight away: in "answer" confirm briefly what was saved.
+              Nothing in MY DAILY WORK, or no figures given: workLog = null.
+            - REMINDERS AND NOTES: "remind me at 4 pm to call Fatima" -> "reminder" with the text, "at" as local Dubai time
+              YYYY-MM-DDTHH:MM (null for a note without a time), onKind "donor" or "vehicle" and onName (the donor's name or the plate)
+              when it is about one. It is saved straight away; confirm in "answer". Otherwise reminder = null.
+            - DONOR LIST: {donorRule} Otherwise donors = null.
+            - FILES: when a photo or PDF is attached, read it. A vehicle document goes in "file": kind = "registration" (mulkiya),
+              "insurance", "bill" (workshop, service, tyres, car wash, petrol bill), "fine" (RTA / police fine or Salik), "enoc" (ENOC VIP
+              statement), or "other"; plate = the plate number on it (e.g. "37148" or "X 20788"), summary = one short line of what it is.
+              The person then presses one button to file it to the right vehicle - say so in "answer" with what you read.
+              A donor list on the photo -> fill "donors" instead (file = null). Otherwise file = null.
             - TRANSLATION: when asked to translate, give the translation in "answer" (the language asked; Urdu in Urdu script).
             - PAGE: when the question is about "this", "here" or what is on screen, use the CURRENT PAGE section below.
             - Urdu, Arabic or other non-English answers: write naturally and correctly in that language only; do not add English words in brackets (write "تراحم AI", not "(Tarahum AI)"); keep English only for plate numbers, names of screens and figures.
@@ -1057,9 +1094,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         quick = !deep; geminiFirst = !deep;
         try
         {
-            json = await AskAsync(prompt, ChatSchema, webSearch: search, ct, [], !deep);
+            json = await AskAsync(prompt, ChatSchema, webSearch: search, ct, files, !deep && files.Length == 0);
             if (!search && json is JsonElement first && first.TryGetProperty("needWeb", out var nw) && nw.ValueKind == JsonValueKind.True)
-                json = await AskAsync(prompt, ChatSchema, webSearch: true, ct, [], true) ?? json;
+                json = await AskAsync(prompt, ChatSchema, webSearch: true, ct, files, true) ?? json;
         }
         finally { quick = false; geminiFirst = false; }
         if (json is not JsonElement j) return null;
@@ -1072,7 +1109,24 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         if (j.TryGetProperty("notify", out var np) && np.ValueKind == JsonValueKind.Object && Str(np, "text") is string nt && nt.Length > 0)
             not = new ChatNotify(np.TryGetProperty("to", out var tt) && tt.ValueKind == JsonValueKind.Array ? tt.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : new(),
                 Str(np, "title") ?? "Message", nt);
-        return new ChatAnswer(Str(j, "answer") ?? "", Arr("followUps").Take(3).ToList(), Arr("screens").Where(keys.Contains).Distinct().Take(3).ToList(), rep, not);
+        ChatWork? work = null; ChatDonors? donors = null; ChatReminder? rem = null; ChatFile? file = null;
+        if (j.TryGetProperty("workLog", out var wl) && wl.ValueKind == JsonValueKind.Object && wl.TryGetProperty("values", out var wv) && wv.ValueKind == JsonValueKind.Array)
+        {
+            var vals = new Dictionary<string, decimal>();
+            foreach (var x in wv.EnumerateArray())
+                if (Str(x, "key") is string k && x.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.Number) vals[k] = v.GetDecimal();
+            if (vals.Count > 0) work = new ChatWork(Str(wl, "date"), vals, Str(wl, "note"));
+        }
+        if (office && j.TryGetProperty("donors", out var dn) && dn.ValueKind == JsonValueKind.Object && dn.TryGetProperty("list", out var dl) && dl.ValueKind == JsonValueKind.Array)
+        {
+            var list = dl.EnumerateArray().Where(x => Str(x, "name") is { Length: > 0 }).Select(x => new ChatDonor(Str(x, "name")!, Str(x, "phone"), Str(x, "address"), Str(x, "mapLink"), Str(x, "items"), Str(x, "notes"))).Take(60).ToList();
+            if (list.Count > 0) donors = new ChatDonors(Str(dn, "date"), Str(dn, "driver"), list);
+        }
+        if (j.TryGetProperty("reminder", out var rm) && rm.ValueKind == JsonValueKind.Object && Str(rm, "text") is { Length: > 0 } rt)
+            rem = new ChatReminder(rt, Str(rm, "at"), Str(rm, "onKind"), Str(rm, "onName"));
+        if (files.Length > 0 && j.TryGetProperty("file", out var fl) && fl.ValueKind == JsonValueKind.Object && Str(fl, "kind") is { Length: > 0 } fk)
+            file = new ChatFile(fk, Str(fl, "plate"), Str(fl, "summary"));
+        return new ChatAnswer(Str(j, "answer") ?? "", Arr("followUps").Take(3).ToList(), Arr("screens").Where(keys.Contains).Distinct().Take(3).ToList(), rep, not, work, donors, rem, file);
     }
 
     // ================================================================== vehicle market value

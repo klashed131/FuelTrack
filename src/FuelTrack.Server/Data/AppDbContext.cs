@@ -42,6 +42,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<FleetReport> FleetReports => Set<FleetReport>();
     public DbSet<FleetFuelFill> FleetFuelFills => Set<FleetFuelFill>();
     public DbSet<FleetUnload> FleetUnloads => Set<FleetUnload>();
+    public DbSet<JobRole> JobRoles => Set<JobRole>();             // v0.17.32
+    public DbSet<JobAssignment> JobAssignments => Set<JobAssignment>();
+    public DbSet<WorkLog> WorkLogs => Set<WorkLog>();
+    public DbSet<WorkNote> WorkNotes => Set<WorkNote>();
     public DbSet<SystemProblem> SystemProblems => Set<SystemProblem>();
     public DbSet<RoadLimit> RoadLimits => Set<RoadLimit>();   // v0.15.7
     public DbSet<VehicleInspection> VehicleInspections => Set<VehicleInspection>();   // v0.16.1

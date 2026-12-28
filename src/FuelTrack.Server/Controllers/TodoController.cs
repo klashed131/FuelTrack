@@ -35,7 +35,7 @@ public class TodoController(AppDbContext db, AuditService audit, SettingsService
         var sups = supRows.Select(x => x.Id).ToList();
         var supName = supRows.ToDictionary(x => x.Id, x => x.FullName);
         List<Guid> For(SupervisorTask t) => SupervisorTodo.AssigneesOf(t.Kind, rules, sups);
-        var isHead = rules.HeadSupervisorId == me.Id || User.IsAdmin();
+        var isHead = rules.IsHeadNow(me.Id) || User.IsAdmin();
         object Row(SupervisorTask t)
         {
             var overdue = t.DueKm is double dk && t.NowKm is double nk ? nk >= dk : t.DueDate is DateOnly d && d < today;
@@ -62,7 +62,7 @@ public class TodoController(AppDbContext db, AuditService audit, SettingsService
             team = sups.Select(id => new
             {
                 id, name = supName[id],
-                role = id == rules.HeadSupervisorId ? "Head of supervisors" : id == rules.PrimaryInspectorId ? "Primary vehicle inspector" : id == rules.SecondInspectorId ? "Secondary inspector" : "Supervisor",
+                role = id == rules.HeadNow ? (id == rules.HeadSupervisorId ? "Head of supervisors" : "Acting head of supervisors") : id == rules.HeadSupervisorId ? "Head of supervisors (on leave)" : id == rules.HeadSupervisorId ? "Head of supervisors" : id == rules.PrimaryInspectorId ? "Primary vehicle inspector" : id == rules.SecondInspectorId ? "Secondary inspector" : "Supervisor",
                 open = open.Count(t => For(t).Contains(id)),
                 overdue = open.Count(t => For(t).Contains(id) && (t.DueKm is double dk && t.NowKm is double nk ? nk >= dk : t.DueDate < today)),
                 doneWeek = doneWeek.Count(t => t.DoneById == id || (t.DoneById == null && For(t).Contains(id) && !(t.DoneNote ?? "").StartsWith("Missed"))),

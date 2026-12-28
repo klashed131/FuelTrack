@@ -66,6 +66,7 @@ builder.Services.AddScoped<RoutePlanner>();   // v0.15
 builder.Services.AddHostedService<ThumbnailBackfill>();
 builder.Services.AddScoped<SpeedService>();   // v0.15.7
 builder.Services.AddHostedService<SpeedLimitFiller>();
+builder.Services.AddHostedService<WorkReminders>();   // v0.17.32
 builder.Services.AddHostedService<LoadingEffortFiller>();
 builder.Services.AddHostedService<FuelTrack.Server.Controllers.VehicleCareReminder>();
 builder.Services.AddHostedService<FuelTrack.Server.Services.Vehicle3DMaker>();   // v0.16.6
@@ -135,6 +136,7 @@ using (var scope = app.Services.CreateScope())
     if (db.Database.GetMigrations().Any()) db.Database.Migrate();   // normal path once migrations exist
     else db.Database.EnsureCreated();                                // first run before any migration was added
     await Seed.RunAsync(db, app.Configuration, scope.ServiceProvider.GetRequiredService<IPasswordHasher<Employee>>());
+    try { await new WorkService(db).SeedAsync(); } catch (Exception ex) { app.Logger.LogWarning(ex, "Job roles seed"); }   // v0.17.32
 
     // One-time: re-check recent fuel bills with the current receipt reader (fixes findings made by older versions)
     const string recheckKey = "Maint.RecheckReceipts.v0.8";

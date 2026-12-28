@@ -507,6 +507,7 @@ const ICON = {
   reports: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   overview: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>',
   me: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  work: '<path d="M9 5h6M9 3h6v4H9zM6 5H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-1M8 13l3 3 5-6"/>',
   upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
   doc: '<path d="M14 3H6v18h12V7zM14 3v4h4M9 13h6M9 17h6"/>',
   trips: '<path d="M5 17h14M6 17l1.5-6h9L18 17M7 17v2M17 17v2M8.5 11 10 7h4l1.5 4"/><circle cx="8" cy="14.5" r=".5"/><circle cx="16" cy="14.5" r=".5"/>',
@@ -529,6 +530,7 @@ const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const SETUP = ['Admin', 'Developer'];   // Employees, Cars, Fuel cards, Fuel prices
 const NAV = [
   { id: 'me', label: 'My dashboard' },
+  { id: 'work', label: 'My daily work', show: () => !!S.me?.hasJobRoles },   // v0.17.32
   { id: 'overview', label: 'Overview', roles: OFFICE },
   { id: 'trips', label: 'Trips' },
   { id: 'bills', label: 'Fuel bills' },
@@ -551,7 +553,7 @@ const NAV = [
 // Router
 // =====================================================================
 const ROUTES = {
-  me: pageMe, overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
+  me: pageMe, work: (el) => pageWork(el), overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
   findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings, cleanup: pageCleanup, problems: pageProblems,
 };
 
@@ -2099,6 +2101,7 @@ async function pageSettings(el) {
         ${isAdmin() ? `<div class="card"><h2>👥 ${tr('Fleet roles')}</h2>
           <p class="muted small">${tr('The primary vehicle inspector gets all vehicle work (inspections, checklists, papers, renewals, oil and service, bills, ENOC and fines) - only he is reminded and scored on it. The secondary inspector only confirms (2nd signature). The head of supervisors gets late tasks first and a summary every Thursday.')}</p>
           <div class="form" id="frForm"><span class="spin"></span></div></div>` : ''}
+        ${isAdmin() ? `<div class="card" id="wrCard"><h2>🧩 ${tr('Job roles and KPIs')}</h2><div id="wrBody"><span class="spin"></span></div></div>` : ''}
         ${isAdmin() ? `<div class="card"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
           <div class="form" id="aif">
@@ -2132,6 +2135,7 @@ async function pageSettings(el) {
     const file = $('#logo').files[0]; if (file) fd.append('logo', file);
     try { await api('/api/branding', { method: 'POST', form: fd }); await loadBranding(); toast('Branding saved', 'ok'); route(); } catch (e) { fail(e); }
   };
+  if ($('#wrBody') && typeof workRolesCard === 'function') workRolesCard($('#wrBody'));   // v0.17.32
   if ($('#frForm')) api('/api/fleet/roles').then((r) => {
     const f = $('#frForm');
     const sel = (k, label, list) => field(label, `<select name="${k}"><option value="">— ${tr('none')} —</option>${list.map((p) => `<option value="${p.id}" ${r[k] === p.id ? 'selected' : ''}>${esc(p.fullName)}${p.isVehicleInspector ? ' · ' + tr('inspector') : ''}</option>`).join('')}</select>`);

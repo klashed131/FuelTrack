@@ -1950,13 +1950,13 @@ async function fleetPerformance(box, q) {
   let per = q.get('p') || 'month';
   let from = q.get('from') || PERIODS[per]?.[0] || mStart, to = q.get('to') || PERIODS[per]?.[1] || today;
   let pick = q.get('id');
-  let role = q.get('r') === 'helpers' ? 'helpers' : 'drivers';
+  let role = ['helpers', 'supervisors', 'staff'].includes(q.get('r')) ? q.get('r') : 'drivers';
   box.innerHTML = `${driversSwitch('perf')}
     <div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">
       <select id="pPer">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === per ? 'selected' : ''}>${esc(tr(v[2]))}</option>`).join('')}<option value="custom" ${per === 'custom' ? 'selected' : ''}>${tr('Choose dates…')}</option></select>
       <label class="small muted">${tr('From')} <input type="date" id="pFrom" value="${from}"></label><label class="small muted">${tr('To')} <input type="date" id="pTo" value="${to}"></label>
       <div class="spacer"></div><span class="small muted">${tr('Over-speeding: above')} 100 km/h · ${tr('late: not reached by')} ${LATE_AT}</span></div></div>
-    <div class="pf"><div class="card pf-list"><div class="seg pf-role"><button data-r="drivers">${tr('Drivers')}</button><button data-r="helpers">${tr('Helpers')}</button><button data-r="supervisors">${tr('Supervisors')}</button></div><input id="pQ" type="search" placeholder="${esc(tr('Search'))}"><div id="pRows"></div></div><div class="card pf-det" id="pDet"></div></div>`;
+    <div class="pf"><div class="card pf-list"><div class="seg pf-role"><button data-r="drivers">${tr('Drivers')}</button><button data-r="helpers">${tr('Helpers')}</button><button data-r="supervisors">${tr('Supervisors')}</button><button data-r="staff">${tr('Section staff')}</button></div><input id="pQ" type="search" placeholder="${esc(tr('Search'))}"><div id="pRows"></div></div><div class="card pf-det" id="pDet"></div></div>`;
   const keep = () => history.replaceState(null, '', `#/fleet?t=drivers&v=perf&r=${role}&p=${per}&from=${from}&to=${to}${pick ? '&id=' + pick : ''}`);
   const scoreCol = (s) => s == null ? '#94a3b8' : s >= 85 ? '#16a34a' : s >= 75 ? '#d97706' : '#dc2626';
   const ini = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
@@ -1964,15 +1964,15 @@ async function fleetPerformance(box, q) {
   const loadList = async () => {
     $('#pRows', box).innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     $$('[data-r]', box).forEach((b) => b.classList.toggle('on', b.dataset.r === role));
-    const r = await api(role === 'helpers' ? `/api/fleet/helpers-performance?from=${from}&to=${to}` : role === 'supervisors' ? `/api/fleet/supervisors-performance?from=${from}&to=${to}` : `/api/fleet/performance?from=${from}&to=${to}`);
-    list = (role === 'helpers' ? r.helpers : role === 'supervisors' ? r.supervisors : r.drivers).map((x) => ({ days: 0, collected: 0, ...x }));
+    const r = await api(role === 'helpers' ? `/api/fleet/helpers-performance?from=${from}&to=${to}` : role === 'supervisors' ? `/api/fleet/supervisors-performance?from=${from}&to=${to}` : role === 'staff' ? `/api/performance/section-staff?from=${from}&to=${to}` : `/api/fleet/performance?from=${from}&to=${to}`);
+    list = (role === 'helpers' ? r.helpers : role === 'supervisors' ? r.supervisors : role === 'staff' ? r.staff : r.drivers).map((x) => ({ days: 0, collected: 0, ...x }));
     if (!pick || !list.some((d) => d.id === pick)) pick = list[0]?.id || null;
     drawList(); detail();
   };
   const drawList = () => {
     const s = ($('#pQ', box).value || '').toLowerCase();
     $('#pRows', box).innerHTML = list.filter((d) => d.name.toLowerCase().includes(s)).map((d) => `<div class="pf-row ${d.id === pick ? 'on' : ''}" data-id="${d.id}" role="button" tabindex="0">
-        <span class="pf-av">${esc(ini(d.name))}</span><span class="pf-nm"><b>${esc(d.name)}</b><span class="small muted">${d.days} ${tr('days')} · ${d.collected} ${tr('collected')}${d.fines ? ` · <span class="bad">${d.fines} ${tr('fines')}</span>` : ''}</span></span>
+        <span class="pf-av">${esc(ini(d.name))}</span><span class="pf-nm"><b>${esc(d.name)}</b><span class="small muted">${role === 'staff' ? esc(d.role || '') : `${d.days} ${tr('days')} · ${d.collected} ${tr('collected')}`}${d.fines ? ` · <span class="bad">${d.fines} ${tr('fines')}</span>` : ''}</span></span>
         <b class="pf-sc" style="color:${scoreCol(d.score)}">${d.score ?? '—'}</b></div>`).join('') || `<div class="empty">${tr('No drivers')}</div>`;
     $$('.pf-row', box).forEach((r) => { const o = () => { pick = r.dataset.id; drawList(); detail(); }; r.onclick = o; r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o(); } }; });
   };
@@ -1982,6 +1982,7 @@ async function fleetPerformance(box, q) {
     if (!pick) { d.innerHTML = `<div class="empty">${tr('No drivers')}</div>`; return; }
     if (role === 'helpers') return helperDetail(d, pick, from, to, scoreCol, ini);
     if (role === 'supervisors') { d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>'; const pp = await api(`/api/performance/person/${pick}?from=${from}&to=${to}`); d.innerHTML = myPerfHtml(pp, true); wireMyPerf(d, pp); return; }
+    if (role === 'staff') { d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>'; const pp = await api(`/api/performance/person/${pick}?from=${from}&to=${to}`); d.innerHTML = workStaffTools(pick) + myPerfHtml(pp, true); wireMyPerf(d, pp); wireWorkStaffTools(d, pick, () => detail()); return; }
     d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     const r = await api(`/api/fleet/performance/${pick}?from=${from}&to=${to}`);
     const p = r.driver, f = r.fleet;

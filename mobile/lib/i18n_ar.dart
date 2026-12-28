@@ -68,6 +68,27 @@ String _ago(String s) {
 String _ar(String s) => arDict[s] ?? s;
 
 const arDict = <String, String>{
+  "My daily work": "عملي اليومي",
+  "What you did today - or just tell Tarahum AI": "ما أنجزته اليوم - أو أخبر تراحم AI فقط",
+  "Saved to your daily work": "تم الحفظ في عملك اليومي",
+  "Reminder set": "تم ضبط التذكير",
+  "Note saved": "تم حفظ الملاحظة",
+  "Donor list": "قائمة المتبرعين",
+  "Add the donors": "إضافة المتبرعين",
+  "donors added for": "متبرعين أضيفوا ليوم",
+  "The vehicle was not found: file it from Vehicle care > the vehicle > Papers.": "لم يتم العثور على المركبة: احفظه من العناية بالمركبات ← المركبة ← الأوراق.",
+  "File it to the vehicle papers": "حفظه في أوراق المركبة",
+  "File the bill": "حفظ الفاتورة",
+  "Add the fine": "إضافة المخالفة",
+  "Upload the statement": "رفع الكشف",
+  "Filed – Tarahum AI fills the details": "تم الحفظ – يملأ تراحم AI التفاصيل",
+  "Photo or screenshot": "صورة أو لقطة شاشة",
+  "PDF file": "ملف PDF",
+  "Attach a photo or PDF": "إرفاق صورة أو PDF",
+  "Workshop / fuel bill": "فاتورة ورشة / وقود",
+  "Fine or Salik": "مخالفة أو سالك",
+  "ENOC VIP statement": "كشف ENOC VIP",
+  "Registration card (mulkiya)": "الملكية",
   // v0.7 — consent, Android
   'Add missed trip': 'إضافة رحلة فائتة', 'Approve as work trip': 'اعتماد كرحلة عمل', 'Reject this trip': 'رفض هذه الرحلة', 'Reason for rejecting': 'سبب الرفض',
   'Added later by the driver, without GPS. It counts as work only after approval.': 'أضافها السائق لاحقاً بدون GPS. تُحتسب كعمل فقط بعد الاعتماد.',

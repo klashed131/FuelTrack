@@ -395,6 +395,17 @@ class _FleetDayPageState extends State<FleetDayPage> {
           if (jobs.isEmpty) const Panel(child: Text('No donors planned for you today. The supervisor adds them in the portal.', style: TextStyle(color: Brand.ink2))),
           if (un != null) _unloadCard(un, driver)
           else if (cur != null) _currentCard(cur, driver),
+          // v0.14.4 / v0.17.32 (agreed 28 Dec 2026): van full - back to the office to unload, then out again; right under the current donor
+          if (driver && un == null && jobs.any((j) => j['status'] == 'Pending')) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), foregroundColor: Brand.warn, side: const BorderSide(color: Brand.warn, width: 1.4)),
+              onPressed: _busy ? null : _askUnload,
+              icon: const Icon(Icons.warehouse_outlined),
+              label: Text(tr('Van full: go to the office to unload'), style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (cur != null && rest.isNotEmpty) const Padding(padding: EdgeInsets.fromLTRB(4, 6, 4, 8),
               child: Text('Other stops today', style: TextStyle(fontWeight: FontWeight.w800, color: Brand.ink2))),
           if (driver && rest.any((j) => j['status'] == 'Pending')) const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 10),
@@ -439,16 +450,6 @@ class _FleetDayPageState extends State<FleetDayPage> {
           if (rest.where((j) => _bucket(j) == _show).isEmpty) Padding(padding: const EdgeInsets.all(12),
               child: Text(tr(_show == 'todo' ? 'No other donors to visit.' : 'Nothing here.'), style: const TextStyle(color: Brand.ink2))),
           const SizedBox(height: 18),
-          // v0.14.4: van full - back to the office to unload, then out again
-          if (driver && un == null && jobs.any((j) => j['status'] == 'Pending')) ...[
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), foregroundColor: Brand.warn),
-              onPressed: _busy ? null : _askUnload,
-              icon: const Icon(Icons.warehouse_outlined),
-              label: const Text('Van full: go to the office to unload', style: TextStyle(fontSize: 15.5)),
-            ),
-            const SizedBox(height: 10),
-          ],
           if (driver)
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56), foregroundColor: f.canEnd ? Brand.bad : Brand.ink2),
