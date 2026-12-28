@@ -2,6 +2,7 @@
 // at once, interrupt it any time, any language. The same call screen as the portal (live.html), shown in a web view so the
 // iPhone's echo cancelling keeps the loudspeaker voice out of the microphone. (c) 2026 Faraz Moula. All rights reserved.
 import 'dart:convert';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -38,7 +39,14 @@ class _LiveCallPageState extends State<LiveCallPage> {
   @override
   void initState() {
     super.initState();
+    WakelockPlus.enable();   // v0.17.37: the screen does not dim or lock during the call
     _start();
+  }
+
+  @override
+  void dispose() {
+    WakelockPlus.disable();
+    super.dispose();
   }
 
   Future<void> _start({String? voice}) async {
@@ -48,7 +56,7 @@ class _LiveCallPageState extends State<LiveCallPage> {
     try {
       final tk = await Api.post('/api/assistant/live/ticket', {'page': widget.page ?? 'app', 'voice': voice});
       final base = (Api.baseUrl ?? Api.permanentUrl).replaceAll(RegExp(r'/+$'), '');
-      final url = '$base/live.html?v=3#t=${tk['ticket']}&voice=${Uri.encodeComponent(voice)}&lang=${AppLang.isAr ? 'ar' : 'en'}';
+      final url = '$base/live.html?v=4#t=${tk['ticket']}&voice=${Uri.encodeComponent(voice)}&lang=${AppLang.isAr ? 'ar' : 'en'}';
       late final PlatformWebViewControllerCreationParams params;
       if (WebViewPlatform.instance is WebKitWebViewPlatform) {
         params = WebKitWebViewControllerCreationParams(allowsInlineMediaPlayback: true, mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{});

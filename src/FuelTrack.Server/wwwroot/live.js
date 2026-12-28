@@ -4,7 +4,8 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const P = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
-  history.replaceState(null, '', location.pathname);           // the one-minute ticket is not kept in the address
+  history.replaceState(null, '', location.pathname);
+  let LANG_PICK = ''; try { LANG_PICK = localStorage.getItem('taiLiveLang') || ''; } catch { }           // the one-minute ticket is not kept in the address
   const AR = P.lang === 'ar';
   const T = (en, ar) => (AR ? ar : en);
   const VOICES = [
@@ -77,8 +78,13 @@
     micFrames++; const lv = micLevel(buf); if (lv > 0.02) micLoud++; micPeak = Math.max(micPeak, lv);
     if (muted || !ready || !ws || ws.readyState !== 1) return;
     if (!sources.length) setLvl(lv);
-    ws.send(JSON.stringify({ realtimeInput: { audio: { data: b64(buf), mimeType: 'audio/pcm;rate=16000' } } }));
+    // v0.17.37: 120 ms per message (was 40 ms) - fewer, larger messages keep the phone and the line smooth
+    pend.push(new Int16Array(buf));
+    if (pend.length < 3) return;
+    const all = new Int16Array(pend.reduce((a, x) => a + x.length, 0)); let o = 0; for (const x of pend) { all.set(x, o); o += x.length; } pend = [];
+    ws.send(JSON.stringify({ realtimeInput: { audio: { data: b64(all.buffer), mimeType: 'audio/pcm;rate=16000' } } }));
   }
+  let pend = [];
   function useScriptProcessor() {
     try { worklet?.disconnect(); } catch { }
     const sp = ctx.createScriptProcessor(4096, 1, 1), ratio = ctx.sampleRate / 16000;
@@ -138,7 +144,8 @@
     for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v >= 0x8000) v -= 0x10000; ch[i] = v / 32768; }
     const s = ctx.createBufferSource(); s.buffer = buf; s.connect(outGain);
     const now = ctx.currentTime;
-    if (playHead < now + 0.03) playHead = now + 0.03;
+    // v0.17.37: a short cushion when speech starts (or the line stuttered), so the voice plays smoothly without gaps
+    if (playHead < now + 0.02) playHead = now + (sources.length ? 0.06 : 0.16);
     s.start(playHead); playHead += buf.duration;
     sources.push(s);
     s.onended = () => { sources = sources.filter((x) => x !== s); if (!sources.length && ready) setState('listening', T('Listening…', 'أستمع…')); };
@@ -153,9 +160,12 @@
   function connect() {
     if (!P.t) { setState('err', T('Open the call from Tarahum AI.', 'افتح المكالمة من تراحم AI.')); return; }
     setState('connecting', T('Connecting…', 'جارٍ الاتصال…'));
-    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/assistant/live?t=' + encodeURIComponent(P.t));
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/assistant/live?t=' + encodeURIComponent(P.t) + '&al=' + encodeURIComponent(LANG_PICK));
     ws.onmessage = (e) => onMsg(e.data);
-    ws.onclose = () => { ready = false; if (!closed) { stopPlayback(); setState('err', T('Call ended', 'انتهت المكالمة')); showRetry(); } };
+    ws.onclose = () => { ready = false; if (!closed) { stopPlayback();
+      // v0.17.37: the phone was locked or the app went to the background - reconnect by itself when it is opened again
+      if (document.visibilityState !== 'visible') { lostHidden = true; setState('connecting', T('Paused – open the phone to carry on', 'متوقف – افتح الهاتف للمتابعة')); return; }
+      setState('err', T('Call ended', 'انتهت المكالمة')); showRetry(); } };
     ws.onerror = () => { };
   }
   async function onMsg(raw) {
@@ -232,6 +242,26 @@
     const s = sheet(`<h3>${T('The call stopped', 'توقفت المكالمة')}</h3><div class="sub">${esc(msg || '')}</div><div class="row"><button class="pri" id="lvRe">${T('Talk again', 'تحدث مرة أخرى')}</button></div>`);
     s.querySelector('#lvRe').onclick = () => host({ type: 'retry', voice: P.voice, turns });
   }
+  // v0.17.37: the screen stays on during the call (the phone does not dim or lock while talking)
+  let wake = null;
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator && document.visibilityState === 'visible') { wake = await navigator.wakeLock.request('screen'); wake.addEventListener?.('release', () => { wake = null; }); } } catch { }
+  }
+  let lostHidden = false;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || closed) return;
+    if (!wake) keepAwake();
+    if (lostHidden || (ws && ws.readyState > 1)) { lostHidden = false; setState('connecting', T('Reconnecting…', 'إعادة الاتصال…')); host({ type: 'retry', voice: P.voice, turns }); }
+    else if (ctx && ctx.state !== 'running') ctx.resume().catch(() => { });
+  });
+  keepAwake();
+  // v0.17.37: the language Tarahum AI answers in (Auto = the language you speak)
+  const LANGS = [['', 'Auto', 'تلقائي'], ['en', 'English', 'English'], ['ar', 'العربية', 'العربية'], ['ur', 'اردو', 'اردو'], ['fa', 'فارسی', 'فارسی'], ['bal', 'بلوچی', 'بلوچی'], ['hi', 'हिन्दी', 'हिन्दी'], ['ps', 'پښتو', 'پښتو']];
+  function langs() {
+    const s = sheet(`<h3>${T('Answer in', 'لغة الرد')}</h3><div class="sub">${T('Auto answers in the language you speak. Changing it restarts the call.', 'تلقائي يرد بلغتك. التغيير يعيد بدء المكالمة.')}</div>
+      <div class="voices">${LANGS.map(([k, en, ar]) => `<button data-al="${k}" class="${k === LANG_PICK ? 'sel' : ''}">${P.lang === 'ar' ? ar : en}</button>`).join('')}</div>`);
+    s.querySelectorAll('[data-al]').forEach((b) => (b.onclick = () => { const k = b.dataset.al; if (k === LANG_PICK) { s.hidden = true; return; } try { localStorage.setItem('taiLiveLang', k); } catch { } host({ type: 'retry', voice: P.voice, turns }); }));
+  }
   function voices() {
     const s = sheet(`<h3>${T('Voice', 'الصوت')}</h3><div class="sub">${T('Natural voices. Changing the voice restarts the call.', 'أصوات طبيعية. تغيير الصوت يعيد بدء المكالمة.')}</div>
       <div class="voices">${VOICES.map(([n, l, g]) => `<button data-v="${n}" class="${n === P.voice ? 'sel' : ''}">${n}${n === 'Umbriel' ? ' ★' : ''}<small>${l} · ${g === 'm' ? T('male', 'رجل') : T('female', 'امرأة')}</small></button>`).join('')}</div>`);
@@ -257,6 +287,8 @@
   };
   $('#lvText').onclick = (e) => { const c = $('#lvCap'); c.classList.toggle('off'); e.currentTarget.classList.toggle('on', c.classList.contains('off')); };
   $('#lvVoice').onclick = voices;
+  $('#lvLang').onclick = langs;
+  { const l = LANGS.find((x) => x[0] === LANG_PICK); $('#lvLangT').textContent = l ? (l[0] ? l[1] : T('Auto', 'تلقائي')) : 'Auto'; }
   $('#lvGo').onclick = async () => { $('#lvStart').hidden = true; try { await ctx.resume(); } catch { } if (ws && ws.readyState === 1) onMsg(JSON.stringify({ ready: true })); };
   if (AR) { document.documentElement.lang = 'ar'; document.documentElement.dir = 'rtl'; }
   $('#lvStart').querySelector('button').textContent = T('Tap to start talking', 'اضغط لبدء الحديث');

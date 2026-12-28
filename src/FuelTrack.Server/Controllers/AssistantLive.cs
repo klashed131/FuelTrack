@@ -117,7 +117,7 @@ public partial class AssistantController
                 var ws = new ClientWebSocket();
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
                 await ws.ConnectAsync(new Uri("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + Uri.EscapeDataString(key)), cts.Token);
-                await SendJson(ws, Setup(m, tk.Voice!, first, me, fastVad), cts.Token);
+                await SendJson(ws, Setup(m, tk.Voice!, first, me, fastVad, HttpContext.Request.Query["al"].ToString()), cts.Token);
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(cts.Token); wait.CancelAfter(TimeSpan.FromSeconds(8));
                 var reply = await ReceiveText(ws, wait.Token);
                 if (reply != null && reply.Contains("setupComplete")) { g = ws; model = m; liveModelOk = m; break; }
@@ -212,7 +212,20 @@ public partial class AssistantController
         g.Dispose();
     }
 
-    JsonObject Setup(string model, string voice, string first, Employee me, bool fastVad = true)
+    /// <summary>v0.17.37: the language the person chose on the call screen (Auto = the language they speak).</summary>
+    static string LangRule(string? al) => al switch
+    {
+        "en" => "THE PERSON CHOSE ENGLISH: always answer in English.",
+        "ar" => "THE PERSON CHOSE ARABIC: always answer in UAE-friendly Arabic.",
+        "ur" => "THE PERSON CHOSE URDU: always answer in Urdu.",
+        "hi" => "THE PERSON CHOSE HINDI: always answer in Hindi.",
+        "fa" => "THE PERSON CHOSE FARSI: always answer in Persian (Farsi).",
+        "bal" => "THE PERSON CHOSE BALOCHI: always answer in spoken Balochi (simple words; use Urdu or Farsi words only when there is no Balochi one).",
+        "ps" => "THE PERSON CHOSE PASHTO: always answer in Pashto.",
+        _ => "",
+    };
+
+    JsonObject Setup(string model, string voice, string first, Employee me, bool fastVad = true, string? answerLang = null)
     {
         var anyone = CanNotifyAnyone(me);
         var rules = $"""
@@ -222,7 +235,9 @@ public partial class AssistantController
             Never read out lists, tables, symbols, links or long numbers digit by digit; say the key point and offer more. Round figures the way people say them.
             Answer immediately. If you need a moment for a tool, say a few words first ("One second, let me pull that up").
             If they interrupt, stop and listen. If you did not catch something, ask briefly.
-            LANGUAGE: always answer in the language they speak right now - English, Arabic (UAE-friendly), Urdu, Hindi or any other - and switch when they switch. Do not mix in English words in brackets.
+            LANGUAGE: always answer in the language they speak right now - English, Arabic (UAE-friendly), Urdu, Hindi, Farsi (Persian), Balochi, Pashto or any other - and switch when they switch. Do not mix in English words in brackets.
+            Farsi: answer in natural spoken Persian. Balochi: understand it (it is close to Farsi and Urdu) and answer in simple spoken Balochi; if a word is hard, use the Urdu or Farsi word. Never answer in English when they speak another language.
+            {LangRule(answerLang)}
             Do not introduce yourself, do not say your name and never mention who built the app - just talk. Only if they ask who you are: you are Tarahum A I (in Arabic: تراحم); only if they ask who made it: Faraz Moula.
             WHAT YOU KNOW: background facts about this person, their work and the system are given to you at the start of the call. Use only those facts and the tools for figures - never guess numbers. If something is not there, say so and say where in the app to look.
             TOOLS: make_report shows a report on their screen from the real system data (only what they may see) - then tell them the headline in one or two sentences.
