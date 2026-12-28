@@ -1580,3 +1580,18 @@ body.tai-live-on { overflow: hidden; }
 .wr-kt input, .wr-kt select { min-width: 0; }
 .wk-stars .star { border: 0; background: none; font-size: 22px; color: #cbd5e1; cursor: pointer; padding: 0 2px; } .wk-stars .star:hover, .wk-stars .star:hover ~ .star { color: #cbd5e1; }
 .wk-stars:hover .star { color: #f59e0b; } .wk-stars .star:hover ~ .star { color: #cbd5e1; }
+
+/* v0.17.32: layout fixes found by checking every screen at 1440, 1280, 1024 and phone width */
+.main { overflow-x: clip; }   /* a wide element can no longer shift the whole page sideways */
+.form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.field { min-width: 0; } .field > select, .field > input, .field > textarea { max-width: 100%; min-width: 0; }
+select { max-width: 100%; }
+.pf-role { flex-wrap: wrap; gap: 2px; } .pf-role button { flex: 1 1 40%; white-space: nowrap; }
+.fx-bars { gap: 4px; min-width: 0; } .fx-bar { min-width: 0; }
+.fx-card-h { flex-wrap: wrap; row-gap: 8px; }
+.chip { max-width: 100%; white-space: normal; }
+@media (max-width: 1200px) { .fx-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fx-grid3 .fx-span2 { grid-column: 1 / -1; } }
+@media (max-width: 640px) { .form { grid-template-columns: minmax(0, 1fr); } }
+.fx-mini { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fx-mini > * { min-width: 0; overflow-wrap: anywhere; }
+.fx-plan { flex-wrap: wrap; min-width: 0; } .fx-plan > * { min-width: 0; }
+@media (max-width: 640px) { .fx-mini b { font-size: 17px; } .fx-bar span { font-size: 9px; } .fx-bars { gap: 2px; } }

@@ -451,8 +451,8 @@ async function fleetToday(box) {
       <section class="fx-card"><div class="fx-card-h"><h2>${tr('Donors collected per day')}</h2></div>
         <div class="fx-bars">${perDay.map((x, i) => `<a class="fx-bar" href="#/fleet?t=drivers&d=${x.k}" title="${esc(fmtDate(x.k + 'T08:00:00Z'))}"><small>${x.n || ''}</small><div style="height:${Math.round(8 + 100 * x.n / maxDay)}px" class="${i === 6 ? 'now' : ''}"></div><span>${i === 6 ? tr('Today') : new Date(x.k + 'T12:00:00').toLocaleDateString(LOCALE, { weekday: 'short' })}</span></a>`).join('')}</div></section>
       <section class="fx-card"><div class="fx-card-h"><h2>${tr('Drivers this month')}</h2></div>
-        <table class="fx-t"><thead><tr><th>${tr('Driver')}</th><th class="num">${tr('Days')}</th><th class="num">${tr('Donors')}</th><th class="num">${tr('Value AED')}</th></tr></thead>
-        <tbody>${drivers.map(([n, r]) => `<tr class="click" data-go="#/fleet?t=reports&k=days&from=${month}&to=${today}${r.id ? '&drv=' + r.id : ''}"><td>${esc(n)}</td><td class="num">${r.days}</td><td class="num">${r.donors}</td><td class="num">${n0(r.value)}</td></tr>`).join('') || `<tr><td colspan="4" class="empty">${tr('No working days this month.')}</td></tr>`}</tbody></table></section>
+        <div class="table-wrap"><table class="fx-t"><thead><tr><th>${tr('Driver')}</th><th class="num">${tr('Days')}</th><th class="num">${tr('Donors')}</th><th class="num">${tr('Value AED')}</th></tr></thead>
+        <tbody>${drivers.map(([n, r]) => `<tr class="click" data-go="#/fleet?t=reports&k=days&from=${month}&to=${today}${r.id ? '&drv=' + r.id : ''}"><td>${esc(n)}</td><td class="num">${r.days}</td><td class="num">${r.donors}</td><td class="num">${n0(r.value)}</td></tr>`).join('') || `<tr><td colspan="4" class="empty">${tr('No working days this month.')}</td></tr>`}</tbody></table></div></section>
     </div>
     <section class="fx-card"><div class="fx-card-h"><h2>${tr('Latest collection reports')}</h2><a class="small" href="#/fleet?t=reports">${tr('All reports')} →</a></div>
       ${reportRows(recent)}</section>`;
@@ -1964,7 +1964,9 @@ async function fleetPerformance(box, q) {
   const loadList = async () => {
     $('#pRows', box).innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     $$('[data-r]', box).forEach((b) => b.classList.toggle('on', b.dataset.r === role));
-    const r = await api(role === 'helpers' ? `/api/fleet/helpers-performance?from=${from}&to=${to}` : role === 'supervisors' ? `/api/fleet/supervisors-performance?from=${from}&to=${to}` : role === 'staff' ? `/api/performance/section-staff?from=${from}&to=${to}` : `/api/fleet/performance?from=${from}&to=${to}`);
+    let r;
+    try { r = await api(role === 'helpers' ? `/api/fleet/helpers-performance?from=${from}&to=${to}` : role === 'supervisors' ? `/api/fleet/supervisors-performance?from=${from}&to=${to}` : role === 'staff' ? `/api/performance/section-staff?from=${from}&to=${to}` : `/api/fleet/performance?from=${from}&to=${to}`); }
+    catch (e) { $('#pRows', box).innerHTML = `<div class="notice warn small">${esc(e.message)}</div>`; $('#pDet', box).innerHTML = ''; return; }   // v0.17.32: one failing list no longer blanks the page
     list = (role === 'helpers' ? r.helpers : role === 'supervisors' ? r.supervisors : role === 'staff' ? r.staff : r.drivers).map((x) => ({ days: 0, collected: 0, ...x }));
     if (!pick || !list.some((d) => d.id === pick)) pick = list[0]?.id || null;
     drawList(); detail();
@@ -1973,13 +1975,13 @@ async function fleetPerformance(box, q) {
     const s = ($('#pQ', box).value || '').toLowerCase();
     $('#pRows', box).innerHTML = list.filter((d) => d.name.toLowerCase().includes(s)).map((d) => `<div class="pf-row ${d.id === pick ? 'on' : ''}" data-id="${d.id}" role="button" tabindex="0">
         <span class="pf-av">${esc(ini(d.name))}</span><span class="pf-nm"><b>${esc(d.name)}</b><span class="small muted">${role === 'staff' ? esc(d.role || '') : `${d.days} ${tr('days')} · ${d.collected} ${tr('collected')}`}${d.fines ? ` · <span class="bad">${d.fines} ${tr('fines')}</span>` : ''}</span></span>
-        <b class="pf-sc" style="color:${scoreCol(d.score)}">${d.score ?? '—'}</b></div>`).join('') || `<div class="empty">${tr('No drivers')}</div>`;
+        <b class="pf-sc" style="color:${scoreCol(d.score)}">${d.score ?? '—'}</b></div>`).join('') || `<div class="empty">${tr(role === 'staff' ? 'No section staff yet. Put people in a job role in Settings → Job roles and KPIs.' : role === 'helpers' ? 'No helpers' : role === 'supervisors' ? 'No supervisors' : 'No drivers')}</div>`;
     $$('.pf-row', box).forEach((r) => { const o = () => { pick = r.dataset.id; drawList(); detail(); }; r.onclick = o; r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o(); } }; });
   };
   const detail = async () => {
     keep();
     const d = $('#pDet', box);
-    if (!pick) { d.innerHTML = `<div class="empty">${tr('No drivers')}</div>`; return; }
+    if (!pick) { d.innerHTML = `<div class="empty">${tr(role === 'staff' ? 'No section staff yet. Put people in a job role in Settings → Job roles and KPIs.' : 'Nobody to show for this period.')}</div>`; return; }
     if (role === 'helpers') return helperDetail(d, pick, from, to, scoreCol, ini);
     if (role === 'supervisors') { d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>'; const pp = await api(`/api/performance/person/${pick}?from=${from}&to=${to}`); d.innerHTML = myPerfHtml(pp, true); wireMyPerf(d, pp); return; }
     if (role === 'staff') { d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>'; const pp = await api(`/api/performance/person/${pick}?from=${from}&to=${to}`); d.innerHTML = workStaffTools(pick) + myPerfHtml(pp, true); wireMyPerf(d, pp); wireWorkStaffTools(d, pick, () => detail()); return; }
