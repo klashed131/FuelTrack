@@ -59,12 +59,12 @@ td.n, th.n { text-align: end; white-space: nowrap; }
 .tile b { display: block; font-size: 13pt; color: #0b3a78; }
 .note { font-size: 8.5pt; color: #44506a; margin-top: 4px; }
 .foot { margin-top: 10px; font-size: 8pt; color: #6a7590; border-top: 1px solid #c9d2e3; padding-top: 5px; }
-.print { position: fixed; top: 10px; inset-inline-end: 10px; padding: 8px 14px; background: #0b3a78; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+.print { position: fixed; bottom: 14px; inset-inline-start: 14px; padding: 9px 16px; background: #0b3a78; color: #fff; border: 0; border-radius: 10px; cursor: pointer; font: 600 13px/1.2 system-ui, sans-serif; box-shadow: 0 6px 16px rgba(11,58,120,.3); z-index: 5; }   /* v0.17.28: bottom corner, away from the logo */
 @media print { .print { display: none; } }
 </style></head>
 <body>
 {{(emblem.Length > 0 ? $"<img class=\"wm\" src=\"{emblem}\" alt=\"\">" : "")}}
-<button class="print" onclick="window.print()">{{(ar ? "طباعة / حفظ PDF" : "Print / Save as PDF · طباعة / حفظ PDF")}}</button>
+<button class="print" onclick="window.print()" id="ftPrint">{{(ar ? "طباعة / حفظ PDF" : "Print / Save as PDF · طباعة / حفظ PDF")}}</button><script>try{if(window.self!==window.top)document.getElementById('ftPrint').remove()}catch(e){}</script>
 <div class="head">{{(logo.Length > 0 ? $"<img src=\"{logo}\" alt=\"Tarahum\">" : "<b>Tarahum Charity Foundation</b>")}}<div class="t" dir="{{(ar ? "rtl" : "ltr")}}"><h1>{{E(title)}}</h1><div class="sub">{{E(subtitle)}}</div></div></div>
 {{body}}
 <div class="foot">{{(ar ? "تراحم الخيرية · نظام تراحم للخدمات اللوجستية · © فراز مولا، جميع الحقوق محفوظة" : "Tarahum Charity Foundation · Tarahum Logistics · © Faraz Moula, all rights reserved · <span dir=\"rtl\">مؤسسة تراحم الخيرية · © فراز مولا، جميع الحقوق محفوظة</span>")}}</div>

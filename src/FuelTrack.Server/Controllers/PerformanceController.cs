@@ -105,7 +105,9 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
                 "response" => "Open alerts (late donor, van unloading, over 120 km/h) as soon as they come and act on them.",
                 "followup" => "Test electrical items within 2 days, receive items at the warehouse the same day and rate the helpers each month.",
                 "data" => "Add a map pin and the items for every donor, and merge duplicate donors.",
-                "vcare" => "Clear the vehicle to-do first: upload missing mulkiya/insurance papers, do each vehicle's weekly inspection and file the workshop bills the same day.",
+                "vcare" or "vtodo" => "Clear the vehicle to-do by its due date: renewals, oil and service, checklist repairs, the ENOC statement and the weekly fines check.",
+                "vinsp" => "Inspect every vehicle once a week (photos of each side and the cabin) and finish the inspection with the second signature.",
+                "vpapers" => "Upload the mulkiya and insurance of every vehicle - Tarahum AI fills the details - and add what is still missing.",
                 "supteam" => "Go through the team overview every Thursday and agree with each supervisor what must be done by Monday.",
                 "care" => "Check the vehicle before and after use, load and drive carefully, and report any damage straight away.",
                 _ => $"Work on '{p.Label}'.",
@@ -327,11 +329,13 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
                 new("data", "Data quality", wData, Round(data), "Map pins, items written, no duplicate donors"),
             };
             if (rules.PrimaryInspectorId == s.Id)
+                // v0.17.28 (asked 28 Dec 2026): only his own job counts - no donor planning, warehouse or helper ratings
                 parts = new List<Part>
                 {
-                    new("vcare", "Vehicle care", 80, Round(care), "Vehicle to-do done on time (papers, renewals, oil, service, inspections, ENOC, fines), weekly inspections, papers complete"),
-                    new("response", "Response to alerts", 10, Round(resp), "How fast alerts are opened"),
-                    new("followup", "Follow-up", 10, Round(follow), "Items tested and received, helpers rated monthly"),
+                    new("vtodo", "Vehicle tasks on time", 40, Round(careTasks), "Papers, renewals, oil and service, checklist repairs, ENOC statement and fines check done by the due date"),
+                    new("vinsp", "Weekly inspections", 30, Round(careInsp), "Every vehicle inspected every week"),
+                    new("vpapers", "Papers complete", 20, Round(carePapers), "Mulkiya, insurance and the 7 required details for every vehicle"),
+                    new("response", "Response to alerts", 10, Round(resp), "How fast his alerts are opened"),
                 };
             var ws = parts.Where(p => p.Points != null).Sum(p => p.Weight);
             int? score = ws > 0 ? (int)Math.Round(parts.Where(p => p.Points != null).Sum(p => p.Points!.Value * p.Weight) / (double)ws) : null;
@@ -352,6 +356,8 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             if (median is double m2) summary.Add(m2 <= 15 ? "Alerts are opened quickly." : $"Alerts are opened after about {m2:0} minutes on average.");
             if (rules.PrimaryInspectorId == s.Id)
             {
+                ind.RemoveAll(x => x.Label is "Fleet on time" or "Fleet collected" or "Donors given the day before" or "Best order used" or "Electrical items tested in 2 days" or "Items received in 1 day" or "Helpers rated" or "Donors with a map pin");
+                summary.RemoveAll(x => x.Contains("given to a driver") || x.Contains("Drivers get their donors") || x.StartsWith("The fleet reached"));
                 ind.Insert(0, new("Vehicle to-do done on time", careTasks is null ? "—" : $"{careTasks:0}%", null, Tone(Round(careTasks)), $"{careTaskN} tasks due in the period"));
                 ind.Insert(1, new("Weekly inspections done", careInsp is null ? "—" : $"{careInsp:0}%", null, Tone(Round(careInsp)), "Each vehicle, each week"));
                 ind.Insert(2, new("Vehicles with complete papers", carePapers is null ? "—" : $"{carePapers:0}%", null, Tone(Round(carePapers)), "Mulkiya, insurance and the 7 details"));
