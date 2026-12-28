@@ -1241,8 +1241,8 @@ async function fleetReports(box, q) {
   const kind = q.get('k') || 'days';
   const veh = q.get('veh') || '', drv = q.get('drv') || '', area = q.get('area') || '';
   const qs = `from=${f}&to=${t}${veh ? '&vehicleId=' + veh : ''}${drv ? '&driverId=' + drv : ''}${area ? '&area=' + encodeURIComponent(area) : ''}`;
-  const [vehicles, crew, r] = await Promise.all([api('/api/fleet/vehicles?all=true'), api('/api/fleet/crew'), kind === 'days' ? api(`/api/fleet/days?from=${f}&to=${t}${drv ? '&driverId=' + drv : ''}`) : api(`/api/fleet/reports/${kind === 'rejected' ? 'rejected' : 'summary'}?${qs}`)]);
-  const go = (patch) => { const p = new URLSearchParams({ t: 'reports', from: f, to: t, k: kind, veh, drv, area, ...patch }); location.hash = '#/fleet?' + p.toString(); };
+  const [vehicles, crew, r] = await Promise.all([api('/api/fleet/vehicles?all=true'), api('/api/fleet/crew'), kind === 'days' ? api(`/api/fleet/days?from=${f}&to=${t}${drv ? '&driverId=' + drv : ''}`) : ['costs', 'weekly'].includes(kind) ? null : api(`/api/fleet/reports/${kind === 'rejected' ? 'rejected' : 'summary'}?${qs}`)]);
+  const go = (patch) => { const p = new URLSearchParams({ t: 'reports', from: f, to: t, k: kind, veh, drv, area, by: q.get('by') || 'day', ...patch }); location.hash = '#/fleet?' + p.toString(); };
   const today = dubaiToday();
   const dd = (x, n) => { const z = new Date(x + 'T12:00:00Z'); z.setUTCDate(z.getUTCDate() + n); return z.toISOString().slice(0, 10); };
   const wk = dd(today, -((new Date(today + 'T12:00:00Z').getUTCDay() + 1) % 7));      // the week starts on Saturday
@@ -1250,7 +1250,7 @@ async function fleetReports(box, q) {
   const quick = [['This week', wk, today], ['This month', today.slice(0, 8) + '01', today], ['Last month', lm, dd(today.slice(0, 8) + '01', -1)], ['This year', today.slice(0, 5) + '01-01', today]];
   const catName = (x) => (LANG === 'ar' && x.categoryAr ? x.categoryAr : x.category);
   box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center;flex-wrap:wrap">
-      <div class="tabs"><button data-k="days" class="${kind === 'days' ? 'active' : ''}">Day reports</button><button data-k="summary" class="${kind === 'summary' ? 'active' : ''}">Collections summary</button><button data-k="rejected" class="${kind === 'rejected' ? 'active' : ''}">Rejected items</button></div>
+      <div class="tabs"><button data-k="days" class="${kind === 'days' ? 'active' : ''}">Day reports</button><button data-k="summary" class="${kind === 'summary' ? 'active' : ''}">Collections summary</button><button data-k="rejected" class="${kind === 'rejected' ? 'active' : ''}">Rejected items</button><button data-k="costs" class="${kind === 'costs' ? 'active' : ''}">${tr('Cost vs donations')}</button><button data-k="weekly" class="${kind === 'weekly' ? 'active' : ''}">${tr('Weekly report')}</button></div>
       From <input type="date" id="f1" value="${f}"> to <input type="date" id="f2" value="${t}">
       ${quick.map(([l, a, b]) => `<button data-q="${a}|${b}" class="${a === f && b === t ? 'on' : ''}">${tr(l)}</button>`).join('')}
       <select id="veh"><option value="">All vehicles</option>${vehicles.map((v) => opt(v.id, v.plateNo, veh)).join('')}</select>
@@ -1290,6 +1290,23 @@ async function fleetReports(box, q) {
         <div><span>${tr('Items')}</span><b>${n0(list.reduce((a, d) => a + d.itemsCollected, 0))}</b></div><div><span>${tr('Value AED')}</span><b>${n0(list.reduce((a, d) => a + d.valueLowAed, 0))}</b></div></div>
       <section class="fx-card"><div class="fx-card-h"><h2>${tr('Collection reports')}</h2><span class="small muted">${fin.length} ${tr('ready')}</span></div>${reportRows(list)}</section>`;
     wireReportButtons(body);
+    return;
+  }
+  // v0.17.29 (agreed 28 Dec 2026): cost against donations, and the weekly report (also sent every Thursday)
+  if (kind === 'costs' || kind === 'weekly') {
+    $('.fx-build', box).hidden = true;
+    const by = q.get('by') || 'day';
+    const lang = () => (LANG === 'ar' ? 'ar' : 'en');
+    const url = (fmt) => kind === 'weekly' ? `/api/fleet/reports/weekly?to=${t}&lang=${lang()}${fmt ? '&format=' + fmt : ''}` : `/api/fleet/reports/cost-value?from=${f}&to=${t}&by=${by}&lang=${lang()}&format=${fmt || 'html'}`;
+    const nm = (ext) => (kind === 'weekly' ? `Weekly collections report ${t}` : `Cost against donations ${f} to ${t}`) + '.' + ext;
+    body.innerHTML = `<section class="fx-card"><div class="fx-card-h"><h2>${tr(kind === 'weekly' ? 'Weekly report' : 'Cost vs donations')}</h2>
+        ${kind === 'costs' ? `<div class="fx-seg" id="cvBy">${[['day', 'Daily'], ['week', 'Weekly'], ['month', 'Monthly']].map(([k, l]) => `<button data-by="${k}" class="${k === by ? 'on' : ''}">${tr(l)}</button>`).join('')}</div>` : `<span class="small muted">${tr('Saturday to the chosen "to" date, against the same days of the week before. Sent to the admin and the head of supervisors every Thursday.')}</span>`}
+        <span class="fx-grow"></span><button class="fx-b pri" id="cvPdf">${DL_ICON} PDF</button><button class="fx-b xl" id="cvXl">${DL_ICON} Excel</button></div>
+        <iframe id="cvFrame" title="${esc(tr('Report'))}" style="width:100%;height:1100px;border:0;border-radius:12px;background:#fff"></iframe></section>`;
+    fetchBlob(url(kind === 'weekly' ? '' : 'html')).then((b) => b.text()).then((h) => { $('#cvFrame', body).srcdoc = h; }).catch((e) => { $('#cvFrame', body).outerHTML = `<div class="notice warn">${esc(e.message)}</div>`; });
+    $$('[data-by]', body).forEach((b) => b.onclick = () => go({ by: b.dataset.by }));
+    $('#cvPdf', body).onclick = (e) => runBusy(e.currentTarget, async () => saveBlob(await pdfOr(() => fetchBlob(url('pdf')), () => fetchBlob(url(kind === 'weekly' ? '' : 'html'))), nm('pdf')));
+    $('#cvXl', body).onclick = (e) => runBusy(e.currentTarget, async () => saveBlob(await fetchBlob(url('xlsx')), nm('xlsx')));
     return;
   }
   if (kind === 'rejected') {

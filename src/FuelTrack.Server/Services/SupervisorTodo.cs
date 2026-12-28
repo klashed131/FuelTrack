@@ -259,6 +259,29 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
         }
         await db.SaveChangesAsync(ct);
 
+        // v0.17.29 (agreed 28 Dec 2026): Thursday weekly collections report for the admin and the head of supervisors
+        if (now.DayOfWeek == DayOfWeek.Thursday && now.Hour >= 15)
+        {
+            var wkey = "Weekly.Collections." + today.ToString("yyyy-MM-dd");
+            if (!await db.AppSettings.AnyAsync(x => x.Key == wkey, ct))
+            {
+                try
+                {
+                    var cv = new CostValueService(db);
+                    var (n, p, f0, _) = await cv.WeekAsync(today, ct);
+                    string Ch(decimal a, decimal b) => CostValueService.Change(a, b);
+                    var body = $"{f0:d MMM} – {today:d MMM}: {n.DonorsCollected} donors collected ({Ch(n.DonorsCollected, p.DonorsCollected)} vs last week), {n.DonorsNot} not collected, " +
+                               $"{n.ItemsCollected:N0} items ({Ch(n.ItemsCollected, p.ItemsCollected)}), {n.ItemsRejected} rejected. Donations about {n.ValueAed:N0} AED ({Ch(n.ValueAed, p.ValueAed)}), " +
+                               $"cost {n.CostAed:N0} AED (fuel {n.FuelAed:N0}, maintenance {n.MaintenanceAed:N0}, papers {n.RenewalsAed:N0}). Open the report for the details and the PDF.";
+                    var link = $"#/fleet?t=reports&k=weekly&to={today:yyyy-MM-dd}";
+                    audit.Notify(null, UserRole.Admin, "Weekly collections report", body, link);
+                    if (rules.HeadSupervisorId is Guid hd) audit.Notify(hd, null, "Weekly collections report", body, link);
+                    db.AppSettings.Add(new AppSetting { Key = wkey, Value = DateTime.UtcNow.ToString("o") });
+                    await db.SaveChangesAsync(ct);
+                }
+                catch (Exception ex) { ProblemLog.Current?.Report("weekly-report", "Reports", "Weekly collections report could not be made", ex.Message); }
+            }
+        }
         // v0.17.27 (agreed 28 Dec 2026): Thursday afternoon summary for the head of supervisors, to arrange the work with the team by Monday
         if (rules.HeadSupervisorId is Guid headId && now.DayOfWeek == DayOfWeek.Thursday && now.Hour >= 14)
         {

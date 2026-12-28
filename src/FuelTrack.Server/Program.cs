@@ -83,6 +83,7 @@ builder.Services.AddScoped<AssistantReports>();   // v0.17.16
 builder.Services.AddSingleton<GeminiLiveStream>();
 builder.Services.AddScoped<FleetCollectionService>();
 builder.Services.AddScoped<FleetReportService>();
+builder.Services.AddScoped<CostValueService>();   // v0.17.29
 builder.Services.AddScoped<FleetVehicleService>();
 builder.Services.AddHttpClient("ai", c => c.Timeout = TimeSpan.FromSeconds(120));
 builder.Services.AddHostedService<FleetHousekeeping>();

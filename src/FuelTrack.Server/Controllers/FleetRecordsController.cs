@@ -376,6 +376,34 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         return pdf is null ? StatusCode(503, new { message = "The PDF could not be made on the server. " + (PdfPrinter.LastError ?? "") }) : File(pdf, "application/pdf", name + ".pdf");
     }
 
+    // v0.17.29 (agreed 28 Dec 2026): what collecting cost against the donations collected, by day, week or month
+    [HttpGet("reports/cost-value")]
+    public async Task<IActionResult> CostValue([FromQuery] string? from, [FromQuery] string? to, [FromQuery] string? by, [FromQuery] string? lang, [FromQuery] string? format, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var t = D(to) ?? Today(); var f = D(from) ?? new DateOnly(t.Year, t.Month, 1);
+        if (f > t) (f, t) = (t, f);
+        if (t.DayNumber - f.DayNumber > 800) f = t.AddDays(-800);
+        var cv = HttpContext.RequestServices.GetRequiredService<CostValueService>();
+        if (format is null or "json")
+        {
+            var rows = await cv.BucketsAsync(f, t, by ?? "day", ct);
+            return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), rows, total = CostValueService.Total(rows, f, t) });
+        }
+        return await DocResult(await cv.CostModelAsync(f, t, by ?? "day", lang == "ar", ct), format == "html" ? null : format, ct);
+    }
+
+    /// <summary>v0.17.29: the weekly collections report (Saturday to the given day against the week before).</summary>
+    [HttpGet("reports/weekly")]
+    public async Task<IActionResult> Weekly([FromQuery] string? to, [FromQuery] string? lang, [FromQuery] string? format, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var cv = HttpContext.RequestServices.GetRequiredService<CostValueService>();
+        return await DocResult(await cv.WeeklyModelAsync(D(to) ?? Today(), lang == "ar", ct), format, ct);
+    }
+
     [HttpGet("reports/summary")]
     public async Task<IActionResult> Summary([FromQuery] string? from, [FromQuery] string? to, [FromQuery] Guid? vehicleId, [FromQuery] Guid? driverId, [FromQuery] string? area, CancellationToken ct)
     {
