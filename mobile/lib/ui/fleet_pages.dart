@@ -24,6 +24,7 @@ import 'odometer_capture.dart';
 import 'portal_page.dart';
 import 't.dart';
 import 'theme.dart';
+import 'net_photo.dart';
 import 'mic_button.dart';
 
 String _ymd(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
@@ -321,6 +322,11 @@ class _FleetDayPageState extends State<FleetDayPage> {
   Future<void> _endDay() async {
     final f = FleetService.I;
     final d = f.day!;
+    final toClear = ((d['itemsToClear'] as num?) ?? 0).toInt();
+    if (toClear > 0) {
+      snack(context, '$toClear ${tr('item(s) still need your answer (looks right, does it work, or the same item on two photos). Clear them first.')}', error: true);
+      return;
+    }
     if (!f.canEnd) {
       final open = (d['jobs'] as List).where((j) => _isOpen(j['status'] as String)).length;
       snack(context, '${tr('Finish every stop first. Stops still open:')} $open', error: true);
@@ -380,9 +386,9 @@ class _FleetDayPageState extends State<FleetDayPage> {
         onRefresh: f.refresh,
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
           HeroPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${d['vehicle']?['plateNo'] ?? ''} · ${d['vehicle']?['name'] ?? ''}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+            Text('${d['vehicle']?['plateNo'] ?? ''} · ${d['vehicle']?['name'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
             const SizedBox(height: 4),
-            Text('${tr('Driver')}: ${d['driverName']}${helpers.isEmpty ? '' : ' · ${tr('Helpers')}: $helpers'}', style: const TextStyle(color: Color(0xFFB9C5EA))),
+            Text('${tr('Driver')}: ${d['driverName']}${helpers.isEmpty ? '' : ' · ${tr('Helpers')}: $helpers'}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFFB9C5EA), fontSize: 12.5)),
             const SizedBox(height: 12),
             Row(children: [
               _stat(_hm(d['startUtc']), 'time out'),
@@ -392,6 +398,31 @@ class _FleetDayPageState extends State<FleetDayPage> {
             ]),
           ])),
           const SizedBox(height: 14),
+          // v0.17.34 (asked 28 Dec 2026): what needs the team's answer today - cleared before the day can end
+          ...(() {
+            final att = ((d['attention'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).where((a) => a['kind'] != 'odometer').toList();
+            if (att.isEmpty) return <Widget>[];
+            return [Panel(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [const Icon(Icons.priority_high_rounded, color: Brand.warn), const SizedBox(width: 6),
+                  Expanded(child: Text(tr('Needs your attention'), style: const TextStyle(fontWeight: FontWeight.w800, color: Brand.warn)))]),
+                for (final a in att) InkWell(
+                  onTap: a['jobId'] == null ? null : () async {
+                    final j = jobs.firstWhere((x) => x['id'] == a['jobId'], orElse: () => <String, dynamic>{});
+                    if (j.isEmpty) return;
+                    if (['items', 'untested', 'duplicate'].contains(a['kind'])) { await Navigator.push(context, MaterialPageRoute(builder: (_) => FleetItemsPage(job: j))); await f.refresh(); }
+                  },
+                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(children: [
+                    Icon(a['kind'] == 'duplicate' ? Icons.copy_all_outlined : a['kind'] == 'untested' ? Icons.electrical_services : a['kind'] == 'items' ? Icons.fact_check_outlined : Icons.info_outline, size: 20, color: Brand.ink2),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(tr('${a['text']}'), style: const TextStyle(fontSize: 13.5))),
+                    if (['items', 'untested', 'duplicate'].contains(a['kind'])) const Icon(Icons.chevron_right, color: Brand.ink2),
+                  ])),
+                ),
+              ]),
+            ), const SizedBox(height: 12)];
+          })(),
           if (jobs.isEmpty) const Panel(child: Text('No donors planned for you today. The supervisor adds them in the portal.', style: TextStyle(color: Brand.ink2))),
           if (un != null) _unloadCard(un, driver)
           else if (cur != null) _currentCard(cur, driver),
@@ -428,14 +459,17 @@ class _FleetDayPageState extends State<FleetDayPage> {
             ), const SizedBox(height: 12)];
           })(),
           // v0.13.44: only what the driver still has to do, unless he chooses to see the closed ones
-          Padding(padding: const EdgeInsets.only(bottom: 6), child: Wrap(spacing: 8, children: [
-            for (final f in const [('todo', 'To do'), ('done', 'Collected'), ('other', 'Not collected')])
-              ChoiceChip(
-                label: Text('${tr(f.$2)} (${rest.where((j) => _bucket(j) == f.$1).length})'),
-                selected: _show == f.$1,
-                onSelected: (_) => setState(() => _show = f.$1),
-              ),
-          ])),
+          // v0.17.34: one even row (it no longer breaks onto two lines)
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: SegmentedButton<String>(
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(visualDensity: VisualDensity.compact, textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+            segments: [
+              for (final f in const [('todo', 'To do'), ('done', 'Collected'), ('other', 'Not collected')])
+                ButtonSegment(value: f.$1, label: FittedBox(fit: BoxFit.scaleDown, child: Text('${tr(f.$2)} (${rest.where((j) => _bucket(j) == f.$1).length})', maxLines: 1))),
+            ],
+            selected: {_show},
+            onSelectionChanged: (v) => setState(() => _show = v.first),
+          )),
           // v0.17.16 (agreed 27 Dec 2026): to-do donors nearest first from where the van is now, the closest marked
           if (_show == 'todo' && rest.where((j) => _bucket(j) == 'todo' && _trip(j) != null).length > 1)
             Padding(padding: const EdgeInsets.fromLTRB(4, 4, 4, 8), child: Row(children: [
@@ -463,8 +497,8 @@ class _FleetDayPageState extends State<FleetDayPage> {
   }
 
   Widget _stat(String v, String l) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(v, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
-        Text(l, style: const TextStyle(color: Color(0xFFB9C5EA), fontSize: 11.5)),
+        FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: Text(v, maxLines: 1, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800))),
+        Text(l, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFFB9C5EA), fontSize: 11.5)),
       ]));
 
   /// v0.13.44: about how far by road and how long from where the van is now (Dubai city driving; slower in rush hours).
@@ -1501,24 +1535,13 @@ class _FleetDayReviewPageState extends State<FleetDayReviewPage> {
 
 
 /// A photo from the server (signed in), loaded once.
-class _NetPhoto extends StatefulWidget {
+/// v0.17.34: kept on the phone, loaded a few at a time, tap to open full size (see net_photo.dart)
+class _NetPhoto extends StatelessWidget {
   final String path;
   final double height;
   const _NetPhoto(this.path, {this.height = 80});
   @override
-  State<_NetPhoto> createState() => _NetPhotoState();
-}
-
-class _NetPhotoState extends State<_NetPhoto> {
-  late final Future<List<int>> _f = Api.bytes(widget.path);
-  @override
-  Widget build(BuildContext context) => ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: SizedBox(height: widget.height, width: double.infinity, child: FutureBuilder<List<int>>(
-          future: _f,
-          builder: (_, s) => s.hasData ? Image.memory(Uint8List.fromList(s.data!), fit: BoxFit.cover) : Container(color: Brand.line),
-        )),
-      );
+  Widget build(BuildContext context) => NetPhoto(path, height: height, width: double.infinity);
 }
 
 

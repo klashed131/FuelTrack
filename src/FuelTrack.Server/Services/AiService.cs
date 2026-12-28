@@ -658,6 +658,74 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                "amountAed":{"type":["number","null"]}}}}}}
         """);
 
+    // ================================================================== v0.17.34 (agreed 28 Dec 2026): many bills scanned into one file
+    public record SplitDoc(List<int> Pages, BillRead Bill, bool IsEstimate, bool Supporting, int? SupportsDoc, List<string> Plates, List<string> Warnings);
+    private static readonly Dictionary<string, JsonElement> SplitSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["docs"],"properties":{"docs":{"type":"array","items":{"type":"object","additionalProperties":false,
+          "required":["pages","isEstimate","supporting","supportsDoc","plates","warnings","date","supplier","invoiceNo","odometerKm","totalAed","kind","title","notes","expiryDate","lines","oilChange","nextServiceKm","nextServiceDate","chassisNo"],
+          "properties":{"pages":{"type":"array","items":{"type":"integer"}},"isEstimate":{"type":"boolean"},"supporting":{"type":"boolean"},"supportsDoc":{"type":["integer","null"]},
+            "plates":{"type":"array","items":{"type":"string"}},"warnings":{"type":"array","items":{"type":"string"}},
+            "chassisNo":{"type":["string","null"]},"date":{"type":["string","null"]},"supplier":{"type":["string","null"]},"invoiceNo":{"type":["string","null"]},"odometerKm":{"type":["number","null"]},"totalAed":{"type":["number","null"]},
+            "kind":{"type":"string","enum":["Service","Repair","Registration","Insurance","Permit","Purchase","Fine","Tyres","Accident","CarWash","Fuel","Other"]},
+            "title":{"type":"string"},"notes":{"type":["string","null"]},"expiryDate":{"type":["string","null"]},
+            "oilChange":{"type":"boolean"},"nextServiceKm":{"type":["number","null"]},"nextServiceDate":{"type":["string","null"]},
+            "lines":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["description","category","kind","amountAed"],
+              "properties":{"description":{"type":"string"},"category":{"type":"string","enum":["parts","labour","tyres","battery","oil","ac","body","electrical","brakes","engine","fine","insurance","registration","cleaning","other"]},
+                "kind":{"type":"string","enum":["Service","Repair","Registration","Insurance","Permit","Purchase","Fine","Tyres","Accident","CarWash","Fuel","Other"]},
+                "amountAed":{"type":["number","null"]}}}}}}}}}
+        """);
+
+    /// <summary>One scan with many bills: finds each document (its pages, even when scanned out of order), reads it, and says what
+    /// needs a person's eye (no plate, another plate, several vehicles, an estimate, no date, a fine for another vehicle).</summary>
+    public async Task<List<SplitDoc>?> SplitBillsAsync(IReadOnlyList<(byte[] Data, string Mime)> pages, IReadOnlyList<string> knownPlates, CancellationToken ct = default)
+    {
+        var prompt = $"""
+            These are {pages.Count} scanned pages (in this order: page 1, page 2, ...) of bills and papers for Tarahum Charity Foundation's
+            vehicles (UAE), scanned together into one file. Find every separate document and read it.
+            - pages: the page numbers that belong to this document. A document can have several pages, and pages can be out of order
+              (e.g. a "Tax Summary" page that belongs to the estimate on the next page). Every page belongs to exactly one document.
+            - isEstimate: true for an estimate / quotation / proforma or anything marked "Yet to be approved" (not a paid invoice).
+            - supporting: true for a paper that belongs to another document's payment and must not be counted again (an insurance
+              schedule with its debit invoice, a test certificate with its test receipt, a card slip on a bill); supportsDoc = the
+              0-based index of that other document in your list; else supporting false, supportsDoc null.
+            - plates: EVERY vehicle plate the cost is for, as written (e.g. "X 20788", "N-37148"); several when one bill is for several
+              vehicles; empty when no plate is written anywhere. Tarahum's plates include: {string.Join(", ", knownPlates.Take(80))}
+              A fine paid on one vehicle's traffic file for ANOTHER plate: plates = the fined vehicle's plate, and say it in warnings.
+            - warnings: short plain English for things a person must check: "No plate on this bill", "Fine is for G 19236 but paid on
+              20788's traffic file", "Same battery and price as page 2 on the same day - possible duplicate", "Late renewal fee AED 20",
+              "Estimate - not approved yet", "No date". Empty when all is clear.
+            - date: the document date YYYY-MM-DD (UAE dates are day/month/year); supplier; invoiceNo; odometerKm if written;
+              totalAed paid including VAT; kind of the whole document; title (short English); notes (faults found, recommendations);
+              expiryDate for insurance/registration/test validity.
+            - lines: each item with amountAed INCLUDING VAT, its category and its kind (oil change = Service, car wash = CarWash,
+              tyres/alignment/balancing = Tyres, brakes/clutch/battery/body = Repair, RTA renewal = Registration, test = Registration,
+              fine = Fine, insurance = Insurance), so one bill with an oil change and a car wash can be split by kind.
+            - oilChange, nextServiceKm, nextServiceDate as on a service bill.
+            Do not guess numbers that are not on the documents. Return only the JSON.
+            """;
+        var blocks = pages.Select(x => Image(x.Data, x.Mime)).ToArray();
+        var json = await AskAsync(prompt, SplitSchema, webSearch: false, ct, pages.ToArray(), blocks);
+        if (json is not JsonElement j || !j.TryGetProperty("docs", out var docs) || docs.ValueKind != JsonValueKind.Array) return null;
+        var outp = new List<SplitDoc>();
+        foreach (var d in docs.EnumerateArray())
+        {
+            List<string> A(string n) => d.TryGetProperty(n, out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.ToString()).Where(x => x.Length > 0).ToList() : new();
+            var pg = d.TryGetProperty("pages", out var pa) && pa.ValueKind == JsonValueKind.Array ? pa.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).Where(x => x >= 1 && x <= pages.Count).Distinct().ToList() : new();
+            if (pg.Count == 0) continue;
+            var lines = d.TryGetProperty("lines", out var la) && la.ValueKind == JsonValueKind.Array
+                ? la.EnumerateArray().Select(x => new BillLine(Str(x, "description") ?? "", (Str(x, "category") ?? "other") + "|" + (Str(x, "kind") ?? ""), Dec(x, "amountAed"))).ToList() : new List<BillLine>();
+            var bill = new BillRead(A("plates").FirstOrDefault(), Str(d, "chassisNo"), Str(d, "date"), Str(d, "supplier"), Str(d, "invoiceNo"),
+                d.TryGetProperty("odometerKm", out var o) && o.ValueKind == JsonValueKind.Number ? o.GetDouble() : null, Dec(d, "totalAed"),
+                Str(d, "kind"), Str(d, "title"), Str(d, "notes"), Str(d, "expiryDate"), lines,
+                d.TryGetProperty("oilChange", out var oc) && oc.ValueKind == JsonValueKind.True || lines.Any(l => l.Category.StartsWith("oil")),
+                d.TryGetProperty("nextServiceKm", out var nk) && nk.ValueKind == JsonValueKind.Number ? nk.GetDouble() : null, Str(d, "nextServiceDate"));
+            outp.Add(new SplitDoc(pg, bill, d.TryGetProperty("isEstimate", out var ie) && ie.ValueKind == JsonValueKind.True,
+                d.TryGetProperty("supporting", out var su) && su.ValueKind == JsonValueKind.True,
+                d.TryGetProperty("supportsDoc", out var sd) && sd.ValueKind == JsonValueKind.Number ? sd.GetInt32() : null, A("plates"), A("warnings")));
+        }
+        return outp;
+    }
+
     /// <summary>Reads a vehicle bill, invoice, quotation or maintenance report (photo, PDF, or the text of a Word/Excel file).</summary>
     public async Task<BillRead?> ReadBillAsync(byte[]? bytes, string? mime, string? text, IReadOnlyList<string> knownPlates, CancellationToken ct = default)
     {
@@ -817,9 +885,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     }
 
     public record Cause(string Issue, string LikelyCause, string Fix);
-    public record VehicleAdvice(string Verdict, string Headline, List<string> Reasons, List<string> Patterns, List<Cause> Causes, List<string> InspectorChecks, string? FleetNote);
+    public record DriverLink(string Driver, string Finding);
+    public record VehicleAdvice(string Verdict, string Headline, List<string> Reasons, List<string> Patterns, List<Cause> Causes, List<string> InspectorChecks, string? FleetNote,
+        string? Conclusion = null, List<DriverLink>? DriverLinks = null, List<string>? Prevent = null);   // v0.17.34: the detective view
     private static readonly Dictionary<string, JsonElement> AdviceSchema = Schema("""
-        {"type":"object","additionalProperties":false,"required":["verdict","headline","reasons","patterns","causes","inspectorChecks","fleetNote"],"properties":{
+        {"type":"object","additionalProperties":false,"required":["verdict","headline","reasons","patterns","causes","inspectorChecks","fleetNote","conclusion","driverLinks","prevent"],"properties":{
+          "conclusion":{"type":"string"},"prevent":{"type":"array","items":{"type":"string"}},
+          "driverLinks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["driver","finding"],"properties":{"driver":{"type":"string"},"finding":{"type":"string"}}}},
           "verdict":{"type":"string","enum":["keep","repair","watch","sell","replace"]},"headline":{"type":"string"},
           "reasons":{"type":"array","items":{"type":"string"}},"patterns":{"type":"array","items":{"type":"string"}},
           "causes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["issue","likelyCause","fix"],
@@ -842,6 +914,15 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             - causes: for each problem seen, the likely cause for THIS model (from what you found online) and the fix
             - inspectorChecks: 3-8 concrete things the next inspection should look at on this vehicle
             - fleetNote: if the facts suggest the fleet needs another vehicle (very high use) or has one too many, say so; else null
+            - Think like a detective: link the repairs to each other and to the km between them (e.g. brakes redone and the test still
+              showing brake imbalance; a clutch worn out a few thousand km after other work; the same part bought twice; tyres again),
+              and to WHO DROVE IT and HOW (harsh braking, harsh acceleration, over-speeding, idling, heavy loads against the fleet
+              average). Be fair: only link a driver when the numbers show it, and say how sure you are.
+            - conclusion: 2-4 plain sentences a staff member understands: what is really going on with this vehicle and why
+            - driverLinks: for each driver whose driving or loads match the repairs: the driver's name and the finding with numbers
+              (e.g. "harsh braking 9 per 100 km against 3 on average - matches the brake liners and drums replaced in July"); empty if none
+            - prevent: 3-6 concrete steps to stop it happening again (driver coaching, load limits, service interval, checks)
+            - Estimates are not paid yet: mention them as coming costs, not as spent.
             Plain, short English. Return only the JSON.
 
             FACTS:
@@ -852,7 +933,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         List<string> Arr(string n) => j.TryGetProperty(n, out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList() : new();
         var causes = j.TryGetProperty("causes", out var c) && c.ValueKind == JsonValueKind.Array
             ? c.EnumerateArray().Select(x => new Cause(Str(x, "issue") ?? "", Str(x, "likelyCause") ?? "", Str(x, "fix") ?? "")).ToList() : new List<Cause>();
-        return new VehicleAdvice(Str(j, "verdict") ?? "watch", Str(j, "headline") ?? "", Arr("reasons"), Arr("patterns"), causes, Arr("inspectorChecks"), Str(j, "fleetNote"));
+        var links = j.TryGetProperty("driverLinks", out var dl) && dl.ValueKind == JsonValueKind.Array
+            ? dl.EnumerateArray().Select(x => new DriverLink(Str(x, "driver") ?? "", Str(x, "finding") ?? "")).Where(x => x.Finding.Length > 0).ToList() : new List<DriverLink>();
+        return new VehicleAdvice(Str(j, "verdict") ?? "watch", Str(j, "headline") ?? "", Arr("reasons"), Arr("patterns"), causes, Arr("inspectorChecks"), Str(j, "fleetNote"),
+            Str(j, "conclusion"), links, Arr("prevent"));
     }
 
     // ================================================================== v0.13.41: road fines

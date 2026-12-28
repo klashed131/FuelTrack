@@ -655,6 +655,15 @@ public class FleetVehicleRecord : Entity
     /// <summary>What the AI read from the document (kept for checking), JSON.</summary>
     public string? AiJson { get; set; }
     /// <summary>False while the AI's reading waits for a person to confirm it.</summary>
+    /// <summary>v0.17.34 (agreed 28 Dec 2026): an estimate or quotation - its amount is kept here and counted only once approved.</summary>
+    public decimal? EstimateAed { get; set; }
+    /// <summary>v0.17.34: the parts of one bill (split by kind or between vehicles) and its supporting papers share this id.</summary>
+    public Guid? BillGroupId { get; set; }
+    /// <summary>v0.17.34: what Tarahum AI asked a person to check on this bill (one per line).</summary>
+    public string? Warnings { get; set; }
+    /// <summary>v0.17.34: this record's share of the bill when it is split between vehicles (%), and a paper with no cost of its own.</summary>
+    public decimal? SharePct { get; set; }
+    public bool Supporting { get; set; }
     public bool Confirmed { get; set; } = true;
     public Guid? CreatedById { get; set; }
     /// <summary>Reminder already sent for this expiry date.</summary>

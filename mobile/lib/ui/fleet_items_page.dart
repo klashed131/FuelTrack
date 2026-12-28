@@ -17,6 +17,7 @@ import '../i18n.dart';
 import 'hold_to_talk.dart';
 import 't.dart';
 import 'theme.dart';
+import 'net_photo.dart';
 import 'live_item_camera.dart';
 
 const _conditions = [('New', Brand.ok), ('Excellent', Brand.primary), ('Good', Brand.gold)];
@@ -392,12 +393,9 @@ class _FleetItemsPageState extends State<FleetItemsPage> {
     // v0.15.2: an item on a shared photo shows its own part of the photo (cut out on the server)
     final crop = i['cropBox'] as String?;
     final key = crop != null ? '${i['id']}|$crop' : (i['photoId'] as String? ?? i['id'] as String);
-    final f = _thumbs.putIfAbsent(key, () => Api.bytes('/api/fleet/photo/item/${i['id']}?thumb=1${crop != null ? '&c=$crop' : ''}'));
-    return ClipRRect(borderRadius: BorderRadius.circular(10), child: SizedBox(width: 64, height: 64, child: FutureBuilder<List<int>>(
-      future: f,
-      builder: (_, snap) => snap.hasData ? Image.memory(Uint8List.fromList(snap.data!), fit: BoxFit.cover)
-          : Container(color: Brand.line),
-    )));
+    // v0.17.34: kept on the phone and opened full size by a tap ($key)
+    return NetPhoto('/api/fleet/photo/item/${i['id']}?thumb=1${crop != null ? '&c=$crop' : ''}', width: 64, height: 64,
+        full: '/api/fleet/photo/item/${i['id']}${crop != null ? '?c=$crop' : ''}', caption: '${i['count']} × ${i['category']}');
   }
 
   Widget _card(Map<String, dynamic> i) {

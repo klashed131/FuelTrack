@@ -1595,3 +1595,27 @@ select { max-width: 100%; }
 .fx-mini { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fx-mini > * { min-width: 0; overflow-wrap: anywhere; }
 .fx-plan { flex-wrap: wrap; min-width: 0; } .fx-plan > * { min-width: 0; }
 @media (max-width: 640px) { .fx-mini b { font-size: 17px; } .fx-bar span { font-size: 9px; } .fx-bars { gap: 2px; } }
+
+/* v0.17.34: Tarahum AI on a phone (and in the app): the input row fits, nothing is pushed off the left side */
+.tai-panel { overflow: clip; }
+.tai-in { flex-wrap: wrap; gap: 6px; align-items: flex-end; }
+.tai-in textarea { flex: 1 1 0; min-width: 0; width: 0; }
+.tai-msgs { overflow-x: hidden; } .tai-m, .tai-mc, .tai-hi { min-width: 0; max-width: 100%; } .tai-chip { max-width: 100%; white-space: normal; text-align: start; }
+@media (max-width: 640px) {
+  .tai-in { padding: 8px; }
+  .tai-mic, .tai-send { width: 38px; height: 38px; }
+  .tai-in textarea { font-size: 15px; padding: 9px 12px; }
+}
+/* v0.17.34: bill splitting review */
+.bs-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.bs-card { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 14px; border: 1px solid #e5e7eb; border-radius: 14px; padding: 12px; margin: 10px 0; background: #fff; }
+.bs-card.st-ok { border-color: #bbf7d0; } .bs-card.st-noPlate, .bs-card.st-otherPlate, .bs-card.st-duplicate { border-color: #fecaca; background: #fffafa; } .bs-card.st-check { border-color: #fde68a; }
+.bs-card.skip { opacity: .45; }
+.bs-pages { display: flex; flex-direction: column; gap: 6px; } .bs-pages img { width: 100%; border: 1px solid #e5e7eb; border-radius: 6px; cursor: zoom-in; }
+.bs-checks { margin: 6px 0; padding: 8px 8px 8px 26px; background: #fff7ed; border-radius: 10px; color: #9a3412; font-size: 13px; }
+.bs-g { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0; } .bs-g label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #64748b; min-width: 0; }
+.bs-sub { border-top: 1px dashed #e5e7eb; padding-top: 8px; margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.bs-sub .link { border: 0; background: none; color: #b91c1c; cursor: pointer; font-size: 18px; }
+table.kv th { text-align: start; color: #64748b; font-weight: 600; padding: 4px 12px 4px 0; white-space: nowrap; vertical-align: top; } table.kv td { padding: 4px 0; }
+.bill-row-info { font-size: 12px; color: #64748b; }
+@media (max-width: 640px) { .bs-card { grid-template-columns: 1fr; } .bs-pages { flex-direction: row; overflow-x: auto; } .bs-pages img { width: 90px; } .bs-g { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

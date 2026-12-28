@@ -68,6 +68,9 @@ String _ago(String s) {
 String _ar(String s) => arDict[s] ?? s;
 
 const arDict = <String, String>{
+  "Needs your attention": "يحتاج انتباهك",
+  "item(s) still need your answer (looks right, does it work, or the same item on two photos). Clear them first.": "غرض/أغراض ما زالت تحتاج إجابتك (صحيح، هل يعمل، أو نفس الغرض في صورتين). أنهِها أولاً.",
+  "Could not open the photo": "تعذر فتح الصورة",
   "My daily work": "عملي اليومي",
   "What you did today - or just tell Tarahum AI": "ما أنجزته اليوم - أو أخبر تراحم AI فقط",
   "Saved to your daily work": "تم الحفظ في عملك اليومي",

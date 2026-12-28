@@ -256,6 +256,7 @@ class FleetService extends ChangeNotifier {
   bool get canEnd {
     final d = day;
     if (d == null) return false;
+    if (((d['itemsToClear'] as num?) ?? 0) > 0) return false;   // v0.17.34: items still need the team's answer
     if (d['canEnd'] == true) return true;
     final jobs = d['jobs'];
     if (jobs is! List) return false;

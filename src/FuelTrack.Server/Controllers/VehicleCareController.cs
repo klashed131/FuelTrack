@@ -268,6 +268,16 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         if (r.CostAed is decimal c) rec.CostAed = c;
         if (r.OdometerKm is double o) rec.OdometerKm = o;
         rec.Confirmed = true; rec.UpdatedUtc = DateTime.UtcNow;
+        await ApplyConfirmedAsync(rec, ct);
+        audit.Log(me.Id, "VehicleBillConfirmed", nameof(FleetVehicleRecord), rec.Id, $"{rec.Kind} {rec.Title} {rec.CostAed}");
+        await db.SaveChangesAsync(ct);
+        await db.AppSettings.Where(x => x.Key == "Veh.Advice." + rec.VehicleId).ExecuteDeleteAsync(ct);   // costs changed: advice is made again
+        return NoContent();
+    }
+
+    /// <summary>v0.17.34: a confirmed bill updates the vehicle (renewal and insurance dates, oil change and next service).</summary>
+    private async Task ApplyConfirmedAsync(FleetVehicleRecord rec, CancellationToken ct)
+    {
         // v0.17.15: Tarahum cars too (registration, insurance, service and oil from their bills)
         IServicedVehicle? fv = rec.VehicleKind == "fleet" ? await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == rec.VehicleId, ct)
             : await db.Vehicles.FirstOrDefaultAsync(x => x.Id == rec.VehicleId, ct);
@@ -283,10 +293,6 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
                 FleetVehicleService.ApplyOil(fv, rec, read, prev);
             }
         }
-        audit.Log(me.Id, "VehicleBillConfirmed", nameof(FleetVehicleRecord), rec.Id, $"{rec.Kind} {rec.Title} {rec.CostAed}");
-        await db.SaveChangesAsync(ct);
-        await db.AppSettings.Where(x => x.Key == "Veh.Advice." + rec.VehicleId).ExecuteDeleteAsync(ct);   // costs changed: advice is made again
-        return NoContent();
     }
 
     [HttpGet("records/{id:guid}/file")]
@@ -322,7 +328,7 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         return Ok(new
         {
             vehicle = v, costsYear = year, costsAll = all,
-            records = recs.Select(r => new { r.Id, kind = r.Kind.ToString(), date = r.Date.ToString("yyyy-MM-dd"), r.Title, r.Workshop, r.CostAed, r.OdometerKm, r.Confirmed, hasFile = r.DocumentPath != null, r.Details }),
+            records = recs.Select(r => new { r.Id, kind = r.Kind.ToString(), date = r.Date.ToString("yyyy-MM-dd"), r.Title, r.Workshop, r.CostAed, r.OdometerKm, r.Confirmed, hasFile = r.DocumentPath != null, r.Details, r.EstimateAed, r.Supporting, r.SharePct, r.ReferenceNo, checks = r.Warnings == null ? 0 : r.Warnings.Split('\n').Length }),
             inspections = insp.Select(i => new { i.Id, date = i.Date.ToString("yyyy-MM-dd"), next = i.NextDate?.ToString("yyyy-MM-dd"), i.Status, i.NewDamages, i.AiSummary,
                 inspector1 = i.Inspector1Id is Guid a ? names.GetValueOrDefault(a) : null, inspector2 = i.Inspector2Id is Guid b ? names.GetValueOrDefault(b) : null, i.UsersBetween }),
             checks = checks.Select(c => new { c.Id, date = c.Date.ToString("yyyy-MM-dd"), next = c.NextDate?.ToString("yyyy-MM-dd"), c.OpenIssues, c.CorrectiveAction,
@@ -420,6 +426,30 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         foreach (var r in recs) sb.AppendLine($"- {r.Date:yyyy-MM-dd} {r.Kind}: {r.Title}{(r.CostAed is decimal c ? $", AED {c:N0}" : "")}{(r.OdometerKm is double o ? $", at {o:0} km" : "")}{(string.IsNullOrWhiteSpace(r.Details) ? "" : " - " + (r.Details.Length > 200 ? r.Details[..200] : r.Details))}");
         foreach (var i in insp) sb.AppendLine($"- Inspection {i.Date:yyyy-MM-dd}: {i.AiSummary} ({i.NewDamages} new damages)");
         foreach (var c in checks.Where(c => c.OpenIssues > 0)) sb.AppendLine($"- Checklist {c.Date:yyyy-MM-dd}: {c.OpenIssues} items not OK. {c.CorrectiveAction}");
+        // v0.17.34 (agreed 28 Dec 2026): the detective view - estimates waiting, what the bills flagged, and who drove it and how
+        foreach (var r in await db.FleetVehicleRecords.AsNoTracking().Where(r => r.VehicleId == id && r.EstimateAed != null && r.CostAed == null).OrderByDescending(r => r.Date).Take(10).ToListAsync(ct))
+            sb.AppendLine($"- ESTIMATE not approved yet {r.Date:yyyy-MM-dd}: {r.Title}, AED {r.EstimateAed:N0}{(r.OdometerKm is double o2 ? $", at {o2:0} km" : "")}");
+        foreach (var r in recs.Where(r => r.Warnings != null).Take(10)) sb.AppendLine($"- Flag on {r.Date:yyyy-MM-dd} {r.Title}: {r.Warnings!.Replace('\n', ';')}");
+        if (v.Kind == "fleet")
+        {
+            var f0 = to.AddYears(-1).AddDays(1);
+            var fu = f0.ToDateTime(TimeOnly.MinValue).AddHours(-4);
+            var used = await db.FleetDays.AsNoTracking().Where(d => d.VehicleId == id && d.StartUtc >= fu).GroupBy(d => d.DriverId)
+                .Select(g => new { g.Key, Days = g.Count(), Km = g.Sum(d => d.GpsKm) }).ToListAsync(ct);
+            if (used.Count > 0)
+            {
+                var perf = await ActivatorUtilities.CreateInstance<FleetInsightsController>(HttpContext.RequestServices).AllAsync(f0, to, ct);
+                sb.AppendLine("WHO DROVE IT in the last 12 months (driving per 100 km; fleet average in brackets):");
+                var w = perf.Where(p => p.Km > 50).ToList();
+                double Avg(Func<FleetInsightsController.Perf, double> g) => w.Count > 0 ? w.Average(g) : 0;
+                foreach (var u in used.OrderByDescending(x => x.Km))
+                {
+                    var p = perf.FirstOrDefault(x => x.Id == u.Key);
+                    sb.AppendLine(p is null ? $"- driver {u.Key}: {u.Days} days, {u.Km:0} km"
+                        : $"- {p.Name}: {u.Days} days and {u.Km:0} km on this vehicle; harsh braking {p.BrakesPer100:0.#} ({Avg(x => x.BrakesPer100):0.#}), harsh acceleration {p.AccelsPer100:0.#} ({Avg(x => x.AccelsPer100):0.#}), harsh events {p.HarshPer100:0.#} ({Avg(x => x.HarshPer100):0.#}), over-speeding {p.OverSpeedPer100:0.#} ({Avg(x => x.OverSpeedPer100):0.#}), idling {p.IdlePct:0}% ({Avg(x => x.IdlePct):0}%), top speed {p.TopKmh:0} km/h, items per day {(p.Days > 0 ? p.Items / (double)p.Days : 0):0} ({Avg(x => x.Days > 0 ? x.Items / (double)x.Days : 0):0}), fines {p.Fines}");
+                }
+            }
+        }
         var a = await ai.VehicleAdviceAsync(sb.ToString(), ct);
         if (a is null) return StatusCode(503, new { message = "Tarahum AI could not answer right now. Try again in a minute." });
         var key = "Veh.Advice." + id;

@@ -53,6 +53,26 @@ class _NavMapPageState extends State<NavMapPage> {
 
   LatLng get _dest => LatLng(widget.lat, widget.lng);
 
+  /// The day's other donors with a pin: (place, name, "x km · y min" from the van, done).
+  List<(LatLng, String, String?, bool)> _others(LatLng? here) {
+    final jobs = ((FleetService.I.day?['jobs'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map));
+    final out = <(LatLng, String, String?, bool)>[];
+    for (final j in jobs) {
+      if (j['lat'] == null || j['lng'] == null) continue;
+      final p = LatLng((j['lat'] as num).toDouble(), (j['lng'] as num).toDouble());
+      if ((p.latitude - widget.lat).abs() < 1e-5 && (p.longitude - widget.lng).abs() < 1e-5) continue;
+      final done = ['Collected', 'Cancelled', 'Rejected', 'NotAvailable', 'Rescheduled'].contains(j['status']);
+      String? far;
+      if (here != null && !done) {
+        final km = const Distance().as(LengthUnit.Meter, here, p) / 1000 * 1.3;
+        far = '≈ ${km.toStringAsFixed(1)} km · ${(km / 38 * 60).round()} ${tr('min')}';
+      }
+      final n = '${j['donorName'] ?? ''}'.split(' ').take(2).join(' ');
+      out.add((p, n, far, done));
+    }
+    return out;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -177,9 +197,24 @@ class _NavMapPageState extends State<NavMapPage> {
               Polyline(points: ahead, strokeWidth: 10, color: Colors.white),
               Polyline(points: ahead, strokeWidth: 6, color: Brand.primary),
             ]),
+            // v0.17.34 (asked 28 Dec 2026): the day's other donors too, with their name and how far they are from the van (as in the portal)
             MarkerLayer(markers: [
-              Marker(point: _dest, width: 44, height: 44, alignment: Alignment.topCenter,
-                  child: const Icon(Icons.location_on, color: Brand.bad, size: 44)),
+              for (final j in _others(here))
+                Marker(point: j.$1, width: 150, height: 58, alignment: Alignment.topCenter, child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)]),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text(j.$2, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: j.$4 ? Brand.ok : Brand.ink)),
+                      if (j.$3 != null) Text(j.$3!, style: const TextStyle(fontSize: 10, color: Brand.primary, fontWeight: FontWeight.w700)),
+                    ])),
+                  Icon(j.$4 ? Icons.check_circle : Icons.location_on, size: 22, color: j.$4 ? Brand.ok : const Color(0xFFF59E0B)),
+                ])),
+              Marker(point: _dest, width: 160, height: 72, alignment: Alignment.topCenter,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: Brand.bad, borderRadius: BorderRadius.circular(8)),
+                        child: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800))),
+                    const Icon(Icons.location_on, color: Brand.bad, size: 40),
+                  ])),
               if (here != null)
                 Marker(point: here, width: 40, height: 40, child: Transform.rotate(
                   angle: ((_here!.heading.isFinite && _here!.heading >= 0) ? _here!.heading : 0) * math.pi / 180,

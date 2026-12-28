@@ -108,13 +108,26 @@ function careCases(box, r) {
 async function careBills(box, vehicles) {
   const vOpt = (sel) => `<option value="">${tr('— choose the vehicle —')}</option>` + vehicles.map((v) => `<option value="${v.id}" ${v.id === sel ? 'selected' : ''}>${esc(v.plate)} · ${esc(v.name)}</option>`).join('');
   box.innerHTML = `<div class="card"><h2>✦ ${tr('Upload bills, invoices and maintenance reports')}</h2>
-      <p class="small muted">${tr('Drop as many as you like: PDF, photos, Word or Excel. Tarahum AI reads each one, finds the vehicle by its plate and files it. Check and confirm below.')}</p>
+      <p class="small muted">${tr('Drop as many as you like: PDF, photos, Word or Excel. Tarahum AI reads each one, finds the vehicle by its plate and files it. Check and confirm below.')} ${tr('A PDF with many bills scanned together is split by itself: each bill gets its own card to check.')}</p>
       <label class="drop" id="bDrop"><input type="file" id="bFiles" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx" hidden><b>${tr('Choose files')}</b> ${tr('or drop them here')}</label>
       <div id="bOut" style="margin-top:10px"></div></div>
     <div class="card"><h2>${tr('Waiting for a check')}</h2><div id="bWait"><div class="fx-loading"><span class="spin"></span></div></div></div>`;
-  const send = async (list) => {
+  const send = async (list0) => {
+    if (!list0.length) return;
+    const out = $('#bOut', box); out.innerHTML = '';
+    // v0.17.34: a PDF with several pages is a scan of many bills: Tarahum AI splits it and each bill is checked on its own card
+    const single = [];
+    for (const f of [...list0]) {
+      if (/\.pdf$/i.test(f.name) && typeof billSplitFlow === 'function' && (await billPageCount(f)) > 1) {
+        const sub = document.createElement('div'); sub.className = 'bs-wrap'; out.appendChild(sub);
+        try { await billSplitFlow(f, sub, vehicles, () => loadWait()); } catch (e) { sub.innerHTML = `<div class="notice warn">${esc(f.name)}: ${esc(e.message)}</div>`; }
+      } else single.push(f);
+    }
+    return sendSingle(single);
+  };
+  const sendSingle = async (list) => {
     if (!list.length) return;
-    const out = $('#bOut', box);
+    const out = document.createElement('div'); $('#bOut', box).appendChild(out);
     out.innerHTML = `<div class="notice"><span class="spin"></span> ${tr('Tarahum AI is reading')} ${list.length} ${tr('file(s)…')}</div>`;
     const fd = new FormData(); [...list].forEach((f) => fd.append('files', f));
     try {
@@ -179,8 +192,8 @@ async function careVehicle(el, id) {
     <div class="card"><h2>${tr('Weekly checklist')}</h2>${r.checks.length ? r.checks.map((k) => `<div class="chk"><div class="row" style="justify-content:space-between"><b>${fmtDate(k.date + 'T08:00:00Z')}</b><span class="small muted">${esc([k.driver && tr('Driver') + ': ' + k.driver, k.inspector && tr('By') + ': ' + k.inspector].filter(Boolean).join(' · '))}</span></div>
         <div class="chk-items">${k.items.map((it) => `<span class="chip ${it.ok ? 'ok' : it.fixedUtc ? 'info' : 'bad'}">${it.ok ? '✓' : it.fixedUtc ? '✓ ' + tr('fixed') : '✗'} ${esc(tr(it.label))}${it.note ? ' – ' + esc(it.note) : ''}${!it.ok && !it.fixedUtc ? ` <a href="#" data-fix="${k.id}|${it.key}">${tr('Mark fixed')}</a>` : ''}</span>`).join(' ')}</div>
         ${k.correctiveAction ? `<div class="small"><b>${tr('Corrective action')}:</b> ${esc(k.correctiveAction)}</div>` : ''}</div>`).join('') : `<div class="empty">${tr('No checklist yet.')}</div>`}</div>
-    <div class="card"><h2>${tr('Bills and records')}</h2>${r.records.length ? `<div class="table-wrap"><table><tbody>${r.records.map((x) => `<tr><td>${fmtDate(x.date + 'T08:00:00Z')}</td><td><span class="chip info">${esc(tr(KIND_LABEL[x.kind] || x.kind))}</span>${x.confirmed ? '' : ` <span class="chip warn">${tr('to check')}</span>`}</td>
-        <td><b>${esc(x.title)}</b><div class="small muted">${esc(x.workshop || '')}${x.odometerKm ? ` · ${n0(x.odometerKm)} km` : ''}</div></td><td class="num">${aedN(x.costAed)}</td><td>${x.hasFile ? `<a href="#" data-file="${x.id}">${tr('File')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No bills yet. Upload them on the Vehicle care page.')}</div>`}</div>`;
+    <div class="card"><h2>${tr('Bills and records')}</h2>${r.records.length ? `<div class="table-wrap"><table><tbody>${r.records.map((x) => `<tr><td>${fmtDate(x.date + 'T08:00:00Z')}</td><td><span class="chip info">${esc(tr(KIND_LABEL[x.kind] || x.kind))}</span>${x.confirmed ? '' : ` <span class="chip warn">${tr('to check')}</span>`}${x.estimateAed != null && x.costAed == null ? ` <span class="chip warn">${tr('Estimate')}</span>` : ''}${x.supporting ? ` <span class="chip">${tr('Supporting')}</span>` : ''}${x.checks ? ` <span class="chip bad" title="${esc(tr('Things to check'))}">⚠ ${x.checks}</span>` : ''}</td>
+        <td><b>${esc(x.title)}</b><div class="small muted">${esc(x.workshop || '')}${x.odometerKm ? ` · ${n0(x.odometerKm)} km` : ''}</div></td><td class="num">${x.costAed != null ? aedN(x.costAed) : x.estimateAed != null ? `<span class="muted">${aedN(x.estimateAed)}</span>` : '—'}${x.sharePct ? `<div class="small muted">${x.sharePct}% ${tr('share')}</div>` : ''}</td><td><a href="#" data-rdet="${x.id}">${tr('Details')}</a>${x.hasFile ? ` · <a href="#" data-file="${x.id}">${tr('File')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No bills yet. Upload them on the Vehicle care page.')}</div>`}</div>`;
   loadPapers(id);
   $('#cvIns').onclick = (e) => runBusy(e.currentTarget, async () => { const x = await api('/api/care/inspections', { method: 'POST', body: { vehicleId: id, odometerKm: v.km || null } }); location.hash = '#/care?ins=' + x.id; });
   $('#cvChk').onclick = () => (location.hash = `#/care?check=${id}`);
@@ -190,6 +203,9 @@ async function careVehicle(el, id) {
   if (r.adviceStale && !CARE_ADV_TRIED.has(id)) { CARE_ADV_TRIED.add(id); $('#cvAdv').click(); }
   $$('[data-pdf]', el).forEach((x) => x.onclick = (e) => { e.preventDefault(); openDocument(`/api/care/inspections/${x.dataset.pdf}/report?format=pdf`, tr('Vehicle inspection')); });
   $$('[data-file]', el).forEach((x) => x.onclick = (e) => { e.preventDefault(); openDocument(`/api/care/records/${x.dataset.file}/file`, tr('Bill')); });
+  // v0.17.34: the bill's details first (date, purpose, cost, lines, what to check), then the document, download or correct
+  let vehs = null;
+  $$('[data-rdet]', el).forEach((x) => x.onclick = async (e) => { e.preventDefault(); vehs ||= (await api('/api/care/vehicles')).vehicles; billDetails(x.dataset.rdet, vehs, () => route()); });
   $$('[data-fix]', el).forEach((x) => x.onclick = async (e) => { e.preventDefault(); const [cid, key] = x.dataset.fix.split('|'); await api(`/api/care/checks/${cid}/fix/${key}`, { method: 'POST' }); toast(tr('Saved'), 'ok'); route(); });
 }
 
@@ -234,6 +250,9 @@ function adviceHtml(a) {
   if (!a) return `<div class="small muted">${tr('Tarahum AI looks at this vehicle\'s costs, repairs and inspections, searches online for known problems of the model, and says whether to keep, repair or sell it and what inspectors should check.')}</div>`;
   const [cls, word] = VERDICT[a.verdict] || ['info', a.verdict];
   return `<div class="adv"><span class="chip ${cls} big">${tr(word)}</span> <b>${esc(a.headline)}</b></div>
+    ${a.conclusion ? `<div class="notice info" style="margin-top:8px">🔎 <b>${tr('Conclusion')}:</b> ${esc(a.conclusion)}</div>` : ''}
+    ${a.driverLinks?.length ? `<h4>${tr('Linked to the driving')}</h4><ul class="pf-sum">${a.driverLinks.map((x) => `<li><b>${esc(x.driver)}</b>: ${esc(x.finding)}</li>`).join('')}</ul>` : ''}
+    ${a.prevent?.length ? `<h4>${tr('How to stop it happening again')}</h4><ul class="pf-sum">${a.prevent.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     ${a.reasons?.length ? `<h4>${tr('Why')}</h4><ul class="pf-sum">${a.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     ${a.patterns?.length ? `<h4>${tr('Patterns found')}</h4><ul class="pf-sum">${a.patterns.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     ${a.causes?.length ? `<h4>${tr('Likely causes and fixes')}</h4><div class="table-wrap"><table><thead><tr><th>${tr('Problem')}</th><th>${tr('Likely cause')}</th><th>${tr('Fix')}</th></tr></thead><tbody>${a.causes.map((x) => `<tr><td>${esc(x.issue)}</td><td>${esc(x.likelyCause)}</td><td>${esc(x.fix)}</td></tr>`).join('')}</tbody></table></div>` : ''}
