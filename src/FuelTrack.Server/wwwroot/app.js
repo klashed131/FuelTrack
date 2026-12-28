@@ -868,14 +868,14 @@ async function pageDriver(el, id, q) {
   wireTrips(el); wireBills(el, () => pageDriver(el, id, q));
 }
 
-function flagList(flags, { resolvable = false } = {}) {
+function flagList(flags, { resolvable = false, tripId = null } = {}) {
   if (!flags.every((f) => f.severity === 'Info')) flags = flags.filter((f) => f.severity !== 'Info'); // hide minor notes next to real findings
   if (!flags.length) return '<div class="muted">Nothing needs checking ✅</div>';
   return `<div class="flag-list">${flags.map((f) => `<div class="flag ${f.severity}">
     <div>${sevChip(f.severity)}</div>
     <div class="msg"><b>${esc(FLAG_NAMES[f.code] || f.code)}</b><div class="small">${esc(f.message)}</div>
       <div class="small muted">${f.employee ? esc(f.employee) + ' · ' : ''}${fmtDT(f.createdUtc)}
-      ${f.tripId ? ` · <a href="#/trip/${f.tripId}">open trip</a>` : ''}${f.receiptId ? ` · <a href="#/bills?open=${f.receiptId}">open bill</a>` : ''}</div></div>
+      ${f.tripId && f.tripId !== tripId ? ` · <a href="#/trip/${f.tripId}">${tr('open trip')}</a>` : f.tripId ? ` · <a href="#" data-tophotos>${tr('see the odometer photos')}</a>` : ''}${f.receiptId ? ` · <a href="#/bills?open=${f.receiptId}">open bill</a>` : ''}</div></div>
     ${resolvable && f.status === 'Open' ? `<div class="no-print"><button class="sm" data-resolve="${f.id}">Resolve</button></div>` : ''}
   </div>`).join('')}</div>`;
 }
@@ -1026,10 +1026,10 @@ async function pageTrip(el, id) {
     <div class="grid side-r" style="margin-top:16px">
       <div class="card"><h2>Route</h2><div id="map"></div>
         <div class="small muted" style="margin-top:8px">🟢 ${esc(t.startPlace || 'Start')} → ${t.stops.map((s) => '📍 ' + esc(s.placeName || 'Stop')).join(' → ')} → 🔴 ${esc(t.endPlace || 'End')}</div></div>
-      <div class="card"><h2>Findings</h2>${flagList(d.flags)}
+      <div class="card"><h2>Findings</h2>${flagList(d.flags, { tripId: t.id })}
         ${t.reviewNote ? `<div class="notice" style="margin-top:12px"><b>Review note:</b> ${esc(t.reviewNote)}</div>` : ''}</div>
     </div>
-    <div class="card"><h2>Odometer photos</h2>${d.readings.length ? `<div class="readings">${d.readings.map((r) => `<div class="reading">
+    <div class="card" id="tripPhotos"><h2>Odometer photos</h2>${d.readings.length ? `<div class="readings">${d.readings.map((r) => `<div class="reading">
       ${r.photo ? `<img class="photo" data-src="${esc(r.photo)}" alt="Odometer photo">` : '<div class="photo empty">No photo uploaded</div>'}
       <div style="margin-top:8px"><b>${r.kind === 'TripStart' ? 'Start' : r.kind === 'TripEnd' ? 'End' : esc(r.kind)}</b> · ${fmtDT(r.capturedUtc)}</div>
       <dl class="kv small" style="margin:8px 0 0">
@@ -2089,6 +2089,9 @@ async function pageSettings(el) {
             ${field('Or type the coordinates (lat, lng)', '<input id="offLL" placeholder="25.23, 55.56">')}
             <div class="full small muted" id="offState">…</div>
             <div class="full"><button class="primary" id="offSave">${tr('Save office location')}</button></div></div></div>` : ''}
+        ${isAdmin() ? `<div class="card"><h2>👥 ${tr('Fleet roles')}</h2>
+          <p class="muted small">${tr('The primary vehicle inspector gets all vehicle work (inspections, checklists, papers, renewals, oil and service, bills, ENOC and fines) - only he is reminded and scored on it. The secondary inspector only confirms (2nd signature). The head of supervisors gets late tasks first and a summary every Thursday.')}</p>
+          <div class="form" id="frForm"><span class="spin"></span></div></div>` : ''}
         ${isAdmin() ? `<div class="card"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
           <div class="form" id="aif">
@@ -2122,6 +2125,17 @@ async function pageSettings(el) {
     const file = $('#logo').files[0]; if (file) fd.append('logo', file);
     try { await api('/api/branding', { method: 'POST', form: fd }); await loadBranding(); toast('Branding saved', 'ok'); route(); } catch (e) { fail(e); }
   };
+  if ($('#frForm')) api('/api/fleet/roles').then((r) => {
+    const f = $('#frForm');
+    const sel = (k, label, list) => field(label, `<select name="${k}"><option value="">— ${tr('none')} —</option>${list.map((p) => `<option value="${p.id}" ${r[k] === p.id ? 'selected' : ''}>${esc(p.fullName)}${p.isVehicleInspector ? ' · ' + tr('inspector') : ''}</option>`).join('')}</select>`);
+    const sup = r.people.filter((p) => p.fleetRole === 'Supervisor' || p.isVehicleInspector);
+    f.innerHTML = sel('primaryInspectorId', 'Primary vehicle inspector', sup) + sel('secondInspectorId', 'Secondary inspector (confirms only)', sup) +
+      sel('headSupervisorId', 'Head of supervisors', r.people.filter((p) => p.fleetRole === 'Supervisor')) + `<div class="full"><button class="primary" id="frSave">${tr('Save fleet roles')}</button></div>`;
+    $('#frSave').onclick = (e) => runBusy(e.currentTarget, async () => {
+      const v = (k) => $(`[name="${k}"]`, f).value || null;
+      try { await api('/api/admin/fleet/roles', { method: 'POST', body: { primaryInspectorId: v('primaryInspectorId'), secondInspectorId: v('secondInspectorId'), headSupervisorId: v('headSupervisorId') } }); toast(tr('Fleet roles saved'), 'ok'); } catch (err) { fail(err); }
+    });
+  }).catch(() => { $('#frForm').innerHTML = ''; });
   if ($('#off')) {
     let offMap = null, offMk = null;
     const showOff = (o) => {
@@ -2567,3 +2581,11 @@ async function pagePlaces(el) {
   $$('[data-edit]', el).forEach((b) => (b.onclick = () => edit(byId[b.dataset.edit])));
   $$('[data-del]', el).forEach((b) => (b.onclick = async () => { if (!confirm(tr('Remove this place?'))) return; await api('/api/places/' + b.dataset.del, { method: 'DELETE' }); route(); }));
 }
+
+// v0.17.27: on a trip's own page its findings point to its odometer photos (the "open trip" link there went nowhere)
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-tophotos]'); if (!a) return;
+  e.preventDefault();
+  const c = document.getElementById('tripPhotos');
+  if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600); }
+});

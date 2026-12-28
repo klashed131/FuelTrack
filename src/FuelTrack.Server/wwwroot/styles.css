@@ -1550,3 +1550,4 @@ body.tai-live-on { overflow: hidden; }
 .mic-btn.wait { background: #fff !important; }
 .mic-btn .spin { width: 14px; height: 14px; }
 @keyframes micPulse { 50% { box-shadow: 0 0 0 6px rgba(220,38,38,.18) !important; } }
+.card.flash { box-shadow: 0 0 0 3px #818cf8, var(--shadow) !important; transition: box-shadow .3s; }

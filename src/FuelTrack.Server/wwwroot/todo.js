@@ -12,15 +12,23 @@ async function fleetTodo(box) {
   const row = (t) => `<div class="todo ${t.overdue ? 'late' : ''} ${t.done ? 'done' : ''}" data-id="${t.id}">
       <div class="todo-ic">${TODO_ICON[t.kind] || '•'}</div>
       <div class="todo-main"><div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap"><b>${esc(t.title)}</b>${t.done ? ((t.doneNote || '').startsWith('Missed') ? `<span class="chip bad">✗ ${esc(tr(t.doneNote))}</span>` : `<span class="chip ok">✓ ${esc(tr(t.doneNote || 'Done'))}</span>`) : due(t)}</div>
-        <div class="small muted">${esc(t.body || '')}</div>
+        <div class="small muted">${esc(t.body || '')}</div>${r.rolesSet && t.forWho && !t.mine ? `<div class="small" style="margin-top:2px">👤 ${tr('For')}: <b>${esc(tr(t.forWho))}</b></div>` : ''}
         ${t.done ? `<div class="small muted">${t.doneUtc ? fmtDate(t.doneUtc) : ''}${t.doneBy ? ' · ' + esc(t.doneBy) : ''}</div>` : `<div class="row" style="gap:6px;margin-top:6px">
           ${t.link ? `<button class="sm primary" data-go="${esc(t.link)}">${tr('Open')}</button>` : ''}
           ${t.canTick ? `<button class="sm" data-tick="${t.id}" data-kind="${t.kind}">${tr(t.kind === 'Fines' ? 'Checked, nothing new' : 'Mark done')}</button>` : ''}</div>`}</div></div>`;
-  box.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">✅ ${tr('To-do')} <span class="chip ${r.open.some((t) => t.overdue) ? 'bad' : 'info'}">${r.open.length}</span></h2>
+  // v0.17.27: my own tasks first (vehicle work belongs to the primary inspector); everyone's tasks one tap away
+  const show = box.dataset.all === '1' || !r.rolesSet ? r.open : r.open.filter((t) => t.mine);
+  const others = r.open.length - r.open.filter((t) => t.mine).length;
+  const teamCard = r.team ? `<div class="card"><h2 style="margin:0 0 8px">👥 ${tr('Team overview')}</h2><div class="table-wrap"><table><thead><tr><th>${tr('Name')}</th><th>${tr('Role')}</th><th class="num">${tr('Open')}</th><th class="num">${tr('Overdue')}</th><th class="num">${tr('Done this week')}</th><th class="num">${tr('Missed')}</th></tr></thead><tbody>
+      ${r.team.map((m) => `<tr><td><b>${esc(m.name)}</b></td><td class="small">${esc(tr(m.role))}</td><td class="num">${m.open}</td><td class="num">${m.overdue ? `<span class="chip bad">${m.overdue}</span>` : '0'}</td><td class="num">${m.doneWeek}</td><td class="num">${m.missed || 0}</td></tr>`).join('')}</tbody></table></div>
+      <div class="small muted" style="margin-top:6px">${tr('Late tasks come to you first after 3 days; you get a summary every Thursday afternoon.')}</div></div>` : '';
+  box.innerHTML = `${teamCard}<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">✅ ${tr(r.rolesSet && box.dataset.all !== '1' ? 'My to-do' : 'To-do')} <span class="chip ${show.some((t) => t.overdue) ? 'bad' : 'info'}">${show.length}</span></h2>
+      ${r.rolesSet && others > 0 ? `<button class="sm" id="tdAll">${box.dataset.all === '1' ? tr('Only mine') : `${tr('Show everyone\'s')} (+${others})`}</button>` : ''}
       <span class="small muted">${tr('Reminded 30, 7 and 1 day before and every day when overdue. Items close by themselves when the upload is done.')}</span></div>
-      ${r.open.length ? r.open.map(row).join('') : `<div class="empty">🎉 ${tr('Nothing to do right now.')}</div>`}</div>
+      ${show.length ? show.map(row).join('') : `<div class="empty">🎉 ${tr('Nothing to do right now.')}</div>`}</div>
     ${r.done.length ? `<div class="card"><h3>${tr('Done in the last 14 days')}</h3>${r.done.map(row).join('')}</div>` : ''}`;
   $$('[data-go]', box).forEach((b) => b.onclick = () => (location.hash = b.dataset.go));
+  if ($('#tdAll', box)) $('#tdAll', box).onclick = () => { box.dataset.all = box.dataset.all === '1' ? '' : '1'; fleetTodo(box); };
   $$('[data-tick]', box).forEach((b) => b.onclick = () => {
     const isFines = b.dataset.kind === 'Fines';
     modal(tr(isFines ? 'Checked, nothing new' : 'Mark done'), `<label class="field full">${tr(isFines ? 'Note (optional)' : 'Why is it done?')}<input id="tdN" placeholder="${esc(tr(isFines ? 'e.g. checked RTA, Dubai Police and Salik' : 'e.g. no fills this month'))}"></label>`,

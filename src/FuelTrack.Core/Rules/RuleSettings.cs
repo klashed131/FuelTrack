@@ -42,6 +42,11 @@ public record RuleSettings
     /// <summary>Tarahum office location: trips to/from home are measured against the route back to here.</summary>
     public double OfficeLat { get; init; } = 25.2321436;
     public double OfficeLng { get; init; } = 55.5612512;
+    /// <summary>v0.17.27 (agreed 28 Dec 2026): the primary vehicle inspector does all vehicle work (care, papers, costs, ENOC, fines);
+    /// the secondary inspector only confirms; the head of supervisors oversees all supervisors.</summary>
+    public Guid? PrimaryInspectorId { get; init; }
+    public Guid? SecondInspectorId { get; init; }
+    public Guid? HeadSupervisorId { get; init; }
     /// <summary>v0.17.21: a car or van within this distance of the office is "at the office" (metres).</summary>
     public double OfficeRadiusM { get; init; } = 500;
     /// <summary>v0.17.21: the Google Maps link of the office; the server reads the location from it.</summary>

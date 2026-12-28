@@ -29,6 +29,13 @@ public class TodoController(AppDbContext db, AuditService audit, SettingsService
         var since = DateTime.UtcNow.AddDays(-14);
         var done = await db.SupervisorTasks.AsNoTracking().Where(t => t.Done && t.DoneUtc >= since).OrderByDescending(t => t.DoneUtc).Take(40).ToListAsync(ct);
         var who = await db.Employees.AsNoTracking().Where(e => done.Select(d => d.DoneById).Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+        // v0.17.27: who each task is for (vehicle work: the primary inspector; the rest: the other supervisors)
+        var rules = await settings.GetAsync();
+        var supRows = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
+        var sups = supRows.Select(x => x.Id).ToList();
+        var supName = supRows.ToDictionary(x => x.Id, x => x.FullName);
+        List<Guid> For(SupervisorTask t) => SupervisorTodo.AssigneesOf(t.Kind, rules, sups);
+        var isHead = rules.HeadSupervisorId == me.Id || User.IsAdmin();
         object Row(SupervisorTask t)
         {
             var overdue = t.DueKm is double dk && t.NowKm is double nk ? nk >= dk : t.DueDate is DateOnly d && d < today;
@@ -39,12 +46,53 @@ public class TodoController(AppDbContext db, AuditService audit, SettingsService
                 kmLeft = t.DueKm is double a && t.NowKm is double b ? Math.Round(a - b) : (double?)null,
                 t.Done, doneUtc = t.DoneUtc, t.DoneNote, doneBy = t.DoneById is Guid g ? who.GetValueOrDefault(g) : null,
                 canTick = !t.Done && (t.Kind is "Fines" or "Enoc" || User.IsAdmin()),
+                mine = For(t).Contains(me.Id), forWho = For(t).Count == sups.Count && sups.Count > 1 ? "All supervisors" : string.Join(", ", For(t).Select(x => supName.GetValueOrDefault(x) ?? "")),
+                care = SupervisorTodo.CareKinds.Contains(t.Kind),
             };
         }
         // overdue first, then the nearest
         var rows = open.OrderByDescending(t => t.DueKm is double dk && t.NowKm is double nk ? nk >= dk : t.DueDate < today)
             .ThenBy(t => t.DueDate ?? DateOnly.MaxValue).ThenBy(t => t.Title).Select(Row).ToList();
-        return Ok(new { open = rows, done = done.Select(Row), count = open.Count });
+        // the head of supervisors (and the admin) see everyone's tasks side by side
+        object? team = null;
+        if (isHead)
+        {
+            var weekAgo = DateTime.UtcNow.AddDays(-7);
+            var doneWeek = await db.SupervisorTasks.AsNoTracking().Where(t => t.Done && t.DoneUtc >= weekAgo).ToListAsync(ct);
+            team = sups.Select(id => new
+            {
+                id, name = supName[id],
+                role = id == rules.HeadSupervisorId ? "Head of supervisors" : id == rules.PrimaryInspectorId ? "Primary vehicle inspector" : id == rules.SecondInspectorId ? "Secondary inspector" : "Supervisor",
+                open = open.Count(t => For(t).Contains(id)),
+                overdue = open.Count(t => For(t).Contains(id) && (t.DueKm is double dk && t.NowKm is double nk ? nk >= dk : t.DueDate < today)),
+                doneWeek = doneWeek.Count(t => t.DoneById == id || (t.DoneById == null && For(t).Contains(id) && !(t.DoneNote ?? "").StartsWith("Missed"))),
+                missed = doneWeek.Count(t => (t.DoneNote ?? "").StartsWith("Missed") && For(t).Contains(id)),
+            }).OrderByDescending(x => x.overdue).ThenBy(x => x.name).ToList();
+        }
+        return Ok(new { open = rows, done = done.Select(Row), count = open.Count, team, rolesSet = rules.PrimaryInspectorId != null || rules.HeadSupervisorId != null });
+    }
+
+    // ---- v0.17.27 (agreed 28 Dec 2026): primary vehicle inspector, secondary inspector, head of supervisors (Settings)
+    [HttpGet("api/fleet/roles")]
+    public async Task<IActionResult> Roles(CancellationToken ct)
+    {
+        var r = await settings.GetAsync();
+        var people = await db.Employees.AsNoTracking().Where(e => e.IsActive && (e.FleetRole == FleetRole.Supervisor || e.IsVehicleInspector)).OrderBy(e => e.FullName)
+            .Select(e => new { e.Id, e.FullName, fleetRole = e.FleetRole.ToString(), e.IsVehicleInspector }).ToListAsync(ct);
+        return Ok(new { primaryInspectorId = r.PrimaryInspectorId, secondInspectorId = r.SecondInspectorId, headSupervisorId = r.HeadSupervisorId, people });
+    }
+
+    public record RolesIn(Guid? PrimaryInspectorId, Guid? SecondInspectorId, Guid? HeadSupervisorId);
+    [HttpPost("api/admin/fleet/roles")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> RolesSave(RolesIn x, CancellationToken ct)
+    {
+        if (x.PrimaryInspectorId is Guid p && p == x.SecondInspectorId) return BadRequest(new { message = "The primary and the secondary inspector must be two different people." });
+        var r = await settings.GetAsync();
+        await settings.SaveAsync(r with { PrimaryInspectorId = x.PrimaryInspectorId, SecondInspectorId = x.SecondInspectorId, HeadSupervisorId = x.HeadSupervisorId });
+        audit.Log(User.UserId(), "FleetRolesSaved", "Settings", null, $"inspector {x.PrimaryInspectorId}, second {x.SecondInspectorId}, head {x.HeadSupervisorId}");
+        await db.SaveChangesAsync(ct);
+        return await Roles(ct);
     }
 
     [HttpGet("api/todo/count")]
@@ -53,7 +101,14 @@ public class TodoController(AppDbContext db, AuditService audit, SettingsService
         var me = await MeAsync(ct);
         if (!IsOffice(me)) return Ok(new { count = 0, overdue = 0 });
         var today = SupervisorTodo.Today;
-        var open = await db.SupervisorTasks.AsNoTracking().Where(t => !t.Done).Select(t => new { t.DueDate, t.DueKm, t.NowKm }).ToListAsync(ct);
+        var open = await db.SupervisorTasks.AsNoTracking().Where(t => !t.Done).Select(t => new { t.Kind, t.DueDate, t.DueKm, t.NowKm }).ToListAsync(ct);
+        // v0.17.27: the number shows the person's own tasks
+        var rules = await settings.GetAsync();
+        if (me.FleetRole == FleetRole.Supervisor && (rules.PrimaryInspectorId != null))
+        {
+            var sups = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => e.Id).ToListAsync(ct);
+            open = open.Where(t => SupervisorTodo.AssigneesOf(t.Kind, rules, sups).Contains(me.Id)).ToList();
+        }
         return Ok(new { count = open.Count, overdue = open.Count(t => t.DueKm is double dk && t.NowKm is double nk ? nk >= dk : t.DueDate < today) });
     }
 

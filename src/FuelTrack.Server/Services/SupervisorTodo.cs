@@ -38,6 +38,15 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
     record Want(string Key, string Kind, string Title, string Body, string Link, Guid? VehicleId = null, Guid? EmployeeId = null, DateOnly? Due = null, double? DueKm = null, double? NowKm = null);
 
     /// <summary>Makes, updates, closes and reminds the to-do items. Also run straight after an upload (so it closes at once).</summary>
+    /// <summary>v0.17.27: vehicle work goes to the primary inspector; the rest to the other supervisors.</summary>
+    public static readonly HashSet<string> CareKinds = new() { "Document", "Service", "Oil", "Inspection", "Fix", "Papers", "Enoc", "Fines" };
+    public static List<Guid> AssigneesOf(string kind, FuelTrack.Core.Rules.RuleSettings r, List<Guid> sups)
+    {
+        if (CareKinds.Contains(kind) && r.PrimaryInspectorId is Guid p && sups.Contains(p)) return new() { p };
+        var rest = r.PrimaryInspectorId is Guid pi ? sups.Where(x => x != pi).ToList() : sups;
+        return rest.Count > 0 ? rest : sups;
+    }
+
     public static async Task RefreshAsync(IServiceScopeFactory scopes, CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
@@ -185,7 +194,10 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
         await db.SaveChangesAsync(ct);
 
         // reminders: 30, 7, 1 day before, on the day and every day overdue; the admin at 3 days overdue (planning: at 5 pm)
-        var sups = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => e.Id).ToListAsync(ct);
+        var supRows = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
+        var sups = supRows.Select(x => x.Id).ToList();
+        var supName = supRows.ToDictionary(x => x.Id, x => x.FullName);
+        var rules = await new SettingsService(db).GetAsync();
         foreach (var t in existing.Where(t => !t.Done))
         {
             var stages = (t.RemindedStages ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
@@ -211,19 +223,55 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
             {
                 if (!(stage.StartsWith("od:") && now.Hour < 8))   // overdue reminders from 8 am
                 {
-                    foreach (var s in sups) audit.Notify(s, null, "To-do: " + t.Title, t.Body ?? t.Title, "#/todo");
+                    foreach (var s in AssigneesOf(t.Kind, rules, sups)) audit.Notify(s, null, "To-do: " + t.Title, t.Body ?? t.Title, "#/todo");
                     if (sups.Count == 0) audit.Notify(null, UserRole.Admin, "To-do: " + t.Title, t.Body ?? t.Title, "#/todo");
                     stages.Add(stage);
                 }
             }
-            var escalate = t.Kind == "Plan" ? now.Hour >= 17 : overdueDays >= 3;
-            if (escalate && t.EscalatedUtc is null)
+            // v0.17.27: late tasks go to the head of supervisors first (3 days / 5 pm), then to the admin (5 days / 7 pm)
+            var head = rules.HeadSupervisorId;
+            var toHead = t.Kind == "Plan" ? now.Hour >= 17 : overdueDays >= 3;
+            var toAdmin = head is null ? toHead : t.Kind == "Plan" ? now.Hour >= 19 : overdueDays >= 5;
+            var hs = (t.RemindedStages ?? "").Contains("head!") || stages.Contains("head!");
+            if (toHead && head is Guid hid && !hs)
             {
-                audit.Notify(null, UserRole.Admin, (t.Kind == "Plan" ? "Not planned yet: " : "Overdue 3 days: ") + t.Title, t.Body ?? t.Title, "#/todo");
+                audit.Notify(hid, null, (t.Kind == "Plan" ? "Not planned yet: " : "Overdue 3 days: ") + t.Title, (t.Body ?? t.Title) + $" (for {string.Join(", ", AssigneesOf(t.Kind, rules, sups).Select(x => supName.GetValueOrDefault(x) ?? ""))})", "#/todo");
+                stages.Add("head!");
+            }
+            if (toAdmin && t.EscalatedUtc is null)
+            {
+                audit.Notify(null, UserRole.Admin, (t.Kind == "Plan" ? "Not planned yet: " : head is null ? "Overdue 3 days: " : "Overdue 5 days: ") + t.Title, t.Body ?? t.Title, "#/todo");
                 t.EscalatedUtc = DateTime.UtcNow;
             }
             t.RemindedStages = string.Join(",", stages);
         }
         await db.SaveChangesAsync(ct);
+
+        // v0.17.27 (agreed 28 Dec 2026): Thursday afternoon summary for the head of supervisors, to arrange the work with the team by Monday
+        if (rules.HeadSupervisorId is Guid headId && now.DayOfWeek == DayOfWeek.Thursday && now.Hour >= 14)
+        {
+            var key = "Head.Weekly." + today.ToString("yyyy-MM-dd");
+            if (!await db.AppSettings.AnyAsync(x => x.Key == key, ct))
+            {
+                var open = await db.SupervisorTasks.AsNoTracking().Where(t => !t.Done).ToListAsync(ct);
+                var weekAgo = DateTime.UtcNow.AddDays(-7);
+                var doneWeek = await db.SupervisorTasks.AsNoTracking().Where(t => t.Done && t.DoneUtc >= weekAgo).ToListAsync(ct);
+                bool Late(SupervisorTask t) => t.DueKm is double dk && t.NowKm is double nk ? nk >= dk : t.DueDate < today;
+                var nextMon = today.AddDays(4);
+                var lines = new List<string> { $"This week: {doneWeek.Count(t => !(t.DoneNote ?? "").StartsWith("Missed"))} tasks done, {doneWeek.Count(t => (t.DoneNote ?? "").StartsWith("Missed"))} missed. Open now: {open.Count}, of them {open.Count(Late)} overdue." };
+                foreach (var id in sups)
+                {
+                    var mineOpen = open.Where(t => AssigneesOf(t.Kind, rules, sups).Contains(id)).ToList();
+                    if (mineOpen.Count == 0) continue;
+                    var late = mineOpen.Where(Late).Select(t => t.Title).Take(4).ToList();
+                    lines.Add($"{supName[id]}: {mineOpen.Count} open, {mineOpen.Count(Late)} overdue{(late.Count > 0 ? " (" + string.Join("; ", late) + ")" : "")}.");
+                }
+                var soon = open.Where(t => t.DueDate is DateOnly d && d >= today && d <= nextMon).Select(t => t.Title).Take(6).ToList();
+                if (soon.Count > 0) lines.Add("Due by Monday: " + string.Join("; ", soon) + ".");
+                audit.Notify(headId, null, "Weekly summary for the team", string.Join("\n", lines), "#/fleet?t=todo");
+                db.AppSettings.Add(new AppSetting { Key = key, Value = DateTime.UtcNow.ToString("o") });
+                await db.SaveChangesAsync(ct);
+            }
+        }
     }
 }

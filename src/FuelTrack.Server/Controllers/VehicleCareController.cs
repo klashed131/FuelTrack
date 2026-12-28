@@ -443,6 +443,10 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         if (v is null) return NotFound();
         var date = D(r.Date) ?? Today();
         var ins = new VehicleInspection { VehicleId = v.Id, VehicleKind = v.Kind, Plate = v.Plate, Date = date, NextDate = date.AddDays(7), OdometerKm = r.OdometerKm, Inspector1Id = me.Id };
+        // v0.17.27: the secondary inspector confirms (2nd signature) - chosen by itself
+        var roles = await new SettingsService(db).GetAsync();
+        if (roles.SecondInspectorId is Guid sec && sec != me.Id) ins.Inspector2Id = sec;
+        else if (roles.PrimaryInspectorId is Guid pri && pri != me.Id) ins.Inspector2Id = pri;
         db.VehicleInspections.Add(ins);
         await db.SaveChangesAsync(ct);
         return Ok(new { ins.Id });

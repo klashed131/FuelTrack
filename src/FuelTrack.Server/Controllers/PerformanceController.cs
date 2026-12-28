@@ -105,6 +105,8 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
                 "response" => "Open alerts (late donor, van unloading, over 120 km/h) as soon as they come and act on them.",
                 "followup" => "Test electrical items within 2 days, receive items at the warehouse the same day and rate the helpers each month.",
                 "data" => "Add a map pin and the items for every donor, and merge duplicate donors.",
+                "vcare" => "Clear the vehicle to-do first: upload missing mulkiya/insurance papers, do each vehicle's weekly inspection and file the workshop bills the same day.",
+                "supteam" => "Go through the team overview every Thursday and agree with each supervisor what must be done by Monday.",
                 "care" => "Check the vehicle before and after use, load and drive carefully, and report any damage straight away.",
                 _ => $"Work on '{p.Label}'.",
             });
@@ -278,7 +280,34 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         double? dupPct = jobs.Count > 0 ? 100.0 * jobs.Count(j => j.DuplicateOfId == null) / jobs.Count : null;
         double? data = pinPct is null ? null : (pinPct!.Value * .5 + (itemsPct ?? 100) * .3 + (dupPct ?? 100) * .2);
 
-        return sups.Select(s =>
+        // v0.17.27 (agreed 28 Dec 2026): the primary inspector is scored about 80% on vehicle care; the head of supervisors partly on his team
+        var rules = await new SettingsService(db).GetAsync();
+        double? careTasks = null, careInsp = null, carePapers = null; int careTaskN = 0;
+        if (rules.PrimaryInspectorId is Guid)
+        {
+            var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+            var ck = SupervisorTodo.CareKinds.ToList();
+            var tasks = await db.SupervisorTasks.AsNoTracking().Where(x => ck.Contains(x.Kind) && x.DueDate >= f && x.DueDate <= t && x.DueDate <= today).ToListAsync(ct);
+            careTaskN = tasks.Count;
+            if (tasks.Count > 0) careTasks = 100.0 * tasks.Count(x => x.Done && !(x.DoneNote ?? "").StartsWith("Missed") && x.DoneUtc <= x.DueDate!.Value.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4)) / tasks.Count;
+            var vIds = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => v.Id)
+                .Concat(db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).Select(v => v.Id)).ToListAsync(ct);
+            var end = t < today ? t : today;
+            var weeks = Math.Max(1, (int)Math.Ceiling((end.DayNumber - f.DayNumber + 1) / 7.0));
+            if (vIds.Count > 0)
+            {
+                var ins = await db.VehicleInspections.AsNoTracking().Where(x => x.Status == "Done" && x.Date >= f && x.Date <= t && vIds.Contains(x.VehicleId)).Select(x => new { x.VehicleId, x.Date }).ToListAsync(ct);
+                var slots = ins.Select(x => (x.VehicleId, (x.Date.DayNumber - f.DayNumber) / 7)).Distinct().Count();
+                careInsp = Math.Min(100, 100.0 * slots / (vIds.Count * weeks));
+                var complete = 0;
+                foreach (var vid in vIds) { var (md, mdoc) = await VehiclePapers.MissingAsync(db, vid, ct); if (md.Count == 0 && mdoc.Count == 0) complete++; }
+                carePapers = 100.0 * complete / vIds.Count;
+            }
+        }
+        var cl = new[] { careTasks, careInsp, carePapers }.Where(x => x != null).Select(x => x!.Value).ToList();
+        double? care = cl.Count > 0 ? cl.Average() : null;
+
+        var list = sups.Select(s =>
         {
             var mine = alerts.Where(n => n.RecipientId == s.Id).ToList();
             var mins = mine.Select(n => n.ReadUtc is DateTime r ? Math.Max(0, (r - n.CreatedUtc).TotalMinutes) : (n.IsRead ? 60 : 240)).OrderBy(x => x).ToList();
@@ -297,6 +326,13 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
                 new("followup", "Follow-up", wFollow, Round(follow), "Electrical items tested, items received at the warehouse, helpers rated monthly"),
                 new("data", "Data quality", wData, Round(data), "Map pins, items written, no duplicate donors"),
             };
+            if (rules.PrimaryInspectorId == s.Id)
+                parts = new List<Part>
+                {
+                    new("vcare", "Vehicle care", 80, Round(care), "Vehicle to-do done on time (papers, renewals, oil, service, inspections, ENOC, fines), weekly inspections, papers complete"),
+                    new("response", "Response to alerts", 10, Round(resp), "How fast alerts are opened"),
+                    new("followup", "Follow-up", 10, Round(follow), "Items tested and received, helpers rated monthly"),
+                };
             var ws = parts.Where(p => p.Points != null).Sum(p => p.Weight);
             int? score = ws > 0 ? (int)Math.Round(parts.Where(p => p.Points != null).Sum(p => p.Points!.Value * p.Weight) / (double)ws) : null;
             var ind = new List<Indicator>
@@ -314,8 +350,31 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             var summary = new List<string> { $"The fleet reached {onTime ?? 0:0}% of donors on time and collected from {collected ?? 0:0}%." };
             if (aheadPct is double ap) summary.Add(ap >= 85 ? "Drivers get their donors in good time." : $"Only {ap:0}% of donors were given to a driver before the day started.");
             if (median is double m2) summary.Add(m2 <= 15 ? "Alerts are opened quickly." : $"Alerts are opened after about {m2:0} minutes on average.");
+            if (rules.PrimaryInspectorId == s.Id)
+            {
+                ind.Insert(0, new("Vehicle to-do done on time", careTasks is null ? "—" : $"{careTasks:0}%", null, Tone(Round(careTasks)), $"{careTaskN} tasks due in the period"));
+                ind.Insert(1, new("Weekly inspections done", careInsp is null ? "—" : $"{careInsp:0}%", null, Tone(Round(careInsp)), "Each vehicle, each week"));
+                ind.Insert(2, new("Vehicles with complete papers", carePapers is null ? "—" : $"{carePapers:0}%", null, Tone(Round(carePapers)), "Mulkiya, insurance and the 7 details"));
+                summary.Insert(0, care is double cv ? (cv >= 85 ? "Vehicle care is well looked after." : $"Vehicle care is at {cv:0}% - finish the overdue vehicle tasks and inspections first.") : "No vehicle care data yet.");
+            }
             return new SupPerf(s.Id, s.FullName, score, parts, ind, summary);
         }).ToList();
+        if (rules.HeadSupervisorId is Guid head && list.FirstOrDefault(x => x.Id == head) is { } h)
+        {
+            var others = list.Where(x => x.Id != head && x.Score != null).Select(x => x.Score!.Value).ToList();
+            if (others.Count > 0)
+            {
+                var teamAvg = (int)Math.Round(others.Average());
+                var parts = h.Parts.Select(p => p with { Weight = (int)Math.Round(p.Weight * 0.7) }).ToList();
+                parts.Insert(0, new Part("supteam", "His supervisors' results", 30, teamAvg, "The average score of the supervisors and the inspector he leads"));
+                var ws = parts.Where(p => p.Points != null).Sum(p => p.Weight);
+                int? score = ws > 0 ? (int)Math.Round(parts.Where(p => p.Points != null).Sum(p => p.Points!.Value * p.Weight) / (double)ws) : null;
+                var ind = h.Indicators.ToList(); ind.Insert(0, new("Team of supervisors", $"{teamAvg} / 100", null, Tone(teamAvg), $"{others.Count} people"));
+                var sum = h.Summary.ToList(); sum.Insert(0, $"As head of supervisors, his team's average score is {teamAvg}.");
+                list[list.IndexOf(h)] = h with { Score = score, Parts = parts, Indicators = ind, Summary = sum };
+            }
+        }
+        return list;
     }
     private static int? Round(double? v) => v is null ? null : (int)Math.Round(Math.Clamp(v.Value, 0, 100));
 
