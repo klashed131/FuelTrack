@@ -48,7 +48,7 @@ class _LiveCallPageState extends State<LiveCallPage> {
     try {
       final tk = await Api.post('/api/assistant/live/ticket', {'page': widget.page ?? 'app', 'voice': voice});
       final base = (Api.baseUrl ?? Api.permanentUrl).replaceAll(RegExp(r'/+$'), '');
-      final url = '$base/live.html?v=1#t=${tk['ticket']}&voice=${Uri.encodeComponent(voice)}&lang=${AppLang.isAr ? 'ar' : 'en'}';
+      final url = '$base/live.html?v=3#t=${tk['ticket']}&voice=${Uri.encodeComponent(voice)}&lang=${AppLang.isAr ? 'ar' : 'en'}';
       late final PlatformWebViewControllerCreationParams params;
       if (WebViewPlatform.instance is WebKitWebViewPlatform) {
         params = WebKitWebViewControllerCreationParams(allowsInlineMediaPlayback: true, mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{});

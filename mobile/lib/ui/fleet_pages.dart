@@ -319,26 +319,53 @@ class _FleetDayPageState extends State<FleetDayPage> {
     if (mounted) setState(() => _busy = false);
   }
 
+  Future<String?> _askEarly(int open) async {
+    String? pick; final other = TextEditingController();
+    const reasons = ['The van broke down', 'Switching to another van', 'No time left today', 'Other'];
+    return showModalBottomSheet<String>(context: context, isScrollControlled: true, builder: (c) => StatefulBuilder(builder: (c, set) => Padding(
+      padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + MediaQuery.of(c).viewInsets.bottom),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(tr('End the day early?'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 4),
+        Text('$open ${tr('donor(s) not visited yet. They stay with you for today and join your next van when you start again; the supervisors are told.')}', style: const TextStyle(color: Brand.ink2)),
+        const SizedBox(height: 10),
+        for (final r in reasons) RadioListTile<String>(contentPadding: EdgeInsets.zero, dense: true, value: r, groupValue: pick, title: Text(tr(r)), onChanged: (v) => set(() => pick = v)),
+        if (pick == 'Other') TextField(controller: other, decoration: InputDecoration(labelText: tr('Why?'))),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(c), child: Text(tr('Not yet')))),
+          const SizedBox(width: 10),
+          Expanded(child: FilledButton(onPressed: pick == null || (pick == 'Other' && other.text.trim().isEmpty) ? null
+              : () => Navigator.pop(c, pick == 'Other' ? other.text.trim() : pick), child: Text(tr('Scan odometer and end')))),
+        ]),
+      ]),
+    )));
+  }
+
   Future<void> _endDay() async {
     final f = FleetService.I;
     final d = f.day!;
     final toClear = ((d['itemsToClear'] as num?) ?? 0).toInt();
-    if (toClear > 0) {
+    final open = (d['jobs'] as List).where((j) => _isOpen(j['status'] as String)).length;
+    String? early;
+    // v0.17.34 (asked 28 Dec 2026): the day can end early with a reason (van broke down, switching vans): the donors not
+    // visited stay with him for today and join his next van, and the supervisors are told
+    if (open > 0) {
+      early = await _askEarly(open);
+      if (early == null || !mounted) return;
+    } else if (toClear > 0) {
       snack(context, '$toClear ${tr('item(s) still need your answer (looks right, does it work, or the same item on two photos). Clear them first.')}', error: true);
       return;
     }
-    if (!f.canEnd) {
-      final open = (d['jobs'] as List).where((j) => _isOpen(j['status'] as String)).length;
-      snack(context, '${tr('Finish every stop first. Stops still open:')} $open', error: true);
-      return;
+    if (early == null) {
+      final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+        title: const Text('End the working day?'),
+        content: const Text('End the day only when you are back at Tarahum.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not yet')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Scan odometer and end'))],
+      ));
+      if (ok != true || !mounted) return;
     }
-    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
-      title: const Text('End the working day?'),
-      content: const Text('End the day only when you are back at Tarahum.'),
-      actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not yet')),
-        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Scan odometer and end'))],
-    ));
-    if (ok != true || !mounted) return;
     final v = Map<String, dynamic>.from(d['vehicle'] as Map);
     final cap = await captureOdometer(context, title: 'End of day: odometer', vehicle: v,
         lastKm: (d['startOdometerKm'] as num?)?.toDouble(), gpsKmSinceLast: f.kmToday);
@@ -346,7 +373,7 @@ class _FleetDayPageState extends State<FleetDayPage> {
     final dayId = '${d['id']}';
     final helpers = ((d['helpers'] as List?) ?? []).map((h) => Map<String, dynamic>.from(h as Map)).where((h) => h['id'] != null).toList();
     await _run(() async {
-      final r = await f.endDay(odometerKm: cap.confirmed, photoPath: cap.photoPath, at: await TripService.currentPosition());
+      final r = await f.endDay(odometerKm: cap.confirmed, photoPath: cap.photoPath, at: await TripService.currentPosition(), earlyReason: early);
       if (!mounted) return;
       // v0.13.41: the driver rates each helper for the day (part of the helper's score)
       if (helpers.isNotEmpty) await rateHelpers(context, dayId, helpers);
@@ -488,8 +515,8 @@ class _FleetDayPageState extends State<FleetDayPage> {
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56), foregroundColor: f.canEnd ? Brand.bad : Brand.ink2),
               onPressed: _busy ? null : _endDay,
-              icon: Icon(f.canEnd ? Icons.flag_rounded : Icons.lock_outline),
-              label: Text(f.canEnd ? 'Back at Tarahum: end the day' : 'End the day (after the last stop)', style: const TextStyle(fontSize: 16)),
+              icon: Icon(f.canEnd ? Icons.flag_rounded : Icons.flag_outlined),
+              label: Text(f.canEnd ? 'Back at Tarahum: end the day' : 'End the day early (van broke down, switching…)', style: const TextStyle(fontSize: 15)),
             ),
         ]),
       ),

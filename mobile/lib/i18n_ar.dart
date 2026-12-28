@@ -68,6 +68,14 @@ String _ago(String s) {
 String _ar(String s) => arDict[s] ?? s;
 
 const arDict = <String, String>{
+  "End the day early?": "إنهاء اليوم مبكراً؟",
+  "donor(s) not visited yet. They stay with you for today and join your next van when you start again; the supervisors are told.": "متبرع/متبرعين لم تتم زيارتهم بعد. يبقون معك اليوم وينضمون إلى مركبتك التالية عند البدء مجدداً، ويتم إبلاغ المشرفين.",
+  "The van broke down": "تعطلت المركبة",
+  "Switching to another van": "الانتقال إلى مركبة أخرى",
+  "No time left today": "لا وقت متبقٍ اليوم",
+  "Other": "أخرى",
+  "Why?": "لماذا؟",
+  "End the day early (van broke down, switching…)": "إنهاء اليوم مبكراً (تعطل المركبة، تبديلها…)",
   "Needs your attention": "يحتاج انتباهك",
   "item(s) still need your answer (looks right, does it work, or the same item on two photos). Clear them first.": "غرض/أغراض ما زالت تحتاج إجابتك (صحيح، هل يعمل، أو نفس الغرض في صورتين). أنهِها أولاً.",
   "Could not open the photo": "تعذر فتح الصورة",

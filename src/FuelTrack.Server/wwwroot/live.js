@@ -69,24 +69,52 @@
     return Math.min(1, m / 9000);
   }
 
+  // v0.17.34 (28 Dec 2026, "doesn't respond when asked"): on iPhones the microphone gave silence when the sound was started
+  // before the microphone. Now the microphone opens first; if it still sends only silence for a few seconds, the older
+  // recorder is used instead; and the screen says when no sound comes from the microphone at all.
+  let micFrames = 0, micLoud = 0, micPeak = 0;
+  function sendPcm(buf) {
+    micFrames++; const lv = micLevel(buf); if (lv > 0.02) micLoud++; micPeak = Math.max(micPeak, lv);
+    if (muted || !ready || !ws || ws.readyState !== 1) return;
+    if (!sources.length) setLvl(lv);
+    ws.send(JSON.stringify({ realtimeInput: { audio: { data: b64(buf), mimeType: 'audio/pcm;rate=16000' } } }));
+  }
+  function useScriptProcessor() {
+    try { worklet?.disconnect(); } catch { }
+    const sp = ctx.createScriptProcessor(4096, 1, 1), ratio = ctx.sampleRate / 16000;
+    let acc = 0, sum = 0, cnt = 0, out = new Int16Array(640), n = 0;
+    sp.onaudioprocess = (ev) => {
+      const ch = ev.inputBuffer.getChannelData(0);
+      for (let i = 0; i < ch.length; i++) {
+        sum += ch[i]; cnt++; acc += 1;
+        if (acc >= ratio) { acc -= ratio; const v = Math.max(-1, Math.min(1, sum / cnt)); sum = 0; cnt = 0; out[n++] = v < 0 ? v * 0x8000 : v * 0x7fff; if (n === out.length) { sendPcm(out.buffer.slice(0)); n = 0; } }
+      }
+    };
+    micSrc.connect(sp); const z = ctx.createGain(); z.gain.value = 0; sp.connect(z); z.connect(ctx.destination);
+  }
   async function startAudio() {
+    if (!micStream) {
+      try { micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
+      catch (e) { setState('', T('Allow the microphone for Tarahum AI, then tap to try again.', 'اسمح لتراحم AI باستخدام الميكروفون ثم اضغط للمحاولة مجدداً.')); $('#lvStart').hidden = false; return false; }
+    }
     ctx = ctx || new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     if (ctx.state === 'suspended') { try { await ctx.resume(); } catch { } }
     if (ctx.state !== 'running') { $('#lvStart').hidden = false; return false; }
     outGain = ctx.createGain(); analyser = ctx.createAnalyser(); analyser.fftSize = 256;
     outGain.connect(analyser); analyser.connect(ctx.destination);
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-    await ctx.audioWorklet.addModule(url);
     micSrc = ctx.createMediaStreamSource(micStream);
-    worklet = new AudioWorkletNode(ctx, 'tai-mic');
-    worklet.port.onmessage = (e) => {
-      if (muted || !ready || !ws || ws.readyState !== 1) return;
-      if (!sources.length) setLvl(micLevel(e.data));
-      ws.send(JSON.stringify({ realtimeInput: { audio: { data: b64(e.data), mimeType: 'audio/pcm;rate=16000' } } }));
-    };
-    micSrc.connect(worklet);
-    const mute = ctx.createGain(); mute.gain.value = 0; worklet.connect(mute); mute.connect(ctx.destination);   // keeps the worklet running
+    let okWorklet = false;
+    try {
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+      await ctx.audioWorklet.addModule(url);
+      worklet = new AudioWorkletNode(ctx, 'tai-mic');
+      worklet.port.onmessage = (e) => sendPcm(e.data);
+      micSrc.connect(worklet);
+      const mute = ctx.createGain(); mute.gain.value = 0; worklet.connect(mute); mute.connect(ctx.destination);   // keeps the worklet running
+      okWorklet = true;
+    } catch { useScriptProcessor(); }
+    if (okWorklet) setTimeout(() => { if (!closed && (micFrames === 0 || micPeak === 0)) { micFrames = 0; micPeak = 0; useScriptProcessor(); } }, 3500);
+    setTimeout(() => { if (!closed && micPeak === 0) setState('', T('No sound from the microphone. Check that Tarahum Logistics may use the microphone (iPhone Settings), then end and start the call again.', 'لا يصل صوت من الميكروفون. تأكد من السماح لتطبيق تراحم باستخدام الميكروفون من إعدادات الآيفون، ثم أنهِ المكالمة وابدأها مجدداً.')); }, 9000);
     levelLoop();
     return true;
   }

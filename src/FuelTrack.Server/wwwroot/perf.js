@@ -534,7 +534,7 @@ async function aiLive(voice) {
   catch (e) { toast(e.message, 'err'); return; }
   if (voice) { AI_PREF.liveVoice = voice; aiSavePref(); }
   if (!ov) { ov = document.createElement('div'); ov.id = 'taiLiveOv'; ov.className = 'tai-live-ov'; document.body.appendChild(ov); }
-  ov.innerHTML = `<iframe allow="microphone; autoplay" src="live.html?v=2#t=${tk.ticket}&voice=${encodeURIComponent(voice || AI_PREF.liveVoice || 'Umbriel')}&lang=${LANG}"></iframe>`;
+  ov.innerHTML = `<iframe allow="microphone; autoplay" src="live.html?v=3#t=${tk.ticket}&voice=${encodeURIComponent(voice || AI_PREF.liveVoice || 'Umbriel')}&lang=${LANG}"></iframe>`;
   document.body.classList.add('tai-live-on');
 }
 window.addEventListener('message', (e) => {

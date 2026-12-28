@@ -290,7 +290,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         return NoContent();
     }
 
-    public record EndDayRequest(double OdometerKm, double? Lat, double? Lng);
+    public record EndDayRequest(double OdometerKm, double? Lat, double? Lng, bool? Early = null, string? Reason = null);
 
     [HttpPost("day/{id:guid}/end")]
     [RequestSizeLimit(20_000_000)]
@@ -300,6 +300,22 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (day is null) return NotFound();
         if (day.Status == FleetDayStatus.Completed) return Ok(await DayDtoAsync(day, true, ct));
         // v0.12 (point 4): one continuous trip; End day unlocks only when every stop has an outcome
+        // v0.17.34 (asked 28 Dec 2026): or ended early with a reason (van broke down, switching vans...): the donors not
+        // visited are freed from this van (kept for the same driver and day, so they join his next van, or the supervisor moves them)
+        var early = System.Text.Json.JsonSerializer.Deserialize<EndDayRequest>(data, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        if (early?.Early == true && !string.IsNullOrWhiteSpace(early.Reason))
+        {
+            var left = await db.FleetJobs.Where(j => j.DayId == day.Id && (j.Status == FleetJobStatus.Pending || j.Status == FleetJobStatus.Arrived || j.Status == FleetJobStatus.Loading)).ToListAsync(ct);
+            foreach (var j in left) { j.Status = FleetJobStatus.Pending; j.DayId = null; j.VehicleId = null; j.ArrivedUtc = null; j.LoadingUtc = null; j.LegStartUtc = null; j.UpdatedUtc = DateTime.UtcNow; }
+            var drv = (await db.Employees.AsNoTracking().FirstAsync(e => e.Id == day.DriverId, ct)).FullName;
+            var veh = await db.FleetVehicles.AsNoTracking().Where(v => v.Id == day.VehicleId).Select(v => v.PlateNo).FirstOrDefaultAsync(ct);
+            var sups = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => e.Id).ToListAsync(ct);
+            foreach (var sid in sups) audit.Notify(sid, null, $"Van {veh} ended early: {early.Reason.Trim()}",
+                $"{drv} ended the day early ({early.Reason.Trim()}). {left.Count} donor(s) were not visited: {string.Join(", ", left.Take(8).Select(j => j.DonorName))}. They stay with {drv} for today and join his next van when he starts again, or move them to another driver.",
+                "#/fleet?t=today");
+            audit.Log(User.UserId(), "FleetDayEndedEarly", nameof(FleetDay), day.Id, $"{early.Reason.Trim()} - {left.Count} donors freed");
+            await db.SaveChangesAsync(ct);
+        }
         var open = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == day.Id &&
             (j.Status == FleetJobStatus.Pending || j.Status == FleetJobStatus.Arrived || j.Status == FleetJobStatus.Loading)).Select(j => j.DonorName).ToListAsync(ct);
         if (open.Count > 0)
@@ -308,7 +324,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var dayJobIds = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == day.Id && j.Status == FleetJobStatus.Collected).Select(j => j.Id).ToListAsync(ct);
         var needs = await db.FleetItems.AsNoTracking().Where(i => dayJobIds.Contains(i.JobId) && i.Condition != ItemCondition.Rejected &&
             (!i.Confirmed || (i.IsElectrical && (i.WorkingStatus == null || i.WorkingStatus == "NotTested")) || (i.DupOfId != null && !i.DupChecked))).CountAsync(ct);
-        if (needs > 0)
+        if (needs > 0 && early?.Early != true)
             return BadRequest(new { message = $"{needs} item(s) still need your answer (looks right, does it work, or the same item on two photos). Clear them on the donors' items, then end the day.", openItems = needs });
         if (await fleet.OpenUnloadAsync(day.Id, ct) is { } ou) await fleet.FinishUnloadAsync(day, ou, ct);   // v0.14.4
         var r = System.Text.Json.JsonSerializer.Deserialize<EndDayRequest>(data, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;

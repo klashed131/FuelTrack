@@ -210,12 +210,13 @@ class FleetService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<Map<String, dynamic>> endDay({required double odometerKm, String? photoPath, Position? at}) async {
+  Future<Map<String, dynamic>> endDay({required double odometerKm, String? photoPath, Position? at, String? earlyReason}) async {
     final id = day!['id'];
     // v0.13.31: the route not sent yet no longer stops the day from ending: it is kept and sent later
     try { await _send(force: true); } catch (_) {}
     final r = Map<String, dynamic>.from(await Api.form('/api/fleet/day/$id/end', {
       'odometerKm': odometerKm, 'lat': at?.latitude, 'lng': at?.longitude,
+      if (earlyReason != null) 'early': true, if (earlyReason != null) 'reason': earlyReason,   // v0.17.34: ended early (van broke down, switching vans)
     }, photoPath: photoPath) as Map);
     if (_outbox.isNotEmpty) {
       final late = Map<String, dynamic>.from((await LocalDb.get('fleet_late') as Map?) ?? {});
