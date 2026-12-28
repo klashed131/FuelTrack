@@ -41,7 +41,7 @@ function fleetHeadHtml(tab) {
   return `<div class="fx-head"><div class="fx-title"><h1>${tr('Fleet')}</h1>
       <div class="fx-tabs" role="tablist">${fleetTabs().map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-t="${k}" class="${k === tab ? 'on' : ''}">${tr(l)}</button>`).join('')}</div></div></div>`;
 }
-function wireFleetTabs(el) { $$('.fx-tabs [data-t]', el).forEach((b) => b.onclick = () => (location.hash = b.dataset.t === 'care' ? '#/care' : '#/fleet?t=' + b.dataset.t)); if (typeof todoBadge === 'function') todoBadge(); }
+function wireFleetTabs(el) { $$('.fx-tabs [data-t]', el).forEach((b) => b.onclick = () => (location.hash = b.dataset.t === 'care' ? '#/care' : '#/fleet?t=' + b.dataset.t)); if (typeof todoBadge === 'function') todoBadge(); try { const bar = $('.fx-tabs', el), on = $('.fx-tabs .on', el); if (bar && on) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2; } catch { } }   // v0.17.24: the open tab stays in view on phones
 
 async function pageFleet(el, _id, q) {
   const office = isFleetOffice();

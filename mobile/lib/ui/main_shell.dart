@@ -43,9 +43,17 @@ class _MainShellState extends State<MainShell> {
     return (fr == 'Driver' || fr == 'Helper') && !isOfficeRole(me?['role'] as String?);
   }
 
+  /// v0.17.24: fleet supervisors (not office managers) get the fleet services first.
+  static bool supervisor() {
+    final me = AppState.I.me;
+    final fr = me?['fleetRole'] as String? ?? FleetService.I.role;
+    return fr == 'Supervisor' && !isOfficeRole(me?['role'] as String?);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (fleetOnly()) return const FleetShell();
+    if (supervisor()) return const SupervisorShell();
     Widget other() => switch (_tab) {
           1 => MyTripsPage(key: ValueKey('trips$_visit')),
           2 => AllowancePage(key: ValueKey('allow$_visit')),
@@ -208,4 +216,106 @@ class _FleetShellState extends State<FleetShell> {
       ),
     );
   }
+}
+
+
+/// v0.17.24 (agreed with Faraz Moula, 28 Dec 2026): the app for fleet supervisors - all the fleet services
+/// (Dashboard, To-do, Today, Donors, and the rest under More). Start trip and My fuel are under More only for
+/// supervisors who drive their own car for work.
+class SupervisorShell extends StatefulWidget {
+  const SupervisorShell({super.key});
+  @override
+  State<SupervisorShell> createState() => _SupervisorShellState();
+}
+
+class _SupervisorShellState extends State<SupervisorShell> {
+  int _tab = 0;
+  static const _tabs = [
+    ('fleet?t=dashboard', 'Dashboard', Icons.space_dashboard_outlined, Icons.space_dashboard),
+    ('fleet?t=todo', 'To-do', Icons.checklist_rtl_outlined, Icons.checklist_rtl),
+    ('fleet?t=today', 'Today', Icons.today_outlined, Icons.today),
+    ('fleet?t=schedule', 'Donors', Icons.volunteer_activism_outlined, Icons.volunteer_activism),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Future.delayed(const Duration(milliseconds: 600));
+      if (mounted) await Onboarding.ensure(context, showTour: false, agreementOnly: true);
+    });
+  }
+
+  Widget _more(BuildContext context) {
+    final car = AppState.I.me?['isDriver'] == true;
+    Widget item(IconData icon, String title, String sub, Widget page) => Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Panel(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => page)),
+            child: Row(children: [
+              Icon(icon, color: Brand.primary), const SizedBox(width: 12),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                Text(sub, style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+              ])),
+              const Icon(Icons.chevron_right),
+            ]),
+          ),
+        );
+    return Scaffold(
+      appBar: AppBar(title: const BrandTitle('More')),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+        const SectionTitle('Fleet'),
+        item(Icons.badge_outlined, 'Drivers', 'Drivers, helpers and their days', const PortalPage(route: 'fleet?t=drivers', title: 'Drivers')),
+        item(Icons.warehouse_outlined, 'Warehouse', 'Items received from the vans', const PortalPage(route: 'fleet?t=warehouse', title: 'Warehouse')),
+        item(Icons.bar_chart_outlined, 'Reports', 'Day reports, collections, rejected items', const PortalPage(route: 'fleet?t=reports', title: 'Reports')),
+        item(Icons.local_shipping_outlined, 'Vehicles & costs', 'Vans, cars, fines and running costs', const PortalPage(route: 'fleet?t=vehicles', title: 'Vehicles & costs')),
+        item(Icons.build_circle_outlined, 'Vehicle care', 'Bills, inspections and weekly checklist', const PortalPage(route: 'care', title: 'Vehicle care')),
+        if (car) ...[
+          const SizedBox(height: 8),
+          const SectionTitle('My car'),
+          item(Icons.play_circle_outline, 'Start a trip · My fuel', 'Your own trips and fuel', const _MyCarPage()),
+          item(Icons.route_outlined, 'My trips', 'Trips you recorded', const MyTripsPage()),
+          item(Icons.local_gas_station_outlined, 'Top-ups', 'Fuel card top-up requests', const RequestsPage()),
+          item(Icons.receipt_long, 'Fuel bill', 'Photo of a fuel receipt', const ReceiptPage()),
+        ],
+        const SizedBox(height: 8),
+        const SectionTitle('Me'),
+        item(Icons.auto_awesome, 'Tarahum AI', 'Ask anything, or start a live call', const AskAiPage()),
+        item(Icons.emoji_events_outlined, 'My performance', 'Your score, tips and Top of the month', const MyPerformancePage()),
+        item(Icons.notifications_outlined, 'Notifications', 'Updates, approvals and alerts', const NotificationsPage()),
+        item(Icons.settings_outlined, 'Settings', 'Language, password, app version', const SettingsPage()),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onPortal = _tab < _tabs.length;
+    return Scaffold(
+      body: Stack(children: [
+        // one portal page for the four fleet tabs: switching only changes the section
+        Offstage(offstage: !onPortal, child: PortalPage(route: _tabs[onPortal ? _tab : 0].$1, title: _tabs[onPortal ? _tab : 0].$2)),
+        if (!onPortal) _more(context),
+        if (!onPortal) const TarahumAiCorner(page: 'me'),   // the portal tabs have the portal's own Tarahum AI
+      ]),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        height: 68,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: [
+          for (final t in _tabs) NavigationDestination(icon: Icon(t.$3), selectedIcon: Icon(t.$4), label: tr(t.$2)),
+          NavigationDestination(icon: const Icon(Icons.more_horiz), label: tr('More')),
+        ],
+      ),
+    );
+  }
+}
+
+/// The personal-car home (Start trip, My fuel) for a supervisor who drives his own car.
+class _MyCarPage extends StatelessWidget {
+  const _MyCarPage();
+  @override
+  Widget build(BuildContext context) => const HomePage();
 }

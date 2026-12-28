@@ -1509,3 +1509,18 @@ td.drill { text-decoration: underline dotted #a5b4fc; text-underline-offset: 3px
 body.tai-live-on { overflow: hidden; }
 .tai-mic.live { background: linear-gradient(135deg, #4f46e5, #0284c7) !important; color: #fff !important; border-color: transparent !important; }
 .tai-ib.live { background: rgba(56,189,248,.28) !important; border-color: rgba(125,211,252,.6) !important; }
+
+/* v0.17.24: fleet tabs on phones - one neat scrolling row instead of a wrapped block */
+@media (max-width: 760px) {
+  .fx-tabs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; min-width: 0; box-sizing: border-box; border-radius: 16px; padding: 4px; gap: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; }
+  .fx-tabs::-webkit-scrollbar { display: none; }
+  .fx-head, .fx-title { min-width: 0; max-width: 100%; }
+  .fx-title { display: block; width: 100%; }
+  .fx-tabs button { flex: 0 0 auto; white-space: nowrap; padding: 8px 13px; font-size: 14px; border-radius: 12px; scroll-snap-align: center; }
+}
+
+/* v0.17.24: suggestion close button - centred, in the Tarahum AI style */
+.tai-pop-x { width: 30px !important; height: 30px !important; min-width: 0 !important; min-height: 0 !important; padding: 0 !important; margin: 0 !important; display: grid !important; place-items: center; line-height: 0;
+  border-radius: 50% !important; border: 1px solid rgba(165,180,252,.45) !important; background: linear-gradient(135deg, #1e1b4b, #1e3a5f) !important; color: #fff !important; box-shadow: 0 4px 12px rgba(79,70,229,.3) !important; }
+.tai-pop-x svg { display: block; }
+.tai-pop-x:hover { filter: brightness(1.2); }

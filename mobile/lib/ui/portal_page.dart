@@ -77,6 +77,13 @@ class _PortalPageState extends State<PortalPage> {
     _c.loadRequest(Uri.parse('$_base/#/login'));
   }
 
+  /// v0.17.24: the supervisors' tabs reuse one portal page and only change the section (no new sign-in)
+  @override
+  void didUpdateWidget(PortalPage old) {
+    super.didUpdateWidget(old);
+    if (old.route != widget.route && _signedIn) _c.runJavaScript("location.hash = '#/${widget.route}';").catchError((_) {});
+  }
+
   /// Hands the app's sign-in and language to the portal once, then opens the section.
   Future<void> _signIn() async {
     if (_signedIn) return;

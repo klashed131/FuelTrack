@@ -147,7 +147,7 @@ async function aiBubbles() {
   if (!q) { try { q = await api(`/api/assistant/starters?lang=${LANG}&page=${encodeURIComponent(page)}`); } catch { return; } (AI_CHAT.pageStarters ||= {})[key] = q; }
   if (AI_CHAT.popFor !== key || $('#taiPanel')?.classList.contains('open') || !q?.length) return;
   const pop = document.createElement('div'); pop.id = 'taiPop'; pop.className = 'tai-pop';
-  pop.innerHTML = `<button class="tai-pop-x" aria-label="${esc(tr('Close'))}">✕</button>` + q.slice(0, 2).map((x, i) => `<button class="tai-pop-q" style="animation-delay:${0.15 + i * 0.18}s" data-q="${esc(x)}">${esc(x)}</button>`).join('');
+  pop.innerHTML = `<button class="tai-pop-x" aria-label="${esc(tr('Close'))}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` + q.slice(0, 2).map((x, i) => `<button class="tai-pop-q" style="animation-delay:${0.15 + i * 0.18}s" data-q="${esc(x)}">${esc(x)}</button>`).join('');
   document.body.appendChild(pop);
   $('.tai-pop-x', pop).onclick = () => { (AI_CHAT.hidPop ||= {})[key] = true; pop.classList.add('out'); setTimeout(() => pop.remove(), 250); };
   $$('[data-q]', pop).forEach((x) => x.onclick = () => { pop.remove(); openTarahumAi(x.dataset.q); });
