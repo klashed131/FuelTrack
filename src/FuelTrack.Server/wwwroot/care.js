@@ -313,11 +313,12 @@ async function careInspection(el, id) {
       viewer.setMarks(allMarks()); drawList();
       if (m3?.url && !viewer.real) $('#c3dReal', el).innerHTML = `<div class="notice warn small">${tr('The real 3D model could not be shown, so the drawn one is shown.')} ${esc(CAR3D.lastError || '')}</div>`;
       $$('[data-turn]', el).forEach((b) => b.onclick = () => viewer.turn(b.dataset.turn));
+      // v0.17.26: a finished inspection's report uses the vehicle's current 3D model (after a remake from its own photos)
+      if (done && viewer.real) { await new Promise((w) => setTimeout(w, 1200)); await api(`/api/care/inspections/${id}/views`, { method: 'POST', body: viewer.views() }).catch(() => { }); }
     } catch (e) { $('#car3d', el).innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
+    if (done) api(`/api/care/inspections/${id}/report?format=pdf`, { raw: true }).catch(() => { });   // made in the background, so View is instant
   })();
   if (done) {
-    // v0.17.25: the report is made in the background as soon as the inspection opens, so View / Download is instant
-    setTimeout(() => api(`/api/care/inspections/${id}/report?format=pdf`, { raw: true }).catch(() => { }), 800);
     $('#iPdf').onclick = () => openDocument(`/api/care/inspections/${id}/report?format=pdf`, tr('Vehicle inspection')); return;
   }
   $('#iDraft').onclick = (e) => runBusy(e.currentTarget, async () => { await saveHead(); if (viewer) await api(`/api/care/inspections/${id}/views`, { method: 'POST', body: viewer.views() }).catch(() => {}); openDocument(`/api/care/inspections/${id}/report?format=pdf`, tr('Vehicle inspection')); });
