@@ -20,7 +20,7 @@ async function billPageCount(file) {
 }
 
 /** One scan with many bills: read, check and save. */
-async function billSplitFlow(file, out, vehicles, done) {
+async function billSplitFlow(file, out, vehicles, done, defaultVehicleId = null) {
   out.innerHTML = `<div class="notice"><span class="spin"></span> ${tr('Opening the scan…')}</div>`;
   await billPdfLibs();
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -41,7 +41,7 @@ async function billSplitFlow(file, out, vehicles, done) {
   const fd = new FormData(); pages.forEach((p, i) => fd.append('pages', p.blob, `p${i + 1}.jpg`));
   const r = await api('/api/care/bills/split/read', { method: 'POST', form: fd });
   const docs = r.docs.map((d) => ({ ...d, skip: false,
-    vehicles: d.vehicles.length ? d.vehicles.map((v) => ({ vehicleId: v.vehicleId || '', asked: v.asked, share: Math.round(10000 / d.vehicles.length) / 100 })) : [{ vehicleId: '', asked: null, share: 100 }],
+    vehicles: d.vehicles.length ? d.vehicles.map((v) => ({ vehicleId: v.vehicleId || '', asked: v.asked, share: Math.round(10000 / d.vehicles.length) / 100 })) : [{ vehicleId: defaultVehicleId || '', asked: null, share: 100 }],   // no plate: the vehicle whose page it was uploaded on
     parts: d.byKind.length ? d.byKind.map((p) => ({ kind: p.kind, amountAed: p.amountAed })) : [{ kind: d.kind, amountAed: d.totalAed || 0 }] }));
   const vOpt = (sel) => `<option value="">${tr('— choose the vehicle —')}</option>` + r.vehicles.map((v) => `<option value="${v.id}" ${v.id === sel ? 'selected' : ''}>${esc(v.plate)} · ${esc(v.name || '')}</option>`).join('');
   const ST = { ok: ['ok', '✓ ' + tr('Matched')], check: ['warn', '⚠ ' + tr('Check')], noPlate: ['bad', '⚠ ' + tr('No plate')], otherPlate: ['bad', '⚠ ' + tr('Other plate')], duplicate: ['bad', '⚠ ' + tr('Already saved')] };

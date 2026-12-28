@@ -1520,11 +1520,20 @@ async function pageFleetVehicle(el, id) {
   $('#doc').onclick = () => $('#docf').click();
   $('#docf').onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
+    // v0.17.34 (agreed 28 Dec 2026): a PDF of many bills scanned together is split into its bills (each checked on its own card)
+    if (/\.pdf$/i.test(file.name) && typeof billSplitFlow === 'function' && (await billPageCount(file)) > 1) {
+      let box = $('#docSplit'); if (!box) { box = document.createElement('div'); box.id = 'docSplit'; box.className = 'card'; $('#doc').closest('.card').after(box); }
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      try { const vs = (await api('/api/care/vehicles')).vehicles; await billSplitFlow(file, box, vs, () => setTimeout(route, 2500), id); } catch (err) { box.innerHTML = `<div class="notice warn">${esc(err.message)}</div>`; }
+      e.target.value = '';
+      return;
+    }
     const fd = new FormData(); fd.append('file', file);
     const b = $('#doc'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Reading…';
     try {
       const res = await api(`/api/fleet/vehicles/${id}/documents`, { method: 'POST', form: fd });
       if (!res.plateMatches) toast(`The document shows plate ${res.plateOnDocument}, not ${v.plateNo}. Check it before confirming.`, 'error');
+      if (res.duplicateOf) toast(`${tr('This looks like a bill already saved')}: ${res.duplicateOf}`, 'error');
       editRecord(id, { id: res.id, ...res.record, confirmed: false, hasDocument: true }, true);
     } catch (err) { fail(err); } finally { b.disabled = false; b.textContent = 'Upload document'; }
   };

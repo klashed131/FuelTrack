@@ -198,12 +198,16 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
             rec.ExpiryDate = D(read.ExpiryDate); rec.ReferenceNo = read.ReferenceNo; rec.CostAed = read.CostAed; rec.OdometerKm = read.OdometerKm;
             rec.Workshop = read.Workshop; rec.Details = read.Details;
         }
+        // v0.17.34: the same bill saved before (same vehicle, kind, date and amount, or the same reference) is flagged
+        var dupOf = await db.FleetVehicleRecords.AsNoTracking().Where(x => x.VehicleId == rec.VehicleId && x.Kind == rec.Kind && x.Date == rec.Date
+            && ((rec.CostAed != null && x.CostAed == rec.CostAed) || (rec.ReferenceNo != null && x.ReferenceNo == rec.ReferenceNo))).Select(x => x.Title).FirstOrDefaultAsync(ct);
+        if (dupOf is not null) rec.Warnings = $"Looks like a bill already saved: {dupOf} ({rec.Date:d MMM yyyy}).";
         db.FleetVehicleRecords.Add(rec);
         audit.Log(me.Id, "FleetDocumentUploaded", nameof(FleetVehicleRecord), rec.Id, $"{v.PlateNo}: {file.FileName}");
         await db.SaveChangesAsync(ct);
         return Ok(new
         {
-            rec.Id, read = read is not null, plateOnDocument = read?.PlateNo, plateMatches = read?.PlateNo is null || Norm(read.PlateNo).EndsWith(Norm(v.PlateNo)),
+            rec.Id, read = read is not null, duplicateOf = dupOf, plateOnDocument = read?.PlateNo, plateMatches = read?.PlateNo is null || Norm(read.PlateNo).EndsWith(Norm(v.PlateNo)),
             record = new { kind = rec.Kind.ToString(), date = rec.Date.ToString("yyyy-MM-dd"), rec.Title, rec.Details, rec.Workshop, rec.CostAed, rec.OdometerKm,
                 expiryDate = rec.ExpiryDate?.ToString("yyyy-MM-dd"), rec.ReferenceNo },
         });
