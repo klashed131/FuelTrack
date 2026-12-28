@@ -22,6 +22,7 @@ public static class PdfPrinter
     };
     private static readonly SemaphoreSlim One = new(2);
     public static string? LastError { get; private set; }
+    private static (string Exe, string[] Mode)? lastOk;
 
     public static string? Browser() => Browsers.FirstOrDefault(File.Exists);
 
@@ -32,9 +33,11 @@ public static class PdfPrinter
         await One.WaitAsync(ct);
         try
         {
+            // v0.17.25: the browser and mode that worked last time are tried first (no slow failed tries each time)
+            if (lastOk is { } ok && File.Exists(ok.Exe) && await TryAsync(ok.Exe, ok.Mode, htmlPath, pdfPath, log, ct)) { LastError = null; return true; }
             foreach (var exe in all)
                 foreach (var attempt in new[] { new[] { "--headless=new" }, new[] { "--headless=new", "--no-sandbox" }, new[] { "--headless", "--no-sandbox", "--disable-dev-shm-usage" } })
-                    if (await TryAsync(exe, attempt, htmlPath, pdfPath, log, ct)) { LastError = null; return true; }
+                    if (await TryAsync(exe, attempt, htmlPath, pdfPath, log, ct)) { LastError = null; lastOk = (exe, attempt); return true; }
             return false;
         }
         finally { One.Release(); }
@@ -51,7 +54,7 @@ public static class PdfPrinter
             var psi = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
             foreach (var a in mode) psi.ArgumentList.Add(a);
             foreach (var a in new[] { "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
-                         "--no-pdf-header-footer", "--print-to-pdf-no-header", "--run-all-compositor-stages-before-draw", "--virtual-time-budget=8000",
+                         "--no-pdf-header-footer", "--print-to-pdf-no-header", "--run-all-compositor-stages-before-draw", "--virtual-time-budget=3000", "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--mute-audio", "--hide-scrollbars",
                          $"--user-data-dir={profile}", $"--print-to-pdf={pdfPath}", new Uri(htmlPath).AbsoluteUri })
                 psi.ArgumentList.Add(a);
             p = Process.Start(psi);

@@ -99,6 +99,15 @@ public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http
         var fleet = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => v.Id).ToListAsync(ct);
         var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).Select(v => v.Id).ToListAsync(ct);
         var started = 0;
+        // v0.17.25: models made from a catalogue photo are made again once, from the vehicle's own photos
+        if (!await db.AppSettings.AnyAsync(x => x.Key == "Veh3D.OwnPhotos.v1", ct))
+        {
+            foreach (var vid in fleet.Concat(cars))
+                if (await Vehicle3D.GetAsync(db, vid, ct) is { } old && old.State != "making" && (old.Message ?? "").StartsWith("Catalogue model"))
+                    await Vehicle3D.SetAsync(db, vid, new Model3DState("queued", null, null, "Being made again from this vehicle's own photos"), ct);
+            db.AppSettings.Add(new AppSetting { Key = "Veh3D.OwnPhotos.v1", Value = DateTime.UtcNow.ToString("o") });
+            await db.SaveChangesAsync(ct);
+        }
         foreach (var vid in fleet.Concat(cars))
         {
             if (ct.IsCancellationRequested) return;
@@ -108,10 +117,9 @@ public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http
             var photos = await Vehicle3D.PhotosAsync(db, files, vid, st?.InspectionId, ct);
             if (photos is null) { if (st?.State == "queued" && st.InspectionId is null) await Vehicle3D.SetAsync(db, vid, st with { Message = "Waiting for a front photo and one more side" }, ct); continue; }
             started++;
-            // v0.17.0 (agreed 25 Dec 2026): a clean catalogue photo of the same make and model gives a smooth model (our own
-            // photos carry paint reflections that come out as bumps); our photos are used only if no catalogue photo is found
-            if (!await StartCatalogueAsync(db, files, ai, key, vid, photos.Value.InspectionId, ct))
-                await StartAsync(db, key, vid, photos.Value.InspectionId, photos.Value.Photos, ct);
+            // v0.17.25 (agreed with Faraz Moula, 28 Dec 2026): the model is made from the vehicle's OWN inspection photos, so it has
+            // its real colour, spare wheel, stickers and details (the catalogue model looked like a different car)
+            await StartAsync(db, key, vid, photos.Value.InspectionId, photos.Value.Photos, ct);
         }
     }
 

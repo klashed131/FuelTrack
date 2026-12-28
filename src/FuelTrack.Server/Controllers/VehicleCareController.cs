@@ -758,8 +758,8 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
             var f = files.Under("documents", "inspections", rel);
             if (!System.IO.File.Exists(f)) return "";
             var small = f + ".m.jpg";
-            var big = f + ".r.jpg";   // v0.17.12: sharper photos in the report
-            var use = rel.EndsWith(".png") ? f : await Thumbnails.MakeAsync(f, big, null, 1600) ? big : f;
+            var big = f + ".r2.jpg";   // v0.17.25: 1200 px is sharp on A4 and makes the PDF much quicker and lighter
+            var use = rel.EndsWith(".png") ? f : await Thumbnails.MakeAsync(f, big, null, 1200) ? big : f;
             return $"<img style=\"{css}\" src=\"data:{(use.EndsWith(".png") ? "image/png" : "image/jpeg")};base64,{Convert.ToBase64String(await System.IO.File.ReadAllBytesAsync(use, ct))}\">";
         }
         var sb = new StringBuilder();
@@ -840,19 +840,25 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
         }
         else sb.Append("<div class=\"check\">No damage found.</div>");
         if (aiBox is null && !string.IsNullOrWhiteSpace(i.AiSummary)) sb.Append($"<div class=\"check\">{E(i.AiSummary)}{(i.UsersBetween is null ? "" : $" Used since the last inspection by: {E(i.UsersBetween)}.")}</div>");
+        // v0.17.25 (asked 28 Dec 2026): two photos side by side, so the report is a few pages instead of one page per photo
+        var cells = new List<string>();
         foreach (var side in Sides.Concat(photos.Select(p => p.Side)).Distinct())
-        {
-            var ps = photos.Where(p => p.Side == side).ToList(); if (ps.Count == 0) continue;
-            sb.Append($"<div class=\"sec\" style=\"page-break-inside:avoid\"><h2 class=\"sec\">{E(side == "AC" ? "AC" : side == "Cabin" ? "Inside the cabin" : side + " side")}</h2>");
-            foreach (var p in ps)
+            foreach (var p in photos.Where(p => p.Side == side))
             {
-                sb.Append($"<div style=\"text-align:center\">{await Img(p.PhotoPath, "max-width:100%;max-height:12cm;border-radius:8px")}</div><div style=\"margin-top:6px\">");
-                var list = p.DamagesJson is null ? new List<JsonElement>() : JsonDocument.Parse(p.DamagesJson).RootElement.EnumerateArray().Where(d => !d.TryGetProperty("confirmed", out var c) || c.ValueKind != JsonValueKind.False).ToList();
-                sb.Append(list.Count == 0 ? "<p>No damage.</p>" : "<ul class=\"pts\">" + string.Concat(list.Select(d => $"<li><b>{E(d.GetProperty("type").GetString())}</b> – {E(d.GetProperty("where").GetString())} ({E(d.GetProperty("severity").GetString())}){(d.TryGetProperty("isNew", out var n) && n.ValueKind == JsonValueKind.True ? " <b style=\"color:#dc2626\">NEW</b>" : "")}</li>")) + "</ul>");
-                if (!string.IsNullOrWhiteSpace(p.Note)) sb.Append($"<p class=\"snote\">{E(p.Note)}</p>");
-                sb.Append("</div>");
+                var c = new StringBuilder();
+                c.Append($"<b style=\"font-size:10pt\">{E(side == "AC" ? "AC" : side == "Cabin" ? "Inside the cabin" : side + " side")}</b>");
+                c.Append($"<div style=\"text-align:center;margin-top:4px\">{await Img(p.PhotoPath, "width:100%;max-height:7.2cm;object-fit:contain;border-radius:8px")}</div>");
+                var list = p.DamagesJson is null ? new List<JsonElement>() : JsonDocument.Parse(p.DamagesJson).RootElement.EnumerateArray().Where(d => !d.TryGetProperty("confirmed", out var cf) || cf.ValueKind != JsonValueKind.False).ToList();
+                c.Append(list.Count == 0 ? "<p style=\"margin:4px 0\">No damage.</p>" : "<ul class=\"pts\">" + string.Concat(list.Select(d => $"<li><b>{E(d.GetProperty("type").GetString())}</b> – {E(d.GetProperty("where").GetString())} ({E(d.GetProperty("severity").GetString())}){(d.TryGetProperty("isNew", out var n) && n.ValueKind == JsonValueKind.True ? " <b style=\"color:#dc2626\">NEW</b>" : "")}</li>")) + "</ul>");
+                if (!string.IsNullOrWhiteSpace(p.Note)) c.Append($"<p class=\"snote\">{E(p.Note)}</p>");
+                cells.Add(c.ToString());
             }
-            sb.Append("</div>");
+        if (cells.Count > 0)
+        {
+            sb.Append("<h2 class=\"sec\">Photos</h2><table style=\"width:100%;border-collapse:separate;border-spacing:8px\">");
+            for (int k = 0; k < cells.Count; k += 2)
+                sb.Append("<tr style=\"page-break-inside:avoid\">" + string.Concat(cells.Skip(k).Take(2).Select(x => $"<td style=\"width:50%;vertical-align:top;border:1px solid #E2E8F0;border-radius:10px;padding:8px\">{x}</td>")) + (k + 1 >= cells.Count ? "<td style=\"width:50%\"></td>" : "") + "</tr>");
+            sb.Append("</table>");
         }
         if (!string.IsNullOrWhiteSpace(i.Notes)) sb.Append($"<h2 class=\"sec\">Notes</h2><p>{E(i.Notes)}</p>");
         sb.Append("<table style=\"width:100%;margin-top:18px;page-break-inside:avoid\"><tr>");
@@ -863,8 +869,20 @@ public class VehicleCareController(AppDbContext db, AiService ai, FileStorage fi
             $"{i.Plate} · {i.Date:dd MMM yyyy}", sb.ToString() + "<style>.pts{margin:4px 0;padding-left:18px}.snote{color:#64748B;font-size:8.5pt}</style>");
         var name = DocRender.SafeName($"Vehicle inspection {i.Plate} {i.Date:yyyy-MM-dd}");
         if (format != "pdf") return Content(html, "text/html; charset=utf-8");
+        // v0.17.25: the finished PDF is kept; opening it again is instant until something in the inspection changes
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(html)))[..16];
+        var cache = files.Under("documents", "inspections", "pdf-cache", $"{i.Id}-{hash}.pdf");
+        if (System.IO.File.Exists(cache)) return File(await System.IO.File.ReadAllBytesAsync(cache, ct), "application/pdf", name + ".pdf");
         var pdf = await PdfPrinter.HtmlToPdfAsync(html, null, ct);
-        return pdf is null ? Content(html, "text/html; charset=utf-8") : File(pdf, "application/pdf", name + ".pdf");
+        if (pdf is null) return Content(html, "text/html; charset=utf-8");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
+            foreach (var old in Directory.GetFiles(Path.GetDirectoryName(cache)!, $"{i.Id}-*.pdf")) System.IO.File.Delete(old);
+            await System.IO.File.WriteAllBytesAsync(cache, pdf, ct);
+        }
+        catch { }
+        return File(pdf, "application/pdf", name + ".pdf");
     }
 
     // ------------------------------------------------------------------ v0.16.5: the 3D model, marks, views and investigations

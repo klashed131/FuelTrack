@@ -313,7 +313,11 @@ async function careInspection(el, id) {
       $$('[data-turn]', el).forEach((b) => b.onclick = () => viewer.turn(b.dataset.turn));
     } catch (e) { $('#car3d', el).innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
   })();
-  if (done) { $('#iPdf').onclick = () => openDocument(`/api/care/inspections/${id}/report?format=pdf`, tr('Vehicle inspection')); return; }
+  if (done) {
+    // v0.17.25: the report is made in the background as soon as the inspection opens, so View / Download is instant
+    setTimeout(() => api(`/api/care/inspections/${id}/report?format=pdf`, { raw: true }).catch(() => { }), 800);
+    $('#iPdf').onclick = () => openDocument(`/api/care/inspections/${id}/report?format=pdf`, tr('Vehicle inspection')); return;
+  }
   $('#iDraft').onclick = (e) => runBusy(e.currentTarget, async () => { await saveHead(); if (viewer) await api(`/api/care/inspections/${id}/views`, { method: 'POST', body: viewer.views() }).catch(() => {}); openDocument(`/api/care/inspections/${id}/report?format=pdf`, tr('Vehicle inspection')); });
   const saveHead = () => api(`/api/care/inspections/${id}`, { method: 'PUT', body: { date: $('#iDate').value, nextDate: $('#iNext').value, odometerKm: $('#iOdo').value ? Number($('#iOdo').value) : null, notes: $('#iNotes').value, inspector2Id: $('#iIns2').value || null } }).catch(fail);
   ['#iDate', '#iNext', '#iOdo', '#iNotes', '#iIns2'].forEach((s) => $(s).onchange = saveHead);
