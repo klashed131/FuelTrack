@@ -190,7 +190,7 @@ async function trackerImport() {
 async function bestOrderDialog() {
   const crew = await api('/api/fleet/crew');
   const drivers = crew.filter((c) => c.fleetRole === 'Driver');
-  modal(tr('Best order for the day'), `<p class="small muted">${tr('Puts a driver’s donors in the order with the least driving, with live traffic (TomTom), from the office and back. Donors already visited keep their place.')}</p>
+  modal(tr('Best order for the day'), `<p class="small muted">${tr('Use it when planning, before the driver leaves: it puts his donors for that day in the order with the least driving (office → donors → office, with traffic), so he follows stop 1, 2, 3… on his phone. Donors already visited keep their place. During the day the app also suggests the nearest next donor after each stop.')}</p>
     <div class="form">${field(tr('Date'), `<input type="date" name="date" value="${dubaiToday()}">`)}
       ${field(tr('Driver'), `<select name="driverId">${drivers.map((d) => opt(d.id, d.fullName)).join('')}</select>`)}</div><div id="boOut"></div>`,
   [{ label: tr('Close') }, { label: tr('Put in best order'), cls: 'primary', onClick: async (m) => {

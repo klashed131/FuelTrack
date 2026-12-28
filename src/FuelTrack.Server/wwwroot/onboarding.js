@@ -31,7 +31,11 @@ function mdToHtml(md) {
 S.onb = null;
 async function onboardingGate() {
   // asked once per sign-in; a failed answer is remembered too, so pages don't wait on it again
-  if (S.onb === null) S.onb = await api('/api/onboarding').catch(() => { setTimeout(() => { if (S.onb === false) S.onb = null; }, 60000); return false; });
+  // v0.17.29: if the answer failed (slow line), it is asked again after 8 seconds and the agreement or tour then shows by itself
+  if (S.onb === null) S.onb = await api('/api/onboarding').catch(() => {
+    setTimeout(async () => { if (S.onb !== false || !S.access) return; S.onb = null; if (!(await onboardingGate()) && typeof afterRender === 'function') afterRender(); }, 8000);
+    return false;
+  });
   if (!S.onb) return false;
   if (S.onb.needsAgreement) { renderAgreement(); return true; }
   if (S.onb.needsCar && !S.onb.noCarForWork && !sessionStorage.getItem('ft_card_later')) { renderCarSetup(); return true; }

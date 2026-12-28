@@ -484,7 +484,7 @@ async function fleetToday(box) {
     const lg = legOf(j, st);
     const name = (j.donorName || '').trim().split(/\s+/).slice(0, 2).join(' ');
     const leg = lg ? `<small>🚚 ${n1(lg.km)} km · ${lg.rough ? '≈' : ''}${n0(lg.min)} min</small>` : '';
-    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-dp ${st}" style="--c:${DONOR_STATES[st].c}"><svg viewBox="0 0 32 42" aria-hidden="true"><path d="M16 1C7.7 1 1 7.6 1 15.8 1 27 16 41 16 41s15-14 15-25.2C31 7.6 24.3 1 16 1z"/></svg><span>${DONOR_STATES[st].g || n}</span><em>${esc(name)}${leg}</em></div>` });
+    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-dp ${st}" style="--c:${DONOR_STATES[st].c}"><svg viewBox="0 0 32 42" aria-hidden="true"><path d="M16 1C7.7 1 1 7.6 1 15.8 1 27 16 41 16 41s15-14 15-25.2C31 7.6 24.3 1 16 1z"/></svg><span>${DONOR_STATES[st].g || n}</span><em class="${['collected', 'cancelled', 'rejected', 'moved'].includes(st) ? 'fx-done' : ''}">${esc(name)}${leg}</em></div>` });
   };
 
   // v0.13.36: the donor's card opens in the side panel (it was a popup, hidden under the boxes at the top)
@@ -519,6 +519,35 @@ async function fleetToday(box) {
   $('#fxFull').onclick = () => setFull(!hero.classList.contains('full'));
   const onKey = (e) => { if (e.key === 'Escape') { if (!$('#lmDonor')?.hidden) closeDonor(); else if (hero.classList.contains('full')) setFull(false); } };
   document.addEventListener('keydown', onKey);
+  // v0.17.29 (asked 28 Dec 2026, "things are overlapping"): a name tag that would cover a van or a more important tag is hidden
+  // (late first, then at the donor, then the donor a van is driving to, then the nearest). Hover or tap the pin to see it.
+  const declutter = () => {
+    if (!map) return;
+    const pr = { late: 0, atdonor: 1, waiting: 3 };
+    const taken = [];
+    const hit = (r) => taken.some((t) => r.left < t.right + 3 && r.right > t.left - 3 && r.top < t.bottom + 3 && r.bottom > t.top - 3);
+    Object.values(marks).forEach((m) => { const c = m.getElement()?.querySelector('.fx-veh-core'); if (c) taken.push(c.getBoundingClientRect()); });
+    Object.values(marks).forEach((m) => {   // van plate tags: one shown where vans stand together
+      const tg = m.getElement()?.querySelector('.fx-veh-tag'); if (!tg) return;
+      tg.classList.remove('fx-hid'); const r = tg.getBoundingClientRect();
+      if (hit(r)) tg.classList.add('fx-hid'); else taken.push(r);
+    });
+    const rows = Object.entries(dmarks).filter(([, m]) => map.hasLayer(m) && m.getElement()).map(([id, m]) => {
+      const j = jobsNow.find((x) => x.id === id); const st = m._st;
+      const coming = liveNow.some((d) => d.live?.next?.id === id);
+      return { m, el: m.getElement(), p: (pr[st] ?? 9) - (coming ? 1.5 : 0) + (j && legOf(j, st) ? Math.min(legOf(j, st).km, 99) / 100 : 0) };
+    }).sort((a, b) => a.p - b.p);
+    rows.forEach((r) => {   // most important first; a tag never covers a van, another tag or a more important pin
+      const em = r.el.querySelector('em');
+      if (em && !em.classList.contains('fx-done')) {
+        em.classList.remove('fx-hid');
+        const box2 = em.getBoundingClientRect();
+        if (hit(box2) && picked !== r.m._jid) em.classList.add('fx-hid'); else taken.push(box2);
+      }
+      const pin = r.el.querySelector('svg'); if (pin) taken.push(pin.getBoundingClientRect());
+    });
+  };
+  map?.on('zoomend moveend', () => setTimeout(declutter, 50));
   const drawDonors = () => {
     if (!map) return;
     const counts = {}; const seenIds = new Set();
@@ -530,6 +559,7 @@ async function fleetToday(box) {
       let m = dmarks[j.id];
       if (!m) {
         m = dmarks[j.id] = L.marker([j.lat, j.lng], { icon: donorIcon(j, st), riseOnHover: true, keyboard: true, title: j.donorName })
+          .on('mouseover', () => m.getElement()?.querySelector('em')?.classList.remove('fx-hid'))
           .on('click', () => showDonor(j, true));
       }
       const key = st + '|' + (legOf(j, st) ? Math.round(legOf(j, st).km * 10) : '');
@@ -539,6 +569,8 @@ async function fleetToday(box) {
       if (show && !map.hasLayer(m)) m.addTo(map); else if (!show && map.hasLayer(m)) map.removeLayer(m);
     });
     Object.keys(dmarks).forEach((k) => { if (!seenIds.has(k)) { map.removeLayer(dmarks[k]); delete dmarks[k]; } });
+    Object.entries(dmarks).forEach(([k, mk]) => (mk._jid = k));
+    setTimeout(declutter, 30);
     const noPin = jobsNow.filter((j) => j.lat == null).length;
     $('#fxLegend').innerHTML = Object.keys(DONOR_STATES).filter((k) => counts[k]).map((k) => `<button class="${hidden.has(k) ? 'off' : ''}" data-st="${k}" aria-pressed="${!hidden.has(k)}" style="--c:${DONOR_STATES[k].c}"><i></i>${esc(tr(DONOR_STATES[k].l))} <b>${counts[k]}</b></button>`).join('')
       + (noPin ? `<a class="fx-lg-np" href="#/fleet?t=schedule">${noPin} ${tr('without a map location')}</a>` : '');
@@ -592,12 +624,13 @@ async function fleetToday(box) {
     live.filter((d) => d.last).forEach((d) => {
       seen.add(d.id); const pos = [d.last.lat, d.last.lng];
       if (marks[d.id]) { marks[d.id].setIcon(icon(d)); glide(marks[d.id], pos); }
-      else marks[d.id] = L.marker(pos, { icon: icon(d) }).addTo(map).on('click', () => (location.hash = '#/fleet?t=drivers&day=' + d.id));
+      else marks[d.id] = L.marker(pos, { icon: icon(d), zIndexOffset: 5000 }).addTo(map).on('click', () => (location.hash = '#/fleet?t=drivers&day=' + d.id));   // v0.17.29: vans always above the donor pins
       if (marks[d.id]._next) { map.removeLayer(marks[d.id]._next); marks[d.id]._next = null; }
       const nx = d.live?.next;
       if (nx?.lat != null && nx.status === 'Pending') marks[d.id]._next = L.polyline([pos, [nx.lat, nx.lng]], { color: LIVE_COLOR[d.live.color], weight: 3, opacity: .8, dashArray: '6 8' }).addTo(map);
     });
     Object.keys(marks).forEach((k) => { if (!seen.has(k)) { if (marks[k]._next) map.removeLayer(marks[k]._next); map.removeLayer(marks[k]); delete marks[k]; } });
+    setTimeout(declutter, 1300);   // after the vans have glided to their place
     const pts = live.filter((d) => d.last).map((d) => [d.last.lat, d.last.lng]);
     const wide = window.innerWidth > 980, rtl = document.documentElement.dir === 'rtl';
     drawDonors();

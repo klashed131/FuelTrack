@@ -179,7 +179,15 @@ public class TodoController(AppDbContext db, AuditService audit, SettingsService
         if (!DateOnly.TryParse(date, out var day)) return BadRequest(new { message = "Choose a date." });
         var within = Math.Clamp(km ?? 3, 0.5, 15);
         var planned = await db.FleetJobs.AsNoTracking().Where(j => j.Date == day && j.Lat != null && j.Lng != null && j.Status != FleetJobStatus.Cancelled && j.ArchivedUtc == null).ToListAsync(ct);
-        if (planned.Count == 0) return Ok(new { planned = 0, items = Array.Empty<Nearby>(), message = "Plan at least one donor with a map location on this day first: suggestions are donors near them." });
+        if (planned.Count == 0)
+        {
+            // v0.17.29: say which nearby days do have donors planned, so the supervisor can switch with one tap
+            var today0 = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+            var days = await db.FleetJobs.AsNoTracking().Where(j => j.Date >= today0 && j.Date <= today0.AddDays(14) && j.Lat != null && j.Status != FleetJobStatus.Cancelled && j.ArchivedUtc == null)
+                .GroupBy(j => j.Date).Select(g => new { date = g.Key, count = g.Count() }).OrderBy(x => x.date).Take(5).ToListAsync(ct);
+            return Ok(new { planned = 0, items = Array.Empty<Nearby>(), message = "No donor is planned on this day yet. Suggestions are donors close to the ones already planned, so choose a day that has donors.",
+                days = days.Select(x => new { date = x.date.ToString("yyyy-MM-dd"), x.count }) });
+        }
         var s = await settings.GetAsync();
         var plannedPhones = planned.Select(p => Digits(p.DonorPhone)).Where(p => p.Length > 0).ToHashSet();
         var later = await db.FleetJobs.AsNoTracking().Where(j => j.Lat != null && j.Lng != null && j.ArchivedUtc == null && j.DayId == null && j.Status == FleetJobStatus.Pending

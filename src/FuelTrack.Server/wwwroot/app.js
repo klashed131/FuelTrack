@@ -574,7 +574,8 @@ async function route() {
   // First sign-in: agreement, then car registration (onboarding.js)
   if (typeof onboardingGate === 'function' && !S.me.mustChangePassword && await onboardingGate()) return;
   const { page, id, q } = parseHash();
-  const home = isOffice() ? 'overview' : 'me';
+  // v0.17.29: a fleet supervisor opens on the Fleet dashboard (as in the app); My dashboard stays in the menu
+  const home = isOffice() ? 'overview' : S.me?.fleetRole === 'Supervisor' ? 'fleet' : 'me';
   const fn = ROUTES[page];
   const allowed = NAV.find((n) => n.id === page);
   if (!fn || (allowed && allowed.show && !allowed.show()) || (allowed && allowed.roles && !isRole(...allowed.roles) && !isDev())) { location.hash = '#/' + home; return; }
@@ -661,7 +662,8 @@ function changePassword(forced = false) {
 
 function renderShell(active) {
   const allowed = (n) => n.show ? n.show() : (!n.roles || isRole(...n.roles) || (isDev() && n.roles.some((r) => SETUP.includes(r) || r === 'Developer')));
-  const nav = NAV.filter(allowed).map((n) => n.section
+  const supFirst = S.me?.fleetRole === 'Supervisor' && !isOffice();   // v0.17.29: Fleet first in the menu for a supervisor
+  const nav = (supFirst ? [NAV.find((n) => n.id === 'fleet'), ...NAV.filter((n) => n.id !== 'fleet')] : NAV).filter(allowed).map((n) => n.section
     ? `<div class="nav-section">${n.section}</div>`
     : `<a href="#/${n.id}" class="${n.id === active ? 'active' : ''}">${icon(n.id)}<span>${n.label}</span>${n.id === 'topups' ? '<span class="badge" id="tbadge" hidden></span>' : ''}</a>`).join('');
   const initials = (S.me.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();

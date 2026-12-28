@@ -57,7 +57,11 @@ async function nearbyDialog(date, onDone) {
     const L = $('#nbL', m); L.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     const d = $('#nbD', m).value;
     const r = await api(`/api/fleet/plan/nearby?date=${d}&km=${$('#nbK', m).value}`).catch((e) => ({ items: [], message: e.message }));
-    if (r.message) { L.innerHTML = `<div class="notice info">${esc(tr(r.message))}</div>`; return; }
+    if (r.message) {
+      L.innerHTML = `<div class="notice info">${esc(tr(r.message))}${r.days?.length ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">${r.days.map((x) => `<button class="sm" data-day="${x.date}">${fmtDate(x.date + 'T08:00:00Z')} · ${x.count} ${tr('donors')}</button>`).join('')}</div>` : ''}</div>`;
+      $$('[data-day]', L).forEach((b) => b.onclick = () => { $('#nbD', m).value = b.dataset.day; load(); });
+      return;
+    }
     const total = r.items.reduce((a, x) => a + x.savedKm, 0);
     L.innerHTML = r.items.length ? `<div class="dist-h"><b>${tr('Nearby donors')}</b><span class="small muted">${tr('Sorted by distance')}</span></div><div class="small" style="margin-bottom:6px"><b>${r.items.length}</b> ${tr('suggestions')} · ${tr('up to')} <b>${n0(total)} km</b> ${tr('saved if all are added')}</div>` + r.items.map((x, i) => `<div class="nb ${i === 0 ? 'closest' : ''}">
         <div><b>${esc(x.donorName)}</b> ${i === 0 ? `<span class="chip pill-closest">${tr('closest')}</span>` : ''} <span class="chip ${x.status === 'Pending' ? 'info' : 'warn'}">${esc(tr(x.why))} · ${fmtDate(x.date + 'T08:00:00Z')}</span>

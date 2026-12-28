@@ -1555,3 +1555,9 @@ body.tai-live-on { overflow: hidden; }
 /* v0.17.27: distance and time from the driver's van under the donor's name */
 .fx-dp em small { display: block; margin-top: 2px; font: 600 10px/1.2 system-ui, sans-serif; color: #4338ca; text-align: center; }
 .fx-far .fx-dp em small { font-size: 9px; }
+
+/* v0.17.29: map tags do not cover each other or the vans; done donors show their name on hover only */
+.fx-dp em.fx-hid, .fx-dp em.fx-done { display: none; }
+.fx-dp:hover em.fx-done, .fx-dp:hover em.fx-hid, .fx-picked .fx-dp em { display: block; z-index: 3; }
+.fx-veh-tag { z-index: 2; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+.fx-veh-tag.fx-hid { display: none; } .fx-veh:hover .fx-veh-tag.fx-hid { display: block; }

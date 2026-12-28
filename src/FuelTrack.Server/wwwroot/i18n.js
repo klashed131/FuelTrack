@@ -842,6 +842,8 @@ const AR = {
   'rows': 'صفوف',
   'positions imported': 'موقعاً تم استيرادها',
   'already there': 'موجودة مسبقاً',
+  'No donor is planned on this day yet. Suggestions are donors close to the ones already planned, so choose a day that has donors.': 'لا يوجد متبرع مخطط في هذا اليوم بعد. الاقتراحات هي متبرعون قريبون من المخطط لهم، فاختر يوماً فيه متبرعون.',
+  'Use it when planning, before the driver leaves: it puts his donors for that day in the order with the least driving (office → donors → office, with traffic), so he follows stop 1, 2, 3… on his phone. Donors already visited keep their place. During the day the app also suggests the nearest next donor after each stop.': 'استخدمه عند التخطيط قبل خروج السائق: يرتّب متبرعيه في ذلك اليوم بأقل مسافة قيادة (المكتب ← المتبرعون ← المكتب، مع الزحام)، فيتبع المحطة 1 ثم 2 ثم 3 على هاتفه. المتبرعون الذين تمت زيارتهم يبقون في مكانهم. وخلال اليوم يقترح التطبيق أيضاً أقرب متبرع بعد كل محطة.',
   'Speed check': 'فحص السرعة', 'How long each screen takes to answer since the service started. Green is under 1 s.': 'كم تستغرق كل شاشة للرد منذ تشغيل الخدمة. الأخضر أقل من ثانية.', 'Screen': 'الشاشة', 'Average': 'المتوسط', 'Slowest': 'الأبطأ', 'Over 2 s': 'أكثر من 2 ث', 'Since': 'منذ', 'Nothing measured yet': 'لم يُقَس شيء بعد',
   '— none —': '— لا شيء —',
   'Best order for a day': 'أفضل ترتيب ليوم',
