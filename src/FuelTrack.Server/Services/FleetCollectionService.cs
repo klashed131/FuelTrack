@@ -124,11 +124,78 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
         jobs.Where(j => j.Status is FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading)
             .OrderBy(j => j.Status == FleetJobStatus.Pending ? 1 : 0).ThenBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).FirstOrDefault();
 
+    /// <summary>v0.17.28: every donor still to visit, with road km and minutes (with traffic) from where the van is now, nearest first.</summary>
+    public record NextOption(Guid Id, string DonorName, string? Address, double? Km, double? Minutes, bool Road, bool Current);
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, List<NextOption> List)> optCache = new();
+    public async Task<List<NextOption>> NextOptionsAsync(FleetDay day, CancellationToken ct = default)
+    {
+        var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == day.Id && j.Status == FleetJobStatus.Pending).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).ToListAsync(ct);
+        var cur = jobs.FirstOrDefault()?.Id;
+        var cfg = await settings.GetAsync();
+        double fl = day.LastLat ?? cfg.OfficeLat, fg = day.LastLng ?? cfg.OfficeLng;
+        var key = $"{day.Id}:{Math.Round(fl, 3)}:{Math.Round(fg, 3)}:{string.Join(",", jobs.Select(j => j.Id))}";
+        if (optCache.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromMinutes(3)) return hit.List;
+        var aiK = await ai.GetSettingsAsync(ct);
+        var list = new List<NextOption>();
+        var byLine = jobs.OrderBy(j => j.Lat is double la && j.Lng is double lo ? GeoMath.HaversineKm(fl, fg, la, lo) : double.MaxValue).ToList();
+        var road = 0;
+        foreach (var j in byLine)
+        {
+            if (j.Lat is not double la || j.Lng is not double lo) { list.Add(new NextOption(j.Id, j.DonorName, j.Address, null, null, false, j.Id == cur)); continue; }
+            double km = Math.Round(GeoMath.HaversineKm(fl, fg, la, lo) * 1.3, 1), min = Math.Max(1, Math.Round(km / 38 * 60)); var isRoad = false;
+            if (road < 6)
+            {
+                road++;
+                try
+                {
+                    using var c2 = CancellationTokenSource.CreateLinkedTokenSource(ct); c2.CancelAfter(TimeSpan.FromSeconds(6));
+                    var lg = await routes.LegAsync(fl, fg, la, lo, aiK.GoogleMapsApiKey, c2.Token, tomTomKey: aiK.TomTomApiKey);
+                    if (lg.Km is double rk) { km = Math.Round(rk, 1); isRoad = true; }
+                    if (lg.Minutes is double rm) min = Math.Max(1, Math.Round(rm));
+                }
+                catch { }
+            }
+            list.Add(new NextOption(j.Id, j.DonorName, j.Address, km, min, isRoad, j.Id == cur));
+        }
+        list = list.OrderBy(o => o.Minutes ?? double.MaxValue).ToList();
+        if (optCache.Count > 200) optCache.Clear();
+        optCache[key] = (DateTime.UtcNow, list);
+        return list;
+    }
+
     /// <summary>Starts the next leg from (lat, lng): distance, drive time and fuel cost to the next stop (point 6).</summary>
-    public async Task StartNextLegAsync(FleetDay day, double? fromLat, double? fromLng, CancellationToken ct = default)
+    public async Task StartNextLegAsync(FleetDay day, double? fromLat, double? fromLng, CancellationToken ct = default, bool nearest = true)
     {
         if (await OpenUnloadAsync(day.Id, ct) is not null) return;   // v0.14.4: driving back to unload first
         var jobs = await db.FleetJobs.Where(j => j.DayId == day.Id).ToListAsync(ct);
+        // v0.17.28 (agreed 28 Dec 2026): after each stop the nearest donor still to visit (road time from where the van is) becomes the
+        // next stop; the driver can still choose another ("Go here next")
+        if (nearest && !jobs.Any(j => j.Status is FleetJobStatus.Arrived or FleetJobStatus.Loading))
+        {
+            var cfg = await settings.GetAsync();
+            double fl = fromLat ?? cfg.OfficeLat, fg = fromLng ?? cfg.OfficeLng;
+            var pend = jobs.Where(j => j.Status == FleetJobStatus.Pending && j.Lat != null && j.Lng != null).ToList();
+            if (pend.Count >= 2)
+            {
+                var near = pend.OrderBy(j => GeoMath.HaversineKm(fl, fg, j.Lat!.Value, j.Lng!.Value)).Take(4).ToList();
+                var aiK = await ai.GetSettingsAsync(ct);
+                var best = near[0]; double bestMin = double.MaxValue;
+                foreach (var j in near)
+                {
+                    double min;
+                    try
+                    {
+                        using var c2 = CancellationTokenSource.CreateLinkedTokenSource(ct); c2.CancelAfter(TimeSpan.FromSeconds(6));
+                        var lg = await routes.LegAsync(fl, fg, j.Lat!.Value, j.Lng!.Value, aiK.GoogleMapsApiKey, c2.Token, tomTomKey: aiK.TomTomApiKey);
+                        min = lg.Minutes ?? GeoMath.HaversineKm(fl, fg, j.Lat!.Value, j.Lng!.Value) * 1.3 / 38 * 60;
+                    }
+                    catch { min = GeoMath.HaversineKm(fl, fg, j.Lat!.Value, j.Lng!.Value) * 1.3 / 38 * 60; }
+                    if (min < bestMin) { bestMin = min; best = j; }
+                }
+                var first = jobs.Where(j => j.Status == FleetJobStatus.Pending).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc).First();
+                if (first.Id != best.Id) { (first.Sequence, best.Sequence) = (best.Sequence, first.Sequence); if (first.Sequence == best.Sequence) best.Sequence = first.Sequence - 1; }
+            }
+        }
         var next = Current(jobs);
         if (next is null || next.Status != FleetJobStatus.Pending) return;
         next.LegStartUtc = DateTime.UtcNow;

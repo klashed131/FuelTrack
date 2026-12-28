@@ -79,17 +79,17 @@ public class TodoController(AppDbContext db, AuditService audit, SettingsService
         var r = await settings.GetAsync();
         var people = await db.Employees.AsNoTracking().Where(e => e.IsActive && (e.FleetRole == FleetRole.Supervisor || e.IsVehicleInspector)).OrderBy(e => e.FullName)
             .Select(e => new { e.Id, e.FullName, fleetRole = e.FleetRole.ToString(), e.IsVehicleInspector }).ToListAsync(ct);
-        return Ok(new { primaryInspectorId = r.PrimaryInspectorId, secondInspectorId = r.SecondInspectorId, headSupervisorId = r.HeadSupervisorId, people });
+        return Ok(new { primaryInspectorId = r.PrimaryInspectorId, secondInspectorId = r.SecondInspectorId, headSupervisorId = r.HeadSupervisorId, lateAt = r.FleetLateAt, people });
     }
 
-    public record RolesIn(Guid? PrimaryInspectorId, Guid? SecondInspectorId, Guid? HeadSupervisorId);
+    public record RolesIn(Guid? PrimaryInspectorId, Guid? SecondInspectorId, Guid? HeadSupervisorId, string? LateAt = null);
     [HttpPost("api/admin/fleet/roles")]
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> RolesSave(RolesIn x, CancellationToken ct)
     {
         if (x.PrimaryInspectorId is Guid p && p == x.SecondInspectorId) return BadRequest(new { message = "The primary and the secondary inspector must be two different people." });
         var r = await settings.GetAsync();
-        await settings.SaveAsync(r with { PrimaryInspectorId = x.PrimaryInspectorId, SecondInspectorId = x.SecondInspectorId, HeadSupervisorId = x.HeadSupervisorId });
+        await settings.SaveAsync(r with { PrimaryInspectorId = x.PrimaryInspectorId, SecondInspectorId = x.SecondInspectorId, HeadSupervisorId = x.HeadSupervisorId, FleetLateAt = TimeOnly.TryParse(x.LateAt, out var la) ? la.ToString("HH:mm") : r.FleetLateAt });
         audit.Log(User.UserId(), "FleetRolesSaved", "Settings", null, $"inspector {x.PrimaryInspectorId}, second {x.SecondInspectorId}, head {x.HeadSupervisorId}");
         await db.SaveChangesAsync(ct);
         return await Roles(ct);

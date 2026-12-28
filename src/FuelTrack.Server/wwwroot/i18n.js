@@ -59,6 +59,8 @@ const AR = {
   "Ask anything": "اسأل أي شيء",
   "Reading it to you now. Tap ■ on the speaker to stop.": "أقرأه لك الآن. اضغط ■ على السماعة للإيقاف.",
   "And": "و",
+  "Primary inspector, secondary inspector and head of supervisors are chosen in": "المفتش الأساسي والمفتش الثاني ورئيس المشرفين يتم اختيارهم في",
+  "Settings → Fleet roles": "الإعدادات ← أدوار الأسطول",
   "Fleet roles": "أدوار الأسطول",
   "Primary vehicle inspector": "المفتش الأساسي للمركبات",
   "Secondary inspector (confirms only)": "المفتش الثاني (للتأكيد فقط)",

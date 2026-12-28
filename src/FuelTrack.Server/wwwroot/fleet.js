@@ -6,7 +6,7 @@
 
 // v0.17.21: the Tarahum office is on every map (its logo and the 500 m "at the office" circle)
 let OFFICE_P = null;
-const officeInfo = () => (OFFICE_P ||= (typeof api === 'function' ? api('/api/office') : Promise.reject()).catch(() => { OFFICE_P = null; return null; }));
+const officeInfo = () => (OFFICE_P ||= (typeof api === 'function' ? api('/api/office') : Promise.reject()).then((o) => { if (o?.lateAt) LATE_AT = o.lateAt; return o; }).catch(() => { OFFICE_P = null; return null; }));
 if (typeof L !== 'undefined') L.Map.addInitHook(function () {
   const map = this;
   officeInfo().then((o) => {
@@ -70,7 +70,7 @@ const LIVE_COLOR = { green: '#16a34a', yellow: '#f59e0b', red: '#ef4444' };
 const fxChip = (cls, text) => `<span class="fx-chip ${cls}">${esc(text)}</span>`;
 // ---------------------------------------------------------------- v0.13.35 (agreed 22 Dec 2026): donors on the Today map
 /** After this time (Dubai) a donor not visited yet is late: red pin and an alert for the office. */
-const LATE_AT = '11:30';
+let LATE_AT = '13:30';   // v0.17.28: from Settings (was 11:30)
 const IS_OFFICE_UI = () => isFleetOffice();
 const DONOR_STATES = {
   waiting: { c: '#f59e0b', l: 'Waiting', g: '' },

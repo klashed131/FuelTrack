@@ -91,7 +91,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         foreach (var p in parts.Where(p => p.Points is not null && p.Points < 80).OrderBy(p => p.Points).Take(3))
             tips.Add(p.Key switch
             {
-                "onTime" => "Leave the office earlier and use Best order, so all donors are reached by 11:30.",
+                "onTime" => "Leave the office earlier and use Best order, so all donors are reached on time.",
                 "collected" => "Call the donor before leaving and on the way, so fewer visits end with 'not home'.",
                 "driving" => "Keep within the road speed limit, brake and start gently, and switch off the engine while loading.",
                 "fuel" => "Fewer stops with the engine running and smooth driving save fuel; check the tyre pressure weekly.",
@@ -131,7 +131,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         if (p is null) return Empty(e, "Driver", f, t, trend);
         var parts = new List<Part>
         {
-            new("onTime", "Reaching donors on time", 25, p.Parts.GetValueOrDefault("onTime"), "Donors reached by 11:30"),
+            new("onTime", "Reaching donors on time", 25, p.Parts.GetValueOrDefault("onTime"), $"Donors reached by {FleetClock.LateAt:HH\\:mm}"),
             new("collected", "Collecting from donors", 25, p.Parts.GetValueOrDefault("collected"), "Donors collected out of those with a result"),
             new("driving", "Safe driving", 25, p.Parts.GetValueOrDefault("driving"), "Speeding, harsh braking, sudden starts, engine left running"),
             new("fuel", "Fuel use", 10, p.Parts.GetValueOrDefault("fuel"), "Km per litre against the fleet"),
@@ -337,7 +337,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             int? score = ws > 0 ? (int)Math.Round(parts.Where(p => p.Points != null).Sum(p => p.Points!.Value * p.Weight) / (double)ws) : null;
             var ind = new List<Indicator>
             {
-                new("Fleet on time", onTime is null ? "—" : $"{onTime:0}%", null, Tone(Round(onTime)), "Donors reached by 11:30"),
+                new("Fleet on time", onTime is null ? "—" : $"{onTime:0}%", null, Tone(Round(onTime)), $"Donors reached by {FleetClock.LateAt:HH\\:mm}"),
                 new("Fleet collected", collected is null ? "—" : $"{collected:0}%", null, Tone(Round(collected)), null),
                 new("Donors given the day before", aheadPct is null ? "—" : $"{aheadPct:0}%", null, Tone(Round(aheadPct)), "Driver set before 07:00 on the day"),
                 new("Best order used", busyDays.Count == 0 ? "—" : $"{BestPct(sups.Count == 1 ? null : s.Id):0}%", null, Tone(Round(BestPct(sups.Count == 1 ? null : s.Id))), "Vans with 3 or more donors"),

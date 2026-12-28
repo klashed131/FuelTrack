@@ -7,6 +7,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FuelTrack.Server.Services;
 
+/// <summary>v0.17.28: the time after which a donor not reached is late (from Settings, kept fresh whenever the rules are read).</summary>
+public static class FleetClock { public static TimeOnly LateAt = new(13, 30); }
+
 public class SettingsService(AppDbContext db)
 {
     private const string Key = "rules";
@@ -15,13 +18,16 @@ public class SettingsService(AppDbContext db)
     public async Task<RuleSettings> GetAsync()
     {
         var row = await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == Key);
-        return row is null ? new RuleSettings() : JsonSerializer.Deserialize<RuleSettings>(row.Value, Json) ?? new RuleSettings();
+        var r = row is null ? new RuleSettings() : JsonSerializer.Deserialize<RuleSettings>(row.Value, Json) ?? new RuleSettings();
+        if (TimeOnly.TryParse(r.FleetLateAt, out var la)) FleetClock.LateAt = la;
+        return r;
     }
 
     public async Task SaveAsync(RuleSettings settings)
     {
         var row = await db.AppSettings.FirstOrDefaultAsync(s => s.Key == Key);
         var json = JsonSerializer.Serialize(settings, Json);
+        if (TimeOnly.TryParse(settings.FleetLateAt, out var la)) FleetClock.LateAt = la;
         if (row is null) db.AppSettings.Add(new AppSetting { Key = Key, Value = json });
         else row.Value = json;
         await db.SaveChangesAsync();

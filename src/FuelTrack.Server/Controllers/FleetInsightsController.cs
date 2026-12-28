@@ -21,7 +21,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
     private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
     private bool IsOffice(Employee me) => me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
-    private static readonly TimeOnly LateAt = new(11, 30);
+    private static TimeOnly LateAt => FleetClock.LateAt;   // v0.17.28: from Settings (13:30)
 
     // ================================================================== requests (Donors tab)
     // new = not started; prog = at the donor / loading; done = collected; cr = cancelled, rejected, not available.

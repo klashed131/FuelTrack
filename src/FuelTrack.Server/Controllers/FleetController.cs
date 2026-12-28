@@ -50,6 +50,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         return Ok(new
         {
             fleetRole = me.FleetRole.ToString(), office = IsOffice(me), inspector = me.IsVehicleInspector || IsOffice(me),   // v0.16.1
+            lateAt = (await new SettingsService(db).GetAsync()).FleetLateAt,   // v0.17.28
             activeDay = active is null ? null : await DayDtoAsync(active, false, ct),
             duty = await DutyAsync(me, ct),
             // v0.15: drive reminders on the phone (motion sensor) - only after signing clause 7.1A
@@ -504,6 +505,16 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
 
     public record NextRequest(Guid JobId);
 
+    /// <summary>v0.17.28: the donors still to visit with road km and minutes from the van (nearest first) - the driver's choice list.</summary>
+    [HttpGet("day/{id:guid}/next-options")]
+    public async Task<IActionResult> NextOptions(Guid id, CancellationToken ct)
+    {
+        var me = User.UserId();
+        var day = await db.FleetDays.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id && (d.DriverId == me || d.Helper1Id == me || d.Helper2Id == me || User.IsAdmin()), ct);
+        if (day is null) return NotFound();
+        return Ok(await fleet.NextOptionsAsync(day, ct));
+    }
+
     /// <summary>
     /// v0.13.31 (agreed 21 Dec 2026): the driver chooses which donor to go to next (or follows the schedule). A donor the team is
     /// waiting at, who asked them to come back later, goes back into the list (nothing is closed); a donor with items already
@@ -537,7 +548,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         foreach (var j in jobs.Where(j => j.Id != pick.Id && !closed.Contains(j))) j.Sequence = seq++;
         foreach (var j in jobs.Where(j => j.Status == FleetJobStatus.Pending)) { j.LegStartUtc = null; j.LegPlannedKm = null; j.LegPlannedMinutes = null; j.LegRouteSource = null; j.LegFuelAed = null; }
         await db.SaveChangesAsync(ct);
-        if (pick.Status == FleetJobStatus.Pending) { await fleet.StartNextLegAsync(day, day.LastLat, day.LastLng, ct); await db.SaveChangesAsync(ct); }
+        if (pick.Status == FleetJobStatus.Pending) { await fleet.StartNextLegAsync(day, day.LastLat, day.LastLng, ct, nearest: false); await db.SaveChangesAsync(ct); }
         return Ok(await DayDtoAsync(day, false, ct));
     }
 

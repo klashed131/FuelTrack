@@ -408,7 +408,7 @@ class _FleetDayPageState extends State<FleetDayPage> {
               child: Row(children: [
                 const Icon(Icons.near_me, color: Brand.ok), const SizedBox(width: 10),
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(tr('Nearest next'), style: const TextStyle(color: Brand.ok, fontWeight: FontWeight.w800, fontSize: 12.5)),
+                  Text(tr('Also near'), style: const TextStyle(color: Brand.ok, fontWeight: FontWeight.w800, fontSize: 12.5)),
                   Text('${nx['donorName']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                   Text('≈ ${_away(nx)}${(nx['address'] ?? '') != '' ? ' · ${nx['address']}' : ''}', style: const TextStyle(color: Brand.ink2, fontSize: 13)),
                 ])),
@@ -523,6 +523,12 @@ class _FleetDayPageState extends State<FleetDayPage> {
           ]),
         ),
         const SizedBox(height: 12),
+        // v0.17.28 (agreed 28 Dec 2026): the nearest donor is chosen as the next stop; the driver can pick another
+        if (driver && (stage == 'Driving' || stage == 'Nearby')) Padding(padding: const EdgeInsets.only(bottom: 6), child: Row(children: [
+          const Icon(Icons.near_me, size: 16, color: Brand.ok), const SizedBox(width: 4),
+          Expanded(child: Text(tr('Nearest donor – suggested next'), style: const TextStyle(color: Brand.ok, fontWeight: FontWeight.w700, fontSize: 12.5))),
+          TextButton(onPressed: _busy ? null : _chooseOther, child: Text(tr('Choose another'))),
+        ])),
         Text('${j['donorName']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19)),
         if ((j['address'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 4), child: Text('${j['address']}', style: const TextStyle(color: Brand.ink2))),
         if ((j['items'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 6),
@@ -573,6 +579,42 @@ class _FleetDayPageState extends State<FleetDayPage> {
         ],
       ]),
     );
+  }
+
+  /// v0.17.28: every donor still to visit with road km and minutes from the van, nearest first; tap one to go there next.
+  Future<void> _chooseOther() async {
+    final day = FleetService.I.day;
+    if (day == null) return;
+    List<dynamic> opts;
+    try { opts = (await Api.get('/api/fleet/day/${day['id']}/next-options')) as List<dynamic>; } catch (e) { if (mounted) snack(context, '$e', error: true); return; }
+    if (!mounted) return;
+    final jobs = ((day['jobs'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final pick = await showModalBottomSheet<String>(context: context, showDragHandle: true, isScrollControlled: true, builder: (ctx) => SafeArea(child: ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * .75),
+      child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
+        Text(tr('Where to next?'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+        Text(tr('Nearest first, from where the van is now'), style: const TextStyle(color: Brand.ink2, fontSize: 13)),
+        const SizedBox(height: 10),
+        for (final o in opts.map((e) => Map<String, dynamic>.from(e as Map))) Padding(padding: const EdgeInsets.only(bottom: 8), child: Panel(
+          padding: const EdgeInsets.all(12),
+          onTap: o['current'] == true ? () => Navigator.pop(ctx) : () => Navigator.pop(ctx, '${o['id']}'),
+          child: Row(children: [
+            Icon(o['current'] == true ? Icons.near_me : Icons.home_outlined, color: o['current'] == true ? Brand.ok : Brand.primary), const SizedBox(width: 10),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${o['donorName']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+              if ((o['address'] ?? '') != '') Text('${o['address']}', style: const TextStyle(color: Brand.ink2, fontSize: 12.5)),
+              Text(o['km'] == null ? tr('No map location') : '${km1(o['km'] as num?)} km · ${(o['minutes'] as num?)?.round() ?? '?'} ${tr('min')}${o['road'] == true ? '' : ' (≈)'}',
+                  style: TextStyle(color: o['current'] == true ? Brand.ok : Brand.ink, fontWeight: FontWeight.w700)),
+            ])),
+            if (o['current'] == true) Text(tr('Next now'), style: const TextStyle(color: Brand.ok, fontWeight: FontWeight.w800, fontSize: 12))
+            else const Icon(Icons.chevron_right),
+          ]),
+        )),
+      ]),
+    )));
+    if (pick == null) return;
+    final j = jobs.firstWhere((x) => '${x['id']}' == pick, orElse: () => {'id': pick, 'donorName': ''});
+    await _goNext(j);
   }
 
   static String _hm(Object? utc) {

@@ -17,7 +17,7 @@ public class OfficeController(AppDbContext db, SettingsService settings, IServic
     {
         var s = await settings.GetAsync();
         return Ok(new { name = PlacesService.OfficeName, lat = s.OfficeLat, lng = s.OfficeLng, radiusM = s.OfficeRadiusM, link = s.OfficeMapLink,
-            fromLink = s.OfficeMapLink != null && s.OfficeLinkResolved == s.OfficeMapLink });
+            fromLink = s.OfficeMapLink != null && s.OfficeLinkResolved == s.OfficeMapLink, lateAt = s.FleetLateAt });
     }
 
     public record OfficeIn(string? Link, double? RadiusM, double? Lat, double? Lng);

@@ -1642,6 +1642,7 @@ async function pageEmployees(el, _id, q) {
       ${isDev() ? `<label class="check full"><input type="checkbox" name="isSuperUser" ${e.isSuperUser ? 'checked' : ''}> Super user (developer access: settings, branding, system) — keeps the role above for approvals</label>` : ''}
       ${field(tr('Driving licence valid until'), `<input type="date" name="licenceExpiry" value="${e.licenceExpiry || ''}">`)}
       <label class="check full"><input type="checkbox" name="isVehicleInspector" ${e.isVehicleInspector ? 'checked' : ''}> ${tr('Vehicle inspector (weekly inspections and checklist)')}</label>
+      <div class="full small muted" style="margin:-4px 0 4px 28px">👥 ${tr('Primary inspector, secondary inspector and head of supervisors are chosen in')} <a href="#/settings" onclick="document.querySelector('.modal-back')?.remove()">${tr('Settings → Fleet roles')}</a>.</div>
       <label class="check full"><input type="checkbox" name="isActive" ${e.isActive ? 'checked' : ''}> Active</label></div>
       ${isAdmin() ? '' : '<div class="notice warn" style="margin-top:14px">Only the Admin account can change employee details. Sign in as admin to edit.</div>'}`,
     isAdmin() && ((e.role !== 'Developer' && !e.isSuperUser) || isDev()) ? [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
@@ -2130,10 +2131,12 @@ async function pageSettings(el) {
     const sel = (k, label, list) => field(label, `<select name="${k}"><option value="">— ${tr('none')} —</option>${list.map((p) => `<option value="${p.id}" ${r[k] === p.id ? 'selected' : ''}>${esc(p.fullName)}${p.isVehicleInspector ? ' · ' + tr('inspector') : ''}</option>`).join('')}</select>`);
     const sup = r.people.filter((p) => p.fleetRole === 'Supervisor' || p.isVehicleInspector);
     f.innerHTML = sel('primaryInspectorId', 'Primary vehicle inspector', sup) + sel('secondInspectorId', 'Secondary inspector (confirms only)', sup) +
-      sel('headSupervisorId', 'Head of supervisors', r.people.filter((p) => p.fleetRole === 'Supervisor')) + `<div class="full"><button class="primary" id="frSave">${tr('Save fleet roles')}</button></div>`;
+      sel('headSupervisorId', 'Head of supervisors', r.people.filter((p) => p.fleetRole === 'Supervisor')) +
+      field('A donor not reached by this time is late', `<input type="time" name="lateAt" value="${esc(r.lateAt || '13:30')}" style="max-width:160px">`) +
+      `<div class="full"><button class="primary" id="frSave">${tr('Save fleet roles')}</button></div>`;
     $('#frSave').onclick = (e) => runBusy(e.currentTarget, async () => {
       const v = (k) => $(`[name="${k}"]`, f).value || null;
-      try { await api('/api/admin/fleet/roles', { method: 'POST', body: { primaryInspectorId: v('primaryInspectorId'), secondInspectorId: v('secondInspectorId'), headSupervisorId: v('headSupervisorId') } }); toast(tr('Fleet roles saved'), 'ok'); } catch (err) { fail(err); }
+      try { await api('/api/admin/fleet/roles', { method: 'POST', body: { primaryInspectorId: v('primaryInspectorId'), secondInspectorId: v('secondInspectorId'), headSupervisorId: v('headSupervisorId'), lateAt: v('lateAt') } }); OFFICE_P = null; toast(tr('Fleet roles saved'), 'ok'); } catch (err) { fail(err); }
     });
   }).catch(() => { $('#frForm').innerHTML = ''; });
   if ($('#off')) {

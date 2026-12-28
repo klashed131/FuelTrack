@@ -8,10 +8,10 @@
   let rec = null, chunks = [], busyBtn = null, stream = null;
 
   function want(el) {
-    if (el.dataset.mic === 'no' || el.dataset.micDone || el.readOnly || el.disabled) return false;
-    if (el.matches(SKIP)) return false;
+    if (el.dataset.mic === 'no' || el.dataset.micDone || el.readOnly || el.disabled || el.hidden || el.type === 'hidden') return false;
+    if (el.matches(SKIP) || el.hasAttribute('list')) return false;   // pick-lists (department, job) have no mic
     if (el.closest('.tai-in, .tai-panel, .lv, #login, .login, [data-nomic]')) return false;
-    if (/pass|otp|code|pin|employeeNo|username|plate|chassis|engine|vin|phone|mobile|email|url|link|lat|lng|km|amount|price|aed/i.test(el.name || el.id || '')) return false;
+    if (/pass|otp|code|pin|employeeNo|username|fullName|^name$|plate|chassis|engine|vin|phone|mobile|email|url|link|lat|lng|km|amount|price|aed/i.test(el.name || el.id || '')) return false;
     return true;
   }
 

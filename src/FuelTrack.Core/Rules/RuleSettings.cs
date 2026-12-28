@@ -45,6 +45,8 @@ public record RuleSettings
     /// <summary>v0.17.27 (agreed 28 Dec 2026): the primary vehicle inspector does all vehicle work (care, papers, costs, ENOC, fines);
     /// the secondary inspector only confirms; the head of supervisors oversees all supervisors.</summary>
     public Guid? PrimaryInspectorId { get; init; }
+    /// <summary>v0.17.28 (asked 28 Dec 2026): a donor not reached by this time (Dubai) is late. Was 11:30; changeable in Settings.</summary>
+    public string FleetLateAt { get; init; } = "13:30";
     public Guid? SecondInspectorId { get; init; }
     public Guid? HeadSupervisorId { get; init; }
     /// <summary>v0.17.21: a car or van within this distance of the office is "at the office" (metres).</summary>
