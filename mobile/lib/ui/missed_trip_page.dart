@@ -6,6 +6,7 @@ import '../api.dart';
 import '../app_state.dart';
 import '../i18n.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 /// A work trip the employee forgot to record. Sent to the direct manager, counts as work only after approval.
 class MissedTripPage extends StatefulWidget {
@@ -118,11 +119,11 @@ class _MissedTripPageState extends State<MissedTripPage> {
           })),
         ]),
         const SizedBox(height: 6),
-        TextField(controller: _from, decoration: InputDecoration(labelText: tr('From (optional)'), hintText: tr('e.g. Office'))),
+        TextField(controller: _from, decoration: InputDecoration(suffixIcon: MicButton(controller: _from), labelText: tr('From (optional)'), hintText: tr('e.g. Office'))),
         const SizedBox(height: 12),
-        TextField(controller: _to, decoration: InputDecoration(labelText: tr('To (where you went)'))),
+        TextField(controller: _to, decoration: InputDecoration(suffixIcon: MicButton(controller: _to), labelText: tr('To (where you went)'))),
         const SizedBox(height: 12),
-        TextField(controller: _purpose, decoration: InputDecoration(labelText: tr('Purpose'), hintText: tr('e.g. Family visit, donation delivery'))),
+        TextField(controller: _purpose, decoration: InputDecoration(suffixIcon: MicButton(controller: _purpose), labelText: tr('Purpose'), hintText: tr('e.g. Family visit, donation delivery'))),
         const SizedBox(height: 12),
         TextField(
           controller: _km,
@@ -131,7 +132,7 @@ class _MissedTripPageState extends State<MissedTripPage> {
           decoration: InputDecoration(labelText: tr('Distance (km, there and back)')),
         ),
         const SizedBox(height: 12),
-        TextField(controller: _reason, decoration: InputDecoration(labelText: tr('Why wasn\'t it recorded?'), hintText: tr('e.g. Forgot to press Start'))),
+        TextField(controller: _reason, decoration: InputDecoration(suffixIcon: MicButton(controller: _reason), labelText: tr('Why wasn\'t it recorded?'), hintText: tr('e.g. Forgot to press Start'))),
         const SizedBox(height: 20),
         FilledButton.icon(
           onPressed: _saving ? null : _save,

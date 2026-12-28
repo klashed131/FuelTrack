@@ -40,6 +40,7 @@ import 'receipt_page.dart';
 import 'requests_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -649,7 +650,7 @@ class _SummaryPageState extends State<SummaryPage> {
             if (_purpose == 'Other work') ...[
               const SizedBox(height: 10),
               TextField(controller: _other, maxLines: 2, maxLength: 150,
-                  decoration: InputDecoration(labelText: tr('What was the trip for? (optional)'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
+                  decoration: InputDecoration(suffixIcon: MicButton(controller: _other), labelText: tr('What was the trip for? (optional)'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
             ],
             if (widget.fromHome) ...[
             const SizedBox(height: 16),

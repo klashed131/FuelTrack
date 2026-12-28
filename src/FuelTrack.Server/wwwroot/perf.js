@@ -17,8 +17,7 @@ function myPerfHtml(p, withName = false) {
     ${p.role !== 'Staff' ? `<div class="pf-score" style="--c:${PERF_TONE[toneOf(sc)]}"><b>${sc ?? '—'}</b><span>${esc(tr(p.rating))}</span></div>` : ''}</div>`;
   const sum = p.summary?.length ? `<div class="pf-sec"><h4>${tr('Summary')}</h4><ul class="pf-sum">${p.summary.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
   const tips = p.tips?.length ? `<div class="pf-sec mp-tips"><h4>💡 ${tr('How to do better')}</h4><ul class="pf-sum">${p.tips.map((x) => `<li>${esc(tr(x))}</li>`).join('')}</ul>
-      ${withName ? `<button class="sm" data-askai="${esc(tr('How can I improve my score? Give me a plan for this month.'))}">✦ ${tr('Ask Tarahum AI for a plan')}</button>`
-        : `<div class="pf-plan" data-aiplan="${esc(p.to || '')}"><span class="spin"></span> ${tr('Tarahum AI is making your plan for this month…')}</div>`}</div>` : '';
+      <div class="pf-plan" data-aiplan="${esc((p.to || '') + (withName ? ':' + (p.id || p.name) : ''))}"${withName ? ` data-aiq="${esc(`Write a short, practical plan (4-6 points) for ${p.name}, ${ROLE[p.role] || p.role}, to raise the performance score this month. Score ${sc ?? 'none'} (${p.rating}). How the score is made: ${(p.parts || []).map((x) => `${x.label} ${x.points ?? 'no data'}/100 (weight ${x.weight}%)`).join('; ')}. Key figures: ${(p.indicators || []).map((x) => `${x.label}: ${x.value}`).join('; ')}. Tips already shown: ${(p.tips || []).join(' ')} Do not repeat the tips word for word; focus on the weakest parts.`)}"` : ''}><span class="spin"></span> ${tr(withName ? 'Tarahum AI is making a plan…' : 'Tarahum AI is making your plan for this month…')}</div></div>` : '';
   const parts = p.parts?.length ? `<div class="pf-sec"><h4>${tr('How the score is made')}</h4><div class="ap-bars">${p.parts.map((x) => `<div class="ap-bar"><div class="ap-l"><b>${esc(tr(x.label))}</b><small>${x.weight}% · ${esc(tr(x.meaning))}</small></div>
       <div class="ap-t"><i style="width:${x.points ?? 0}%;background:${PERF_TONE[toneOf(x.points)]}"></i></div><div class="ap-v"><b>${x.points == null ? tr('no data') : x.points + ' / 100'}</b></div>
       <div class="ap-c">${x.points == null ? '' : `<span class="ap-vd ${toneOf(x.points)}">${tr(x.points >= 85 ? 'Good' : x.points >= 60 ? 'Fair' : 'Low')}</span>`}</div></div>`).join('')}</div></div>` : '';
@@ -32,9 +31,10 @@ function wireMyPerf(root) {
   $$('[data-askai]', root).forEach((b) => b.onclick = () => openTarahumAi(b.dataset.askai));
   // v0.17.16 (agreed 27 Dec 2026): the plan is made by itself (kept for the day in this browser)
   $$('[data-aiplan]', root).forEach(async (box) => {
-    const q = tr('How can I improve my score? Give me a plan for this month.');
+    // v0.17.26: also for someone else's score (managers, supervisors): made by itself, no button
+    const q = box.dataset.aiq || tr('How can I improve my score? Give me a plan for this month.');
     const key = `aiplan:${new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)}:${box.dataset.aiplan}:${LANG}`;
-    const show = (t) => { box.innerHTML = `<div class="pf-plan-h">✦ ${tr('Your plan from Tarahum AI')}</div><div class="pf-plan-b">${fmtAi(t)}</div>
+    const show = (t) => { box.innerHTML = `<div class="pf-plan-h">✦ ${tr(box.dataset.aiq ? 'Plan from Tarahum AI' : 'Your plan from Tarahum AI')}</div><div class="pf-plan-b">${fmtAi(t)}</div>
       <button class="sm" data-more>${tr('Ask Tarahum AI more')}</button>`; $('[data-more]', box).onclick = () => openTarahumAi(); };
     let cached = null; try { cached = sessionStorage.getItem(key); } catch { }
     if (cached) return show(cached);

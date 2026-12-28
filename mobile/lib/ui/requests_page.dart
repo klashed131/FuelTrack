@@ -6,6 +6,7 @@ import '../api.dart';
 import 'theme.dart';
 import 'fuel_statement.dart';
 import 'onboarding_page.dart' show scanPaper;
+import 'mic_button.dart';
 
 const _statusText = {
   'PendingJustification': ('Explanation needed', Brand.warn),
@@ -96,7 +97,7 @@ class _RequestsPageState extends State<RequestsPage> {
                 child: const Text('Some fuel can\'t be explained by your km. Please explain what happened and attach evidence if you have it (receipts, messages, invoices). Tarahum AI checks it for your manager.',
                     style: TextStyle(color: Color(0xFF7F1D1D)))),
           const SizedBox(height: 10),
-          TextField(controller: text, maxLines: 3, decoration: InputDecoration(labelText: needs ? tr('Your explanation (required)') : tr('Note (optional)'))),
+          TextField(controller: text, maxLines: 3, decoration: InputDecoration(suffixIcon: MicButton(controller: text), labelText: needs ? tr('Your explanation (required)') : tr('Note (optional)'))),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             OutlinedButton.icon(
@@ -134,7 +135,7 @@ class _RequestsPageState extends State<RequestsPage> {
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (r['infoRequest']?['note'] != null) Text('${r['infoRequest']['by']}: ${r['infoRequest']['note']}', style: const TextStyle(color: Brand.ink2)),
         const SizedBox(height: 10),
-        TextField(controller: text, maxLines: 4, decoration: InputDecoration(labelText: tr('Your explanation'))),
+        TextField(controller: text, maxLines: 4, decoration: InputDecoration(suffixIcon: MicButton(controller: text), labelText: tr('Your explanation'))),
         const SizedBox(height: 6),
         TextButton.icon(onPressed: () async {
           final d = await scanPaper(ctx, 'Evidence');

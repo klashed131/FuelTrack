@@ -10,6 +10,7 @@ import '../i18n.dart';
 import 'team_page.dart';
 import 'fuel_statement.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 class MyTripsPage extends StatefulWidget {
   const MyTripsPage({super.key});
@@ -373,11 +374,11 @@ class _MyTripDetailState extends State<MyTripDetail> {
         if (!_personal && _purpose == 'Other work') ...[
           const SizedBox(height: 10),
           TextField(controller: _other, maxLines: 2, maxLength: 150,
-              decoration: InputDecoration(labelText: tr('What was the trip for?'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
+              decoration: InputDecoration(suffixIcon: MicButton(controller: _other), labelText: tr('What was the trip for?'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
         ],
         const SizedBox(height: 14),
         TextField(controller: _notes, maxLines: 4, maxLength: 1000,
-            decoration: InputDecoration(labelText: tr('Other information (optional)'), hintText: tr('Anything your manager should know about this trip'))),
+            decoration: InputDecoration(suffixIcon: MicButton(controller: _notes), labelText: tr('Other information (optional)'), hintText: tr('Anything your manager should know about this trip'))),
         const SizedBox(height: 10),
         FilledButton(
           onPressed: _busy ? null : _save, style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),

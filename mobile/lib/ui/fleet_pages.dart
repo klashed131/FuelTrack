@@ -24,6 +24,7 @@ import 'odometer_capture.dart';
 import 'portal_page.dart';
 import 't.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 String _ymd(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
 String _hm(dynamic utc) {
@@ -1540,7 +1541,7 @@ Future<void> rateHelpers(BuildContext context, String dayId, List<Map<String, dy
               ),
             )),
           ]),
-          TextField(controller: note['${h['id']}'], decoration: const InputDecoration(hintText: 'Note (optional)', isDense: true)),
+          TextField(controller: note['${h['id']}'], decoration: InputDecoration(suffixIcon: MicButton(controller: note['${h['id']}']!), hintText: 'Note (optional)', isDense: true)),
           const SizedBox(height: 14),
         ],
         Row(children: [

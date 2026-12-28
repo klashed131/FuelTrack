@@ -1,7 +1,7 @@
 // v0.17.3 (agreed with Faraz Moula, 26 Dec 2026): the fleet supervisors' to-do list and "Nearby donors" for planning a day.
 // (c) 2026 Faraz Moula. All rights reserved.
 ROUTES.todo = (el) => { location.hash = '#/fleet?t=todo'; };
-const TODO_ICON = { Document: '📄', Licence: '🪪', Oil: '🛢️', Service: '🔧', Enoc: '⛽', Fines: '🚦', Plan: '🗓️', Inspection: '📷', Fix: '🧰' };
+const TODO_ICON = { Document: '📄', Licence: '🪪', Oil: '🛢️', Service: '🔧', Enoc: '⛽', Fines: '🚦', Plan: '🗓️', Inspection: '📷', Fix: '🧰', Papers: '🗂️' };
 
 async function fleetTodo(box) {
   box.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';

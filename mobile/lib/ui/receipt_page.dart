@@ -14,6 +14,7 @@ import 'camera_page.dart';
 import 'odometer_capture.dart';
 import 'onboarding_page.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 /// Reads litres, price, total, receipt number and station from the receipt text.
 class ReceiptParse {
@@ -423,7 +424,7 @@ class _ReceiptPageState extends State<ReceiptPage> {
                   items: gradeNames.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
                   onChanged: (g) => setState(() => _grade = g ?? _grade)),
               const SizedBox(height: 10),
-              TextField(controller: _station, decoration: InputDecoration(labelText: tr('Station'))),
+              TextField(controller: _station, decoration: InputDecoration(suffixIcon: MicButton(controller: _station), labelText: tr('Station'))),
               const SizedBox(height: 10),
               TextField(controller: _no, decoration: InputDecoration(labelText: tr('Receipt number'))),
               const SizedBox(height: 10),

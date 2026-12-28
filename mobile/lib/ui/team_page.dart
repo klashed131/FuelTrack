@@ -11,6 +11,7 @@ import 'approvals_page.dart';
 import 'my_trips_page.dart';
 import 'theme.dart';
 import 'trip_map.dart';
+import 'mic_button.dart';
 
 DateTime? _utc(dynamic v) {
   if (v == null) return null;
@@ -307,7 +308,7 @@ class _ServerTripPageState extends State<ServerTripPage> {
     final note = TextEditingController();
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       title: Text(accept ? 'Approve as work trip' : 'Reject this trip'),
-      content: TextField(controller: note, decoration: InputDecoration(labelText: tr(accept ? 'Note (optional)' : 'Reason for rejecting'))),
+      content: TextField(controller: note, decoration: InputDecoration(suffixIcon: MicButton(controller: note), labelText: tr(accept ? 'Note (optional)' : 'Reason for rejecting'))),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(accept ? 'Approve' : 'Reject')),

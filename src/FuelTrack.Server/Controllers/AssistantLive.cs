@@ -65,6 +65,21 @@ public partial class AssistantController
 
     public record LiveStart(string? Page, string? Record, string? Voice);
 
+    public record DictateIn(string Audio, string? Mime, string? Lang);
+    /// <summary>v0.17.26: the mic on every text box - speak any language, it is written in English or Arabic (the screen's language).</summary>
+    [HttpPost("dictate")]
+    [RequestSizeLimit(20_000_000)]
+    public async Task<IActionResult> Dictate(DictateIn r, CancellationToken ct)
+    {
+        byte[] audio;
+        try { audio = Convert.FromBase64String(r.Audio); } catch { return BadRequest(new { message = "The recording could not be read." }); }
+        if (audio.Length < 500) return BadRequest(new { message = "Nothing was recorded." });
+        var mime = string.IsNullOrWhiteSpace(r.Mime) ? "audio/webm" : r.Mime.Split(';')[0];
+        var text = await ai.DictateAsync(audio, mime, r.Lang == "ar" ? "ar" : "en", ct);
+        if (string.IsNullOrWhiteSpace(text)) return BadRequest(new { message = "Nothing was heard. Hold the phone closer and try again." });
+        return Ok(new { text });
+    }
+
     /// <summary>A one-minute ticket for opening the call (the call page cannot send the sign-in header).</summary>
     [HttpPost("live/ticket")]
     public async Task<IActionResult> LiveTicketCreate(LiveStart r, CancellationToken ct)

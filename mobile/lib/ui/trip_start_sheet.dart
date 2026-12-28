@@ -10,6 +10,7 @@ import '../i18n.dart';
 import '../trip_service.dart';
 import 't.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 const tripPurposes = ['Client meeting', 'Delivery / pickup', 'Site visit', 'Bank / government', 'Other work'];
 
@@ -148,11 +149,11 @@ class _TripStartSheetState extends State<_TripStartSheet> {
         if (_purpose == 'Other work') ...[
           const SizedBox(height: 10),
           TextField(controller: _other, maxLength: 150,
-              decoration: InputDecoration(labelText: tr('What is the trip for? (optional)'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
+              decoration: InputDecoration(suffixIcon: MicButton(controller: _other), labelText: tr('What is the trip for? (optional)'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
         ],
         const SizedBox(height: 14),
         TextField(controller: _where, maxLength: 120, textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(labelText: tr('Where are you going? (optional)'), hintText: tr('e.g. Dubai Radio, Umm Hurair'),
+            decoration: InputDecoration(suffixIcon: MicButton(controller: _where), labelText: tr('Where are you going? (optional)'), hintText: tr('e.g. Dubai Radio, Umm Hurair'),
                 prefixIcon: const Icon(Icons.place_outlined))),
         if (widget.recent.isNotEmpty)
           Wrap(spacing: 8, runSpacing: 6, children: [

@@ -1524,3 +1524,29 @@ body.tai-live-on { overflow: hidden; }
   border-radius: 50% !important; border: 1px solid rgba(165,180,252,.45) !important; background: linear-gradient(135deg, #1e1b4b, #1e3a5f) !important; color: #fff !important; box-shadow: 0 4px 12px rgba(79,70,229,.3) !important; }
 .tai-pop-x svg { display: block; }
 .tai-pop-x:hover { filter: brightness(1.2); }
+
+/* v0.17.26: vehicle papers */
+.pp-docs { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin: 10px 0; }
+.pp-doc { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line, #e2e8f0); border-radius: 14px; padding: 10px 12px; background: #fff; }
+.pp-doc.ok { border-color: #bbf7d0; background: #f0fdf4; } .pp-doc.miss { border-color: #fed7aa; background: #fff7ed; }
+.pp-ic { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; color: #fff; flex: 0 0 auto; }
+.pp-doc.ok .pp-ic { background: #16a34a; } .pp-doc.miss .pp-ic { background: #ea580c; }
+.pp-up { cursor: pointer; display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 10px; background: var(--primary, #2563eb); color: #fff; font-weight: 600; white-space: nowrap; }
+.pp-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 10px 0; }
+.pp-form .pp-need input { border-color: #fb923c; background: #fffaf5; }
+.pp-filter { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; } .pp-filter .chip { cursor: pointer; border: 1px solid #e2e8f0; background: #fff; }
+.pp-filter .chip.on { background: #0f172a; color: #fff; border-color: #0f172a; }
+
+/* v0.17.26: a mic on every text box */
+.mic-wrap { position: relative; width: 100%; max-width: 100%; }
+.mic-wrap[style*="inline-block"] { width: auto; }
+.mic-wrap > input, .mic-wrap > textarea { padding-inline-end: 40px !important; width: 100%; box-sizing: border-box; }
+.mic-btn { position: absolute; inset-inline-end: 6px; top: 50%; transform: translateY(-50%); width: 28px !important; height: 28px !important; min-width: 0 !important; min-height: 0 !important;
+  padding: 0 !important; margin: 0 !important; border-radius: 50% !important; border: 1px solid #c7d2fe !important; background: #eef2ff !important; color: #4338ca !important;
+  display: grid !important; place-items: center; cursor: pointer; line-height: 0; box-shadow: none !important; z-index: 2; }
+.mic-wrap.ta .mic-btn { top: 8px; transform: none; }
+.mic-btn:hover { background: #e0e7ff !important; }
+.mic-btn.rec { background: #dc2626 !important; border-color: #dc2626 !important; color: #fff !important; animation: micPulse 1.2s ease-in-out infinite; }
+.mic-btn.wait { background: #fff !important; }
+.mic-btn .spin { width: 14px; height: 14px; }
+@keyframes micPulse { 50% { box-shadow: 0 0 0 6px rgba(220,38,38,.18) !important; } }

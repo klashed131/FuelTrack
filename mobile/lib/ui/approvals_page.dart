@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../api.dart';
 import '../app_state.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 const _office = {'Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManager', 'Developer'};
 /// Office staff, or a super user (full access everywhere, whatever their job role).
@@ -277,7 +278,7 @@ class ApprovalDetailPage extends StatelessWidget {
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         const Text('The approved amount will be paid with the employee’s next salary.', style: TextStyle(color: Brand.ink2)),
         const SizedBox(height: 10),
-        TextField(controller: note, decoration: InputDecoration(labelText: tr('Note (optional)'))),
+        TextField(controller: note, decoration: InputDecoration(suffixIcon: MicButton(controller: note), labelText: tr('Note (optional)'))),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Processed'))],
@@ -329,7 +330,7 @@ class ApprovalDetailPage extends StatelessWidget {
           TextField(controller: amount, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('Amount to load (AED)'))),
         ],
         const SizedBox(height: 10),
-        TextField(controller: note, maxLines: 3, decoration: InputDecoration(labelText: hint)),
+        TextField(controller: note, maxLines: 3, decoration: InputDecoration(suffixIcon: MicButton(controller: note), labelText: hint)),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(title.split(' ').first))],

@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart' hide Text;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../api.dart';
 import '../i18n.dart';
@@ -50,7 +51,14 @@ class _PortalPageState extends State<PortalPage> {
   @override
   void initState() {
     super.initState();
-    _c = WebViewController()
+    // v0.17.26: the microphone works inside the portal (the mic on every text box)
+    late final PlatformWebViewControllerCreationParams params;
+    if (WebViewPlatform.instance is WebKitWebViewPlatform) {
+      params = WebKitWebViewControllerCreationParams(allowsInlineMediaPlayback: true, mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{});
+    } else {
+      params = const PlatformWebViewControllerCreationParams();
+    }
+    _c = WebViewController.fromPlatformCreationParams(params, onPermissionRequest: (r) => r.grant())
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFFF3F5FA))
       ..setNavigationDelegate(NavigationDelegate(

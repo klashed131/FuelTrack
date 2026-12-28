@@ -25,7 +25,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/care")]
-public class VehicleCareController(AppDbContext db, AiService ai, FileStorage files, AuditService audit, FleetVehicleService fleetVehicles,
+public partial class VehicleCareController(AppDbContext db, AiService ai, FileStorage files, AuditService audit, FleetVehicleService fleetVehicles,
     IWebHostEnvironment env, ILogger<VehicleCareController> log, IServiceScopeFactory scopes) : ControllerBase
 {
     public static readonly (string Key, string Label, string LabelAr)[] CheckItems =

@@ -170,6 +170,7 @@ async function careVehicle(el, id) {
       <div class="tile"><div class="label">${tr('Renewals and fines')}</div><div class="value">${aedN(c.renewals + c.fines)}</div><div class="sub">${tr('since bought')}: ${aedN(r.costsAll.total)}</div></div></div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>✦ ${tr('Tarahum AI advice')}</h2><button class="sm" id="cvAdv">${a ? tr('Ask again') : tr('Ask Tarahum AI')}</button></div><div id="cvAdvBox">${adviceHtml(a)}</div></div>
     ${cats.length ? `<div class="card"><h2>${tr('Where the repair money went')}</h2><div class="ap-bars">${cats.map(([k, x]) => `<div class="ap-bar"><div class="ap-l"><b>${esc(tr(k))}</b></div><div class="ap-t"><i style="width:${x / catMax * 100}%;background:#4f46e5"></i></div><div class="ap-v"><b>${aedN(x)}</b></div><div class="ap-c"></div></div>`).join('')}</div></div>` : ''}
+    <div class="card" id="cvPapers"><span class="spin"></span></div>
     ${serviceCard(r)}
     <div class="card"><h2>${tr('Weekly inspections')}</h2>${r.inspections.length ? `<div class="table-wrap"><table><tbody>${r.inspections.map((i) => `<tr><td>${fmtDate(i.date + 'T08:00:00Z')}</td>
         <td>${i.status === 'Done' ? (i.newDamages ? `<span class="chip bad">${i.newDamages} ${tr('new damage')}</span>` : `<span class="chip ok">${tr('No new damage')}</span>`) : `<span class="chip warn">${tr('Not finished')}</span>`}</td>
@@ -180,6 +181,7 @@ async function careVehicle(el, id) {
         ${k.correctiveAction ? `<div class="small"><b>${tr('Corrective action')}:</b> ${esc(k.correctiveAction)}</div>` : ''}</div>`).join('') : `<div class="empty">${tr('No checklist yet.')}</div>`}</div>
     <div class="card"><h2>${tr('Bills and records')}</h2>${r.records.length ? `<div class="table-wrap"><table><tbody>${r.records.map((x) => `<tr><td>${fmtDate(x.date + 'T08:00:00Z')}</td><td><span class="chip info">${esc(tr(KIND_LABEL[x.kind] || x.kind))}</span>${x.confirmed ? '' : ` <span class="chip warn">${tr('to check')}</span>`}</td>
         <td><b>${esc(x.title)}</b><div class="small muted">${esc(x.workshop || '')}${x.odometerKm ? ` · ${n0(x.odometerKm)} km` : ''}</div></td><td class="num">${aedN(x.costAed)}</td><td>${x.hasFile ? `<a href="#" data-file="${x.id}">${tr('File')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No bills yet. Upload them on the Vehicle care page.')}</div>`}</div>`;
+  loadPapers(id);
   $('#cvIns').onclick = (e) => runBusy(e.currentTarget, async () => { const x = await api('/api/care/inspections', { method: 'POST', body: { vehicleId: id, odometerKm: v.km || null } }); location.hash = '#/care?ins=' + x.id; });
   $('#cvChk').onclick = () => (location.hash = `#/care?check=${id}`);
   if ($('#cvDates')) $('#cvDates').onclick = () => editDates(id, r.service);   // v0.17.15
@@ -403,5 +405,67 @@ async function careCheck(el, vehicleId) {
     }
     toast(res.open ? `${res.open} ${tr('item(s) to fix – supervisors told')}` : tr('Checklist saved'), res.open ? 'bad' : 'ok');
     location.hash = '#/care/' + vehicleId;
+  });
+}
+
+
+// ---- v0.17.26 (agreed with Faraz Moula, 28 Dec 2026): papers - mulkiya and insurance read by Tarahum AI, required details, all documents
+const PAPER_FIELDS = [
+  ['plateCode', 'Plate code', 'text'], ['plateNo', 'Plate number', 'text'], ['emirate', 'Emirate', 'text'],
+  ['registrationExpiry', 'Registration expiry', 'date'], ['insuranceExpiry', 'Insurance expiry', 'date'], ['firstRegistration', 'First registration date', 'date'],
+  ['engineNo', 'Engine number', 'text'], ['chassisNo', 'Chassis number', 'text'], ['insurer', 'Insurer name', 'text'], ['policyNo', 'Policy number', 'text'],
+  ['make', 'Make', 'text'], ['model', 'Model', 'text'], ['year', 'Year', 'number'], ['colour', 'Colour', 'text'],
+];
+const PAPER_REQ = { plateNo: 1, plateCode: 1, registrationExpiry: 1, insuranceExpiry: 1, firstRegistration: 1, engineNo: 1, chassisNo: 1, insurer: 1 };
+const DOC_KIND = { Registration: '🪪 Mulkiya', Insurance: '🛡️ Insurance', Service: '🔧 Service', Repair: '🛠️ Repair', Fuel: '⛽ Fuel', CarWash: '🧽 Car wash', Tyres: '🛞 Tyres', Accident: '💥 Accident', Fine: '🚦 Fine', Permit: '📜 Permit', Purchase: '🧾 Purchase', Other: '📄 Other' };
+async function loadPapers(id, note) {
+  const box = $('#cvPapers'); if (!box) return;
+  let p; try { p = await api(`/api/care/vehicles/${id}/papers`); } catch (e) { box.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; return; }
+  const val = (k) => k === 'registrationExpiry' || k === 'insuranceExpiry' ? p[k] : k === 'make' || k === 'model' || k === 'year' ? p[k] : p.details?.[k];
+  const reqTile = (r) => `<div class="pp-doc ${r.doc ? 'ok' : 'miss'}"><div class="pp-ic">${r.doc ? '✓' : '!'}</div><div style="flex:1;min-width:0"><b>${esc(tr(r.label))}</b>
+      <div class="small muted">${r.doc ? `${tr('Uploaded')} ${fmtDate(r.doc.date + 'T08:00:00Z')}${r.doc.expiry ? ' · ' + tr('expires') + ' ' + fmtDate(r.doc.expiry + 'T08:00:00Z') : ''}` : tr('Not uploaded yet')}</div></div>
+      ${r.doc ? `<button class="sm" data-view="${r.doc.id}" data-t="${esc(tr(r.label))}">${tr('View')}</button>` : ''}
+      ${p.canEdit ? `<label class="sm primary pp-up">${r.doc ? tr('Upload new') : '📷 ' + tr('Upload')}<input type="file" accept="image/*,application/pdf" multiple hidden data-up="${r.key}"></label>` : ''}</div>`;
+  const kinds = [...new Set(p.documents.map((d) => d.kind))];
+  box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center"><h2>🗂️ ${tr('Papers and documents')}</h2>
+      ${p.missing.length || p.missingDocs.length ? `<span class="chip warn">${p.missing.length + p.missingDocs.length} ${tr('missing')}</span>` : `<span class="chip ok">✓ ${tr('Complete')}</span>`}</div>
+    <div class="pp-docs">${p.required.map(reqTile).join('')}</div>
+    <div id="ppNote">${note || ''}</div>
+    ${p.missing.length || p.missingDocs.length ? `<div class="notice warn small">⚠ ${tr('Still missing')}: <b>${esc([...p.missingDocs, ...p.missing].map((x) => tr(x)).join(', '))}</b>. ${tr('Supervisors are reminded every week until it is filled.')}</div>` : ''}
+    <div class="form pp-form" id="ppForm">${PAPER_FIELDS.map(([k, l, t]) => `<label class="field${PAPER_REQ[k] && !val(k) ? ' pp-need' : ''}"><span>${tr(l)}${PAPER_REQ[k] ? ' *' : ''}</span>
+      <input name="${k}" type="${t}" value="${esc(val(k) ?? '')}"${p.canEdit ? '' : ' disabled'}${t === 'text' ? ' dir="auto"' : ''}></label>`).join('')}</div>
+    ${p.canEdit ? `<button class="primary" id="ppSave">${tr('Save details')}</button>` : ''}
+    <h3 style="margin:18px 0 6px">${tr('All documents')} <span class="muted small">(${p.documents.length})</span></h3>
+    ${p.documents.length ? `<div class="pp-filter">${['all', ...kinds].map((k) => `<button class="chip${k === 'all' ? ' on' : ''}" data-f="${k}">${k === 'all' ? tr('All') : esc(tr(DOC_KIND[k] || k))}</button>`).join('')}</div>
+    <div class="table-wrap"><table><thead><tr><th>${tr('Type')}</th><th>${tr('Document')}</th><th>${tr('Date')}</th><th>${tr('Expires')}</th><th></th></tr></thead><tbody>
+      ${p.documents.map((d) => `<tr data-k="${d.kind}"><td>${esc(tr(DOC_KIND[d.kind] || d.kind))}</td><td><b dir="auto">${esc(d.title || d.name || '')}</b>${d.supplier ? `<div class="small muted">${esc(d.supplier)}${d.costAed != null ? ' · ' + aedN(d.costAed) : ''}</div>` : ''}</td>
+        <td>${fmtDate(d.date + 'T08:00:00Z')}</td><td>${d.expiry ? fmtDate(d.expiry + 'T08:00:00Z') : '—'}</td><td><button class="sm" data-view="${d.id}" data-t="${esc(d.title || d.name || '')}">${tr('View')}</button></td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="empty">${tr('No documents uploaded yet.')}</div>`}`;
+  $$('[data-view]', box).forEach((b) => b.onclick = () => openDocument(`/api/care/records/${b.dataset.view}/file`, b.dataset.t || tr('Document')));
+  $$('[data-f]', box).forEach((b) => b.onclick = () => { $$('[data-f]', box).forEach((x) => x.classList.toggle('on', x === b)); $$('tr[data-k]', box).forEach((r) => (r.hidden = b.dataset.f !== 'all' && r.dataset.k !== b.dataset.f)); });
+  $$('[data-up]', box).forEach((inp) => inp.onchange = async () => {
+    if (!inp.files.length) return;
+    const fd = new FormData(); fd.append('kind', inp.dataset.up); [...inp.files].forEach((f) => fd.append('files', f));
+    $('#ppNote').innerHTML = `<div class="notice info"><span class="spin"></span> ${tr('Tarahum AI is reading the document and filling the details…')}</div>`;
+    try {
+      const r = await api(`/api/care/vehicles/${id}/papers`, { method: 'POST', form: fd });
+      let h = '';
+      if (r.filled?.length) h += `<div class="notice ok small">✓ ${tr('Filled from the document')}: <b>${esc(r.filled.map((x) => tr(x)).join(', '))}</b></div>`;
+      else if (!r.read) h += `<div class="notice warn small">${tr('The document was saved, but Tarahum AI could not read it. Type the details below.')}</div>`;
+      if (r.conflicts?.length) h += `<div class="notice warn small"><b>${tr('The document shows a different value – check:')}</b>${r.conflicts.map((c) => `<div class="row" style="gap:8px;margin-top:4px;flex-wrap:wrap">${esc(tr(c.field))}: <s>${esc(c.current)}</s> → <b dir="auto">${esc(c.read)}</b> <button class="sm" data-take="${esc(c.field)}" data-v="${esc(c.read)}">${tr('Use the document value')}</button></div>`).join('')}</div>`;
+      await loadPapers(id, h);
+    } catch (e) { $('#ppNote').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+  });
+  const FIELD_OF = { 'Plate code': 'plateCode', 'Plate number': 'plateNo', Emirate: 'emirate', 'Engine number': 'engineNo', 'Chassis number': 'chassisNo', 'First registration date': 'firstRegistration',
+    'Insurer name': 'insurer', 'Policy number': 'policyNo', Colour: 'colour', 'Registration expiry': 'registrationExpiry', 'Insurance expiry': 'insuranceExpiry', Make: 'make', Model: 'model', Year: 'year' };
+  $$('[data-take]', box).forEach((b) => b.onclick = (e) => runBusy(e.currentTarget, async () => {
+    const k = FIELD_OF[b.dataset.take]; if (!k) return;
+    await api(`/api/care/vehicles/${id}/papers`, { method: 'PUT', body: { values: { [k]: b.dataset.v } } });
+    toast(tr('Saved'), 'ok'); await loadPapers(id);
+  }));
+  if ($('#ppSave')) $('#ppSave').onclick = (e) => runBusy(e.currentTarget, async () => {
+    const values = {}; $$('#ppForm input', box).forEach((i) => (values[i.name] = i.value || null));
+    await api(`/api/care/vehicles/${id}/papers`, { method: 'PUT', body: { values } });
+    toast(tr('Saved'), 'ok'); await loadPapers(id);
   });
 }

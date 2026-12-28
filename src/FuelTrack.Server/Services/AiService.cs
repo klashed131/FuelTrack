@@ -581,6 +581,66 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Str(j, "workshop"), Str(j, "plateNo"), Str(j, "details"));
     }
 
+    // ================================================================== v0.17.26: registration card (Mulkiya) and insurance
+    public record PapersReading(string DocType, string? PlateCode, string? PlateNo, string? Emirate, string? Make, string? Model, int? Year, string? Colour,
+        string? EngineNo, string? ChassisNo, string? FirstRegistration, string? RegistrationExpiry, string? InsuranceExpiry, string? Insurer,
+        string? PolicyNo, string? InsuranceType, string? TcNo, string? Owner, string? Origin, int? Seats, double? EmptyWeightKg, double? GrossWeightKg);
+    private static readonly Dictionary<string, JsonElement> PapersSchema = Schema("""
+        {"type":"object","additionalProperties":false,
+         "required":["docType","plateCode","plateNo","emirate","make","model","year","colour","engineNo","chassisNo","firstRegistration","registrationExpiry","insuranceExpiry","insurer","policyNo","insuranceType","tcNo","owner","origin","seats","emptyWeightKg","grossWeightKg"],
+         "properties":{"docType":{"type":"string","enum":["mulkiya","insurance","other"]},
+           "plateCode":{"type":["string","null"]},"plateNo":{"type":["string","null"]},"emirate":{"type":["string","null"]},
+           "make":{"type":["string","null"]},"model":{"type":["string","null"]},"year":{"type":["integer","null"]},"colour":{"type":["string","null"]},
+           "engineNo":{"type":["string","null"]},"chassisNo":{"type":["string","null"]},"firstRegistration":{"type":["string","null"]},
+           "registrationExpiry":{"type":["string","null"]},"insuranceExpiry":{"type":["string","null"]},"insurer":{"type":["string","null"]},
+           "policyNo":{"type":["string","null"]},"insuranceType":{"type":["string","null"]},"tcNo":{"type":["string","null"]},"owner":{"type":["string","null"]},
+           "origin":{"type":["string","null"]},"seats":{"type":["integer","null"]},"emptyWeightKg":{"type":["number","null"]},"grossWeightKg":{"type":["number","null"]}}}
+        """);
+    const string PapersPrompt = """
+        This is a UAE vehicle document: a registration card (Mulkiya / Vehicle License, front and back, English and Arabic) or an insurance
+        certificate / policy. Read it exactly. docType: mulkiya, insurance or other.
+        plateCode: the plate letter/code (e.g. N, P, AA, 1); plateNo: the plate digits only (e.g. 37148); emirate: Dubai, Abu Dhabi, Sharjah... (from "Place of Issue").
+        make and model: as written (e.g. Mitsubishi, Canter - read carefully, Canter is a truck, not "Center"); year: model year.
+        engineNo and chassisNo: copy every character exactly (no spaces); colour in English.
+        firstRegistration: on a mulkiya the "Reg. Date" / first registration date; registrationExpiry: "Exp. Date" of the registration;
+        insuranceExpiry: "Ins. Exp." (on the mulkiya) or the policy end date (on an insurance document).
+        insurer: the insurance company name (if only an insurance type like "ضد الغير" / Third party is shown, put that in insuranceType and leave insurer null).
+        policyNo: the insurance policy number. tcNo: the T.C. No. owner: the owner name in English. origin: country of origin.
+        seats: number of passengers; weights in kg. All dates as YYYY-MM-DD (UAE documents write DD/MM/YYYY).
+        Use null for anything not shown. Do not guess. Return only the JSON.
+        """;
+
+    public async Task<PapersReading?> ReadPapersAsync(byte[] bytes, string mime, CancellationToken ct = default)
+    {
+        BetaContentBlockParam block = mime == "application/pdf"
+            ? new BetaRequestDocumentBlock { Source = new BetaBase64PdfSource { Data = Convert.ToBase64String(bytes) } }
+            : Image(bytes, mime);
+        var json = await AskAsync(PapersPrompt, PapersSchema, webSearch: false, ct, [(bytes, mime)], block);
+        if (json is not JsonElement j) return null;
+        double? N(string n) => j.TryGetProperty(n, out var o) && o.ValueKind == JsonValueKind.Number ? o.GetDouble() : null;
+        return new PapersReading(Str(j, "docType") ?? "other", Str(j, "plateCode"), Str(j, "plateNo"), Str(j, "emirate"), Str(j, "make"), Str(j, "model"), Int(j, "year"), Str(j, "colour"),
+            Str(j, "engineNo"), Str(j, "chassisNo"), Str(j, "firstRegistration"), Str(j, "registrationExpiry"), Str(j, "insuranceExpiry"), Str(j, "insurer"),
+            Str(j, "policyNo"), Str(j, "insuranceType"), Str(j, "tcNo"), Str(j, "owner"), Str(j, "origin"), Int(j, "seats"), N("emptyWeightKg"), N("grossWeightKg"));
+    }
+
+    /// <summary>v0.17.26: spoken words for a text box - written in English or Arabic (the screen's language), whatever language was spoken.</summary>
+    public async Task<string?> DictateAsync(byte[] audio, string mime, string lang, CancellationToken ct = default)
+    {
+        var schema = Schema("""{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}""");
+        geminiFirst = true;
+        try
+        {
+            var json = await AskAsync($"""
+                Someone dictated text for a box in Tarahum Charity Foundation's fleet system (vehicle notes, comments, reasons, addresses).
+                They may speak Urdu, Arabic, English, Hindi, Malayalam, Tagalog or a mix. Write what they said as clean, natural
+                {(lang == "ar" ? "Arabic (Modern Standard, UAE friendly)" : "English")} - translate if needed; keep names, plate numbers,
+                numbers and item names exactly; add normal punctuation; no extra words. If nothing is said, text is empty.
+                """, schema, false, ct, [(audio, mime)], fast: true);
+            return json is JsonElement j ? Str(j, "text") : null;
+        }
+        finally { geminiFirst = false; }
+    }
+
     // ================================================================== v0.16.1: vehicle bills, inspections, advice
     public record BillLine(string Description, string Category, decimal? AmountAed);
     public record BillRead(string? PlateNo, string? ChassisNo, string? Date, string? Supplier, string? InvoiceNo, double? OdometerKm, decimal? TotalAed,

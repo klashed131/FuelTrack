@@ -96,6 +96,16 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
                 $"The {what} for {v.Plate} {(first is DateOnly f ? (f < today ? $"was due on {f:dd MMM}" : "is due today") : "has never been done")}. Open the vehicle in Vehicle care and start it.",
                 $"#/care/{v.Id}", v.Id, null, first ?? today));
         }
+        // 2c. v0.17.26 (agreed 28 Dec 2026): the required papers and details of each vehicle (mulkiya, insurance and 7 details)
+        foreach (var v in careAll)
+        {
+            var (md, mdoc) = await VehiclePapers.MissingAsync(db, v.Id, ct);
+            if (md.Count == 0 && mdoc.Count == 0) continue;
+            var what = string.Join(", ", mdoc.Select(x => x + " (document)").Concat(md));
+            want.Add(new Want($"papers:{v.Id}", "Papers", $"{v.Plate}: papers missing",
+                $"Missing for {v.Plate}: {what}. Open the vehicle in Vehicle care > Papers and upload the mulkiya or insurance - Tarahum AI reads and fills the details - or type them.",
+                $"#/care/{v.Id}", v.Id, null, today));
+        }
         var plateOf = careAll.ToDictionary(v => v.Id, v => v.Plate);
         foreach (var c in await db.VehicleChecks.AsNoTracking().Where(c => c.OpenIssues > 0 && careIds.Contains(c.VehicleId)).ToListAsync(ct))
         {
@@ -146,8 +156,8 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
             string? why = null;
             switch (t.Kind)
             {
-                case "Document" or "Service" or "Licence" or "Oil" or "Inspection" or "Fix":
-                    if (!keys.Contains(t.Key)) why = t.Kind switch { "Licence" => "New licence date entered", "Oil" => "Oil change bill uploaded", "Service" => "Service bill uploaded",
+                case "Document" or "Service" or "Licence" or "Oil" or "Inspection" or "Fix" or "Papers":
+                    if (!keys.Contains(t.Key)) why = t.Kind switch { "Papers" => "All papers and details filled", "Licence" => "New licence date entered", "Oil" => "Oil change bill uploaded", "Service" => "Service bill uploaded",
                         "Inspection" => "Inspection / checklist done", "Fix" => "Fixed", _ => "Renewed: new paper uploaded" };
                     break;
                 case "Enoc":
@@ -188,6 +198,7 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
                 stage = left < 0 ? "od:" + today.ToString("yyyy-MM-dd") : left == 0 ? "0" : left <= 1 ? "1" : left <= 7 ? "7" : left <= 30 ? "30" : null;
                 if (t.Kind == "Plan") stage = "plan";
                 if (t.Kind is "Inspection" or "Fix" && stage is not null) stage = stage.StartsWith("od:") || stage == "0" ? "due" : null;   // v0.17.15: told once, not every day
+                if (t.Kind == "Papers") { stage = "wk:" + today.AddDays(-(((int)today.DayOfWeek + 6) % 7)).ToString("yyyy-MM-dd"); overdueDays = 0; }   // v0.17.26: once a week until filled
             }
             else if (t.DueKm is not null)
             {
