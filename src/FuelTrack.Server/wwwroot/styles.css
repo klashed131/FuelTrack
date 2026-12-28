@@ -924,7 +924,7 @@ a.fx-bar:hover div { background: #818cf8; } a.fx-bar:hover { text-decoration: no
 .fx-dp svg { width: 32px; height: 42px; display: block; } .fx-dp svg path { fill: var(--c); stroke: #fff; stroke-width: 2.2; }
 .fx-dp span { position: absolute; top: 6px; left: 0; width: 32px; text-align: center; color: #fff; font: 800 14px/20px system-ui, sans-serif; }
 .fx-dp em { position: absolute; top: 43px; left: 50%; transform: translateX(-50%); background: #fff; color: #0f172a; font: 600 11px/1 system-ui, sans-serif; font-style: normal; padding: 3px 7px; border-radius: 7px; white-space: nowrap; box-shadow: 0 2px 6px rgba(15,23,42,.18); border: 1px solid #e2e8f0; }
-.fx-far .fx-dp em { display: none; }
+.fx-far .fx-dp em { font-size: 10px; padding: 2px 5px; top: 40px; }   /* v0.17.27: names stay visible when zoomed out */
 .fx-dp.late::before { content: ''; position: absolute; left: 4px; top: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--c); animation: fxPulse 1.6s ease-out infinite; z-index: -1; }
 .fx-dp.cancelled { opacity: .75; }
 @keyframes fxPulse { 0% { transform: scale(1); opacity: .55; } 100% { transform: scale(2.8); opacity: 0; } }
@@ -1551,3 +1551,7 @@ body.tai-live-on { overflow: hidden; }
 .mic-btn .spin { width: 14px; height: 14px; }
 @keyframes micPulse { 50% { box-shadow: 0 0 0 6px rgba(220,38,38,.18) !important; } }
 .card.flash { box-shadow: 0 0 0 3px #818cf8, var(--shadow) !important; transition: box-shadow .3s; }
+
+/* v0.17.27: distance and time from the driver's van under the donor's name */
+.fx-dp em small { display: block; margin-top: 2px; font: 600 10px/1.2 system-ui, sans-serif; color: #4338ca; text-align: center; }
+.fx-far .fx-dp em small { font-size: 9px; }

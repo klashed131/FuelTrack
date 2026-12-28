@@ -468,10 +468,25 @@ async function fleetToday(box) {
   let jobsNow = sched.jobs || [];
   const dmarks = {}; const hidden = new Set(JSON.parse(localStorage.getItem('fx-hide') || '[]'));
   const stopOf = (j) => { const mine = jobsNow.filter((x) => x.driverId === j.driverId); return [mine.indexOf(j) + 1, mine.length]; };
+  // v0.17.27 (asked 28 Dec 2026): each donor pin shows the donor's name and, for a donor still to visit, how far the driver's van is and about how long it takes
+  const legOf = (j, st) => {
+    if (['collected', 'cancelled', 'rejected', 'moved'].includes(st) || j.lat == null) return null;
+    const v = liveNow.find((d) => d.driverId === j.driverId && d.last);
+    if (!v) return null;
+    if (v.live?.next?.id === j.id && v.live.next.kmLeft != null) return { km: v.live.next.kmLeft, min: v.live.next.minutesLeft, plate: v.vehicle?.plateNo };
+    const R = 6371, rad = (x) => x * Math.PI / 180, dLa = rad(j.lat - v.last.lat), dLo = rad(j.lng - v.last.lng);
+    const a = Math.sin(dLa / 2) ** 2 + Math.cos(rad(v.last.lat)) * Math.cos(rad(j.lat)) * Math.sin(dLo / 2) ** 2;
+    const km = 2 * R * Math.asin(Math.sqrt(a)) * 1.3;   // roads are about 30% longer than a straight line
+    return { km, min: Math.max(1, Math.round(km / 38 * 60)), plate: v.vehicle?.plateNo, rough: true };   // about 38 km/h in the city
+  };
   const donorIcon = (j, st) => {
     const [n] = stopOf(j);
-    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-dp ${st}" style="--c:${DONOR_STATES[st].c}"><svg viewBox="0 0 32 42" aria-hidden="true"><path d="M16 1C7.7 1 1 7.6 1 15.8 1 27 16 41 16 41s15-14 15-25.2C31 7.6 24.3 1 16 1z"/></svg><span>${DONOR_STATES[st].g || n}</span><em>${esc((j.donorName || '').split(' ')[0])}</em></div>` });
+    const lg = legOf(j, st);
+    const name = (j.donorName || '').trim().split(/\s+/).slice(0, 2).join(' ');
+    const leg = lg ? `<small>🚚 ${n1(lg.km)} km · ${lg.rough ? '≈' : ''}${n0(lg.min)} min</small>` : '';
+    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-dp ${st}" style="--c:${DONOR_STATES[st].c}"><svg viewBox="0 0 32 42" aria-hidden="true"><path d="M16 1C7.7 1 1 7.6 1 15.8 1 27 16 41 16 41s15-14 15-25.2C31 7.6 24.3 1 16 1z"/></svg><span>${DONOR_STATES[st].g || n}</span><em>${esc(name)}${leg}</em></div>` });
   };
+
   // v0.13.36: the donor's card opens in the side panel (it was a popup, hidden under the boxes at the top)
   let picked = null, pickedSt = null;
   const showDonor = (j, force) => {
@@ -517,7 +532,9 @@ async function fleetToday(box) {
         m = dmarks[j.id] = L.marker([j.lat, j.lng], { icon: donorIcon(j, st), riseOnHover: true, keyboard: true, title: j.donorName })
           .on('click', () => showDonor(j, true));
       }
-      if (m._st !== st) { m.setIcon(donorIcon(j, st)); m._st = st; if (picked === j.id) setTimeout(() => m.getElement()?.classList.add('fx-picked')); m.setZIndexOffset(st === 'late' ? 900 : st === 'atdonor' ? 800 : st === 'waiting' ? 700 : 0); }
+      const key = st + '|' + (legOf(j, st) ? Math.round(legOf(j, st).km * 10) : '');
+      if (m._st !== st || m._k !== key) { m.setIcon(donorIcon(j, st)); m._k = key; if (picked === j.id) setTimeout(() => m.getElement()?.classList.add('fx-picked')); }
+      if (m._st !== st) { m._st = st; if (picked === j.id) setTimeout(() => m.getElement()?.classList.add('fx-picked')); m.setZIndexOffset(st === 'late' ? 900 : st === 'atdonor' ? 800 : st === 'waiting' ? 700 : 0); }
       m.setLatLng([j.lat, j.lng]);
       if (show && !map.hasLayer(m)) m.addTo(map); else if (!show && map.hasLayer(m)) map.removeLayer(m);
     });
