@@ -159,7 +159,7 @@ function openTarahumAi(ask) {
     p = document.createElement('div');
     p.id = 'taiPanel'; p.className = 'tai-panel';
     p.innerHTML = `<div class="tai-h"><i class="tai-aurora"></i>${taiLogo('lg')}<div class="tai-ht"><b>${tr('Tarahum AI')}</b><span class="small" id="taiSub"><i class="tai-live"></i>${tr('Ask anything')}</span></div>
-        <div class="tai-hb"><button class="tai-ib live" id="taiLive" title="${esc(tr('Live voice call'))}">${TAI_ICON.live}</button><button class="tai-ib" id="taiSet" title="${esc(tr('Voice'))}">${TAI_ICON.set}</button><button class="tai-ib" id="taiNew" title="${esc(tr('New chat'))}">${TAI_ICON.neu}</button><button class="tai-ib" id="taiMin" title="${esc(tr('Minimize'))}">${TAI_ICON.min}</button><button class="tai-ib" id="taiMax" title="${esc(tr('Maximize'))}">${TAI_ICON.max}</button><button class="tai-ib" id="taiX" aria-label="Close">${TAI_ICON.x}</button></div></div>
+        <div class="tai-hb"><button class="tai-ib" id="taiSet" title="${esc(tr('Voice'))}">${TAI_ICON.set}</button><button class="tai-ib" id="taiNew" title="${esc(tr('New chat'))}">${TAI_ICON.neu}</button><button class="tai-ib" id="taiMin" title="${esc(tr('Minimize'))}">${TAI_ICON.min}</button><button class="tai-ib" id="taiMax" title="${esc(tr('Maximize'))}">${TAI_ICON.max}</button><button class="tai-ib" id="taiX" aria-label="Close">${TAI_ICON.x}</button></div></div>
       <div class="tai-set" id="taiSetBox" hidden></div>
       <div class="tai-msgs" id="taiMsgs"></div>
       <form class="tai-in" id="taiForm"><button type="button" class="tai-mic live" id="taiLive2" title="${esc(tr('Live voice call'))}">${TAI_ICON.live}</button><button type="button" class="tai-mic" id="taiMic" title="${esc(tr('Speak'))}">${TAI_ICON.mic}</button>
@@ -167,7 +167,6 @@ function openTarahumAi(ask) {
       <div class="tai-foot">${tr('Tarahum Logistics · developed by Faraz Moula')}</div>`;
     document.body.appendChild(p);
     $('#taiX').onclick = () => { p.classList.remove('open'); aiStopSpeak(); setTimeout(aiBubbles, 400); };
-    $('#taiLive').onclick = (e) => { e.stopPropagation(); aiLive(); };
     $('#taiNew').onclick = () => { AI_CHAT.history = []; AI_CHAT.introduced = false; aiStopSpeak(); drawAi(); };
     // v0.17.20: maximize (big window, remembered) and minimize (only the header stays; tap it to open again)
     const setMax = (on) => { p.classList.toggle('max', on); p.classList.remove('min'); $('#taiMax').innerHTML = on ? TAI_ICON.rest : TAI_ICON.max; $('#taiMax').title = tr(on ? 'Restore' : 'Maximize'); try { localStorage.setItem('taiMax', on ? '1' : ''); } catch { } };
@@ -454,7 +453,7 @@ async function aiLive(voice) {
   catch (e) { toast(e.message, 'err'); return; }
   if (voice) { AI_PREF.liveVoice = voice; aiSavePref(); }
   if (!ov) { ov = document.createElement('div'); ov.id = 'taiLiveOv'; ov.className = 'tai-live-ov'; document.body.appendChild(ov); }
-  ov.innerHTML = `<iframe allow="microphone; autoplay" src="live.html?v=1#t=${tk.ticket}&voice=${encodeURIComponent(voice || AI_PREF.liveVoice || 'Umbriel')}&lang=${LANG}"></iframe>`;
+  ov.innerHTML = `<iframe allow="microphone; autoplay" src="live.html?v=2#t=${tk.ticket}&voice=${encodeURIComponent(voice || AI_PREF.liveVoice || 'Umbriel')}&lang=${LANG}"></iframe>`;
   document.body.classList.add('tai-live-on');
 }
 window.addEventListener('message', (e) => {

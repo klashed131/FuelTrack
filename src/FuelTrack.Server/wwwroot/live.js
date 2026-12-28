@@ -137,6 +137,11 @@
       try { if (!(await startAudio())) return; } catch (e) { setState('err', T('Allow the microphone to talk to Tarahum AI.', 'اسمح باستخدام الميكروفون.')); return; }
       ready = true;
       setState('listening', T('Listening…', 'أستمع…'));
+      // v0.17.28: if Google does not answer, say so instead of staying silent
+      let heard = false; const firstAudio = () => { heard = true; };
+      window.__taiHeard = firstAudio;
+      setTimeout(() => { if (!heard && !closed) setState('connecting', T('Waiting for Tarahum AI…', 'بانتظار تراحم AI…')); }, 5000);
+      setTimeout(() => { if (!heard && !closed) { setState('err', T('No answer from the voice service', 'لا رد من خدمة الصوت')); showRetry(T('Google Gemini Live did not answer. Tap Talk again; if it keeps happening, send the Problems page to Faraz.', 'لم ترد الخدمة. حاول مرة أخرى.')); } }, 15000);
       // it starts the talk with a short friendly hello in the person's language (no introduction)
       ws.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text: AR ? '(The call just opened. Greet me very briefly in UAE Arabic, like a friend, and wait.)' : '(The call just opened. Greet me very briefly and casually, by first name, and wait.)' }] }], turnComplete: true } }));
       return;
@@ -157,7 +162,7 @@
       aiText += sc.outputTranscription.text; capAi();
     }
     for (const p of (sc.modelTurn && sc.modelTurn.parts) || []) {
-      if (p.inlineData && /audio/.test(p.inlineData.mimeType || '')) play(p.inlineData.data);
+      if (p.inlineData && /audio/.test(p.inlineData.mimeType || '')) { window.__taiHeard?.(); play(p.inlineData.data); }
     }
     if (sc.turnComplete) endAiTurn();
   }

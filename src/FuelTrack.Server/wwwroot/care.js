@@ -442,6 +442,16 @@ async function loadPapers(id, note) {
       ${p.documents.map((d) => `<tr data-k="${d.kind}"><td>${esc(tr(DOC_KIND[d.kind] || d.kind))}</td><td><b dir="auto">${esc(d.title || d.name || '')}</b>${d.supplier ? `<div class="small muted">${esc(d.supplier)}${d.costAed != null ? ' · ' + aedN(d.costAed) : ''}</div>` : ''}</td>
         <td>${fmtDate(d.date + 'T08:00:00Z')}</td><td>${d.expiry ? fmtDate(d.expiry + 'T08:00:00Z') : '—'}</td><td><button class="sm" data-view="${d.id}" data-t="${esc(d.title || d.name || '')}">${tr('View')}</button></td></tr>`).join('')}</tbody></table></div>`
       : `<div class="empty">${tr('No documents uploaded yet.')}</div>`}`;
+  // v0.17.28: papers already uploaded (before, or from the phone) are read by Tarahum AI by itself and the empty details filled
+  if (p.unread > 0 && !box.dataset.reading) {
+    box.dataset.reading = '1';
+    $('#ppNote').innerHTML = `<div class="notice info"><span class="spin"></span> ${tr('Tarahum AI is reading the uploaded papers and filling the empty details…')}</div>`;
+    api(`/api/care/vehicles/${id}/papers/read`, { method: 'POST' }).then((r) => {
+      let h = r.filled?.length ? `<div class="notice ok small">✓ ${tr('Filled from the uploaded papers')}: <b>${esc(r.filled.map((x) => tr(x)).join(', '))}</b></div>` : '';
+      if (r.conflicts?.length) h += `<div class="notice warn small"><b>${tr('The document shows a different value – check:')}</b>${r.conflicts.map((c) => `<div class="row" style="gap:8px;margin-top:4px;flex-wrap:wrap">${esc(tr(c.field))}: <s>${esc(c.current)}</s> → <b dir="auto">${esc(c.read)}</b> <button class="sm" data-take="${esc(c.field)}" data-v="${esc(c.read)}">${tr('Use the document value')}</button></div>`).join('')}</div>`;
+      loadPapers(id, h).then(() => { delete box.dataset.reading; });
+    }).catch((e) => { $('#ppNote').innerHTML = `<div class="notice warn small">${esc(e.message)}</div>`; delete box.dataset.reading; });
+  }
   $$('[data-view]', box).forEach((b) => b.onclick = () => openDocument(`/api/care/records/${b.dataset.view}/file`, b.dataset.t || tr('Document')));
   $$('[data-f]', box).forEach((b) => b.onclick = () => { $$('[data-f]', box).forEach((x) => x.classList.toggle('on', x === b)); $$('tr[data-k]', box).forEach((r) => (r.hidden = b.dataset.f !== 'all' && r.dataset.k !== b.dataset.f)); });
   $$('[data-up]', box).forEach((inp) => inp.onchange = async () => {

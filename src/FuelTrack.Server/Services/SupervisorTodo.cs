@@ -106,9 +106,21 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
                 $"#/care/{v.Id}", v.Id, null, first ?? today));
         }
         // 2c. v0.17.26 (agreed 28 Dec 2026): the required papers and details of each vehicle (mulkiya, insurance and 7 details)
+        var reads = 0;
         foreach (var v in careAll)
         {
             var (md, mdoc) = await VehiclePapers.MissingAsync(db, v.Id, ct);
+            // v0.17.28: papers already uploaded are read by Tarahum AI first (2 vehicles a round), so only what is really missing is asked for
+            if (md.Count > 0 && reads < 2)
+            {
+                try
+                {
+                    var care = Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<FuelTrack.Server.Controllers.VehicleCareController>(scope.ServiceProvider);
+                    var (_, _, n) = await care.ReadStoredPapersAsync(v.Id, ct);
+                    if (n > 0) { reads++; (md, mdoc) = await VehiclePapers.MissingAsync(db, v.Id, ct); }
+                }
+                catch { }
+            }
             if (md.Count == 0 && mdoc.Count == 0) continue;
             var what = string.Join(", ", mdoc.Select(x => x + " (document)").Concat(md));
             want.Add(new Want($"papers:{v.Id}", "Papers", $"{v.Plate}: papers missing",

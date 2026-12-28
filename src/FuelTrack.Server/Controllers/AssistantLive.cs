@@ -25,7 +25,7 @@ public partial class AssistantController
     static volatile string? liveModelOk;
 
     /// <summary>The newest live voice models first; the first one this Gemini key may use is remembered.</summary>
-    static readonly string[] LiveModels = { "gemini-live-1", "gemini-3.8-live", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-2.5-flash-native-audio-preview-09-2025" };
+    static readonly string[] LiveModels = { "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-preview-12-2025", "gemini-live-1", "gemini-3.8-live", "gemini-2.5-flash-native-audio-preview-09-2025" };
 
     /// <summary>Calm, natural voices for the call (Gemini voice names).</summary>
     public static readonly (string Name, string En)[] LiveVoices =
@@ -109,14 +109,15 @@ public partial class AssistantController
         var first = (me.FullName ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
 
         ClientWebSocket? g = null; string? model = null; string? lastErr = null;
-        foreach (var m in LiveModels.OrderBy(x => x == liveModelOk ? 0 : 1))
+        var tries = LiveModels.OrderBy(x => x == liveModelOk ? 0 : 1).SelectMany(m => new[] { (m, true), (m, false) }).ToList();
+        foreach (var (m, fastVad) in tries)
         {
             try
             {
                 var ws = new ClientWebSocket();
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
                 await ws.ConnectAsync(new Uri("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + Uri.EscapeDataString(key)), cts.Token);
-                await SendJson(ws, Setup(m, tk.Voice!, first, me), cts.Token);
+                await SendJson(ws, Setup(m, tk.Voice!, first, me, fastVad), cts.Token);
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(cts.Token); wait.CancelAfter(TimeSpan.FromSeconds(8));
                 var reply = await ReceiveText(ws, wait.Token);
                 if (reply != null && reply.Contains("setupComplete")) { g = ws; model = m; liveModelOk = m; break; }
@@ -136,6 +137,9 @@ public partial class AssistantController
         audit.Log(me.Id, "AiLiveCall", "Employee", me.Id, model);
         await db.SaveChangesAsync(cts.Token);
 
+        var send = new SemaphoreSlim(1, 1);
+        var gLock = new SemaphoreSlim(1, 1);   // v0.17.28: a WebSocket takes one send at a time (sending from 3 places broke the call)
+        async Task ToGemini(string json) { await gLock.WaitAsync(); try { if (g.State == WebSocketState.Open) await g.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, cts.Token); } finally { gLock.Release(); } }
         // the person's facts and the open page are given straight after the call opens (they are usually ready already)
         _ = Task.Run(async () =>
         {
@@ -144,12 +148,11 @@ public partial class AssistantController
                 var facts = await ContextAsync(false, cts.Token);
                 var page = await PageContextAsync(tk.Page, tk.Record, cts.Token);
                 var text = "BACKGROUND FACTS for this call (do not read them out; use them to answer):\n" + facts + (page is null ? "" : "\nTHE SCREEN THE PERSON HAS OPEN: " + page);
-                await SendJson(g, new JsonObject { ["clientContent"] = new JsonObject { ["turns"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = text }) }), ["turnComplete"] = false } }, cts.Token);
+                await ToGemini(new JsonObject { ["clientContent"] = new JsonObject { ["turns"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = text }) }), ["turnComplete"] = false } }.ToJsonString());
             }
             catch { }
         });
 
-        var send = new SemaphoreSlim(1, 1);
         async Task ToPhone(string json) { await send.WaitAsync(); try { if (phone.State == WebSocketState.Open) await phone.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, cts.Token); } finally { send.Release(); } }
 
         // phone -> Gemini (microphone sound, typed words) and the person's taps (send a drafted message)
@@ -161,7 +164,7 @@ public partial class AssistantController
                 {
                     var msg = await ReceiveText(phone, cts.Token, 512 * 1024);
                     if (msg is null) break;
-                    if (msg.StartsWith("{\"realtimeInput\"") || msg.StartsWith("{\"clientContent\"")) { await g.SendAsync(Encoding.UTF8.GetBytes(msg), WebSocketMessageType.Text, true, cts.Token); continue; }
+                    if (msg.StartsWith("{\"realtimeInput\"") || msg.StartsWith("{\"clientContent\"")) { await ToGemini(msg); continue; }
                     var j = JsonNode.Parse(msg);
                     if (j?["send"] is JsonObject s) await ToPhone((await SendDraftAsync(me, s, cts.Token)).ToJsonString());
                 }
@@ -189,7 +192,7 @@ public partial class AssistantController
                             if (forScreen != null) await ToPhone(new JsonObject { ["ui"] = forScreen }.ToJsonString());
                             answers.Add(new JsonObject { ["id"] = c?["id"]?.GetValue<string>(), ["name"] = c?["name"]?.GetValue<string>(), ["response"] = forAi });
                         }
-                        await SendJson(g, new JsonObject { ["toolResponse"] = new JsonObject { ["functionResponses"] = answers } }, cts.Token);
+                        await ToGemini(new JsonObject { ["toolResponse"] = new JsonObject { ["functionResponses"] = answers } }.ToJsonString());
                         continue;
                     }
                     await ToPhone(msg);
@@ -208,7 +211,7 @@ public partial class AssistantController
         g.Dispose();
     }
 
-    JsonObject Setup(string model, string voice, string first, Employee me)
+    JsonObject Setup(string model, string voice, string first, Employee me, bool fastVad = true)
     {
         var anyone = CanNotifyAnyone(me);
         var rules = $"""
@@ -297,7 +300,10 @@ public partial class AssistantController
             ["outputAudioTranscription"] = new JsonObject(),
             ["contextWindowCompression"] = new JsonObject { ["slidingWindow"] = new JsonObject() },
         };
-        if (model.StartsWith("gemini-2.5")) ((JsonObject)setup["generationConfig"]!)["enableAffectiveDialog"] = true;
+        if (model.StartsWith("gemini-2.5") && fastVad) ((JsonObject)setup["generationConfig"]!)["enableAffectiveDialog"] = true;
+        // v0.17.28: answers start as soon as the person stops talking (half a second of silence)
+        if (fastVad) setup["realtimeInputConfig"] = new JsonObject { ["automaticActivityDetection"] = new JsonObject
+            { ["startOfSpeechSensitivity"] = "START_SENSITIVITY_HIGH", ["endOfSpeechSensitivity"] = "END_SENSITIVITY_HIGH", ["prefixPaddingMs"] = 20, ["silenceDurationMs"] = 450 } };
         return new JsonObject { ["setup"] = setup };
     }
 
