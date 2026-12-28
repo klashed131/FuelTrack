@@ -206,10 +206,10 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
         // the person's own figures
         try
         {
-            var mine = await perf.ForAsync(me, null, null, ct);
+            var mine = await perf.MineAsync(me, null, null, ct);
             sb.AppendLine($"MY PERFORMANCE THIS MONTH ({mine.Role}): {Line(mine)}");
             var last = DateTime.UtcNow.AddHours(4).AddMonths(-1);
-            var prev = await perf.ForAsync(me, new DateOnly(last.Year, last.Month, 1).ToString("yyyy-MM-dd"), new DateOnly(last.Year, last.Month, 1).AddMonths(1).AddDays(-1).ToString("yyyy-MM-dd"), ct);
+            var prev = await perf.MineAsync(me, new DateOnly(last.Year, last.Month, 1).ToString("yyyy-MM-dd"), new DateOnly(last.Year, last.Month, 1).AddMonths(1).AddDays(-1).ToString("yyyy-MM-dd"), ct);
             sb.AppendLine($"MY PERFORMANCE LAST MONTH: {Line(prev)}");
         }
         catch (Exception) { sb.AppendLine("MY PERFORMANCE: not available right now."); }
@@ -236,7 +236,8 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
                     sb.AppendLine($"- Driver {d.Name}: score {d.Score}, days {d.Days}, on time {d.OnTime}/{d.Timed}, collected {d.Collected}/{d.Assigned}, km {d.Km:0}, speeding {d.OverLimitMin:0.#} min, top {d.TopKmh:0} km/h, fines {d.Fines}");
                 foreach (var h in helpers.Where(h => h.Days > 0).OrderByDescending(h => h.Score))
                     sb.AppendLine($"- Helper {h.Name}: score {h.Score}, days {h.Days}/{h.WorkingDays}, loading {(h.SpeedPct is null ? "being estimated" : $"{h.ActualMin:0} min for {h.ExpectedMin:0} expected")}, {h.Kg:0} kg, taken apart {h.TakenApart}");
-                if (User.IsAdmin() || User.Role() == UserRole.Manager)
+                var headId = (await new SettingsService(db).GetAsync()).HeadSupervisorId;   // v0.17.29: the head of supervisors sees his team too
+                if (User.IsAdmin() || User.Role() == UserRole.Manager || headId == me.Id)
                     foreach (var s in await perf.SupervisorsAsync(f, t, ct))
                         sb.AppendLine($"- Supervisor {s.Name}: score {s.Score}; " + string.Join(", ", s.Parts.Select(p => $"{p.Label} {p.Points?.ToString() ?? "-"}")));
             }
@@ -277,7 +278,7 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
         var q = new List<string>();
         try
         {
-            var p = await perf.ForAsync(me, null, null, ct);
+            var p = await perf.MineAsync(me, null, null, ct);
             q.Add(ar ? "كيف أدائي هذا الشهر؟" : "How am I doing this month?");
             var weak = p.Parts.Where(x => x.Points is not null).OrderBy(x => x.Points).FirstOrDefault();
             if (weak is not null && weak.Points < 85)

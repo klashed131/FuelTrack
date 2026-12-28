@@ -197,7 +197,7 @@ class _MyPerformancePageState extends State<MyPerformancePage> {
     return [
       list(tr('Top drivers'), r['drivers'] as List? ?? const [], r['driversCount'] as num?, r['myDriverRank'] as num?),
       list(tr('Top helpers'), r['helpers'] as List? ?? const [], r['helpersCount'] as num?, r['myHelperRank'] as num?),
-      list(tr('Top supervisors'), r['supervisors'] as List? ?? const [], r['supervisorsCount'] as num?, r['mySupervisorRank'] as num?),
+      if (((r['supervisorsCount'] as num?) ?? 0) > 0) list(tr('Top supervisors'), r['supervisors'] as List? ?? const [], r['supervisorsCount'] as num?, r['mySupervisorRank'] as num?),
     ];
   }
 }

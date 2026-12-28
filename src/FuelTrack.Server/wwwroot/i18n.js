@@ -842,6 +842,7 @@ const AR = {
   'rows': 'صفوف',
   'positions imported': 'موقعاً تم استيرادها',
   'already there': 'موجودة مسبقاً',
+  'Speed check': 'فحص السرعة', 'How long each screen takes to answer since the service started. Green is under 1 s.': 'كم تستغرق كل شاشة للرد منذ تشغيل الخدمة. الأخضر أقل من ثانية.', 'Screen': 'الشاشة', 'Average': 'المتوسط', 'Slowest': 'الأبطأ', 'Over 2 s': 'أكثر من 2 ث', 'Since': 'منذ', 'Nothing measured yet': 'لم يُقَس شيء بعد',
   '— none —': '— لا شيء —',
   'Best order for a day': 'أفضل ترتيب ليوم',
   'Best order for the day': 'أفضل ترتيب لليوم',

@@ -90,6 +90,7 @@ public class TodoController(AppDbContext db, AuditService audit, SettingsService
         if (x.PrimaryInspectorId is Guid p && p == x.SecondInspectorId) return BadRequest(new { message = "The primary and the secondary inspector must be two different people." });
         var r = await settings.GetAsync();
         await settings.SaveAsync(r with { PrimaryInspectorId = x.PrimaryInspectorId, SecondInspectorId = x.SecondInspectorId, HeadSupervisorId = x.HeadSupervisorId, FleetLateAt = TimeOnly.TryParse(x.LateAt, out var la) ? la.ToString("HH:mm") : r.FleetLateAt });
+        PerfCache.Clear();   // v0.17.29: new roles show in the scores at once
         audit.Log(User.UserId(), "FleetRolesSaved", "Settings", null, $"inspector {x.PrimaryInspectorId}, second {x.SecondInspectorId}, head {x.HeadSupervisorId}");
         await db.SaveChangesAsync(ct);
         return await Roles(ct);

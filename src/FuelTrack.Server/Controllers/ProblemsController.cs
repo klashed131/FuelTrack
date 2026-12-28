@@ -28,6 +28,11 @@ public class ProblemsController(AppDbContext db, ProblemLog problems) : Controll
     }
 
     /// <summary>For the banner in the portal and the app (admins only; others get zero).</summary>
+    /// <summary>v0.17.29: the slowest screens since the service started.</summary>
+    [HttpGet("speed")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public IActionResult Speed() => Ok(SpeedStats.Top());
+
     [HttpGet("summary")]
     public async Task<IActionResult> Summary(CancellationToken ct)
     {

@@ -341,7 +341,10 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         return (f, t);
     }
 
-    internal async Task<List<Perf>> AllAsync(DateOnly f, DateOnly t, CancellationToken ct)
+    internal Task<List<Perf>> AllAsync(DateOnly f, DateOnly t, CancellationToken ct) =>
+        PerfCache.GetAsync("drivers", f, t, () => AllCoreAsync(f, t, CancellationToken.None));   // v0.17.29: kept for a short while
+
+    private async Task<List<Perf>> AllCoreAsync(DateOnly f, DateOnly t, CancellationToken ct)
     {
         var drivers = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Driver).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
         var data = await LoadAsync(drivers.Select(d => d.Id).ToList(), f, t, ct);
@@ -438,7 +441,10 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         .Select(g => g.OrderByDescending(d => jobs.Count(j => j.DayId == d.Id && j.Status == FleetJobStatus.Collected))
             .ThenByDescending(d => jobs.Count(j => j.DayId == d.Id)).ThenBy(d => d.StartUtc).First()).ToList();
 
-    internal async Task<List<HelperPerf>> HelpersAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    internal Task<List<HelperPerf>> HelpersAsync(DateOnly from, DateOnly to, CancellationToken ct) =>
+        PerfCache.GetAsync("helpers", from, to, () => HelpersCoreAsync(from, to, CancellationToken.None));
+
+    private async Task<List<HelperPerf>> HelpersCoreAsync(DateOnly from, DateOnly to, CancellationToken ct)
     {
         var helpers = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Helper).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
         var fu = from.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = to.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);

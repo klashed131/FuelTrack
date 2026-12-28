@@ -26,6 +26,9 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
     private static string RatingOf(int? s) => s is null ? "No score yet" : s >= 85 ? "Excellent" : s >= 75 ? "Good" : s >= 60 ? "Fair – can improve" : "Needs improvement";
     private static string Tone(int? p) => p is null ? "info" : p >= 85 ? "good" : p >= 60 ? "ok" : "bad";
     private async Task<Employee> MeAsync(CancellationToken ct) => await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
+    // v0.17.29 (asked 28 Dec 2026): supervisors see drivers, helpers and themselves; only the head of supervisors (and admins, managers) see the other supervisors
+    private async Task<bool> SeesSupervisorsAsync(Employee me) =>
+        User.IsAdmin() || User.Role() == UserRole.Manager || (me.FleetRole == FleetRole.Supervisor && (await new SettingsService(db).GetAsync()).HeadSupervisorId == me.Id);
     private bool IsOffice(Employee me) => me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
 
     /// <summary>My own performance (any staff member).</summary>
@@ -33,7 +36,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
     public async Task<IActionResult> Mine([FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
     {
         var me = await MeAsync(ct);
-        return Ok(await ForAsync(me, from, to, ct));
+        return Ok(Hide(await ForAsync(me, from, to, ct), me.FleetRole == FleetRole.Supervisor && !await SeesSupervisorsAsync(me)));
     }
 
     /// <summary>Someone else's (supervisors: drivers and helpers; admins and managers: everyone).</summary>
@@ -43,13 +46,21 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         var me = await MeAsync(ct);
         var who = await db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct);
         if (who is null) return NotFound();
-        if (!CanSee(me, who)) return Forbid();
-        return Ok(await ForAsync(who, from, to, ct));
+        var seesSups = await SeesSupervisorsAsync(me);
+        if (!CanSee(me, who) && !(seesSups && who.FleetRole == FleetRole.Supervisor)) return Forbid();
+        return Ok(Hide(await ForAsync(who, from, to, ct), who.FleetRole == FleetRole.Supervisor && !seesSups));
     }
+
+    /// <summary>A supervisor who is not the head is not told where he stands among the other supervisors.</summary>
+    private static MyPerf Hide(MyPerf p, bool noRank) => noRank ? p with { Rank = null, Of = null } : p;
 
     private bool CanSee(Employee me, Employee who) =>
         who.Id == me.Id || User.IsAdmin() || User.Role() == UserRole.Manager
         || (me.FleetRole == FleetRole.Supervisor && who.FleetRole is FleetRole.Driver or FleetRole.Helper);
+
+    /// <summary>My own score as I may see it (no rank among supervisors unless I am the head).</summary>
+    internal async Task<MyPerf> MineAsync(Employee me, string? from, string? to, CancellationToken ct) =>
+        Hide(await ForAsync(me, from, to, ct), me.FleetRole == FleetRole.Supervisor && !await SeesSupervisorsAsync(me));
 
     internal async Task<MyPerf> ForAsync(Employee e, string? from, string? to, CancellationToken ct)
     {
@@ -240,7 +251,10 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
 
     /// <summary>Weights: A = team 30, planning 25, response 20, follow-up 15, data 10; B = team 40, planning 25, response 15,
     /// follow-up 10, data 10 (chosen in Settings).</summary>
-    internal async Task<List<SupPerf>> SupervisorsAsync(DateOnly f, DateOnly t, CancellationToken ct)
+    internal Task<List<SupPerf>> SupervisorsAsync(DateOnly f, DateOnly t, CancellationToken ct) =>
+        PerfCache.GetAsync("supervisors", f, t, () => SupervisorsCoreAsync(f, t, CancellationToken.None));   // v0.17.29
+
+    private async Task<List<SupPerf>> SupervisorsCoreAsync(DateOnly f, DateOnly t, CancellationToken ct)
     {
         var set = await db.AppSettings.AsNoTracking().Where(x => x.Key == "Perf.SupervisorWeights").Select(x => x.Value).FirstOrDefaultAsync(ct);
         var wB = set == "B";
@@ -391,6 +405,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         if (!IsOffice(me)) return Forbid();
         var (f, t) = FleetInsightsController.Period(from, to);
         var all = await SupervisorsAsync(f, t, ct);
+        if (!await SeesSupervisorsAsync(me)) all = all.Where(x => x.Id == me.Id).ToList();
         return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), supervisors = all.OrderByDescending(x => x.Score ?? -1).Select(x => new { x.Id, x.Name, x.Score }) });
     }
 
@@ -403,7 +418,9 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         var ins = Insights();
         var d = (await ins.AllAsync(f, t, ct)).Where(x => x.Score != null).OrderByDescending(x => x.Score).Select(x => new { x.Id, x.Name, x.Score, x.Days }).ToList();
         var h = (await ins.HelpersAsync(f, t, ct)).Where(x => x.Score != null).OrderByDescending(x => x.Score).Select(x => new { x.Id, x.Name, x.Score, x.Days }).ToList();
-        var s = (await SupervisorsAsync(f, t, ct)).Where(x => x.Score != null).OrderByDescending(x => x.Score).Select(x => new { x.Id, x.Name, x.Score, Days = 0 }).ToList();
+        var meE = await MeAsync(ct);
+        var sAll = await SeesSupervisorsAsync(meE) ? await SupervisorsAsync(f, t, ct) : new List<SupPerf>();
+        var s = sAll.Where(x => x.Score != null).OrderByDescending(x => x.Score).Select(x => new { x.Id, x.Name, x.Score, Days = 0 }).ToList();
         var me = User.UserId();
         int? Pos<T>(List<T> l, Func<T, Guid> id) { var i = l.FindIndex(x => id(x) == me); return i < 0 ? null : i + 1; }
         return Ok(new

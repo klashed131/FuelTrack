@@ -120,7 +120,12 @@ builder.Services.AddSwaggerGen(c =>
 });
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 
+// v0.17.29: answers are sent compressed (smaller, quicker over the internet)
+builder.Services.AddResponseCompression(o => { o.EnableForHttps = true; o.Providers.Add<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProvider>(); o.Providers.Add<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProvider>(); });
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
 var app = builder.Build();
+app.UseResponseCompression();
 
 // ---------- Create / upgrade the database, then seed ----------
 using (var scope = app.Services.CreateScope())
@@ -255,6 +260,8 @@ app.Use(async (ctx, next) =>
     var sw = System.Diagnostics.Stopwatch.StartNew();
     await next();
     var path = ctx.Request.Path.Value ?? "";
+    if (path.StartsWith("/api/") && ctx.Request.Method == "GET" && !ctx.WebSockets.IsWebSocketRequest)
+        SpeedStats.Add(System.Text.RegularExpressions.Regex.Replace(path, "[0-9a-fA-F-]{32,36}|(?<=/)\\d+(?=/|$)", "{id}"), sw.ElapsedMilliseconds);   // v0.17.29: speed check
     if (sw.ElapsedMilliseconds > 5000 && path.StartsWith("/api/") && !path.Contains("/photo/") && !path.Contains("/report") && ctx.Request.Method == "GET")
     {
         var key = System.Text.RegularExpressions.Regex.Replace(path, "[0-9a-fA-F-]{32,36}", "{id}");

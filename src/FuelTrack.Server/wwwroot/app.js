@@ -724,11 +724,15 @@ function renderShell(active) {
   refreshCounters();
 }
 
+let _topupsAt = 0;
 async function refreshCounters() {
+  if (document.visibilityState === 'hidden') return;   // v0.17.29: no checking while the tab is in the background
   try {
     const notes = await api('/api/notifications');
     const unread = notes.filter((n) => !n.isRead).length;
     const dot = $('#bdot'); if (dot) { dot.hidden = !unread; dot.textContent = unread; }
+    if (Date.now() - _topupsAt < 300000) return;   // v0.17.29: the top-up list (heavy) every 5 minutes, not every minute
+    _topupsAt = Date.now();
     const all = await api('/api/topups');
     const mine = all.filter((t) => t.canAct || (t.isMine && ['PendingJustification', 'InfoRequested'].includes(t.status))).length;
     const b = $('#tbadge'); if (b) { b.hidden = !mine; b.textContent = mine; }

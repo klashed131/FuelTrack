@@ -19,6 +19,14 @@ async function pageProblems(el, _id, q) {
       <td>${p.resolvedUtc ? '' : `<button class="sm" data-res="${p.id}">${tr('Resolved')}</button>`}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">${tr('No problems. Everything is working.')}</td></tr>`}
     </tbody></table></div></div>
     <div class="small muted">${tr('Checked every hour: disk space, database size, daily backup and its off-site copy, trips that could not be calculated, pool cars driven with nobody holding them, Tarahum AI and push. Many problems mark themselves fixed when the cause is gone.')}</div>`;
+  // v0.17.29: speed check - the slowest screens since the service started
+  el.insertAdjacentHTML('beforeend', `<div class="card" id="spdCard"><h3>${tr('Speed check')}</h3><div class="small muted">${tr('How long each screen takes to answer since the service started. Green is under 1 s.')}</div><div id="spdBox"><span class="spin"></span></div></div>`);
+  api('/api/problems/speed').then((r) => {
+    const col = (ms) => ms < 1000 ? '#16a34a' : ms < 3000 ? '#d97706' : '#dc2626';
+    $('#spdBox', el).innerHTML = r.rows.length ? `<div class="table-wrap"><table><thead><tr><th>${tr('Screen')}</th><th class="num">${tr('Times')}</th><th class="num">${tr('Average')}</th><th class="num">${tr('Slowest')}</th><th class="num">${tr('Over 2 s')}</th></tr></thead><tbody>
+      ${r.rows.map((x) => `<tr><td class="small"><code>${esc(x.path)}</code></td><td class="num">${n0(x.count)}</td><td class="num"><b style="color:${col(x.avgMs)}">${(x.avgMs / 1000).toFixed(1)} s</b></td><td class="num">${(x.maxMs / 1000).toFixed(1)} s</td><td class="num">${n0(x.slow)}</td></tr>`).join('')}</tbody></table></div>
+      <div class="small muted">${tr('Since')} ${fmtDT(r.since)}</div>` : `<div class="empty">${tr('Nothing measured yet')}</div>`;
+  }).catch(() => { $('#spdCard', el)?.remove(); });
   $$('[data-res]', el).forEach((b) => b.onclick = async () => { b.disabled = true; try { await api(`/api/problems/${b.dataset.res}/resolve`, { method: 'POST' }); route(); } catch (e) { fail(e); b.disabled = false; } });
   const ra = $('#pbAll', el); if (ra) ra.onclick = async () => { if (!confirm(tr('Mark every open problem as resolved?'))) return; await api('/api/problems/resolve-all', { method: 'POST' }); route(); };
 }
