@@ -33,21 +33,44 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit) :
     };
 
     /// <summary>Collected items of one date (by working day and donor), with what the warehouse has checked in.</summary>
+    /// <summary>v0.17.31 (agreed 28 Dec 2026): with no date, every collected item not checked yet, from every date, oldest first.</summary>
     [HttpGet("receiving")]
     public async Task<IActionResult> Receiving([FromQuery] string? date, CancellationToken ct)
     {
         if (!await OfficeAsync(ct)) return Forbid();
-        var d = DateOnly.TryParse(date, out var x) ? x : DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
-        var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.Date == d && j.Status == FleetJobStatus.Collected).ToListAsync(ct);
-        var ids = jobs.Select(j => j.Id).ToList();
-        var items = await db.FleetItems.AsNoTracking().Where(i => ids.Contains(i.JobId) && i.Condition != ItemCondition.Rejected).ToListAsync(ct);
-        var names = await db.Employees.AsNoTracking().ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
-        var groups = jobs.OrderBy(j => j.DriverId).ThenBy(j => j.DoneUtc).Select(j => new
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+        var pending = !DateOnly.TryParse(date, out var x);
+        var d = pending ? today : x;
+        List<FleetJob> jobs;
+        List<FleetItem> items;
+        if (pending)
         {
-            jobId = j.Id, donor = j.DonorName, j.Address, driver = j.DriverId is Guid g ? names.GetValueOrDefault(g) : null, j.DoneUtc, j.DayId,
+            var since = today.AddDays(-180);
+            var open = await (from i in db.FleetItems.AsNoTracking()
+                              join j in db.FleetJobs.AsNoTracking() on i.JobId equals j.Id
+                              where j.Status == FleetJobStatus.Collected && j.Date >= since && j.Date <= today && i.Condition != ItemCondition.Rejected && i.ReceiveStatus == null
+                              select i).ToListAsync(ct);
+            var jid = open.Select(i => i.JobId).Distinct().ToList();
+            jobs = await db.FleetJobs.AsNoTracking().Where(j => jid.Contains(j.Id)).ToListAsync(ct);
+            items = open;
+        }
+        else
+        {
+            jobs = await db.FleetJobs.AsNoTracking().Where(j => j.Date == d && j.Status == FleetJobStatus.Collected).ToListAsync(ct);
+            var ids = jobs.Select(j => j.Id).ToList();
+            items = await db.FleetItems.AsNoTracking().Where(i => ids.Contains(i.JobId) && i.Condition != ItemCondition.Rejected).ToListAsync(ct);
+        }
+        var names = await db.Employees.AsNoTracking().ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+        var groups = jobs.OrderBy(j => j.Date).ThenBy(j => j.DoneUtc).ThenBy(j => j.DriverId).Select(j => new
+        {
+            jobId = j.Id, date = j.Date.ToString("yyyy-MM-dd"), daysWaiting = today.DayNumber - j.Date.DayNumber, donor = j.DonorName, j.Address,
+            driver = j.DriverId is Guid g ? names.GetValueOrDefault(g) : null, j.DoneUtc, j.DayId,
             items = items.Where(i => i.JobId == j.Id).Select(i => Item(i, j, null)),
         }).Where(g => g.items.Any()).ToList();
-        return Ok(new { date = d.ToString("yyyy-MM-dd"), groups,
+        var r = await new Services.SettingsService(db).GetAsync();
+        var meId = User.UserId();
+        var canDelete = User.IsAdmin() || meId == r.HeadSupervisorId || meId == r.WarehouseReceiverId || meId == r.WarehouseBackupId;
+        return Ok(new { date = d.ToString("yyyy-MM-dd"), pending, canDelete, groups,
             total = items.Sum(i => i.Count), received = items.Where(i => i.ReceiveStatus == "Received").Sum(i => i.ReceivedCount ?? i.Count),
             open = items.Count(i => i.ReceiveStatus == null), missing = items.Where(i => i.ReceiveStatus == "Missing").Sum(i => i.Count - (i.ReceivedCount ?? 0)),
             damaged = items.Count(i => i.ReceiveStatus == "Damaged") });
@@ -73,6 +96,39 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit) :
         audit.Log(User.UserId(), "WarehouseReceive", nameof(FleetItem), null, $"{items.Count} item(s): {r.Status}");
         await db.SaveChangesAsync(ct);
         return Ok(new { changed = items.Count });
+    }
+
+    public record DeleteRequest(List<Guid> ItemIds, string? Reason, string? Confirm);
+
+    /// <summary>v0.17.31 (asked 28 Dec 2026): items that never arrived (not checked, or missing) are deleted, with a reason and the
+    /// typed word DELETE. A copy of each item is kept (AppSettings "Deleted.Items.*") and the delete is in the audit log.</summary>
+    [HttpPost("delete")]
+    public async Task<IActionResult> DeleteItems([FromBody] DeleteRequest r, CancellationToken ct)
+    {
+        if (!await OfficeAsync(ct)) return Forbid();
+        var rules = await new Services.SettingsService(db).GetAsync();
+        var meId = User.UserId();
+        if (!(User.IsAdmin() || meId == rules.HeadSupervisorId || meId == rules.WarehouseReceiverId || meId == rules.WarehouseBackupId))
+            return StatusCode(403, new { message = "Only the warehouse receiver, the head of supervisors or an admin can delete items." });
+        if (!string.Equals(r.Confirm?.Trim(), "DELETE", StringComparison.OrdinalIgnoreCase)) return BadRequest(new { message = "Type DELETE to confirm." });
+        if (string.IsNullOrWhiteSpace(r.Reason)) return BadRequest(new { message = "Write why the items are deleted." });
+        var items = await db.FleetItems.Where(i => r.ItemIds.Contains(i.Id)).ToListAsync(ct);
+        if (items.Any(i => i.ReceiveStatus is "Received" or "Damaged")) return BadRequest(new { message = "Received items are in stock: give them out or dispose of them from Stock instead." });
+        var jobIds = items.Select(i => i.JobId).Distinct().ToList();
+        var jobs = await db.FleetJobs.AsNoTracking().Where(j => jobIds.Contains(j.Id)).ToDictionaryAsync(j => j.Id, ct);
+        var copy = System.Text.Json.JsonSerializer.Serialize(new { byId = meId, utc = DateTime.UtcNow, reason = r.Reason.Trim(), items = items.Select(i => new
+        {
+            item = i, donor = jobs.GetValueOrDefault(i.JobId)?.DonorName, date = jobs.GetValueOrDefault(i.JobId)?.Date.ToString("yyyy-MM-dd"),
+        }) });
+        db.AppSettings.Add(new AppSetting { Key = $"Deleted.Items.{DateTime.UtcNow:yyyyMMddHHmmss}.{Guid.NewGuid():N}", Value = copy });
+        db.FleetItems.RemoveRange(items);
+        audit.Log(meId, "WarehouseItemsDeleted", nameof(FleetItem), null, $"{items.Count} item(s) deleted: {r.Reason.Trim()} — " +
+            string.Join("; ", items.Take(20).Select(i => $"{i.Count} × {i.Category} ({jobs.GetValueOrDefault(i.JobId)?.DonorName})")));
+        await db.SaveChangesAsync(ct);
+        Services.PerfCache.Clear();
+        var scopes = HttpContext.RequestServices.GetRequiredService<IServiceScopeFactory>();
+        foreach (var dayId in jobs.Values.Select(j => j.DayId).OfType<Guid>().Distinct()) Services.FleetReportService.RefreshLater(scopes, dayId);   // the day's report without them
+        return Ok(new { deleted = items.Count });
     }
 
     /// <summary>The donated stock (received and not given out), or everything with a status.</summary>

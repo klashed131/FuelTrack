@@ -49,6 +49,9 @@ public record RuleSettings
     public string FleetLateAt { get; init; } = "13:30";
     public Guid? SecondInspectorId { get; init; }
     public Guid? HeadSupervisorId { get; init; }
+    /// <summary>v0.17.31 (agreed 28 Dec 2026): who receives the collected items at the warehouse (reminders go to them), and a backup.</summary>
+    public Guid? WarehouseReceiverId { get; init; }
+    public Guid? WarehouseBackupId { get; init; }
     /// <summary>v0.17.21: a car or van within this distance of the office is "at the office" (metres).</summary>
     public double OfficeRadiusM { get; init; } = 500;
     /// <summary>v0.17.21: the Google Maps link of the office; the server reads the location from it.</summary>

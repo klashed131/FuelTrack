@@ -259,6 +259,52 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
         }
         await db.SaveChangesAsync(ct);
 
+        // v0.17.31 (agreed 28 Dec 2026): items collected but not received at the warehouse. 5 pm the same day to the warehouse receiver
+        // (and backup); 9 am the next morning again, also to the head of supervisors; still open after 2 days, the admin too.
+        if (now.Hour >= 9)
+        {
+            try
+            {
+                var since = today.AddDays(-60);
+                var openW = await (from i in db.FleetItems.AsNoTracking()
+                                   join j in db.FleetJobs.AsNoTracking() on i.JobId equals j.Id
+                                   where j.Status == FleetJobStatus.Collected && j.Date >= since && j.Date <= today && i.Condition != ItemCondition.Rejected && i.ReceiveStatus == null
+                                   select new { j.Date, i.Count }).ToListAsync(ct);
+                var receivers = new[] { rules.WarehouseReceiverId, rules.WarehouseBackupId }.OfType<Guid>().Distinct().ToList();
+                if (receivers.Count == 0) receivers = sups.ToList();   // nobody chosen yet: every supervisor
+                const string link = "#/fleet?t=warehouse&v=receive";
+                async Task Once(string key, Func<Task> send)
+                {
+                    if (await db.AppSettings.AnyAsync(x => x.Key == key, ct)) return;
+                    await send();
+                    db.AppSettings.Add(new AppSetting { Key = key, Value = DateTime.UtcNow.ToString("o") });
+                    await db.SaveChangesAsync(ct);
+                }
+                var todays = openW.Where(x => x.Date == today).ToList();
+                if (now.Hour >= 17 && todays.Count > 0)
+                    await Once($"WH.Remind.{today:yyyy-MM-dd}.pm", () =>
+                    {
+                        foreach (var id in receivers) audit.Notify(id, null, "Warehouse: items not received yet",
+                            $"{todays.Sum(x => x.Count)} items collected today are not received at the warehouse yet. Check each one (received, missing or damaged) and finish the receiving list.", link);
+                        return Task.CompletedTask;
+                    });
+                var older = openW.Where(x => x.Date < today).ToList();
+                if (now.Hour >= 9 && older.Count > 0)
+                    await Once($"WH.Remind.{today:yyyy-MM-dd}.am", () =>
+                    {
+                        var oldest = older.Min(x => x.Date);
+                        var body = $"{older.Sum(x => x.Count)} collected items are still not received at the warehouse (oldest from {oldest:d MMM}). Please finish the receiving list today.";
+                        foreach (var id in receivers) audit.Notify(id, null, "Warehouse receiving overdue", body, link);
+                        if (rules.HeadSupervisorId is Guid hd && !receivers.Contains(hd)) audit.Notify(hd, null, "Warehouse receiving overdue", body, link);
+                        var late2 = older.Where(x => x.Date <= today.AddDays(-2)).ToList();
+                        if (late2.Count > 0) audit.Notify(null, UserRole.Admin, "Warehouse receiving 2+ days late",
+                            $"{late2.Sum(x => x.Count)} items collected 2 or more days ago are still not received at the warehouse.", link);
+                        return Task.CompletedTask;
+                    });
+            }
+            catch (Exception ex) { ProblemLog.Current?.Report("wh-remind", "Warehouse", "Warehouse receiving reminders failed", ex.Message); }
+        }
+
         // v0.17.29 (agreed 28 Dec 2026): Thursday weekly collections report for the admin and the head of supervisors
         if (now.DayOfWeek == DayOfWeek.Thursday && now.Hour >= 15)
         {

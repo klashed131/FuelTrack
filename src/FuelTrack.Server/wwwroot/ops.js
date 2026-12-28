@@ -53,7 +53,7 @@ setInterval(() => { if (S && S.access) refreshProblemBadge(); }, 120000);
 // =====================================================================
 async function fleetWarehouse(box, q) {
   const view = q.get('v') || 'receive';
-  const date = q.get('date') || dubaiToday();
+  const date = q.get('date') || '';   // v0.17.31: no date = everything still waiting, oldest first
   box.innerHTML = `<div class="fx-tabs sub" style="margin-bottom:12px">${[['receive', 'Receiving'], ['stock', 'Stock'], ['out', 'Given out']].map(([k, l]) =>
     `<button class="${k === view ? 'on' : ''}" data-wv="${k}">${tr(l)}</button>`).join('')}</div><div id="whBody"><div class="loading"><span class="spin"></span></div></div>`;
   $$('[data-wv]', box).forEach((b) => b.onclick = () => (location.hash = `#/fleet?t=warehouse&v=${b.dataset.wv}`));
@@ -63,21 +63,39 @@ async function fleetWarehouse(box, q) {
 }
 
 async function whReceive(body, date) {
-  const r = await api(`/api/warehouse/receiving?date=${date}`);
+  const r = await api(`/api/warehouse/receiving${date ? '?date=' + date : ''}`);
   const st = (i) => i.receiveStatus === 'Received' ? `<span class="chip ok">${tr('Received')}${i.receivedCount != null && i.receivedCount !== i.count ? ` ${i.receivedCount}/${i.count}` : ''}</span>`
     : i.receiveStatus === 'Missing' ? `<span class="chip bad">${tr('Missing')} ${i.count - (i.receivedCount || 0)}</span>` : i.receiveStatus === 'Damaged' ? `<span class="chip warn">${tr('Damaged')}</span>` : `<span class="chip">${tr('Not checked')}</span>`;
-  body.innerHTML = `<div class="card"><div class="filters" style="margin:0;align-items:center"><label class="small muted">${tr('Collection date')} <input type="date" id="whDate" value="${r.date}"></label>
+  body.innerHTML = `<div class="card"><div class="filters" style="margin:0;align-items:center"><div class="fx-seg"><button id="whPend" class="${r.pending ? 'on' : ''}">${tr('Waiting – all dates')}</button><button id="whOne" class="${r.pending ? '' : 'on'}">${tr('One date')}</button></div>
+      ${r.pending ? '' : `<label class="small muted">${tr('Collection date')} <input type="date" id="whDate" value="${r.date}"></label>`}
       <div class="spacer"></div><span class="small muted">${n0(r.received)} / ${n0(r.total)} ${tr('received')} · ${n0(r.open)} ${tr('not checked')}${r.missing ? ` · <b class="bad">${n0(r.missing)} ${tr('missing')}</b>` : ''}</span></div></div>
-    ${r.groups.map((g) => `<div class="card"><div class="fx-card-h"><h2>${esc(g.donor)}</h2><span class="small muted">${esc(g.driver || '')} · ${g.doneUtc ? fmtTime(g.doneUtc) : ''}</span>
-        <div class="spacer"></div><button class="sm primary" data-all="${g.jobId}">${tr('All received')}</button></div>
+    ${r.groups.map((g, gi) => `${r.pending && (gi === 0 || r.groups[gi - 1].date !== g.date) ? `<h3 class="wh-day">${fmtDate(g.date + 'T08:00:00Z')} ${g.daysWaiting > 0 ? `<span class="chip ${g.daysWaiting >= 2 ? 'bad' : 'warn'}">${g.daysWaiting} ${tr(g.daysWaiting === 1 ? 'day waiting' : 'days waiting')}</span>` : `<span class="chip">${tr('today')}</span>`}</h3>` : ''}<div class="card"><div class="fx-card-h"><h2>${esc(g.donor)}</h2><span class="small muted">${esc(g.driver || '')} · ${g.doneUtc ? fmtTime(g.doneUtc) : ''}</span>
+        <div class="spacer"></div>${r.canDelete ? `<button class="sm ghost danger-t" data-delall="${g.jobId}">🗑 ${tr('Delete not received')}</button> ` : ''}<button class="sm primary" data-all="${g.jobId}">${tr('All received')}</button></div>
       <div class="table-wrap"><table><tbody>${g.items.map((i) => `<tr><td style="width:84px">${i.hasPhoto ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}" data-cap="${esc(itemCap(i))}" alt="">` : ''}</td>
         <td><b>${n0(i.count)} × ${esc(LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category)}</b><div class="small muted">${esc((i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
         <td>${st(i)}${i.receiveNote ? `<div class="small muted">${esc(i.receiveNote)}</div>` : ''}</td>
         <td class="num" style="white-space:nowrap"><button class="sm" data-rc="${i.id}" data-s="Received">✓</button> <button class="sm" data-rc="${i.id}" data-s="Missing" data-n="${i.count}">${tr('Missing')}</button>
-          <button class="sm" data-rc="${i.id}" data-s="Damaged">${tr('Damaged')}</button>${i.receiveStatus ? ` <button class="ghost sm" data-rc="${i.id}" data-s="Undo">↺</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`).join('')
-    || `<div class="card empty">${tr('No collected items on this date.')}</div>`}`;
+          <button class="sm" data-rc="${i.id}" data-s="Damaged">${tr('Damaged')}</button>${i.receiveStatus ? ` <button class="ghost sm" data-rc="${i.id}" data-s="Undo">↺</button>` : ''}${r.canDelete && (!i.receiveStatus || i.receiveStatus === 'Missing') ? ` <button class="ghost sm" data-del="${i.id}" title="${esc(tr('Delete'))}" aria-label="${esc(tr('Delete'))}">🗑</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`).join('')
+    || `<div class="card empty">${tr(r.pending ? 'Everything collected has been received. Nothing is waiting.' : 'No collected items on this date.')}</div>`}`;
   loadPhotos(body); wireGallery(body);
-  $('#whDate', body).onchange = (e) => (location.hash = `#/fleet?t=warehouse&v=receive&date=${e.target.value}`);
+  if ($('#whDate', body)) $('#whDate', body).onchange = (e) => (location.hash = `#/fleet?t=warehouse&v=receive&date=${e.target.value}`);
+  $('#whPend', body).onclick = () => (location.hash = '#/fleet?t=warehouse&v=receive');
+  $('#whOne', body).onclick = () => (location.hash = `#/fleet?t=warehouse&v=receive&date=${dubaiToday()}`);
+  // v0.17.31: delete items that never arrived (reason + typed DELETE; a copy is kept)
+  const del = (ids, what) => modal(tr('Delete items'), `<p>${esc(what)}</p><p class="small muted">${tr('Only items that did not arrive. They are removed from the day, the reports and the value. A copy is kept and the delete is in the audit log.')}</p>
+      <div class="form">${field(tr('Why are they deleted?'), '<textarea name="reason" rows="2"></textarea>', 'full')}${field(tr('Type DELETE to confirm'), '<input name="confirm" autocomplete="off">', 'full')}</div>`,
+    [{ label: tr('Cancel') }, { label: tr('Delete'), cls: 'danger', onClick: async (m, close) => {
+      const f = readForm(m);
+      const x = await api('/api/warehouse/delete', { method: 'POST', body: { itemIds: ids, reason: f.reason, confirm: f.confirm } });
+      close(); toast(`${x.deleted} ${tr('items deleted')}`, 'ok'); whReceive(body, date);
+    } }]);
+  const itemOf = (id) => r.groups.flatMap((g) => g.items).find((i) => i.id === id);
+  $$('[data-del]', body).forEach((b) => b.onclick = () => { const i = itemOf(b.dataset.del); del([i.id], `${i.count} × ${i.category} – ${i.donor} (${fmtDate(i.date + 'T08:00:00Z')})`); });
+  $$('[data-delall]', body).forEach((b) => b.onclick = () => {
+    const g = r.groups.find((x) => x.jobId === b.dataset.delall); const ids = g.items.filter((i) => !i.receiveStatus || i.receiveStatus === 'Missing').map((i) => i.id);
+    if (!ids.length) return toast(tr('Nothing to delete here.'), 'bad');
+    del(ids, `${ids.length} ${tr('items of')} ${g.donor} (${fmtDate(g.date + 'T08:00:00Z')})`);
+  });
   const send = async (ids, status, count, note) => { await api('/api/warehouse/receive', { method: 'POST', body: { itemIds: ids, status, count, note } }); whReceive(body, date); };
   $$('[data-all]', body).forEach((b) => b.onclick = () => { const g = r.groups.find((x) => x.jobId === b.dataset.all); send(g.items.filter((i) => !i.receiveStatus).map((i) => i.id), 'Received').catch(fail); });
   $$('[data-rc]', body).forEach((b) => b.onclick = async () => {

@@ -2138,11 +2138,12 @@ async function pageSettings(el) {
     const sup = r.people.filter((p) => p.fleetRole === 'Supervisor' || p.isVehicleInspector);
     f.innerHTML = sel('primaryInspectorId', 'Primary vehicle inspector', sup) + sel('secondInspectorId', 'Secondary inspector (confirms only)', sup) +
       sel('headSupervisorId', 'Head of supervisors', r.people.filter((p) => p.fleetRole === 'Supervisor')) +
+      sel('warehouseReceiverId', 'Warehouse receiver (gets the receiving reminders)', r.people) + sel('warehouseBackupId', 'Warehouse receiver – backup', r.people) +
       field('A donor not reached by this time is late', `<input type="time" name="lateAt" value="${esc(r.lateAt || '13:30')}" style="max-width:160px">`) +
       `<div class="full"><button class="primary" id="frSave">${tr('Save fleet roles')}</button></div>`;
     $('#frSave').onclick = (e) => runBusy(e.currentTarget, async () => {
       const v = (k) => $(`[name="${k}"]`, f).value || null;
-      try { await api('/api/admin/fleet/roles', { method: 'POST', body: { primaryInspectorId: v('primaryInspectorId'), secondInspectorId: v('secondInspectorId'), headSupervisorId: v('headSupervisorId'), lateAt: v('lateAt') } }); OFFICE_P = null; toast(tr('Fleet roles saved'), 'ok'); } catch (err) { fail(err); }
+      try { await api('/api/admin/fleet/roles', { method: 'POST', body: { primaryInspectorId: v('primaryInspectorId'), secondInspectorId: v('secondInspectorId'), headSupervisorId: v('headSupervisorId'), warehouseReceiverId: v('warehouseReceiverId'), warehouseBackupId: v('warehouseBackupId'), lateAt: v('lateAt') } }); OFFICE_P = null; toast(tr('Fleet roles saved'), 'ok'); } catch (err) { fail(err); }
     });
   }).catch(() => { $('#frForm').innerHTML = ''; });
   if ($('#off')) {
