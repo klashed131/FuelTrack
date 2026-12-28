@@ -139,6 +139,26 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         return NoContent();
     }
 
+    public record DeleteMany(List<Guid> Ids, string? Confirm);
+
+    /// <summary>v0.17.36 (asked 28 Dec 2026): delete several records at once (typed DELETE); a copy of each is kept and the delete is logged.</summary>
+    [HttpPost("records/delete")]
+    public async Task<IActionResult> DeleteRecords([FromBody] DeleteMany r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        if (!string.Equals(r.Confirm?.Trim(), "DELETE", StringComparison.OrdinalIgnoreCase)) return BadRequest(new { message = "Type DELETE to confirm." });
+        var recs = await db.FleetVehicleRecords.Where(x => r.Ids.Contains(x.Id)).ToListAsync(ct);
+        if (recs.Count == 0) return NotFound();
+        db.AppSettings.Add(new AppSetting { Key = $"Deleted.Records.{DateTime.UtcNow:yyyyMMddHHmmss}.{Guid.NewGuid():N}", Value = System.Text.Json.JsonSerializer.Serialize(new { byId = me.Id, utc = DateTime.UtcNow, recs }) });
+        db.FleetVehicleRecords.RemoveRange(recs);   // the document files stay on the server
+        audit.Log(me.Id, "FleetRecordsDeleted", nameof(FleetVehicleRecord), null, $"{recs.Count}: " + string.Join("; ", recs.Take(20).Select(x => $"{x.Kind} {x.Title} {x.Date} {x.CostAed}")));
+        await db.SaveChangesAsync(ct);
+        foreach (var vid in recs.Select(x => x.VehicleId).Distinct()) await db.AppSettings.Where(x => x.Key == "Veh.Advice." + vid).ExecuteDeleteAsync(ct);
+        Services.PerfCache.Clear();
+        return Ok(new { deleted = recs.Count });
+    }
+
     [HttpDelete("records/{id:guid}")]
     public async Task<IActionResult> DeleteRecord(Guid id, CancellationToken ct)
     {

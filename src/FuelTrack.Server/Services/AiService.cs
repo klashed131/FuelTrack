@@ -704,26 +704,78 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Do not guess numbers that are not on the documents. Return only the JSON.
             """;
         var blocks = pages.Select(x => Image(x.Data, x.Mime)).ToArray();
-        var json = await AskAsync(prompt, SplitSchema, webSearch: false, ct, pages.ToArray(), blocks);
+        var json = await AskAsync(prompt + "\nEach picture has its page number printed in a dark band at its top (PAGE n OF N): use those numbers.", SplitSchema, webSearch: false, ct, pages.ToArray(), blocks);
         if (json is not JsonElement j || !j.TryGetProperty("docs", out var docs) || docs.ValueKind != JsonValueKind.Array) return null;
-        var outp = new List<SplitDoc>();
-        foreach (var d in docs.EnumerateArray())
+        var first = docs.EnumerateArray().Select(d => ParseSplitDoc(d, pages.Count)).OfType<SplitDoc>().ToList();
+        // v0.17.36 (28 Dec 2026, "skips bills, wrong amounts, details of another document"): every page must be in a bill -
+        // a page left out becomes its own bill to check, a page given to two bills is flagged - and then each bill is read
+        // again from ITS OWN pages only, so its plate, date and amounts come from the right document.
+        var used = new Dictionary<int, int>();
+        foreach (var d in first) foreach (var p0 in d.Pages) used[p0] = used.GetValueOrDefault(p0) + 1;
+        for (var p0 = 1; p0 <= pages.Count; p0++)
+            if (!used.ContainsKey(p0))
+                first.Add(new SplitDoc(new() { p0 }, new BillRead(null, null, null, null, null, null, null, "Other", $"Page {p0}", null, null, new()), false, false, null, new(),
+                    new() { $"Page {p0} was not placed in any bill - check it (it may belong to the bill before it)." }));
+        var outp = new SplitDoc?[first.Count];
+        using var gate = new SemaphoreSlim(3);
+        await Task.WhenAll(first.Select(async (d, k) =>
         {
-            List<string> A(string n) => d.TryGetProperty(n, out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.ToString()).Where(x => x.Length > 0).ToList() : new();
-            var pg = d.TryGetProperty("pages", out var pa) && pa.ValueKind == JsonValueKind.Array ? pa.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).Where(x => x >= 1 && x <= pages.Count).Distinct().ToList() : new();
-            if (pg.Count == 0) continue;
-            var lines = d.TryGetProperty("lines", out var la) && la.ValueKind == JsonValueKind.Array
-                ? la.EnumerateArray().Select(x => new BillLine(Str(x, "description") ?? "", (Str(x, "category") ?? "other") + "|" + (Str(x, "kind") ?? ""), Dec(x, "amountAed"))).ToList() : new List<BillLine>();
-            var bill = new BillRead(A("plates").FirstOrDefault(), Str(d, "chassisNo"), Str(d, "date"), Str(d, "supplier"), Str(d, "invoiceNo"),
-                d.TryGetProperty("odometerKm", out var o) && o.ValueKind == JsonValueKind.Number ? o.GetDouble() : null, Dec(d, "totalAed"),
-                Str(d, "kind"), Str(d, "title"), Str(d, "notes"), Str(d, "expiryDate"), lines,
-                d.TryGetProperty("oilChange", out var oc) && oc.ValueKind == JsonValueKind.True || lines.Any(l => l.Category.StartsWith("oil")),
-                d.TryGetProperty("nextServiceKm", out var nk) && nk.ValueKind == JsonValueKind.Number ? nk.GetDouble() : null, Str(d, "nextServiceDate"));
-            outp.Add(new SplitDoc(pg, bill, d.TryGetProperty("isEstimate", out var ie) && ie.ValueKind == JsonValueKind.True,
-                d.TryGetProperty("supporting", out var su) && su.ValueKind == JsonValueKind.True,
-                d.TryGetProperty("supportsDoc", out var sd) && sd.ValueKind == JsonValueKind.Number ? sd.GetInt32() : null, A("plates"), A("warnings")));
-        }
-        return outp;
+            await gate.WaitAsync(ct);
+            try
+            {
+                var again = await ReadOneSplitDocAsync(d.Pages.Select(n => pages[n - 1]).ToList(), d.Pages, pages.Count, knownPlates, ct);
+                var dupPages = d.Pages.Where(n => used.GetValueOrDefault(n) > 1).ToList();
+                var warn = (again?.Warnings ?? d.Warnings).Concat(dupPages.Count > 0 ? new[] { $"Page {string.Join(", ", dupPages)} is also in another bill - check which bill it belongs to." } : Array.Empty<string>())
+                    .Concat(d.Warnings.Where(w => w.StartsWith("Page ") && w.Contains("not placed"))).Distinct().ToList();
+                outp[k] = again is null ? d with { Warnings = d.Warnings.Append("Could not read this bill again on its own - check the amounts.").ToList() }
+                    : again with { Pages = d.Pages, SupportsDoc = d.SupportsDoc, Supporting = again.Supporting || d.Supporting, Warnings = warn };
+            }
+            finally { gate.Release(); }
+        }));
+        return outp.OfType<SplitDoc>().ToList();
+    }
+
+    /// <summary>One document of the scan read from its own pages only.</summary>
+    private async Task<SplitDoc?> ReadOneSplitDocAsync(List<(byte[] Data, string Mime)> imgs, List<int> pageNos, int total, IReadOnlyList<string> knownPlates, CancellationToken ct)
+    {
+        var prompt = $"""
+            These {imgs.Count} picture(s) are ONE document (page {string.Join(", ", pageNos)} of a scan of {total} pages) about Tarahum Charity
+            Foundation's vehicles (UAE): a bill, invoice, estimate, receipt, RTA paper, insurance paper, test certificate or vehicle licence.
+            Read ONLY what is on these pictures. Return docs with exactly ONE entry:
+            - pages: {string.Join(", ", pageNos)}
+            - plates: every vehicle plate the cost is for, as written (several when one bill is for several vehicles; empty when no
+              plate is written). Tarahum's plates include: {string.Join(", ", knownPlates.Take(80))}. A fine paid for ANOTHER plate than the
+              traffic file: plates = the fined plate, and say so in warnings.
+            - date (YYYY-MM-DD, UAE dates are day/month/year), supplier, invoiceNo, odometerKm (only if written), kind, title, notes, expiryDate
+            - totalAed: the amount actually charged INCLUDING VAT (after any discount; a credit note or part payment does not change the
+              invoice total). lines: each item with amountAed INCLUDING VAT, category and kind (oil change = Service, car wash = CarWash,
+              tyres/alignment/balancing = Tyres, brakes/clutch/battery/body/parts = Repair, RTA renewal or test = Registration, fine = Fine,
+              insurance = Insurance). The lines must add up to totalAed.
+            - isEstimate: estimate / quotation / proforma / "Yet to be approved". supporting: true when this paper has no cost of its own
+              (insurance schedule, test certificate, vehicle licence/mulkiya, card slip) - then totalAed null; supportsDoc null.
+            - warnings: what a person must check (no plate, another plate, unclear amount, no date). Empty when clear.
+            Do not guess numbers. Return only the JSON.
+            """;
+        var json = await AskAsync(prompt, SplitSchema, webSearch: false, ct, imgs.ToArray(), imgs.Select(x => Image(x.Data, x.Mime)).ToArray());
+        if (json is not JsonElement j || !j.TryGetProperty("docs", out var docs) || docs.ValueKind != JsonValueKind.Array) return null;
+        return docs.EnumerateArray().Select(d => ParseSplitDoc(d, total, pageNos)).OfType<SplitDoc>().FirstOrDefault();
+    }
+
+    private static SplitDoc? ParseSplitDoc(JsonElement d, int pageCount, List<int>? forcePages = null)
+    {
+        List<string> A(string n) => d.TryGetProperty(n, out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.ToString()).Where(x => x.Length > 0).ToList() : new();
+        var pg = forcePages ?? (d.TryGetProperty("pages", out var pa) && pa.ValueKind == JsonValueKind.Array ? pa.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).Where(x => x >= 1 && x <= pageCount).Distinct().ToList() : new());
+        if (pg.Count == 0) return null;
+        var lines = d.TryGetProperty("lines", out var la) && la.ValueKind == JsonValueKind.Array
+            ? la.EnumerateArray().Select(x => new BillLine(Str(x, "description") ?? "", (Str(x, "category") ?? "other") + "|" + (Str(x, "kind") ?? ""), Dec(x, "amountAed"))).ToList() : new List<BillLine>();
+        var bill = new BillRead(A("plates").FirstOrDefault(), Str(d, "chassisNo"), Str(d, "date"), Str(d, "supplier"), Str(d, "invoiceNo"),
+            d.TryGetProperty("odometerKm", out var o) && o.ValueKind == JsonValueKind.Number ? o.GetDouble() : null, Dec(d, "totalAed"),
+            Str(d, "kind"), Str(d, "title"), Str(d, "notes"), Str(d, "expiryDate"), lines,
+            d.TryGetProperty("oilChange", out var oc) && oc.ValueKind == JsonValueKind.True || lines.Any(l => l.Category.StartsWith("oil")),
+            d.TryGetProperty("nextServiceKm", out var nk) && nk.ValueKind == JsonValueKind.Number ? nk.GetDouble() : null, Str(d, "nextServiceDate"));
+        return new SplitDoc(pg, bill, d.TryGetProperty("isEstimate", out var ie) && ie.ValueKind == JsonValueKind.True,
+            d.TryGetProperty("supporting", out var su) && su.ValueKind == JsonValueKind.True,
+            d.TryGetProperty("supportsDoc", out var sd) && sd.ValueKind == JsonValueKind.Number ? sd.GetInt32() : null, A("plates"), A("warnings"));
     }
 
     /// <summary>Reads a vehicle bill, invoice, quotation or maintenance report (photo, PDF, or the text of a Word/Excel file).</summary>

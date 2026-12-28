@@ -203,7 +203,7 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
         var list = new List<(DateOnly Date, object Row)>();
         foreach (var r in await db.FleetVehicleRecords.AsNoTracking().Where(r => r.VehicleId == v.Id).ToListAsync(ct))
             list.Add((r.Date, new { type = "record", r.Id, date = r.Date.ToString("yyyy-MM-dd"), kind = r.Kind.ToString(), r.Title, r.Details, r.Workshop, r.CostAed,
-                r.OdometerKm, expiryDate = r.ExpiryDate?.ToString("yyyy-MM-dd"), r.ReferenceNo, hasDocument = r.DocumentPath != null, r.DocumentName, r.Confirmed }));
+                r.OdometerKm, expiryDate = r.ExpiryDate?.ToString("yyyy-MM-dd"), r.ReferenceNo, hasDocument = r.DocumentPath != null, r.DocumentName, r.Confirmed, r.EstimateAed, r.Supporting, r.SharePct, warnings = r.Warnings }));
         var days = await db.FleetDays.AsNoTracking().Where(d => d.VehicleId == v.Id && d.Status == FleetDayStatus.Completed)
             .Select(d => new { d.StartUtc, d.EndUtc, d.Litres, d.FuelCostAed, d.GpsKm, d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm }).ToListAsync(ct);
         var fills = await db.FleetFuelFills.AsNoTracking().Where(f => f.VehicleId == v.Id).Select(f => new { f.Utc, f.Litres, f.AmountAed }).ToListAsync(ct);

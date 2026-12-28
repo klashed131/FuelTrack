@@ -1498,14 +1498,29 @@ async function pageFleetVehicle(el, id) {
       <div class="card"><h2>Documents and records</h2>
         <p class="muted small">Upload registration cards, insurance policies, workshop invoices or permits, new or old. ${r.aiReady ? 'The AI reads the dates, amounts and numbers, and you confirm them before they are saved.' : 'The AI service is not set up yet, so you fill in the details yourself (Settings → AI services).'}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="doc">Upload document</button><input type="file" id="docf" accept=".pdf,.jpg,.jpeg,.png,.webp" hidden><button id="addRec">+ Add record</button></div></div></div>
-    <div class="card"><h2>Timeline</h2><div class="table-wrap"><table><thead><tr><th>Date</th><th>What</th><th>Details</th><th class="num">km</th><th class="num">AED</th><th></th></tr></thead><tbody>
-      ${r.timeline.map((x) => x.type === 'record' ? `<tr class="${x.confirmed ? '' : 'warnrow'}"><td>${esc(x.date)}</td><td><b>${esc(x.kind)}</b>: ${esc(x.title)}${x.confirmed ? '' : ' <span class="chip warn">To confirm</span>'}</td>
-          <td class="small">${esc(x.details || '')}${x.expiryDate ? ` · until ${esc(x.expiryDate)}` : ''}${x.workshop ? ' · ' + esc(x.workshop) : ''}${x.referenceNo ? ' · ' + esc(x.referenceNo) : ''}</td>
-          <td class="num">${x.odometerKm != null ? n0(x.odometerKm) : ''}</td><td class="num">${x.costAed != null ? aed(x.costAed) : ''}</td>
-          <td>${x.hasDocument ? `<a href="#" data-doc="${x.id}">Document</a> ` : ''}<button class="ghost small" data-rec="${x.id}">Edit</button></td></tr>`
-        : x.type === 'fuel' ? `<tr><td>${esc(monthLabel(x.date))}</td><td>Fuel</td><td class="small">${x.days} working days · ${n0(x.km)} km · ${n1(x.litres)} L${x.fromStatement ? ' (ENOC VIP statement)' : ' (estimate)'}</td><td></td><td class="num">${aed(x.costAed)}</td><td></td></tr>`
-        : `<tr><td>${esc(x.date)}</td><td>Acquired by Tarahum</td><td></td><td></td><td class="num">${x.purchasePriceAed != null ? aed(x.purchasePriceAed) : ''}</td><td></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Nothing yet. Upload the vehicle\'s documents to build its history.</td></tr>'}</tbody></table></div></div>`;
+    <div class="card"><div class="row" style="align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Timeline</h2><span class="spacer"></span><span class="small muted" id="tlN"></span><button class="sm danger" id="tlDel" disabled>🗑 ${tr('Delete selected')}</button></div>
+      <div class="table-wrap"><table><thead><tr><th style="width:30px"><input type="checkbox" id="tlAll" title="${esc(tr('Select all'))}" aria-label="${esc(tr('Select all'))}" style="width:auto"></th><th>Date</th><th>What</th><th>Details</th><th class="num">km</th><th class="num">AED</th><th></th></tr></thead><tbody>
+      ${r.timeline.map((x) => x.type === 'record' ? `<tr class="${x.confirmed ? '' : 'warnrow'}"><td><input type="checkbox" data-sel="${x.id}" style="width:auto"></td><td>${esc(x.date)}</td><td><b>${esc(x.kind)}</b>: ${esc(x.title)}${x.confirmed ? '' : ' <span class="chip warn">To confirm</span>'}${x.estimateAed != null && x.costAed == null ? ` <span class="chip warn">${tr('Estimate')}</span>` : ''}${x.supporting ? ` <span class="chip">${tr('Supporting')}</span>` : ''}${x.warnings ? ` <span class="chip bad" title="${esc(x.warnings)}">⚠</span>` : ''}</td>
+          <td class="small">${esc(x.details || '')}${x.expiryDate ? ` · until ${esc(x.expiryDate)}` : ''}${x.workshop ? ' · ' + esc(x.workshop) : ''}${x.referenceNo ? ' · ' + esc(x.referenceNo) : ''}${x.sharePct ? ` · ${x.sharePct}% ${tr('share')}` : ''}</td>
+          <td class="num">${x.odometerKm != null ? n0(x.odometerKm) : ''}</td><td class="num">${x.costAed != null ? aed(x.costAed) : x.estimateAed != null ? `<span class="muted" title="${esc(tr('Estimate – not counted yet'))}">(${aed(x.estimateAed)})</span>` : ''}</td>
+          <td style="white-space:nowrap"><a href="#" data-rdet="${x.id}">${tr('Details')}</a> ${x.hasDocument ? `· <a href="#" data-doc="${x.id}">Document</a> ` : ''}<button class="ghost small" data-rec="${x.id}">Edit</button></td></tr>`
+        : x.type === 'fuel' ? `<tr><td></td><td>${esc(monthLabel(x.date))}</td><td>Fuel</td><td class="small">${x.days} working days · ${n0(x.km)} km · ${n1(x.litres)} L${x.fromStatement ? ' (ENOC VIP statement)' : ' (estimate)'}</td><td></td><td class="num">${aed(x.costAed)}</td><td></td></tr>`
+        : `<tr><td></td><td>${esc(x.date)}</td><td>Acquired by Tarahum</td><td></td><td></td><td class="num">${x.purchasePriceAed != null ? aed(x.purchasePriceAed) : ''}</td><td></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Nothing yet. Upload the vehicle\'s documents to build its history.</td></tr>'}</tbody></table></div></div>`;
   const recById = Object.fromEntries(r.timeline.filter((x) => x.type === 'record').map((x) => [x.id, x]));
+  // v0.17.36 (asked 28 Dec 2026): select records (or all) and delete them together; the bill details window from the timeline
+  const selBoxes = () => $$('[data-sel]', el);
+  const selUpd = () => { const n = selBoxes().filter((c) => c.checked).length; $('#tlDel').disabled = !n; $('#tlN').textContent = n ? `${n} ${tr('selected')}` : ''; };
+  $('#tlAll').onchange = (e) => { selBoxes().forEach((c) => (c.checked = e.target.checked)); selUpd(); };
+  selBoxes().forEach((c) => c.onchange = selUpd);
+  $('#tlDel').onclick = () => {
+    const ids = selBoxes().filter((c) => c.checked).map((c) => c.dataset.sel);
+    modal(tr('Delete records'), `<p>${ids.length} ${tr('record(s) will be deleted from this vehicle. A copy is kept and the delete is in the audit log; the document files stay on the server.')}</p>${field(tr('Type DELETE to confirm'), '<input name="confirm" autocomplete="off">', 'full')}`,
+      [{ label: tr('Cancel') }, { label: tr('Delete'), cls: 'danger', onClick: async (m, close) => {
+        const x = await api('/api/fleet/records/delete', { method: 'POST', body: { ids, confirm: readForm(m).confirm } }); close(); toast(`${x.deleted} ${tr('deleted')}`, 'ok'); route();
+      } }]);
+  };
+  let careVehs = null;
+  $$('[data-rdet]', el).forEach((a) => a.onclick = async (e) => { e.preventDefault(); careVehs ||= (await api('/api/care/vehicles')).vehicles; billDetails(a.dataset.rdet, careVehs, () => route()); });
   $('#saveReg').onclick = async () => { try { const f = readForm($('#reg')); f.oilEdited = (f.oilNextKm ?? null) !== (v.oilNextKm ?? null); await api(`/api/fleet/vehicles/${id}/register`, { method: 'PUT', body: f }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); } };
   const vrep = (lang) => docView({ title: tr('Vehicle report'), langs: true, lang,
     view: (l) => ({ url: `/api/fleet/vehicles/${id}/report?lang=${l}` }),

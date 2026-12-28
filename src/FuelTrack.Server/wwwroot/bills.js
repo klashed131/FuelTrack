@@ -33,7 +33,11 @@ async function billSplitFlow(file, out, vehicles, done, defaultVehicleId = null)
     const vp = pg.getViewport({ scale });
     const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
     await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.82));
+    // v0.17.36: each picture carries its page number, so Tarahum AI never mixes up pages
+    const band = Math.round(c.width * 0.045), st = document.createElement('canvas'); st.width = c.width; st.height = c.height + band;
+    const sx = st.getContext('2d'); sx.fillStyle = '#0f172a'; sx.fillRect(0, 0, st.width, band); sx.fillStyle = '#fff'; sx.font = `bold ${Math.round(band * 0.62)}px sans-serif`; sx.textBaseline = 'middle';
+    sx.fillText(`PAGE ${i} OF ${pdf.numPages}`, band * 0.4, band / 2); sx.drawImage(c, 0, band);
+    const blob = await new Promise((r) => st.toBlob(r, 'image/jpeg', 0.82));
     const t = document.createElement('canvas'); t.width = 180; t.height = Math.round(180 * vp.height / vp.width); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
     pages.push({ blob, thumb: t.toDataURL('image/jpeg', 0.7), big: URL.createObjectURL(blob) });
   }
@@ -60,20 +64,20 @@ async function billSplitFlow(file, out, vehicles, done, defaultVehicleId = null)
             <label>${tr('Date')}<input type="date" data-k="date" value="${d.date || ''}"></label>
             <label>${tr('Supplier')}<input data-k="supplier" value="${esc(d.supplier || '')}"></label>
             <label>${tr('Invoice no.')}<input data-k="invoiceNo" data-nomic value="${esc(d.invoiceNo || '')}"></label>
-            <label>${tr('Km')}<input type="number" data-k="odometerKm" value="${d.odometerKm ?? ''}"></label>
             <label style="grid-column:1/-1">${tr('Title')}<input data-k="title" value="${esc(d.title || '')}"></label></div>
           <div class="bs-sub"><b>${tr('Vehicle(s)')}</b>${d.vehicles.map((v, k) => `<div class="row" style="gap:6px;align-items:center"><select data-v="${k}">${vOpt(v.vehicleId)}</select>${v.asked && !v.vehicleId ? `<small class="muted">${tr('on the bill')}: ${esc(v.asked)}</small>` : ''}${d.vehicles.length > 1 ? `<input type="number" step="0.01" data-vs="${k}" value="${v.share}" style="width:80px"> %` : ''}${d.vehicles.length > 1 ? `<button class="link" data-vrm="${k}">×</button>` : ''}</div>`).join('')}
             <button class="sm ghost" data-vadd>+ ${tr('Split with another vehicle')}</button></div>
-          <div class="bs-sub"><b>${tr('Cost by kind (AED, with VAT)')}</b>${d.parts.map((p, k) => `<div class="row" style="gap:6px;align-items:center"><select data-pk="${k}">${BILL_KINDS.map((x) => `<option value="${x}" ${x === p.kind ? 'selected' : ''}>${esc(tr(KIND_LABEL?.[x] || x))}</option>`).join('')}</select><input type="number" step="0.01" data-pa="${k}" value="${p.amountAed ?? ''}" style="width:120px">${d.parts.length > 1 ? `<button class="link" data-prm="${k}">×</button>` : ''}</div>`).join('')}
+          ${d.supporting ? `<div class="bs-sub"><span class="small muted">${tr('Supporting paper: no cost of its own')}${d.supportsDoc != null ? ` – ${tr('the cost is on bill')} #${d.supportsDoc + 1}` : ''}.</span>
+            <label class="small"><input type="checkbox" data-k="supporting" checked style="width:auto"> ${tr('Supporting paper (no own cost)')}</label></div>` : `<div class="bs-sub"><b>${tr('Cost by kind (AED, with VAT)')}</b>${d.parts.map((p, k) => `<div class="row" style="gap:6px;align-items:center"><select data-pk="${k}">${BILL_KINDS.map((x) => `<option value="${x}" ${x === p.kind ? 'selected' : ''}>${esc(tr(KIND_LABEL?.[x] || x))}</option>`).join('')}</select><input type="number" step="0.01" data-pa="${k}" value="${p.amountAed ?? ''}" style="width:120px">${d.parts.length > 1 ? `<button class="link" data-prm="${k}">×</button>` : ''}</div>`).join('')}
             <button class="sm ghost" data-padd>+ ${tr('Another kind')}</button>
             ${d.lines.length ? `<details class="small"><summary>${d.lines.length} ${tr('lines on the bill')}</summary><ul>${d.lines.map((l) => `<li>${esc(l.description)} – <b>${l.amountAed ?? ''}</b> <span class="muted">${esc(tr(KIND_LABEL?.[l.kind] || l.kind))}</span></li>`).join('')}</ul></details>` : ''}
             <div class="row" style="gap:14px;margin-top:6px"><label class="small"><input type="checkbox" data-k="isEstimate" ${d.isEstimate ? 'checked' : ''} style="width:auto"> ${tr('Estimate (not counted until approved)')}</label>
-              <label class="small"><input type="checkbox" data-k="supporting" ${d.supporting ? 'checked' : ''} style="width:auto"> ${tr('Supporting paper (no own cost)')}</label></div></div>
+              <label class="small"><input type="checkbox" data-k="supporting" ${d.supporting ? 'checked' : ''} style="width:auto"> ${tr('Supporting paper (no own cost)')}</label></div></div>`}
         </div></div>`).join('')}
       <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="primary" id="bsSave2">${tr('Save all')}</button></div>`;
     $$('.bs-card', out).forEach((card) => {
       const d = docs[+card.dataset.i];
-      $$('[data-k]', card).forEach((inp) => inp.onchange = () => { const k = inp.dataset.k; d[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? (inp.value === '' ? null : +inp.value) : inp.value; if (k === 'skip') card.classList.toggle('skip', d.skip); });
+      $$('[data-k]', card).forEach((inp) => inp.onchange = () => { const k = inp.dataset.k; d[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? (inp.value === '' ? null : +inp.value) : inp.value; if (k === 'skip') card.classList.toggle('skip', d.skip); if (k === 'supporting') { if (!d.supporting && !d.parts.length) d.parts = [{ kind: d.kind, amountAed: d.totalAed || 0 }]; draw(); } });
       $$('[data-v]', card).forEach((s) => s.onchange = () => { d.vehicles[+s.dataset.v].vehicleId = s.value; });
       $$('[data-vs]', card).forEach((s) => s.onchange = () => { d.vehicles[+s.dataset.vs].share = +s.value || 0; });
       $$('[data-vrm]', card).forEach((b) => b.onclick = () => { d.vehicles.splice(+b.dataset.vrm, 1); const e = Math.round(10000 / d.vehicles.length) / 100; d.vehicles.forEach((v) => (v.share = e)); draw(); });
@@ -81,7 +85,7 @@ async function billSplitFlow(file, out, vehicles, done, defaultVehicleId = null)
       $$('[data-pk]', card).forEach((s) => s.onchange = () => { d.parts[+s.dataset.pk].kind = s.value; });
       $$('[data-pa]', card).forEach((s) => s.onchange = () => { d.parts[+s.dataset.pa].amountAed = +s.value || 0; });
       $$('[data-prm]', card).forEach((b) => b.onclick = () => { d.parts.splice(+b.dataset.prm, 1); draw(); });
-      $('[data-padd]', card).onclick = () => { d.parts.push({ kind: 'Other', amountAed: 0 }); draw(); };
+      if ($('[data-padd]', card)) $('[data-padd]', card).onclick = () => { d.parts.push({ kind: 'Other', amountAed: 0 }); draw(); };
       $$('[data-big]', card).forEach((im) => im.onclick = () => modal(`${tr('Page')} ${im.dataset.big}`, `<img src="${pages[+im.dataset.big - 1].big}" style="width:100%;border-radius:8px" alt="">`, [{ label: tr('Close') }], { wide: true }));
     });
     const save = (e) => runBusy(e.currentTarget, async () => {
@@ -94,7 +98,7 @@ async function billSplitFlow(file, out, vehicles, done, defaultVehicleId = null)
         form.append('doc' + d.index, new Blob([await one.save()], { type: 'application/pdf' }), `bill-${d.index + 1}.pdf`);
       }
       const json = keep.map((d) => ({ index: d.index, vehicles: d.vehicles.filter((v) => v.vehicleId).map((v) => ({ vehicleId: v.vehicleId, sharePct: v.share || 0 })),
-        parts: d.parts.map((p) => ({ kind: p.kind, amountAed: p.amountAed || 0 })), date: d.date || null, supplier: d.supplier || null, invoiceNo: d.invoiceNo || null, odometerKm: d.odometerKm ?? null,
+        parts: d.supporting ? [{ kind: d.kind, amountAed: 0 }] : d.parts.map((p) => ({ kind: p.kind, amountAed: p.amountAed || 0 })), date: d.date || null, supplier: d.supplier || null, invoiceNo: d.invoiceNo || null, odometerKm: d.odometerKm ?? null,
         title: d.title || 'Bill', notes: d.notes || null, expiryDate: d.expiryDate || null, isEstimate: !!d.isEstimate, supporting: !!d.supporting, supportsDoc: d.supportsDoc ?? null,
         checks: d.checks, lines: d.lines.map((l) => ({ description: l.description, category: l.category, kind: l.kind, amountAed: l.amountAed })),
         oilChange: !!d.oilChange, nextServiceKm: d.nextServiceKm ?? null, nextServiceDate: d.nextServiceDate || null, confirm: true }));

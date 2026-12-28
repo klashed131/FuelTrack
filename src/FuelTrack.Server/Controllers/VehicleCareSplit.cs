@@ -46,6 +46,10 @@ public partial class VehicleCareController
             else if (date > today) checks.Add("The date is in the future - check it.");
             else if (date < today.AddYears(-3)) checks.Add("The date is more than 3 years ago - check it.");
             if (dup) checks.Add($"Invoice {b.InvoiceNo} from {b.Supplier} is already saved.");
+            // the same bill twice in this scan (e.g. two copies of a battery bill, one without the plate)
+            var twin = docs.Take(i).Select((x, k) => (x, k)).FirstOrDefault(t => !t.x.Supporting && t.x.Bill.TotalAed != null && t.x.Bill.TotalAed == b.TotalAed && t.x.Bill.Date == b.Date
+                && string.Equals(t.x.Bill.Supplier, b.Supplier, StringComparison.OrdinalIgnoreCase));
+            if (!d.Supporting && twin.x is not null) checks.Add($"Same supplier, date and amount as #{twin.k + 1} - a second copy or a second item? Tick 'Do not save' if it is a copy.");
             var status = dup ? "duplicate" : vehicles.Count == 0 ? "noPlate" : vehicles.Any(x => x.v is null) ? "otherPlate" : checks.Count > 0 ? "check" : "ok";
             // lines by kind (VAT included); when they do not add up to the total, they are scaled to it
             var lines = b.Lines.Select(l => { var parts = l.Category.Split('|'); return new { description = l.Description, category = parts[0], kind = parts.Length > 1 && parts[1].Length > 0 ? parts[1] : b.Kind ?? "Other", amountAed = l.AmountAed }; }).ToList();
@@ -53,6 +57,8 @@ public partial class VehicleCareController
             var total = b.TotalAed ?? (sum > 0 ? sum : null);
             var byKind = lines.Where(l => l.amountAed != null).GroupBy(l => l.kind).Select(g => new { kind = g.Key, amountAed = sum > 0 && total is decimal t ? Math.Round(g.Sum(l => l.amountAed!.Value) * t / sum, 2) : g.Sum(l => l.amountAed!.Value) }).ToList();
             if (byKind.Count == 0 && total is decimal tt) byKind.Add(new { kind = b.Kind ?? "Other", amountAed = tt });
+            if (d.Supporting) byKind.Clear();   // no cost of its own (counted on the bill it goes with)
+            if (!d.Supporting && !d.IsEstimate && total is null) checks.Add("No amount found - type the amount, or tick 'Supporting paper' if it has no cost.");
             outp.Add(new
             {
                 index = i, pages = d.Pages, status, checks, isEstimate = d.IsEstimate, supporting = d.Supporting, supportsDoc = d.SupportsDoc,
