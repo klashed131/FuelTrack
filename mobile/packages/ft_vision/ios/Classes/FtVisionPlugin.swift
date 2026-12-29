@@ -112,6 +112,7 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       vc.titleText = args["title"] as? String ?? "Odometer"
       vc.arabic = (args["lang"] as? String) == "ar"
       vc.style = args["style"] as? String ?? ""
+      vc.aiMode = args["ai"] as? Bool ?? false
       vc.completion = { res in result(res) }
       vc.modalPresentationStyle = .fullScreen
       AVCaptureDevice.requestAccess(for: .video) { granted in
@@ -596,6 +597,8 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   var titleText = "Odometer"
   var arabic = false
   var style = ""                                // DigitalSegment | DigitalTft | Mechanical
+  /// v0.17.40: one tap - the driver points and taps; the full photo goes to Tarahum AI, which finds and reads the ODO
+  var aiMode = false
   var completion: (([String: Any]?) -> Void)?
   private func L(_ en: String, _ ar: String) -> String { arabic ? ar : en }
 
@@ -651,6 +654,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   private var result: [String: Any]?
   private var seenTexts: [String] = []
   private var finished = false
+  private var didFinishQ = false                // queue copy of didFinish (for the status text)
   private var emptyFrames = 0                   // frames where Vision found no text at all in the box
   private var useCropPath = false               // backup reading method (copy + enlarge the box)
   private var missStreak = 0
@@ -919,6 +923,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     }
     DispatchQueue.main.async {
       self.seeingLabel.text = seeing.isEmpty ? " " : self.L("Seeing: ", "المقروء: ") + seeing
+      if self.aiMode { return }
       if let v = v, self.current != v {
         self.current = v
         self.showValue(v, plausible: true)
@@ -927,7 +932,9 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     }
   }
 
-  private func status(_ text: String, important: Bool = false) {
+  private func status(_ text0: String, important: Bool = false) {
+    var text = text0
+    if aiMode && !didFinishQ { text = tripFrames >= 6 ? text0 : L("Point at the odometer and tap the button", "وجّه الكاميرا إلى العداد واضغط الزر") }
     let now = Date()
     guard text != statusText, important || now.timeIntervalSince(statusAt) > 2 else { return }
     statusText = text
@@ -950,6 +957,15 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   }
 
   private func buildScreen() {
+    defer {
+      if aiMode {
+        useButton.isHidden = true
+        seeingLabel.isHidden = true
+        valueLabel.text = L("Tap to take the photo", "اضغط للتصوير")
+        valueLabel.font = .systemFont(ofSize: 22, weight: .bold)
+        valueLabel.textColor = UIColor(white: 1, alpha: 0.85)
+      }
+    }
     dim.fillRule = .evenOdd
     dim.fillColor = UIColor(white: 0, alpha: 0.55).cgColor
     view.layer.addSublayer(dim)
@@ -1148,13 +1164,14 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     UINotificationFeedbackGenerator().notificationOccurred(.success)
     corners.strokeColor = green.cgColor
     statusLabel.text = manual ? L("Got it", "تم") : L("Taking the photo – hold still", "جارٍ التصوير – ثبّت الهاتف")
+    queue.async { self.didFinishQ = true }
     useButton.isEnabled = false
     shutter.isEnabled = false
     // v0.17.39: the screen stays open until the real photo is taken, so the phone is not lowered while it is shooting
     let started = Date()
     func shoot() {
       // wait (up to 0.8 s) for the hand to be still, then take a full-resolution photo
-      if self.shake > self.stillEnough && Date().timeIntervalSince(started) < 0.8 {
+      if !self.aiMode && self.shake > self.stillEnough && Date().timeIntervalSince(started) < 0.8 {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { shoot() }; return
       }
       guard !manual || readPhoto, self.photoOut.connection(with: .video) != nil else {
@@ -1245,6 +1262,13 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     if let c0 = cg { let tight = OdoParse.tighten(c0, value: finalValue); path = FtVisionPlugin.savePhoto(UIImage(cgImage: OdoParse.enhance(tight)), prefix: "odometer") }
     var res: [String: Any] = ["texts": seenTexts + photoTexts, "steady": steady, "miles": milesSeen, "manual": manual]
     if let p = path { res["path"] = p }
+    // v0.17.40: the whole photo too, for Tarahum AI to find and read the ODO (the app crops it and deletes this one)
+    if aiMode, let f = full {
+      var img = f
+      let side = max(f.extent.width, f.extent.height)
+      if side > 2400 { let k = 2400 / side; img = f.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+      if let cgf = OdoParse.ci.createCGImage(img, from: img.extent) { res["full"] = FtVisionPlugin.savePhoto(UIImage(cgImage: cgf), prefix: "odofull") }
+    }
     if let v = finalValue { res["value"] = String(v) }
     session.stopRunning()
     motion.stopGyroUpdates()

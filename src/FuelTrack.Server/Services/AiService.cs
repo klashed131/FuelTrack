@@ -1307,7 +1307,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     }
 
     // ================================================================== v0.13: Tarahum AI checks of photos
-    public record OdometerRead(double? Km, string Status, string? Note, bool? ShowsOdometer = null);
+    public record OdometerRead(double? Km, string Status, string? Note, bool? ShowsOdometer = null, double[]? Box = null, double? Guess = null);
 
     /// <summary>Reads the odometer (total distance) from a dashboard photo. Status: Read | Unreadable | Suspicious.
     /// The saved value is NOT given to the AI, so it reads the photo without being led.</summary>
@@ -1316,7 +1316,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         var schema = Schema("""
             {"type":"object","required":["odometerKm","readable","realDashboard","showsOdometer","note"],"properties":{
               "odometerKm":{"type":["number","null"]},"readable":{"type":"boolean"},"realDashboard":{"type":"boolean"},"showsOdometer":{"type":"boolean"},
-              "unit":{"type":["string","null"]},"note":{"type":"string"}}}
+              "unit":{"type":["string","null"]},"note":{"type":"string"},
+              "odoBox":{"type":"array","items":{"type":"number"}}}}
             """);
         var json = await AskAsync($"""
             This is a photo of a vehicle's instrument cluster, taken by a driver to record the ODOMETER (total distance driven).
@@ -1330,6 +1331,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             showsOdometer: false when there is no vehicle instrument cluster / odometer in the photo at all (e.g. clothes, a seat,
             the floor, a wall, a hand) - true when an instrument cluster is visible, even if it is blurry or hard to read.
             unit: "km" or "mi" if shown. note: one short English line (what you read, or why not).
+            odoBox: where the ODOMETER NUMBER itself is in the photo, as [ymin, xmin, ymax, xmax] on a 0-1000 scale
+            (tight around the odometer digits and their "km"/ODO label only - not the trip meter, not the whole display). Empty array if not visible.
+            If you are not fully sure of every digit, still put your best reading in odometerKm and set readable false.
             """, schema, false, ct, [(jpeg, "image/jpeg")]);
         if (json is not JsonElement j) return null;
         var real = !(j.TryGetProperty("realDashboard", out var rd) && rd.ValueKind == JsonValueKind.False);
@@ -1338,7 +1342,13 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         if (Str(j, "unit") == "mi" && km is double mi) km = Math.Round(mi * 1.609344);
         // v0.13.7: a reading is kept even when the photo looks suspicious (the office still gets the warning)
         bool? shows = j.TryGetProperty("showsOdometer", out var so) && so.ValueKind is JsonValueKind.True or JsonValueKind.False ? so.GetBoolean() : null;
-        return new OdometerRead(readable ? km : null, !real ? "Suspicious" : shows == false ? "NoOdometer" : readable && km is not null ? "Read" : "Unreadable", Str(j, "note"), shows);
+        double[]? box = null;
+        if (j.TryGetProperty("odoBox", out var ob) && ob.ValueKind == JsonValueKind.Array && ob.GetArrayLength() == 4)
+        {
+            var b = ob.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetDouble() / 1000.0 : -1).ToArray();
+            if (b.All(x => x >= 0 && x <= 1.0001) && b[2] > b[0] && b[3] > b[1]) box = b;   // ymin, xmin, ymax, xmax (0..1)
+        }
+        return new OdometerRead(readable ? km : null, !real ? "Suspicious" : shows == false ? "NoOdometer" : readable && km is not null ? "Read" : "Unreadable", Str(j, "note"), shows, box, km);
     }
 
     public record ReceiptRead(bool IsFuelReceipt, string? Station, string? ReceiptNo, string? DateTime, string? Grade, double? Litres,

@@ -8,6 +8,12 @@ import '../i18n.dart';
 import '../api.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'theme.dart';
+import 'dart:io';
+import 'dart:isolate';
+import 'package:image/image.dart' as img;
+
+/// v0.17.40: photos whose number Tarahum AI already read (no second AI check after Confirm)
+final Set<String> _aiRead = {};
 
 /// Odometer reading: live scanner (auto focus/macro, reads continuously, captures by itself) with a one-tap confirm.
 /// The iPhone scanner works on every supported iPhone; Android uses the photo camera.
@@ -18,6 +24,7 @@ Future<OdometerCapture?> captureOdometer(BuildContext context,
     final cap = await _scanOdometer(context, title: title, vehicle: vehicle, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast);
     if (cap == null || !context.mounted) return cap;
     if (cap.photoPath == null) return cap;   // typed without a picture: nothing for Tarahum AI to check
+    if (_aiRead.remove(cap.photoPath)) { if (await _sane(context, cap, lastKm, gpsKmSinceLast)) return cap; if (!context.mounted) return null; continue; }
     final checked = await _aiCheck(context, cap, (vehicle['odometerDigitCount'] as num?)?.toInt());
     if (!context.mounted) return null;
     if (checked == null) continue;   // retake
@@ -111,7 +118,7 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
     OdometerScan? scan;
     try {
       scan = await FtVision.scanOdometer(
-        title: tr(title), minDigits: (digits - 2).clamp(3, 7).toInt(), maxDigits: (digits + 1).clamp(4, 8).toInt(), lastKm: lastKm, expectedKm: expected, lang: AppLang.code.value, style: style);
+        title: tr(title), minDigits: (digits - 2).clamp(3, 7).toInt(), maxDigits: (digits + 1).clamp(4, 8).toInt(), lastKm: lastKm, expectedKm: expected, lang: AppLang.code.value, style: style, ai: true);
     } catch (e) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e is PlatformException ? (e.message ?? '$e') : '$e')));
       return null;
@@ -119,11 +126,20 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
     if (scan == null || !context.mounted) return null;
     final sc = scan;
     if (sc.manual) {
+      if (sc.fullPath != null) _del(sc.fullPath!);
       // v0.13.27: "Type it" opens the number to type right away (with the photo the camera saw, when there is one)
       final got = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) => ConfirmReadingPage(photo: sc.photoPath,
           result: OdometerResult(null, OcrConfidence.none, expected, 'Type the odometer reading.'), texts: const [], box: const Rect.fromLTWH(0, 0, 1, 1), typed: true)));
       if (got != null || !context.mounted) return got;
       continue;   // back to the camera
+    }
+    // v0.17.40: one tap - Tarahum AI finds the ODO in the whole photo, reads it, and the photo is cropped to it
+    if (sc.fullPath != null) {
+      final got = await _aiOneTap(context, sc, expected, digits);
+      if (got == 'cancel' || !context.mounted) return null;
+      if (got is OdometerCapture) return got;
+      if (got == 'retake') continue;
+      // got == null: AI not reachable - carry on with the phone's own reading below
     }
     if (sc.photoPath != null) {
       final texts = sc.texts.map((t) => VisionText(t, sc.steady ? 0.95 : 0.8, 0, 0)).toList();
@@ -150,4 +166,85 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
   if (!context.mounted) return null;
   return Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) => CameraPage(
       mode: CameraMode.odometer, title: title, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style)));
+}
+
+
+/// v0.17.40: Tarahum AI reads the whole photo, picks the ODO (not trip, speed or clock), and the saved photo is cropped to it.
+/// Returns an OdometerCapture, 'retake' (→ the caller retakes by returning to the camera), 'cancel', or null (AI not reachable).
+Future<Object?> _aiOneTap(BuildContext context, OdometerScan sc, double? expected, int digits) async {
+  final full = sc.fullPath!;
+  final nav = Navigator.of(context);
+  var skipped = false;
+  showDialog(context: context, barrierDismissible: false, builder: (_) => AlertDialog(
+    content: Row(children: [
+      const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4)), const SizedBox(width: 14),
+      Expanded(child: Text(tr('Tarahum AI is reading the odometer…'))),
+    ]),
+    actions: [TextButton(onPressed: () { skipped = true; nav.pop(); }, child: Text(tr('Skip')))],
+  ));
+  Map<String, dynamic>? r;
+  try {
+    r = Map<String, dynamic>.from(await Api.multipart('/api/ai/read-odometer', {'digits': digits.toString()}, full, field: 'photo')
+        .timeout(const Duration(seconds: 25)) as Map);
+  } catch (_) {}
+  if (!skipped && context.mounted) nav.pop();
+  if (!context.mounted) return 'cancel';
+  if (skipped || r == null || r['status'] == null) { _del(full); return null; }
+  if (r['showsOdometer'] == false) {
+    await showDialog(context: context, builder: (_) => AlertDialog(
+      icon: const Icon(Icons.no_photography_outlined, color: Colors.red, size: 36),
+      title: Text(tr('No odometer in this photo')),
+      content: Text(tr('Tarahum AI cannot see the odometer in this photo. Take the photo of the odometer, so the km can be checked.')),
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: Text(tr('Retake')))],
+    ));
+    _del(full);
+    return 'retake';
+  }
+  final km = (r['km'] as num?)?.toDouble();
+  final guess = km ?? (r['guess'] as num?)?.toDouble();
+  final box = (r['box'] as List?)?.map((e) => (e as num).toDouble()).toList();
+  // crop the whole photo to the odometer number (with room around it); without a box the phone's crop is used
+  String photo = sc.photoPath ?? full;
+  if (box != null && box.length == 4) {
+    final out = await Isolate.run(() => _cropTo(full, box));
+    if (out != null) { photo = out; if (sc.photoPath != null) _del(sc.photoPath!); }
+  }
+  if (photo != full) _del(full);
+  if (!context.mounted) return 'cancel';
+  final r2 = guess == null
+      ? OdometerResult(null, OcrConfidence.none, expected, 'Tarahum AI could not read the number. Type it from the photo.')
+      : km != null
+          ? OdometerResult(guess, OcrConfidence.high, expected, 'Read by Tarahum AI. Please confirm.')
+          : OdometerResult(guess, OcrConfidence.low, expected, 'Not fully clear – check every digit against the photo.');
+  final got = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) =>
+      ConfirmReadingPage(photo: photo, result: r2, texts: const [], box: const Rect.fromLTWH(0, 0, 1, 1), typed: guess == null)));
+  if (got == null) return 'retake';
+  _aiRead.add(got.photoPath ?? '');
+  return got;
+}
+
+void _del(String p) { try { File(p).deleteSync(); } catch (_) {} }
+
+/// Crops [path] to [b] = [ymin, xmin, ymax, xmax] (0..1) with room around the number; enlarges small crops.
+String? _cropTo(String path, List<double> b) {
+  try {
+    final src = img.decodeJpg(File(path).readAsBytesSync());
+    if (src == null) return null;
+    final W = src.width.toDouble(), H = src.height.toDouble();
+    var x0 = b[1] * W, y0 = b[0] * H, x1 = b[3] * W, y1 = b[2] * H;
+    final bw = x1 - x0, bh = y1 - y0;
+    if (bw < 8 || bh < 4) return null;
+    final double px = bw * 0.25 > bh ? bw * 0.25 : bh, py = bh * 0.9;
+    x0 -= px; x1 += px; y0 -= py; y1 += py;
+    // at least 2.2 : 1, so the number has a little of the display around it
+    if ((x1 - x0) < (y1 - y0) * 2.2) { final add = ((y1 - y0) * 2.2 - (x1 - x0)) / 2; x0 -= add; x1 += add; }
+    x0 = x0.clamp(0.0, W - 1).toDouble(); y0 = y0.clamp(0.0, H - 1).toDouble(); x1 = x1.clamp(x0 + 1, W).toDouble(); y1 = y1.clamp(y0 + 1, H).toDouble();
+    var out = img.copyCrop(src, x: x0.round(), y: y0.round(), width: (x1 - x0).round(), height: (y1 - y0).round());
+    if (out.width < 1000) out = img.copyResize(out, width: 1000, interpolation: img.Interpolation.cubic);
+    final dest = path.replaceFirst('odofull-', 'odometer-');
+    File(dest == path ? '$path.odo.jpg' : dest).writeAsBytesSync(img.encodeJpg(out, quality: 90));
+    return dest == path ? '$path.odo.jpg' : dest;
+  } catch (_) {
+    return null;
+  }
 }
