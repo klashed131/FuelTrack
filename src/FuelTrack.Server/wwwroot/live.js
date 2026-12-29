@@ -5,7 +5,7 @@
   const $ = (s) => document.querySelector(s);
   const P = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
   history.replaceState(null, '', location.pathname);
-  let LANG_PICK = ''; try { LANG_PICK = localStorage.getItem('taiLiveLang') || ''; } catch { }           // the one-minute ticket is not kept in the address
+  let LANG_PICK = ''; try { localStorage.removeItem('taiLiveLang'); } catch { }   // v0.17.38: always auto           // the one-minute ticket is not kept in the address
   const AR = P.lang === 'ar';
   const T = (en, ar) => (AR ? ar : en);
   const VOICES = [
@@ -255,13 +255,6 @@
     else if (ctx && ctx.state !== 'running') ctx.resume().catch(() => { });
   });
   keepAwake();
-  // v0.17.37: the language Tarahum AI answers in (Auto = the language you speak)
-  const LANGS = [['', 'Auto', 'تلقائي'], ['en', 'English', 'English'], ['ar', 'العربية', 'العربية'], ['ur', 'اردو', 'اردو'], ['fa', 'فارسی', 'فارسی'], ['bal', 'بلوچی', 'بلوچی'], ['hi', 'हिन्दी', 'हिन्दी'], ['ps', 'پښتو', 'پښتو']];
-  function langs() {
-    const s = sheet(`<h3>${T('Answer in', 'لغة الرد')}</h3><div class="sub">${T('Auto answers in the language you speak. Changing it restarts the call.', 'تلقائي يرد بلغتك. التغيير يعيد بدء المكالمة.')}</div>
-      <div class="voices">${LANGS.map(([k, en, ar]) => `<button data-al="${k}" class="${k === LANG_PICK ? 'sel' : ''}">${P.lang === 'ar' ? ar : en}</button>`).join('')}</div>`);
-    s.querySelectorAll('[data-al]').forEach((b) => (b.onclick = () => { const k = b.dataset.al; if (k === LANG_PICK) { s.hidden = true; return; } try { localStorage.setItem('taiLiveLang', k); } catch { } host({ type: 'retry', voice: P.voice, turns }); }));
-  }
   function voices() {
     const s = sheet(`<h3>${T('Voice', 'الصوت')}</h3><div class="sub">${T('Natural voices. Changing the voice restarts the call.', 'أصوات طبيعية. تغيير الصوت يعيد بدء المكالمة.')}</div>
       <div class="voices">${VOICES.map(([n, l, g]) => `<button data-v="${n}" class="${n === P.voice ? 'sel' : ''}">${n}${n === 'Umbriel' ? ' ★' : ''}<small>${l} · ${g === 'm' ? T('male', 'رجل') : T('female', 'امرأة')}</small></button>`).join('')}</div>`);
@@ -287,8 +280,7 @@
   };
   $('#lvText').onclick = (e) => { const c = $('#lvCap'); c.classList.toggle('off'); e.currentTarget.classList.toggle('on', c.classList.contains('off')); };
   $('#lvVoice').onclick = voices;
-  $('#lvLang').onclick = langs;
-  { const l = LANGS.find((x) => x[0] === LANG_PICK); $('#lvLangT').textContent = l ? (l[0] ? l[1] : T('Auto', 'تلقائي')) : 'Auto'; }
+
   $('#lvGo').onclick = async () => { $('#lvStart').hidden = true; try { await ctx.resume(); } catch { } if (ws && ws.readyState === 1) onMsg(JSON.stringify({ ready: true })); };
   if (AR) { document.documentElement.lang = 'ar'; document.documentElement.dir = 'rtl'; }
   $('#lvStart').querySelector('button').textContent = T('Tap to start talking', 'اضغط لبدء الحديث');
