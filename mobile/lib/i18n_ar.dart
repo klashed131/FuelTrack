@@ -759,7 +759,6 @@ const arDict = <String, String>{
   "Items to check": "أغراض للمراجعة",
   "Open each donor and answer: does it look right (confirm all), and is it the same item on two photos? Electrical items are tested at the office – you do not need to test them. You can end the day at any time; what is left goes to the supervisor.": "افتح كل متبرع وأجب: هل الأغراض صحيحة (تأكيد الكل)، وهل هو نفس الغرض في صورتين؟ الأجهزة الكهربائية تُختبر في المكتب – لا تحتاج لاختبارها. يمكنك إنهاء اليوم في أي وقت؛ وما يتبقى يذهب للمشرف.",
   "All done – nothing left to check.": "تم – لا شيء للمراجعة.",
-  "to check": "للمراجعة",
   "same item on two photos?": "نفس الغرض في صورتين؟",
   "Tarahum AI could not read the number. Type it from the photo.": "لم يتمكن ذكاء تراحم من قراءة الرقم. اكتبه من الصورة.",
   "Read by Tarahum AI. Please confirm.": "قرأه ذكاء تراحم. يرجى التأكيد.",
