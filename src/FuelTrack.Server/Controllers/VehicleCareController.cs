@@ -89,7 +89,8 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         var plate = (r.Plate ?? "").Trim().ToUpperInvariant();
         if (Norm(plate).Length < 3) return BadRequest(new { message = "Type the plate number." });
         var all = await VehiclesAsync(ct);
-        if (all.FirstOrDefault(v => Norm(v.Plate) == Norm(plate)) is { } have) return Ok(new { have.Id, plate = have.Plate, name = have.Name, kind = have.Kind, existed = true });
+        if (all.FirstOrDefault(v => Plates.Same(v.Plate, plate)) is { } have) return Ok(new { have.Id, plate = have.Plate, name = have.Name, kind = have.Kind, existed = true });
+        if (await Plates.FindAsync(db, plate, null, ct) is { } inactive) return Conflict(new { message = Plates.Message(inactive) + " It is marked inactive - make it active again." });
         var make = (r.Make ?? "").Trim(); var model = (r.Model ?? "").Trim();
         if (r.Kind == "fleet")
         {
@@ -108,6 +109,130 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         await db.SaveChangesAsync(ct);
         var owner = await db.Employees.AsNoTracking().Where(e => e.Id == emp).Select(e => e.FullName).FirstOrDefaultAsync(ct);
         return Ok(new { c.Id, plate, name = $"{make} {model}".Trim() + (r.Kind == "private" ? $" · {owner}" : ""), kind = r.Kind == "private" ? "private" : "car" });
+    }
+
+    // ------------------------------------------------------------------ v0.17.43 (asked 29 Dec 2026): duplicates, merge and delete
+    /// <summary>Vehicles that share one plate (code + number): the same vehicle entered more than once.</summary>
+    [HttpGet("vehicles/duplicates")]
+    public async Task<IActionResult> Duplicates(CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var all = await AllWithHistoryAsync(ct);
+        var groups = new List<List<VRow>>();
+        foreach (var v in all)
+        {
+            var g = groups.FirstOrDefault(x => x.Any(y => Plates.Same(y.Plate, v.Plate)));
+            if (g is null) groups.Add(new() { v }); else g.Add(v);
+        }
+        return Ok(groups.Where(g => g.Count > 1).Select(g => g.OrderByDescending(x => x.History).ThenByDescending(x => x.Active)));
+    }
+
+    public record VRow(Guid Id, string Kind, string Plate, string Name, string? Owner, bool Active, int History);
+
+    private async Task<List<VRow>> AllWithHistoryAsync(CancellationToken ct)
+    {
+        var fleet = await db.FleetVehicles.AsNoTracking().Select(v => new { v.Id, v.PlateNo, v.Name, v.Type, v.IsActive }).ToListAsync(ct);
+        var cars = await db.Vehicles.AsNoTracking().Select(v => new { v.Id, v.PlateNumber, v.Make, v.Model, v.Year, v.IsActive, v.EmployeeId, v.Ownership }).ToListAsync(ct);
+        var names = await db.Employees.AsNoTracking().Where(e => cars.Select(c => c.EmployeeId).Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+        var ids = fleet.Select(f => f.Id).Concat(cars.Select(c => c.Id)).ToList();
+        var h = new Dictionary<Guid, int>();
+        void Add(IEnumerable<Guid> xs) { foreach (var x in xs) h[x] = h.GetValueOrDefault(x) + 1; }
+        Add(await db.Trips.AsNoTracking().Select(t => t.VehicleId).ToListAsync(ct));
+        Add(await db.FleetDays.AsNoTracking().Select(t => t.VehicleId).ToListAsync(ct));
+        Add(await db.FleetVehicleRecords.AsNoTracking().Select(t => t.VehicleId).ToListAsync(ct));
+        Add(await db.FuelReceipts.AsNoTracking().Select(t => t.VehicleId).ToListAsync(ct));
+        Add(await db.VehicleInspections.AsNoTracking().Select(t => t.VehicleId).ToListAsync(ct));
+        return fleet.Select(f => new VRow(f.Id, "fleet", f.PlateNo, string.IsNullOrWhiteSpace(f.Name) ? f.Type : f.Name, null, f.IsActive, h.GetValueOrDefault(f.Id)))
+            .Concat(cars.Select(c => new VRow(c.Id, c.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private", c.PlateNumber, $"{c.Make} {c.Model} {c.Year}".Trim(), names.GetValueOrDefault(c.EmployeeId), c.IsActive, h.GetValueOrDefault(c.Id))))
+            .ToList();
+    }
+
+    public record MergeReq(Guid KeepId, List<Guid> RemoveIds, string? Confirm);
+
+    /// <summary>Joins duplicates into the one to keep: every trip, day, bill, receipt, inspection and paper moves to it, then the copies are removed.</summary>
+    [HttpPost("vehicles/merge")]
+    public async Task<IActionResult> Merge(MergeReq r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        if (!string.Equals(r.Confirm?.Trim(), "MERGE", StringComparison.OrdinalIgnoreCase)) return BadRequest(new { message = "Type MERGE to confirm." });
+        var all = await AllWithHistoryAsync(ct);
+        var keep = all.FirstOrDefault(x => x.Id == r.KeepId);
+        if (keep is null) return NotFound();
+        var gone = all.Where(x => r.RemoveIds.Contains(x.Id) && x.Id != keep.Id).ToList();
+        if (gone.Count == 0) return BadRequest(new { message = "Choose the copies to join into it." });
+        if (gone.FirstOrDefault(x => !Plates.Same(x.Plate, keep.Plate)) is { } other) return BadRequest(new { message = $"{other.Plate} is a different plate from {keep.Plate} - only the same plate can be joined." });
+        // a car's trips and fuel bills belong to cars, a van's working days to the fleet: across the two, only an empty copy can be joined
+        foreach (var g in gone.Where(x => (x.Kind == "fleet") != (keep.Kind == "fleet")))
+        {
+            var busy = await db.Trips.AnyAsync(x => x.VehicleId == g.Id, ct) || await db.FuelReceipts.AnyAsync(x => x.VehicleId == g.Id, ct)
+                || await db.OdometerReadings.AnyAsync(x => x.VehicleId == g.Id, ct) || await db.FleetDays.AnyAsync(x => x.VehicleId == g.Id, ct);
+            if (busy) return BadRequest(new { message = $"{g.Plate} ({(g.Kind == "fleet" ? "fleet" : "car")}) has its own trips or working days - keep that one and join the other into it." });
+        }
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        foreach (var g in gone)
+        {
+            var from = g.Id; var to = keep.Id;
+            await db.Trips.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+            await db.OdometerReadings.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+            await db.FuelReceipts.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+            await db.FuelSettlements.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+            await db.FleetFuelFills.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
+            await db.FleetVehicleRecords.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to).SetProperty(x => x.VehicleKind, keep.Kind == "fleet" ? "fleet" : "car"), ct);
+            await db.FleetDays.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+            await db.VehicleCustodies.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+            await db.FleetJobs.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
+            await db.FleetFines.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
+            await db.VehicleInspections.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+            await db.DamageCases.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+            await db.VehicleChecks.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+            await db.SupervisorTasks.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
+            await RemoveVehicleRowAsync(g, me.Id, $"joined into {keep.Plate}", ct);
+        }
+        audit.Log(me.Id, "VehiclesMerged", g0(keep), keep.Id, $"{string.Join(", ", gone.Select(x => x.Plate))} -> {keep.Plate}");
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        await db.AppSettings.Where(x => x.Key == "Veh.Advice." + keep.Id).ExecuteDeleteAsync(ct);
+        PerfCache.Clear();
+        return Ok(new { merged = gone.Count });
+        static string g0(VRow v) => v.Kind == "fleet" ? nameof(FleetVehicle) : nameof(Vehicle);
+    }
+
+    private async Task RemoveVehicleRowAsync(VRow g, Guid by, string why, CancellationToken ct)
+    {
+        object? row = g.Kind == "fleet" ? await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == g.Id, ct) : await db.Vehicles.FirstOrDefaultAsync(x => x.Id == g.Id, ct);
+        if (row is null) return;
+        db.AppSettings.Add(new AppSetting { Key = $"Deleted.Vehicle.{DateTime.UtcNow:yyyyMMddHHmmss}.{g.Id:N}", Value = JsonSerializer.Serialize(new { byId = by, utc = DateTime.UtcNow, why, row }) });
+        if (row is FleetVehicle fv) db.FleetVehicles.Remove(fv); else if (row is Vehicle cv) db.Vehicles.Remove(cv);
+        audit.Log(by, "VehicleDeleted", g.Kind == "fleet" ? nameof(FleetVehicle) : nameof(Vehicle), g.Id, $"{g.Plate} ({why})");
+    }
+
+    public record DelReq(string? Confirm);
+
+    /// <summary>Deletes a vehicle. One with history (trips, days, bills...) is made inactive instead, so nothing that happened is lost;
+    /// a duplicate with history is joined into the right one with Merge.</summary>
+    [HttpPost("vehicles/{id:guid}/delete")]
+    public async Task<IActionResult> DeleteVehicle(Guid id, DelReq r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        if (!string.Equals(r.Confirm?.Trim(), "DELETE", StringComparison.OrdinalIgnoreCase)) return BadRequest(new { message = "Type DELETE to confirm." });
+        var v = (await AllWithHistoryAsync(ct)).FirstOrDefault(x => x.Id == id);
+        if (v is null) return NotFound();
+        if (v.History > 0)
+        {
+            if (v.Kind == "fleet") await db.FleetVehicles.Where(x => x.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsActive, false), ct);
+            else await db.Vehicles.Where(x => x.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsActive, false), ct);
+            audit.Log(me.Id, "VehicleDeactivated", nameof(Vehicle), id, $"{v.Plate}: has {v.History} records, made inactive");
+            await db.SaveChangesAsync(ct);
+            PerfCache.Clear();
+            return Ok(new { deleted = false, inactive = true, message = $"{v.Plate} has {v.History} trips, bills or other records, so it was made inactive instead of deleted (its history stays). If it is a copy of another vehicle, use Join duplicates." });
+        }
+        await RemoveVehicleRowAsync(v, me.Id, "deleted by the office", ct);
+        await db.SaveChangesAsync(ct);
+        PerfCache.Clear();
+        return Ok(new { deleted = true });
     }
 
     /// <summary>v0.17.42: the cars (Tarahum and private) for the Vehicles & costs list.</summary>

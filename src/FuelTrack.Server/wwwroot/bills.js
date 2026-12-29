@@ -179,3 +179,33 @@ async function quickAddVehicle(plate) {
     obs.observe(document.body, { childList: true, subtree: true });
   });
 }
+
+
+// ---------------------------------------------------------------- v0.17.43 (asked 29 Dec 2026): one plate = one vehicle; join duplicates, delete vehicles
+async function dupBanner(host) {
+  if (!host) return;
+  let groups = [];
+  try { groups = await api('/api/care/vehicles/duplicates'); } catch { return; }
+  if (!groups.length) { host.innerHTML = ''; return; }
+  const KL = { fleet: tr('Fleet'), car: tr('Tarahum car'), private: tr('Private car') };
+  host.innerHTML = `<div class="notice warn"><b>⚠ ${groups.length} ${tr('plate(s) entered more than once')}</b> – ${tr('one plate is one vehicle. Choose the one to keep; the others are joined into it (all their trips, bills and papers move to it).')}
+    ${groups.map((g, i) => `<div class="card" style="margin:8px 0 0;padding:10px" data-dg="${i}">${g.map((v, k) => `<label class="row" style="gap:8px;align-items:center;margin:2px 0"><input type="radio" name="keep${i}" value="${v.id}" ${k === 0 ? 'checked' : ''} style="width:auto">
+      <b>${esc(v.plate)}</b> <span class="chip">${esc(KL[v.kind] || v.kind)}</span> ${esc(v.name)}${v.owner ? ' · 👤 ' + esc(v.owner) : ''} <span class="small muted">${v.history} ${tr('records')}${v.active ? '' : ' · ' + tr('inactive')}</span></label>`).join('')}
+      <button class="sm primary" data-join="${i}">${tr('Join into the chosen one')}</button></div>`).join('')}</div>`;
+  $$('[data-join]', host).forEach((b) => b.onclick = () => {
+    const g = groups[+b.dataset.join]; const keep = $(`input[name="keep${b.dataset.join}"]:checked`, host).value;
+    const k = g.find((v) => v.id === keep);
+    modal(tr('Join duplicates'), `<p>${tr('Keep')} <b>${esc(k.plate)}</b> (${esc(k.name)}). ${g.length - 1} ${tr('copy/copies will be removed and everything on them moves to it.')}</p><div class="form"><label>${tr('Type MERGE to confirm')}<input name="confirm" autocomplete="off"></label></div>`,
+      [{ label: tr('Cancel') }, { label: tr('Join'), cls: 'primary', onClick: async (m, close) => {
+        await api('/api/care/vehicles/merge', { method: 'POST', body: { keepId: keep, removeIds: g.filter((v) => v.id !== keep).map((v) => v.id), confirm: readForm(m).confirm } });
+        close(); toast(tr('Joined'), 'ok'); route();
+      } }]);
+  });
+}
+function deleteVehicle(id, plate, done) {
+  modal(tr('Delete vehicle'), `<p>${tr('Delete')} <b>${esc(plate)}</b>? ${tr('A vehicle with trips, bills or other history is made inactive instead, so its history stays.')}</p><div class="form"><label>${tr('Type DELETE to confirm')}<input name="confirm" autocomplete="off"></label></div>`,
+    [{ label: tr('Cancel') }, { label: tr('Delete'), cls: 'danger', onClick: async (m, close) => {
+      const r = await api(`/api/care/vehicles/${id}/delete`, { method: 'POST', body: { confirm: readForm(m).confirm } });
+      close(); toast(r.deleted ? tr('Deleted') : r.message, r.deleted ? 'ok' : 'info'); done ? done() : route();
+    } }]);
+}

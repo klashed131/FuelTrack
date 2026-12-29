@@ -200,11 +200,12 @@ async function careVehicle(el, id) {
     <div class="card"><h2>${tr('Weekly checklist')}</h2>${r.checks.length ? r.checks.map((k) => `<div class="chk"><div class="row" style="justify-content:space-between"><b>${fmtDate(k.date + 'T08:00:00Z')}</b><span class="small muted">${esc([k.driver && tr('Driver') + ': ' + k.driver, k.inspector && tr('By') + ': ' + k.inspector].filter(Boolean).join(' · '))}</span></div>
         <div class="chk-items">${k.items.map((it) => `<span class="chip ${it.ok ? 'ok' : it.fixedUtc ? 'info' : 'bad'}">${it.ok ? '✓' : it.fixedUtc ? '✓ ' + tr('fixed') : '✗'} ${esc(tr(it.label))}${it.note ? ' – ' + esc(it.note) : ''}${!it.ok && !it.fixedUtc ? ` <a href="#" data-fix="${k.id}|${it.key}">${tr('Mark fixed')}</a>` : ''}</span>`).join(' ')}</div>
         ${k.correctiveAction ? `<div class="small"><b>${tr('Corrective action')}:</b> ${esc(k.correctiveAction)}</div>` : ''}</div>`).join('') : `<div class="empty">${tr('No checklist yet.')}</div>`}</div>
-    <div class="card"><h2>${tr('Bills and records')}</h2>${r.records.length ? `<div class="table-wrap"><table><tbody>${r.records.map((x) => `<tr><td>${fmtDate(x.date + 'T08:00:00Z')}</td><td><span class="chip info">${esc(tr(KIND_LABEL[x.kind] || x.kind))}</span>${x.confirmed ? '' : ` <span class="chip warn">${tr('to check')}</span>`}${x.estimateAed != null && x.costAed == null ? ` <span class="chip warn">${tr('Estimate')}</span>` : ''}${x.supporting ? ` <span class="chip">${tr('Supporting')}</span>` : ''}${x.checks ? ` <span class="chip bad" title="${esc(tr('Things to check'))}">⚠ ${x.checks}</span>` : ''}</td>
+    <div class="card" id="cvRecs"><div class="row" style="justify-content:space-between;align-items:center"><h2>${tr('Bills and records')}</h2>${r.records.length ? selBar() : ''}</div>${r.records.length ? `<div class="table-wrap"><table><tbody>${r.records.map((x) => `<tr><td style="width:28px"><input type="checkbox" data-sel="${x.id}" style="width:auto"></td><td>${fmtDate(x.date + 'T08:00:00Z')}</td><td><span class="chip info">${esc(tr(KIND_LABEL[x.kind] || x.kind))}</span>${x.confirmed ? '' : ` <span class="chip warn">${tr('to check')}</span>`}${x.estimateAed != null && x.costAed == null ? ` <span class="chip warn">${tr('Estimate')}</span>` : ''}${x.supporting ? ` <span class="chip">${tr('Supporting')}</span>` : ''}${x.checks ? ` <span class="chip bad" title="${esc(tr('Things to check'))}">⚠ ${x.checks}</span>` : ''}</td>
         <td><b>${esc(x.title)}</b><div class="small muted">${esc(x.workshop || '')}${x.odometerKm ? ` · ${n0(x.odometerKm)} km` : ''}</div></td><td class="num">${x.costAed != null ? aedN(x.costAed) : x.estimateAed != null ? `<span class="muted">${aedN(x.estimateAed)}</span>` : '—'}${x.sharePct ? `<div class="small muted">${x.sharePct}% ${tr('share')}</div>` : ''}</td><td><a href="#" data-rdet="${x.id}">${tr('Details')}</a>${x.hasFile ? ` · <a href="#" data-file="${x.id}">${tr('File')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${tr('No bills yet. Upload them on the Vehicle care page.')}</div>`}</div>`;
   loadPapers(id);
   $('#cvIns').onclick = (e) => runBusy(e.currentTarget, async () => { const x = await api('/api/care/inspections', { method: 'POST', body: { vehicleId: id, odometerKm: v.km || null } }); location.hash = '#/care?ins=' + x.id; });
   $('#cvChk').onclick = () => (location.hash = `#/care?check=${id}`);
+  wireSelDelete($('#cvRecs'), () => route());
   if (v.kind === 'private') { $('#cvIns').hidden = true; $('#cvChk').hidden = true; }   // v0.17.42: inspections and checklists are for fleet and Tarahum cars
   if ($('#cvDates')) $('#cvDates').onclick = () => editDates(id, r.service);   // v0.17.15
   $('#cvAdv').onclick = (e) => runBusy(e.currentTarget, async () => { $('#cvAdvBox').innerHTML = `<div class="notice"><span class="spin"></span> ${tr('Tarahum AI is looking at the costs, repairs and known problems of this model…')}</div>`; $('#cvAdvBox').innerHTML = adviceHtml(await api(`/api/care/vehicles/${id}/advice`, { method: 'POST' })); });
@@ -464,10 +465,10 @@ async function loadPapers(id, note) {
     <div class="form pp-form" id="ppForm">${PAPER_FIELDS.map(([k, l, t]) => `<label class="field${PAPER_REQ[k] && !val(k) ? ' pp-need' : ''}"><span>${tr(l)}${PAPER_REQ[k] ? ' *' : ''}</span>
       <input name="${k}" type="${t}" value="${esc(val(k) ?? '')}"${p.canEdit ? '' : ' disabled'}${t === 'text' ? ' dir="auto"' : ''}></label>`).join('')}</div>
     ${p.canEdit ? `<button class="primary" id="ppSave">${tr('Save details')}</button>` : ''}
-    <h3 style="margin:18px 0 6px">${tr('All documents')} <span class="muted small">(${p.documents.length})</span></h3>
+    <div class="row" style="justify-content:space-between;align-items:center;margin:18px 0 6px"><h3 style="margin:0">${tr('All documents')} <span class="muted small">(${p.documents.length})</span></h3>${p.canEdit && p.documents.length ? selBar() : ''}</div>
     ${p.documents.length ? `<div class="pp-filter">${['all', ...kinds].map((k) => `<button class="chip${k === 'all' ? ' on' : ''}" data-f="${k}">${k === 'all' ? tr('All') : esc(tr(DOC_KIND[k] || k))}</button>`).join('')}</div>
     <div class="table-wrap"><table><thead><tr><th>${tr('Type')}</th><th>${tr('Document')}</th><th>${tr('Date')}</th><th>${tr('Expires')}</th><th></th></tr></thead><tbody>
-      ${p.documents.map((d) => `<tr data-k="${d.kind}"><td>${esc(tr(DOC_KIND[d.kind] || d.kind))}</td><td><b dir="auto">${esc(d.title || d.name || '')}</b>${d.supplier ? `<div class="small muted">${esc(d.supplier)}${d.costAed != null ? ' · ' + aedN(d.costAed) : ''}</div>` : ''}</td>
+      ${p.documents.map((d) => `<tr data-k="${d.kind}">${p.canEdit ? `<td style="width:28px"><input type="checkbox" data-sel="${d.id}" style="width:auto"></td>` : ''}<td>${esc(tr(DOC_KIND[d.kind] || d.kind))}</td><td><b dir="auto">${esc(d.title || d.name || '')}</b>${d.supplier ? `<div class="small muted">${esc(d.supplier)}${d.costAed != null ? ' · ' + aedN(d.costAed) : ''}</div>` : ''}</td>
         <td>${fmtDate(d.date + 'T08:00:00Z')}</td><td>${d.expiry ? fmtDate(d.expiry + 'T08:00:00Z') : '—'}</td><td><button class="sm" data-view="${d.id}" data-t="${esc(d.title || d.name || '')}">${tr('View')}</button></td></tr>`).join('')}</tbody></table></div>`
       : `<div class="empty">${tr('No documents uploaded yet.')}</div>`}`;
   // v0.17.28: papers already uploaded (before, or from the phone) are read by Tarahum AI by itself and the empty details filled
@@ -481,6 +482,7 @@ async function loadPapers(id, note) {
     }).catch((e) => { $('#ppNote').innerHTML = `<div class="notice warn small">${esc(e.message)}</div>`; delete box.dataset.reading; });
   }
   $$('[data-view]', box).forEach((b) => b.onclick = () => openDocument(`/api/care/records/${b.dataset.view}/file`, b.dataset.t || tr('Document')));
+  wireSelDelete(box, () => loadPapers(id));   // v0.17.43
   $$('[data-f]', box).forEach((b) => b.onclick = () => { $$('[data-f]', box).forEach((x) => x.classList.toggle('on', x === b)); $$('tr[data-k]', box).forEach((r) => (r.hidden = b.dataset.f !== 'all' && r.dataset.k !== b.dataset.f)); });
   $$('[data-up]', box).forEach((inp) => inp.onchange = async () => {
     if (!inp.files.length) return;
@@ -507,4 +509,27 @@ async function loadPapers(id, note) {
     await api(`/api/care/vehicles/${id}/papers`, { method: 'PUT', body: { values } });
     toast(tr('Saved'), 'ok'); await loadPapers(id);
   });
+}
+
+
+// ---------------------------------------------------------------- v0.17.43 (asked 29 Dec 2026): select and delete bills, records and documents
+function selBar() {
+  return `<div class="row" style="gap:8px;align-items:center"><label class="small"><input type="checkbox" data-selall style="width:auto"> ${tr('Select all')}</label><button class="sm danger" data-delsel disabled>🗑 ${tr('Delete selected')}</button></div>`;
+}
+function wireSelDelete(box, done) {
+  if (!box) return;
+  const all = $('[data-selall]', box), del = $('[data-delsel]', box);
+  if (!del) return;
+  const picks = () => $$('[data-sel]', box).filter((c) => c.checked && !c.closest('tr')?.hidden);
+  const upd = () => { const n = picks().length; del.disabled = !n; del.textContent = `🗑 ${tr('Delete selected')}${n ? ` (${n})` : ''}`; };
+  $$('[data-sel]', box).forEach((c) => { c.onclick = (e) => e.stopPropagation(); c.onchange = upd; });
+  if (all) all.onchange = () => { $$('[data-sel]', box).forEach((c) => { if (!c.closest('tr')?.hidden) c.checked = all.checked; }); upd(); };
+  del.onclick = () => {
+    const ids = picks().map((c) => c.dataset.sel); if (!ids.length) return;
+    modal(tr('Delete selected'), `<p>${ids.length} ${tr('record(s) will be deleted and no longer counted in the costs. A copy is kept for the admin.')}</p><div class="form"><label>${tr('Type DELETE to confirm')}<input name="confirm" autocomplete="off"></label></div>`,
+      [{ label: tr('Cancel') }, { label: tr('Delete'), cls: 'danger', onClick: async (m, close) => {
+        await api('/api/fleet/records/delete', { method: 'POST', body: { ids, confirm: readForm(m).confirm } });
+        close(); toast(tr('Deleted'), 'ok'); done && done();
+      } }]);
+  };
 }

@@ -729,6 +729,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     {
         if (!await db.Employees.AnyAsync(e => e.Id == req.EmployeeId, ct)) return BadRequest(new { message = "Choose an employee." });
         if (string.IsNullOrWhiteSpace(req.PlateNumber)) return BadRequest(new { message = "Plate number is required." });
+        if (await Services.Plates.FindAsync(db, req.PlateNumber, null, ct) is { } dupP) return Conflict(new { message = Services.Plates.Message(dupP), existingId = dupP.Id });
         var v = new Vehicle();
         if (ApplyVehicle(v, req) is string err) return BadRequest(new { message = err });
         await consumption.RefreshAsync(v, ct);
@@ -745,6 +746,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         var v = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (v is null) return NotFound();
         if (!await db.Employees.AnyAsync(e => e.Id == req.EmployeeId, ct)) return BadRequest(new { message = "Choose an employee." });
+        if (await Services.Plates.FindAsync(db, req.PlateNumber, id, ct) is { } dupP) return Conflict(new { message = Services.Plates.Message(dupP), existingId = dupP.Id });
         var before = FuelTrack.Core.Calc.FuelCalculator.EffectiveLPer100Km(v);
         if (ApplyVehicle(v, req) is string err) return BadRequest(new { message = err });
         await consumption.RefreshAsync(v, ct);

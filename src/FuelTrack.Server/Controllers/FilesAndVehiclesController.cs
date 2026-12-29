@@ -85,6 +85,14 @@ public class VehiclesController(AppDbContext db, AuditService audit, Consumption
     [HttpPost]
     public async Task<ActionResult<Guid>> Create(VehicleUpsert v, [FromQuery] Guid? id, CancellationToken ct)
     {
+        // v0.17.43: a plate already in the system is never added twice - the driver's own car with that plate is used again
+        if (id is Guid given && await db.Vehicles.AnyAsync(x => x.Id == given, ct)) return given;   // the app sent it before (retry)
+        if (await Services.Plates.FindAsync(db, v.PlateNumber, null, ct) is { } dupP)
+        {
+            var mine = dupP.Kind == "car" && await db.Vehicles.AnyAsync(x => x.Id == dupP.Id && x.EmployeeId == User.UserId(), ct);
+            if (mine) return dupP.Id;
+            return Conflict(new { message = Services.Plates.Message(dupP) + " Ask the office if it should be yours." });
+        }
         var vehicle = new Vehicle { Id = id ?? Guid.NewGuid(), EmployeeId = User.UserId() };
         Apply(vehicle, v);
         await consumption.RefreshAsync(vehicle, ct);
@@ -103,6 +111,7 @@ public class VehiclesController(AppDbContext db, AuditService audit, Consumption
         var vehicle = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (vehicle is null) return NotFound();
         if (vehicle.EmployeeId != User.UserId() && !User.SeesEveryone()) return Forbid();
+        if (await Services.Plates.FindAsync(db, v.PlateNumber, id, ct) is { } dupP) return Conflict(new { message = Services.Plates.Message(dupP) });
         var modelChanged = vehicle.Make != v.Make.Trim() || vehicle.Model != v.Model.Trim() || vehicle.EngineLitres != v.EngineLitres || vehicle.Cylinders != v.Cylinders;
         var before = FuelTrack.Core.Calc.FuelCalculator.EffectiveLPer100Km(vehicle);
         // only office staff (portal) can set a car's figure by hand; drivers pick the model and engine

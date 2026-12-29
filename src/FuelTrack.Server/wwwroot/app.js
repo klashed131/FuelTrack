@@ -1762,6 +1762,7 @@ async function pageCars(el) {
   el.innerHTML = `
     <div class="page-head"><div><h1>Cars</h1><div class="muted">${cars.length} cars · staff can also add their own car from the app</div></div>
       <div class="spacer"></div><button id="impCars">📥 ${tr('Import vehicles from Excel')}</button><button class="primary" id="add">+ Add car</button></div>
+    <div id="dupHost"></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Plate</th><th>Car</th><th>Owner / driver</th><th>Fuel</th><th class="num">Tank (L)</th>
       <th class="num">Maker's L/100</th><th class="num">Figure used</th><th class="num">Measured (check)</th><th class="num">Last odometer</th><th>Odometer camera</th><th>Status</th></tr></thead>
     <tbody>${cars.length ? cars.map((c) => `<tr class="click" data-id="${c.id}"><td><b>${esc(c.plateNumber)}</b>${carTypeChip(c)}</td><td>${esc(c.make)} ${esc(c.model)} ${c.year || ''}</td>
@@ -1793,7 +1794,8 @@ async function pageCars(el) {
       ${c.figureSourceNote ? `<div class="full small muted">${esc(c.figureSourceNote)}</div>` : ''}
       ${field('Odometer digits', `<input name="odometerDigitCount" data-type="number" type="number" min="4" max="7" value="${c.odometerDigitCount}">`)}
       <label class="check"><input type="checkbox" name="isActive" ${c.isActive ? 'checked' : ''}> Active</label></div>`,
-    [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
+    [...(!isNew ? [{ label: '🗑 ' + tr('Delete'), cls: 'danger', onClick: async (m, close) => { close(); deleteVehicle(c.id, c.plateNumber); } }] : []),
+     { label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
       if (!f.employeeId) throw new Error('Choose the owner / driver.');
       if (!f.make || !f.model) throw new Error('Choose the make and model.');
@@ -1805,6 +1807,7 @@ async function pageCars(el) {
     } }]);
   };
   $('#add').onclick = () => edit(null);
+  if (typeof dupBanner === 'function') dupBanner($('#dupHost', el));   // v0.17.43: one plate = one vehicle
   if ($('#impCars')) $('#impCars').onclick = () => (typeof vehicleImport === 'function' ? vehicleImport() : null);   // v0.17.16
   $$('tr[data-id]', el).forEach((tr) => tr.onclick = () => { edit(byId[tr.dataset.id]); setTimeout(() => { const b = $('#carRep'); if (b) b.onclick = () => carReport(tr.dataset.id); }, 30); });
 }

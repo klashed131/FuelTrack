@@ -149,8 +149,9 @@ public class VehicleImportController(AppDbContext db, AuditService audit) : Cont
         {
             if (!r.Include || Key(r.Plate).Length < 3) { skipped++; continue; }
             var plate = r.Plate.Trim();
-            FleetVehicle? fv = fleet.FirstOrDefault(v => Key(v.PlateNo) == Key(plate) || (PlateDigits(v.PlateNo).Length >= 4 && PlateDigits(v.PlateNo) == PlateDigits(plate)));
-            Vehicle? cv = fv is null ? cars.FirstOrDefault(v => Key(v.PlateNumber) == Key(plate) || (PlateDigits(v.PlateNumber).Length >= 4 && PlateDigits(v.PlateNumber) == PlateDigits(plate))) : null;
+            // v0.17.43: one plate (code + number) is one vehicle, whatever the separators or emirate written
+            FleetVehicle? fv = fleet.FirstOrDefault(v => Key(v.PlateNo) == Key(plate) || Services.Plates.Same(v.PlateNo, plate));
+            Vehicle? cv = fv is null ? cars.FirstOrDefault(v => Key(v.PlateNumber) == Key(plate) || Services.Plates.Same(v.PlateNumber, plate)) : null;
             if (r.Kind == "car")
             {
                 if (fv is not null) { skipped++; continue; }   // a fleet van with that plate: left as it is

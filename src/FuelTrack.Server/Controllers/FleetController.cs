@@ -1469,6 +1469,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var me = await MeAsync(ct);
         if (!IsOffice(me)) return Forbid();
         if (string.IsNullOrWhiteSpace(r.PlateNo)) return BadRequest(new { message = "Plate number is needed." });
+        if (await Services.Plates.FindAsync(db, r.PlateNo, null, ct) is { } dupP) return Conflict(new { message = Services.Plates.Message(dupP), existingId = dupP.Id });
         var v = new FleetVehicle();
         ApplyVehicle(v, r);
         db.FleetVehicles.Add(v);
@@ -1483,6 +1484,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (!IsOffice(me)) return Forbid();
         var v = await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (v is null) return NotFound();
+        if (await Services.Plates.FindAsync(db, r.PlateNo, id, ct) is { } dupP) return Conflict(new { message = Services.Plates.Message(dupP), existingId = dupP.Id });
         ApplyVehicle(v, r);
         v.UpdatedUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);

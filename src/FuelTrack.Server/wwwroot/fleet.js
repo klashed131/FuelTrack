@@ -1369,7 +1369,7 @@ async function fleetVehicles(box, q) {
   box.innerHTML = `<div class="tiles">${Object.entries(byType).map(([t, n]) => `<div class="tile"><div class="label">${esc(t)}</div><div class="value">${n}</div></div>`).join('')}
       <div class="tile ${ren.some((r) => r.overdue) ? 'bad' : ren.length ? 'warn' : 'ok'}"><div class="label">Due in 30 days</div><div class="value">${ren.length}</div><div class="sub">${ren.filter((r) => r.overdue).length} overdue</div></div></div>
     ${ren.length ? `<div class="card"><h2>Renewals and services due</h2><table><tbody>${ren.map((r) => `<tr class="click" data-veh="${r.vehicleId}"><td><b>${esc(r.plateNo)}</b></td><td>${esc(r.what)}</td><td>${r.due ? esc(r.due) : n0(r.dueKm) + ' km'}</td><td>${r.overdue ? '<span class="chip bad">Overdue</span>' : '<span class="chip warn">Due soon</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <div class="card">${vkChips(q, counts)}<div class="filters" style="margin:0"><div class="muted">${list.length + carRows.length} ${tr('vehicles')}</div><div class="spacer"></div>
+    <div id="dupHost"></div><div class="card">${vkChips(q, counts)}<div class="filters" style="margin:0"><div class="muted">${list.length + carRows.length} ${tr('vehicles')}</div><div class="spacer"></div>
       <button id="trk">${tr('Import tracker report (Falcon)')}</button><button id="vip">Upload ENOC VIP statement</button><input type="file" id="vipf" accept=".xlsx,.csv" hidden><button id="impV">📥 ${tr('Import vehicles from Excel')}</button><button class="primary" id="addV">+ Add vehicle</button></div>
     <div class="table-wrap"><table><thead><tr><th>Plate</th><th>Vehicle</th><th>Type</th><th>${tr('Section / given to')}</th><th>Capacity</th><th>Fuel</th><th>VIP tag</th><th class="num">Last km</th><th>Status</th><th></th></tr></thead>
     <tbody>${list.length ? list.map((v) => `<tr class="click" data-veh="${v.id}"><td><b>${esc(v.plateNo)}</b></td><td>${esc(v.name)}${v.year ? ` <span class="small muted">${v.year}</span>` : ''}</td><td>${esc(v.type)}</td><td>${v.assignedTo ? `👤 ${esc(v.assignedTo)}` : esc(v.section || '—')}</td><td>${v.capacityTons ? n1(v.capacityTons) + ' t' : '—'}</td>
@@ -1384,6 +1384,7 @@ async function fleetVehicles(box, q) {
   $$('tr[data-veh]', box).forEach((r) => r.onclick = () => (location.hash = '#/fleetvehicle/' + r.dataset.veh));
   $$('tr[data-car]', box).forEach((r) => r.onclick = () => (location.hash = '#/care/' + r.dataset.car));
   vkWire(box, q);
+  dupBanner($('#dupHost', box));   // v0.17.43
   $$('[data-edit]', box).forEach((b) => b.onclick = (e) => { e.stopPropagation(); editFleetVehicle(byId[b.dataset.edit]); });
   $('#addV', box).onclick = () => editFleetVehicle(null);
   $('#impV', box).onclick = () => vehicleImport();
@@ -1474,7 +1475,8 @@ async function editFleetVehicle(v) {
     ${field(tr('Section that uses it'), `<input name="section" data-type="nullable" value="${esc(v.section || '')}" placeholder="${esc(tr('e.g. In-Kind Donation'))}">`)}
     ${field(tr('Given to (one person)'), `<select name="assignedToId" data-type="nullable"><option value="">${tr('— nobody, the section uses it —')}</option>${people.map((p) => opt(p.id, p.fullName, v.assignedToId)).join('')}</select>`)}
     <label class="check full"><input type="checkbox" name="isActive" ${v.isActive ? 'checked' : ''}> Active</label></div>`,
-    [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
+    [...(!isNew ? [{ label: '🗑 ' + tr('Delete'), cls: 'danger', onClick: async (m, close) => { close(); deleteVehicle(v.id, v.plateNo); } }] : []),
+      { label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
       if (!f.plateNo) throw new Error(tr('Plate number is needed.'));
       await api(isNew ? '/api/fleet/vehicles' : '/api/fleet/vehicles/' + v.id, { method: isNew ? 'POST' : 'PUT', body: f });
