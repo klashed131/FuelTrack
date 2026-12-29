@@ -90,6 +90,8 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         return list;
     }
 
+    public static Task SeedAsync(AppDbContext db, CancellationToken ct) => SeedImeisAsync(db, ct);
+
     public async Task RunOnceAsync(CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
@@ -97,6 +99,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         var audit = scope.ServiceProvider.GetRequiredService<AuditService>();
         var url = (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == KeyTravelUrl, ct))?.Value?.Trim();
         if (string.IsNullOrEmpty(url)) return;
+        await SeedImeisAsync(db, ct);
         var fleet = await db.FleetVehicles.Where(v => v.TrackerImei != null && v.TrackerImei != "").ToListAsync(ct);
         var cars = await db.Vehicles.Where(v => v.TrackerImei != null && v.TrackerImei != "").ToListAsync(ct);
         var byImei = new Dictionary<string, (Guid Id, string Plate)>();
@@ -161,6 +164,34 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         var err = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == KeyLastError, ct);
         if (err is not null) db.AppSettings.Remove(err);
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>v0.17.50: Tarahum's Falcon device list (29 Dec 2026). A vehicle with no IMEI yet gets its tracker by plate (same plate
+    /// code + number); a vehicle whose plate does not match yet (e.g. S-68005 before it is corrected to K-68005) is left for the office.</summary>
+    static readonly (string Plate, string Imei)[] FalconList =
+    {
+        ("DD-43819", "869066062196754"), ("G-19236", "869066062217808"), ("H-77653", "869066062209060"), ("H-85144", "869066062129755"),
+        ("H-85150", "869066062184073"), ("K-68005", "869066062209177"), ("K-68082", "869066062217832"), ("N-37148", "869066062147831"),
+        ("P-44291", "869066062122495"), ("P-70738", "869066062217600"), ("P-72390", "869066062205183"), ("S-49832", "869066062209052"),
+        ("X-20788", "869066062217824"),
+    };
+
+    static async Task SeedImeisAsync(AppDbContext db, CancellationToken ct)
+    {
+        var fleet = await db.FleetVehicles.ToListAsync(ct);
+        var cars = await db.Vehicles.Where(v => v.IsActive).ToListAsync(ct);
+        var used = fleet.Select(v => v.TrackerImei).Concat(cars.Select(c => c.TrackerImei)).Where(x => !string.IsNullOrEmpty(x)).ToHashSet();
+        var changed = false;
+        foreach (var (plate, imei) in FalconList)
+        {
+            if (used.Contains(imei)) continue;
+            // exact plate (code + number) only - a fleet van first, then a car
+            var f = fleet.FirstOrDefault(v => string.IsNullOrEmpty(v.TrackerImei) && Plates.Same(v.PlateNo, plate));
+            if (f is not null) { f.TrackerImei = imei; used.Add(imei); changed = true; continue; }
+            var c = cars.FirstOrDefault(v => string.IsNullOrEmpty(v.TrackerImei) && Plates.Same(v.PlateNumber, plate));
+            if (c is not null) { c.TrackerImei = imei; used.Add(imei); changed = true; }
+        }
+        if (changed) await db.SaveChangesAsync(ct);
     }
 
     static string Clean(string? imei) => new string((imei ?? "").Where(char.IsDigit).ToArray());

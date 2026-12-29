@@ -25,6 +25,7 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
     public async Task<IActionResult> Status(CancellationToken ct)
     {
         if (!await OfficeAsync(ct)) return Forbid();
+        await FalconSync.SeedAsync(db, ct);   // v0.17.50: trackers from Falcon's device list, by plate
         var fleet = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => new { v.Id, plate = v.PlateNo, imei = v.TrackerImei, kind = "fleet" }).ToListAsync(ct);
         var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool" || v.TrackerImei != null)).Select(v => new { v.Id, plate = v.PlateNumber, imei = v.TrackerImei, kind = "car" }).ToListAsync(ct);
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
