@@ -164,8 +164,25 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
     }
   }
   if (!context.mounted) return null;
-  return Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) => CameraPage(
-      mode: CameraMode.odometer, title: title, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style)));
+  // v0.17.41 (asked 29 Dec 2026): Android works exactly like the iPhone - one tap, Tarahum AI reads the ODO and the photo is cropped to it
+  final expected = (lastKm != null && gpsKmSinceLast != null) ? lastKm + gpsKmSinceLast : null;
+  while (true) {
+    final dest = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => CameraPage(
+        mode: CameraMode.odometerAi, title: title, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style)));
+    if (dest == null || !context.mounted) return null;
+    final got = await _aiOneTap(context, OdometerScan(null, null, false, const [], fullPath: dest), expected, digits);
+    if (got == 'cancel' || !context.mounted) return null;
+    if (got is OdometerCapture) return got;
+    if (got == 'retake') continue;
+    // Tarahum AI not reachable: the phone reads the photo itself, the driver checks it
+    List<VisionText> texts = const [];
+    try { texts = await FtVision.recognize(dest); } catch (_) {}
+    final r = OdometerReader.read(texts, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style);
+    if (!context.mounted) return null;
+    final c = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) =>
+        ConfirmReadingPage(photo: dest, result: r, texts: texts, box: const Rect.fromLTWH(0, 0, 1, 1), typed: r.value == null)));
+    if (c != null || !context.mounted) return c;
+  }
 }
 
 
@@ -173,6 +190,9 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
 /// Returns an OdometerCapture, 'retake' (→ the caller retakes by returning to the camera), 'cancel', or null (AI not reachable).
 Future<Object?> _aiOneTap(BuildContext context, OdometerScan sc, double? expected, int digits) async {
   final full = sc.fullPath!;
+  // Android photos can be turned by an EXIF tag: make the picture upright (and not over 2400 px) so Tarahum AI's box fits it
+  if (Platform.isAndroid) await Isolate.run(() => _upright(full));
+  if (!context.mounted) return 'cancel';
   final nav = Navigator.of(context);
   var skipped = false;
   showDialog(context: context, barrierDismissible: false, builder: (_) => AlertDialog(
@@ -189,7 +209,7 @@ Future<Object?> _aiOneTap(BuildContext context, OdometerScan sc, double? expecte
   } catch (_) {}
   if (!skipped && context.mounted) nav.pop();
   if (!context.mounted) return 'cancel';
-  if (skipped || r == null || r['status'] == null) { _del(full); return null; }
+  if (skipped || r == null || r['status'] == null) { if (sc.photoPath != null) _del(full); return null; }
   if (r['showsOdometer'] == false) {
     await showDialog(context: context, builder: (_) => AlertDialog(
       icon: const Icon(Icons.no_photography_outlined, color: Colors.red, size: 36),
@@ -247,4 +267,15 @@ String? _cropTo(String path, List<double> b) {
   } catch (_) {
     return null;
   }
+}
+
+void _upright(String path) {
+  try {
+    var im = img.decodeJpg(File(path).readAsBytesSync());
+    if (im == null) return;
+    im = img.bakeOrientation(im);
+    final side = im.width > im.height ? im.width : im.height;
+    if (side > 2400) im = im.width >= im.height ? img.copyResize(im, width: 2400) : img.copyResize(im, height: 2400);
+    File(path).writeAsBytesSync(img.encodeJpg(im, quality: 88));
+  } catch (_) {}
 }

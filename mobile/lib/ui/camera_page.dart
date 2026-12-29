@@ -28,7 +28,7 @@ class OdometerCapture {
         OcrConfidence.high => 'High', OcrConfidence.medium => 'Medium', OcrConfidence.low => 'Low', _ => 'None' };
 }
 
-enum CameraMode { odometer, receipt, setupBox }
+enum CameraMode { odometer, receipt, setupBox, odometerAi }
 
 /// Camera with a guide box. Odometer mode reads only what is inside the box.
 class CameraPage extends StatefulWidget {
@@ -99,6 +99,11 @@ class _CameraPageState extends State<CameraPage> {
       if (_torch) await c.setFlashMode(FlashMode.off);
 
       if (!mounted) return;
+      // v0.17.41 (Android, same as iPhone): one tap - the whole photo goes to Tarahum AI
+      if (widget.mode == CameraMode.odometerAi) {
+        Navigator.pop(context, dest);
+        return;
+      }
       if (widget.mode == CameraMode.setupBox) {
         Navigator.pop(context, (dest, _box));
         return;
@@ -133,6 +138,7 @@ class _CameraPageState extends State<CameraPage> {
       CameraMode.odometer => 'Fit the odometer numbers inside the box',
       CameraMode.receipt => 'Fit the whole fuel receipt inside the frame',
       CameraMode.setupBox => 'Move and resize the box over the odometer (drag the corner)',
+      CameraMode.odometerAi => 'Point at the odometer and tap the button',
     };
     return Scaffold(
       backgroundColor: Colors.black,

@@ -73,7 +73,8 @@ async function whReceive(body, date) {
         <div class="spacer"></div>${r.canDelete ? `<button class="sm ghost danger-t" data-delall="${g.jobId}">🗑 ${tr('Delete not received')}</button> ` : ''}<button class="sm primary" data-all="${g.jobId}">${tr('All received')}</button></div>
       <div class="table-wrap"><table><tbody>${g.items.map((i) => `<tr><td style="width:84px">${i.hasPhoto ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}" data-cap="${esc(itemCap(i))}" alt="">` : ''}</td>
         <td><b>${n0(i.count)} × ${esc(LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category)}</b><div class="small muted">${esc((i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
-        <td>${st(i)}${i.receiveNote ? `<div class="small muted">${esc(i.receiveNote)}</div>` : ''}</td>
+        <td>${st(i)}${i.receiveNote ? `<div class="small muted">${esc(i.receiveNote)}</div>` : ''}${i.isElectrical ? `<div class="small" style="margin-top:4px">⚡ ${i.workingStatus === 'Works' ? `<b style="color:var(--ok)">${tr('Works')}</b>` : i.workingStatus === 'NotWorking' ? `<b style="color:var(--bad)">${tr('Not working')}</b>` : `<span class="muted">${tr('Test it:')}</span>`}
+          <button class="sm" data-ws="${i.id}" data-w="Works">${tr('Works')}</button> <button class="sm" data-ws="${i.id}" data-w="NotWorking">${tr('Not working')}</button></div>` : ''}</td>
         <td class="num" style="white-space:nowrap"><button class="sm" data-rc="${i.id}" data-s="Received">✓</button> <button class="sm" data-rc="${i.id}" data-s="Missing" data-n="${i.count}">${tr('Missing')}</button>
           <button class="sm" data-rc="${i.id}" data-s="Damaged">${tr('Damaged')}</button>${i.receiveStatus ? ` <button class="ghost sm" data-rc="${i.id}" data-s="Undo">↺</button>` : ''}${r.canDelete && (!i.receiveStatus || i.receiveStatus === 'Missing') ? ` <button class="ghost sm" data-del="${i.id}" title="${esc(tr('Delete'))}" aria-label="${esc(tr('Delete'))}">🗑</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`).join('')
     || `<div class="card empty">${tr(r.pending ? 'Everything collected has been received. Nothing is waiting.' : 'No collected items on this date.')}</div>`}`;
@@ -98,6 +99,8 @@ async function whReceive(body, date) {
   });
   const send = async (ids, status, count, note) => { await api('/api/warehouse/receive', { method: 'POST', body: { itemIds: ids, status, count, note } }); whReceive(body, date); };
   $$('[data-all]', body).forEach((b) => b.onclick = () => { const g = r.groups.find((x) => x.jobId === b.dataset.all); send(g.items.filter((i) => !i.receiveStatus).map((i) => i.id), 'Received').catch(fail); });
+  // v0.17.41: electrical items are tested at the office (not by the driver on the road)
+  $$('[data-ws]', body).forEach((b) => b.onclick = async () => { b.disabled = true; try { await api(`/api/fleet/items/${b.dataset.ws}`, { method: 'PUT', body: { workingStatus: b.dataset.w } }); toast(tr('Saved'), 'ok'); route(); } catch (e) { b.disabled = false; toast(e.message, 'err'); } });
   $$('[data-rc]', body).forEach((b) => b.onclick = async () => {
     const s = b.dataset.s; let count = null, note = null;
     if (s === 'Missing') { const n = prompt(tr('How many of these arrived? (0 = none)'), '0'); if (n === null) return; count = Math.max(0, parseInt(n, 10) || 0); note = prompt(tr('Note (optional)'), '') || null; }

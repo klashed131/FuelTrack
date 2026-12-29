@@ -342,10 +342,17 @@ class _FleetDayPageState extends State<FleetDayPage> {
     )));
   }
 
+  /// v0.17.41: one list of every donor whose items still need the driver's answer
+  Future<void> _openItemsList() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const DayItemsCheckPage()));
+    await FleetService.I.refresh();
+    if (mounted) setState(() {});
+  }
+
   Future<void> _endDay() async {
     final f = FleetService.I;
     final d = f.day!;
-    final toClear = ((d['itemsToClear'] as num?) ?? 0).toInt();
+    final toClear = ((d['itemsOpen'] as num?) ?? 0).toInt();
     final open = (d['jobs'] as List).where((j) => _isOpen(j['status'] as String)).length;
     String? early;
     // v0.17.34 (asked 28 Dec 2026): the day can end early with a reason (van broke down, switching vans): the donors not
@@ -354,8 +361,17 @@ class _FleetDayPageState extends State<FleetDayPage> {
       early = await _askEarly(open);
       if (early == null || !mounted) return;
     } else if (toClear > 0) {
-      snack(context, '$toClear ${tr('item(s) still need your answer (looks right, does it work, or the same item on two photos). Clear them first.')}', error: true);
-      return;
+      // v0.17.41 (asked 29 Dec 2026): never blocks - a reminder; what is left goes to the supervisor
+      final go = await showDialog<String>(context: context, builder: (c) => AlertDialog(
+        title: Text(tr('Items not checked')),
+        content: Text('$toClear ${tr('item(s) are not checked yet. You can check them now, or end the day and the supervisor checks them at the office.')}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, 'check'), child: Text(tr('Check now'))),
+          FilledButton(onPressed: () => Navigator.pop(c, 'end'), child: Text(tr('End the day'))),
+        ],
+      ));
+      if (!mounted || go == null) return;
+      if (go == 'check') { await _openItemsList(); return; }
     }
     if (early == null) {
       final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
@@ -438,7 +454,8 @@ class _FleetDayPageState extends State<FleetDayPage> {
                   onTap: a['jobId'] == null ? null : () async {
                     final j = jobs.firstWhere((x) => x['id'] == a['jobId'], orElse: () => <String, dynamic>{});
                     if (j.isEmpty) return;
-                    if (['items', 'untested', 'duplicate'].contains(a['kind'])) { await Navigator.push(context, MaterialPageRoute(builder: (_) => FleetItemsPage(job: j))); await f.refresh(); }
+                    if (a['kind'] == 'items') { await _openItemsList(); return; }
+                    if (['untested', 'duplicate'].contains(a['kind'])) { await Navigator.push(context, MaterialPageRoute(builder: (_) => FleetItemsPage(job: j))); await f.refresh(); }
                   },
                   child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(children: [
                     Icon(a['kind'] == 'duplicate' ? Icons.copy_all_outlined : a['kind'] == 'untested' ? Icons.electrical_services : a['kind'] == 'items' ? Icons.fact_check_outlined : Icons.info_outline, size: 20, color: Brand.ink2),
@@ -1716,3 +1733,54 @@ String _bucket(Map<String, dynamic> j) => switch (j['status']) {
       'Collected' => 'done',
       _ => 'other',
     };
+
+
+/// v0.17.41 (asked 29 Dec 2026): ONE list of what the driver still has to answer on the items, donor by donor.
+/// Electrical items are tested at the office, not here. Nothing on this list stops the day ending.
+class DayItemsCheckPage extends StatefulWidget {
+  const DayItemsCheckPage({super.key});
+  @override
+  State<DayItemsCheckPage> createState() => _DayItemsCheckPageState();
+}
+
+class _DayItemsCheckPageState extends State<DayItemsCheckPage> {
+  @override
+  Widget build(BuildContext context) {
+    final f = FleetService.I;
+    final d = f.day ?? const <String, dynamic>{};
+    final jobs = ((d['jobs'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final att = ((d['attention'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).firstWhere((a) => a['kind'] == 'items', orElse: () => <String, dynamic>{});
+    final donors = ((att['donors'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    return Scaffold(
+      appBar: AppBar(title: Text(tr('Items to check'))),
+      body: RefreshIndicator(
+        onRefresh: () async { await f.refresh(); if (mounted) setState(() {}); },
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          Panel(padding: const EdgeInsets.all(14), child: Text(tr('Open each donor and answer: does it look right (confirm all), and is it the same item on two photos? Electrical items are tested at the office – you do not need to test them. You can end the day at any time; what is left goes to the supervisor.'),
+              style: const TextStyle(fontSize: 14, height: 1.4))),
+          const SizedBox(height: 12),
+          if (donors.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(tr('All done – nothing left to check.'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Brand.ok)))),
+          for (final dn in donors) Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              title: Text('${dn['donor'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+              subtitle: Text([
+                if (((dn['toCheck'] as num?) ?? 0) > 0) '${dn['toCheck']} ${tr('to check')}',
+                if (((dn['sameItem'] as num?) ?? 0) > 0) '${dn['sameItem']} ${tr('same item on two photos?')}',
+              ].join(' · ')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                final j = jobs.firstWhere((x) => x['id'] == dn['jobId'], orElse: () => <String, dynamic>{});
+                if (j.isEmpty) return;
+                await Navigator.push(context, MaterialPageRoute(builder: (_) => FleetItemsPage(job: j)));
+                await f.refresh();
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}

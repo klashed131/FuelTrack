@@ -323,9 +323,20 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         // v0.17.34 (asked 28 Dec 2026): items that need the team's answer are cleared before the day ends
         var dayJobIds = await db.FleetJobs.AsNoTracking().Where(j => j.DayId == day.Id && j.Status == FleetJobStatus.Collected).Select(j => j.Id).ToListAsync(ct);
         var needs = await db.FleetItems.AsNoTracking().Where(i => dayJobIds.Contains(i.JobId) && i.Condition != ItemCondition.Rejected &&
-            (!i.Confirmed || (i.IsElectrical && (i.WorkingStatus == null || i.WorkingStatus == "NotTested")) || (i.DupOfId != null && !i.DupChecked))).CountAsync(ct);
-        if (needs > 0 && early?.Early != true)
-            return BadRequest(new { message = $"{needs} item(s) still need your answer (looks right, does it work, or the same item on two photos). Clear them on the donors' items, then end the day.", openItems = needs });
+            (!i.Confirmed || (i.DupOfId != null && !i.DupChecked))).CountAsync(ct);
+        // v0.17.41 (asked 29 Dec 2026): never keep the driver waiting - what is left (and electrical items to test) goes to the supervisors
+        var untestedN = await db.FleetItems.AsNoTracking().CountAsync(i => dayJobIds.Contains(i.JobId) && i.Condition != ItemCondition.Rejected && i.IsElectrical && (i.WorkingStatus == null || i.WorkingStatus == "NotTested"), ct);
+        if (needs > 0 || untestedN > 0)
+        {
+            var drvN = (await db.Employees.AsNoTracking().FirstAsync(e => e.Id == day.DriverId, ct)).FullName;
+            var vehN = await db.FleetVehicles.AsNoTracking().Where(v => v.Id == day.VehicleId).Select(v => v.PlateNo).FirstOrDefaultAsync(ct);
+            var supIds = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => e.Id).ToListAsync(ct);
+            var what = new List<string>();
+            if (needs - untestedN > 0 || (needs > 0 && untestedN == 0)) what.Add($"{needs} item(s) not checked by the driver");
+            if (untestedN > 0) what.Add($"{untestedN} electrical item(s) to test (works / not working)");
+            foreach (var sid in supIds) audit.Notify(sid, null, $"Van {vehN}: items to check at the office",
+                $"{drvN} ended the day. {string.Join(" and ", what)}. Check them when the van is unloaded.", "#/fleet?t=warehouse&v=receive");
+        }
         if (await fleet.OpenUnloadAsync(day.Id, ct) is { } ou) await fleet.FinishUnloadAsync(day, ou, ct);   // v0.14.4
         var r = System.Text.Json.JsonSerializer.Deserialize<EndDayRequest>(data, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         day.EndUtc = DateTime.UtcNow; day.EndOdometerKm = r.OdometerKm; day.EndLat = r.Lat; day.EndLng = r.Lng;
@@ -1314,11 +1325,10 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             // v0.12: the current leg, time breakdown, items and value
             current = current is null ? null : JobDto(current, names, items),
             live, attention,
-            canEnd = running && jobs.All(j => j.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading))
-                && !items.Any(i => i.Condition != ItemCondition.Rejected && jobs.Any(j => j.Id == i.JobId && j.Status == FleetJobStatus.Collected)
-                    && (!i.Confirmed || (i.IsElectrical && (i.WorkingStatus is null or "NotTested")) || (i.DupOfId != null && !i.DupChecked))),
-            itemsToClear = items.Count(i => i.Condition != ItemCondition.Rejected && jobs.Any(j => j.Id == i.JobId && j.Status == FleetJobStatus.Collected)
-                    && (!i.Confirmed || (i.IsElectrical && (i.WorkingStatus is null or "NotTested")) || (i.DupOfId != null && !i.DupChecked))),
+            // v0.17.41: items never stop the day ending (what is left goes to the supervisor); itemsToClear stays 0 for older apps
+            canEnd = running && jobs.All(j => j.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading)),
+            itemsToClear = 0,
+            itemsOpen = items.Count(i => i.Condition != ItemCondition.Rejected && (!i.Confirmed || (i.DupOfId != null && !i.DupChecked))),
             plannedKm = Math.Round(jobs.Sum(j => j.LegPlannedKm ?? 0), 1), actualLegKm = Math.Round(jobs.Sum(j => j.LegActualKm ?? 0), 1),
             plannedDriveMinutes = Math.Round(jobs.Sum(j => j.LegPlannedMinutes ?? 0)),
             driveMinutesAtStops = Math.Round(times.Sum(t => t.DriveMinutes ?? 0)), waitingMinutes = Math.Round(times.Sum(t => t.WaitingMinutes ?? 0)),
@@ -1424,13 +1434,22 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
     private static List<object> Attention(FleetDay d, List<FleetJob> jobs, List<FleetItem> items, FleetJob? current)
     {
         var list = new List<object>();
-        var unchecked_ = items.Count(i => !i.Confirmed);
-        if (unchecked_ > 0) list.Add(new { kind = "items", text = $"{unchecked_} item group(s) not checked yet", jobId = items.First(i => !i.Confirmed).JobId });
-        var untested = items.Where(i => i.IsElectrical && (i.WorkingStatus is null or "NotTested") && i.Condition != ItemCondition.Rejected).ToList();
-        if (untested.Count > 0) list.Add(new { kind = "untested", text = $"{untested.Count} electrical item(s): does it work? (value 0 until tested)", jobId = untested[0].JobId });
-        // v0.17.34 (asked 28 Dec 2026): the same item on two photos must be answered before the day ends
-        var dups = items.Where(i => i.DupOfId != null && !i.DupChecked).ToList();
-        if (dups.Count > 0) list.Add(new { kind = "duplicate", text = $"{dups.Count} item(s) may be on two photos: same item or not?", jobId = dups[0].JobId });
+        // v0.17.41 (asked 29 Dec 2026): ONE list for the driver - every donor with items to check or "same item on two photos?".
+        // Electrical items are NOT the driver's job: they are tested at the office (supervisor / warehouse). Nothing here blocks ending the day.
+        var open = items.Where(i => i.Condition != ItemCondition.Rejected && (!i.Confirmed || (i.DupOfId != null && !i.DupChecked))).ToList();
+        if (open.Count > 0)
+        {
+            var per = open.GroupBy(i => i.JobId).Select(g => new
+            {
+                jobId = g.Key, donor = jobs.FirstOrDefault(j => j.Id == g.Key)?.DonorName,
+                toCheck = g.Count(i => !i.Confirmed), sameItem = g.Count(i => i.DupOfId != null && !i.DupChecked),
+            }).ToList();
+            var nc = open.Count(i => !i.Confirmed); var nd = open.Count(i => i.DupOfId != null && !i.DupChecked);
+            var parts = new List<string>();
+            if (nc > 0) parts.Add($"{nc} to check");
+            if (nd > 0) parts.Add($"{nd} same item on two photos?");
+            list.Add(new { kind = "items", text = $"Items from {per.Count} donor(s): {string.Join(", ", parts)}", jobId = per[0].jobId, donors = per });
+        }
         if (current is { Status: FleetJobStatus.Arrived } && current.ArrivedUtc is DateTime arr && (DateTime.UtcNow - arr).TotalMinutes >= 20)
             list.Add(new { kind = "waiting", text = $"Waiting {Math.Round((DateTime.UtcNow - arr).TotalMinutes)} min at {current.DonorName}: call the donor or mark the outcome", jobId = current.Id });
         var noPin = jobs.Where(j => j.Status == FleetJobStatus.Pending && j.Lat is null).ToList();

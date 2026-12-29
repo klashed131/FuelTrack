@@ -1574,6 +1574,7 @@ const AR = {
   'Test the AI key': 'اختبار مفتاح الذكاء الاصطناعي',
   'Working': 'يعمل',
   'Not working': 'لا يعمل',
+  'Test it:': 'اختبره:', 'Works': 'يعمل',
 
   'Google Gemini API key (free — photos, voice notes, documents, translation)': 'مفتاح Google Gemini (مجاني — الصور، الملاحظات الصوتية، المستندات، الترجمة)',
   'Gemini model': 'نموذج Gemini',
