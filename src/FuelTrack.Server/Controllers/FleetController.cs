@@ -1234,7 +1234,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         {
             j.Id, date = j.Date.ToString("yyyy-MM-dd"), j.DriverId, driverName = j.DriverId is Guid d ? names.GetValueOrDefault(d) : null,
             j.DayId, j.DonorName, j.DonorPhone, j.Address, j.MapLink, j.Lat, j.Lng, j.Items, j.Notes, j.Sequence,
-            status = j.Status.ToString(), j.ArrivedUtc, j.ArrivedDistanceM, j.DoneUtc, j.OutcomeNote, j.OutcomeNoteAr, hasPhoto = j.OutcomePhotoPath != null,
+            status = j.Status.ToString(), j.ArrivedUtc, j.TrackerArrivedUtc, j.TrackerLeftUtc, j.ArrivedDistanceM, j.DoneUtc, j.OutcomeNote, j.OutcomeNoteAr, hasPhoto = j.OutcomePhotoPath != null,
             rescheduleDate = j.RescheduleDate?.ToString("yyyy-MM-dd"), j.VehicleFull,
             minutesThere = j.ArrivedUtc is DateTime a ? Math.Round(((j.DoneUtc ?? DateTime.UtcNow) - a).TotalMinutes) : (double?)null,
             // v0.12
@@ -1297,6 +1297,11 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             stops = stopRows.Select(s => new { s.FromUtc, s.ToUtc, s.Lat, s.Lng, s.Minutes, s.JobId, donor = jobs.FirstOrDefault(j => j.Id == s.JobId)?.DonorName,
                 unplanned = s.Unexplained });
         }
+        // v0.17.52: the van's GPS tracker - where it is now (when newer than the phone) and its stops this day
+        var trk = v?.TrackerImei is string ti ? await db.FalconLives.AsNoTracking().FirstOrDefaultAsync(x => x.Imei == ti, ct) : null;
+        var useTracker = running && trk?.LastDataUtc is DateTime lt && trk.Lat is not null && (d.LastSeenUtc is null || lt > d.LastSeenUtc.Value.AddMinutes(1));
+        var trackerStops = detail ? (await db.FalconStops.AsNoTracking().Where(x => x.DayId == d.Id).OrderBy(x => x.ArrivalUtc).ToListAsync(ct))
+            .Select(x => new { x.ArrivalUtc, x.DepartUtc, x.Lat, x.Lng, x.Place, minutes = Math.Round(x.ParkMin), x.IdleMin, x.Kind, x.JobName }).ToList() : null;
         var unloads = await db.FleetUnloads.AsNoTracking().Where(u => u.DayId == d.Id && u.CancelledUtc == null).OrderBy(u => u.StartUtc).ToListAsync(ct);
         var openUnload = running ? FleetCollectionService.OpenUnload(unloads) : null;
         var current = running && openUnload is null ? FleetCollectionService.Current(jobs) : null;
@@ -1317,8 +1322,10 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             kmUsed = dk.Km, kmSource = dk.Source, odometerOk = dk.OdometerOk, d.TrackerNote, d.TrackerMaxKmh, d.TrackerSpeeding, d.TrackerKm,   // v0.17.49
             d.GpsKm, d.DrivingMinutes, d.StoppedMinutes, d.StopCount, totalMinutes = Math.Round(minutes), d.Litres, d.FuelCostAed,
             hasStartPhoto = d.StartPhotoPath != null, hasEndPhoto = d.EndPhotoPath != null,
-            last = d.LastSeenUtc is null ? null : new { lat = d.LastLat, lng = d.LastLng, speedKmh = d.LastSpeedKmh, utc = d.LastSeenUtc,
-                minutesAgo = Math.Round((DateTime.UtcNow - d.LastSeenUtc.Value).TotalMinutes) },
+            last = useTracker ? new { lat = trk!.Lat, lng = trk.Lng, speedKmh = trk.SpeedKmh, utc = trk.LastDataUtc, minutesAgo = Math.Round((DateTime.UtcNow - trk.LastDataUtc!.Value).TotalMinutes), source = "tracker" }
+                : d.LastSeenUtc is null ? null : new { lat = d.LastLat, lng = d.LastLng, speedKmh = d.LastSpeedKmh, utc = d.LastSeenUtc,
+                minutesAgo = Math.Round((DateTime.UtcNow - d.LastSeenUtc.Value).TotalMinutes), source = "phone" },
+            trackerStops,
             atDonor = running ? jobs.FirstOrDefault(j => j.Status is FleetJobStatus.Arrived or FleetJobStatus.Loading)?.DonorName : null,
             jobsTotal = jobs.Count, jobsDone = jobs.Count(j => j.Status is not (FleetJobStatus.Pending or FleetJobStatus.Arrived or FleetJobStatus.Loading)),
             collected = jobs.Count(j => j.Status == FleetJobStatus.Collected),

@@ -1000,6 +1000,9 @@ public class FleetJob : Entity
     public string? Notes { get; set; }
     public int Sequence { get; set; }
     public FleetJobStatus Status { get; set; }
+    /// <summary>v0.17.52 (agreed 29 Dec 2026): when the van's GPS tracker shows it parked at this donor (within ~300 m) and drove off.</summary>
+    public DateTime? TrackerArrivedUtc { get; set; }
+    public DateTime? TrackerLeftUtc { get; set; }
     public DateTime? ArrivedUtc { get; set; }
     public double? ArrivedLat { get; set; }
     public double? ArrivedLng { get; set; }
@@ -1290,4 +1293,56 @@ public class FalconDay
     public string? StartPlace { get; set; }
     public string? EndPlace { get; set; }
     public DateTime UpdatedUtc { get; set; }
+}
+
+/// <summary>v0.17.52: the latest live state of a Falcon tracker (Object Status API).</summary>
+public class FalconLive
+{
+    public string Imei { get; set; } = "";
+    public Guid? VehicleId { get; set; }
+    public string? Plate { get; set; }
+    public double? Lat { get; set; }
+    public double? Lng { get; set; }
+    public double? SpeedKmh { get; set; }
+    public bool? Ignition { get; set; }
+    public string? Status { get; set; }
+    public string? Place { get; set; }
+    public DateTime? LastDataUtc { get; set; }
+    public int InactiveDays { get; set; }
+    public DateTime? SilentNotifiedUtc { get; set; }
+    public DateTime UpdatedUtc { get; set; }
+}
+
+/// <summary>v0.17.52: a stop of a vehicle from the Falcon "Stoppage Detail" API, and what it was (donor, yard, fuel, other).</summary>
+public class FalconStop
+{
+    public long Id { get; set; }
+    public string Imei { get; set; } = "";
+    public Guid? VehicleId { get; set; }
+    public DateTime ArrivalUtc { get; set; }
+    public DateTime? DepartUtc { get; set; }
+    public double? Lat { get; set; }
+    public double? Lng { get; set; }
+    public string? Place { get; set; }
+    public double ParkMin { get; set; }
+    public double IdleMin { get; set; }
+    public string Kind { get; set; } = "other";     // donor | yard | fuel | other
+    public Guid? JobId { get; set; }
+    public string? JobName { get; set; }
+    public Guid? DayId { get; set; }
+}
+
+/// <summary>v0.17.52: a driving violation from the Falcon "Eco Driving Detail" API (idling, speeding, harsh driving), on the person who drove.</summary>
+public class FalconViolation
+{
+    public long Id { get; set; }
+    public string Plate { get; set; } = "";
+    public Guid? VehicleId { get; set; }
+    public DateTime Utc { get; set; }
+    public string Kind { get; set; } = "";
+    public double DurationMin { get; set; }
+    public int Points { get; set; }
+    public string? Place { get; set; }
+    public double? MaxKmh { get; set; }
+    public Guid? DriverId { get; set; }
 }

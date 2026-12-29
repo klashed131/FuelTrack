@@ -730,6 +730,8 @@ async function driverDay(el, id) {
       ${j.arrivedUtc ? `<div class="small">${tr('Arrived')} ${fmtTime(j.arrivedUtc)}${j.doneUtc ? ` → ${tr('finished')} ${fmtTime(j.doneUtc)}` : ''} · ${tr('waiting')} ${mins(j.waitingMinutes)} · ${tr('loading')} ${mins(j.loadingMinutes)}${j.callCount ? ` · ${j.callCount} ${tr('calls')}` : ''}${vals}</div>` : `<div class="small muted">${live && d.current?.id === j.id ? tr('On the way') : tr('Planned')}</div>`}
       ${noteOf(j) ? `<div class="fx-quote">“${esc(noteOf(j))}”</div>` : ''}` });
   });
+  // v0.17.52: stops seen by the van's GPS tracker that were not at a donor, the yard or a fuel station
+  (d.trackerStops || []).filter((s) => s.kind === 'other' && s.minutes >= 10).forEach((s) => ev.push({ t: s.arrivalUtc, kind: 'warn', ic: 'stop', html: `<b>📡 ${tr('Stop not at a donor')}</b> ${fxChip('warn', mins(s.minutes))}<div class="small muted">${esc((s.place || '').split(',').slice(0, 3).join(','))} · ${fmtTime(s.arrivalUtc)} – ${s.departUtc ? fmtTime(s.departUtc) : '…'}${s.lat ? ` · <a href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">${tr('map')}</a>` : ''}</div>` }));
   (d.stops || []).filter((s) => s.unplanned).forEach((s) => ev.push({ t: s.fromUtc, kind: 'warn', ic: 'stop', html: `<b>${tr('Unexplained stop')}</b> ${fxChip('warn', mins(s.minutes))}<div class="small muted">${tr('Van did not move')} ${fmtTime(s.fromUtc)} – ${fmtTime(s.toUtc)} · <a href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">${tr('map')}</a></div>` }));
   // v0.14.4: back to the office to unload (van full) - its own trip
   (d.unloads || []).forEach((u) => ev.push({ t: u.startUtc, kind: u.stage === 'Done' ? 'unl' : 'now', ic: 'unload', html: `<b>${tr('Back to the office to unload')}</b> ${u.reason === 'VehicleFull' ? fxChip('warn', tr('Van full')) : ''}${u.stage !== 'Done' ? ' ' + fxChip('pri', tr(u.stage === 'Driving' ? 'Driving' : 'Unloading')) : ''}
@@ -1179,6 +1181,7 @@ async function pageFleetDay(el, id) {
       ${d.hasStartPhoto ? `<div class="card"><h2>Odometer out</h2><img data-src="/api/fleet/photo/start/${d.id}" style="width:100%;border-radius:10px"></div>` : ''}
       ${d.hasEndPhoto ? `<div class="card"><h2>Odometer in</h2><img data-src="/api/fleet/photo/end/${d.id}" style="width:100%;border-radius:10px"></div>` : ''}</div>
     <div class="card"><h2>Route and stops</h2><div id="map"></div></div>
+    ${trackerStopsCard(d)}
     <div class="card"><h2>Stops: planned against actual</h2><div class="table-wrap"><table><thead><tr><th>#</th><th>Donor</th><th>Outcome</th><th class="num">Planned km</th><th class="num">Driven km</th><th>Drive</th><th>Waiting</th><th>Loading</th><th class="num">Calls</th><th class="num">Fuel AED</th><th>Note</th></tr></thead>
       <tbody>${stopRows || '<tr><td colspan="11" class="empty">No donors on this day.</td></tr>'}</tbody></table></div></div>
     <div class="card"><h2>Items ${items.some((i) => i.byAi) ? `<span class="ai-chip big">✦ ${tr('Recognised by Tarahum AI')}</span>` : ''}</h2><div class="table-wrap"><table><thead><tr><th></th><th>Items</th><th>Donor</th><th>Condition</th><th class="num">Value AED (est.)</th></tr></thead>
@@ -2333,22 +2336,40 @@ function plateJoin(f) {
 async function falconCard(box) {
   let r; try { r = await api('/api/falcon/status'); } catch (e) { box.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; return; }
   const ok = r.lastOk ? new Date(r.lastOk) : null;
-  box.innerHTML = `<p class="muted small">${tr('Every 2 minutes the server collects each vehicle\'s km, odometer, driving, idling and speeding from Falcon. The tracker km becomes the official km of a van\'s working day, the odometer photos are checked against it, and driving goes into driver performance.')}</p>
-    <div class="form"><div class="full">${field(tr('Travel Summary API address'), `<input id="fcT" value="${esc(r.travelUrl || '')}" placeholder="http://3.110.178.189/ReportServices/customapi/travelsummaryreport?user_api_config_id=321" data-nomic>`)}</div>
-      <div class="full">${field(tr('Speed vs Distance API address (optional)'), `<input id="fcS" value="${esc(r.speedUrl || '')}" placeholder="…speedvsdistancereport?user_api_config_id=322" data-nomic>`)}</div>
-      <div class="full row" style="gap:8px"><button class="primary" id="fcSave">${tr('Save')}</button><button id="fcNow">${tr('Collect now')}</button>
-        <span class="small ${r.lastError ? 'bad' : 'muted'}">${r.lastError ? '⚠ ' + esc(r.lastError) : ok ? tr('Last answer from Falcon') + ': ' + fmtDT(ok.toISOString()) : tr('Not connected yet')}</span></div></div>
+  const APIS = [['TravelUrl', 'Travel Summary (321)', 'km, odometer, driving, idling, speeding per day'], ['LiveUrl', 'Live / Object Status (323)', 'where each vehicle is now'],
+    ['StopsUrl', 'Stops / Stoppage Detail (324)', 'real arrival at donors, unplanned stops'], ['EcoUrl', 'Eco Driving (325)', 'idling, speeding, harsh driving on the driver'],
+    ['InactiveUrl', 'Inactive Summary (326)', 'trackers that stopped reporting'], ['SpeedUrl', 'Speed vs Distance (322)', 'km per speed band (later)']];
+  const ago = (h) => h == null ? '—' : h < 1 ? `${Math.round(h * 60)} min ${tr('ago')}` : h < 48 ? `${Math.round(h)} h ${tr('ago')}` : `${Math.round(h / 24)} ${tr('days ago')}`;
+  box.innerHTML = `<p class="muted small">${tr('Every 2 minutes the server collects from Falcon: each vehicle\'s position, km, odometer, stops and driving. The tracker km becomes the official km of a van\'s working day, the odometer photos are checked against it, real arrival times at donors are taken from the stops, and violations go on the driver who drove.')}</p>
+    <div class="form">${APIS.map(([k, l, d]) => `<div class="full">${field(`${tr(l)} <span class="small muted">– ${tr(d)}</span>`, `<input data-fu="${k}" value="${esc(r.urls?.[k] || '')}" data-nomic>`)}</div>`).join('')}
+      <div class="full row" style="gap:8px;flex-wrap:wrap"><button class="primary" id="fcSave">${tr('Save')}</button><button id="fcNow">${tr('Collect now')}</button>
+        <span class="small ${r.lastError ? 'bad' : 'muted'}">${r.lastError ? '⚠ ' + esc(r.lastError) : ok ? tr('Last answer from Falcon') + ': ' + fmtDT(ok.toISOString()) : tr('Not connected yet')}</span></div>
+      <div class="full small muted">${tr('Empty a box to switch that part off.')}</div></div>
     <h3 style="margin:14px 0 6px">${tr('Tracker IMEI of each vehicle')}</h3>
-    <div class="table-wrap"><table><thead><tr><th>${tr('Vehicle')}</th><th>${tr('Tracker IMEI')}</th><th></th><th class="num">${tr('Today')}</th></tr></thead><tbody>
-    ${r.vehicles.map((v) => `<tr><td><b>${esc(v.plate)}</b> <span class="small muted">${v.kind === 'car' ? tr('Tarahum car') : tr('Fleet')}</span></td>
+    <div class="table-wrap"><table><thead><tr><th>${tr('Vehicle')}</th><th>${tr('Tracker IMEI')}</th><th></th><th>${tr('Now')}</th><th class="num">${tr('Today')}</th></tr></thead><tbody>
+    ${r.vehicles.map((v) => { const L = v.live; const silent = L && (L.silentHours >= 24 || L.inactiveDays >= 1);
+      return `<tr><td><b>${esc(v.plate)}</b> <span class="small muted">${v.kind === 'car' ? tr('Tarahum car') : tr('Fleet')}</span></td>
       <td><input data-fi="${v.id}" value="${esc(v.imei || '')}" inputmode="numeric" maxlength="20" style="max-width:190px" data-nomic></td>
       <td><button class="sm" data-fs="${v.id}">${tr('Save')}</button> ${v.imei ? `<button class="sm ghost" data-ft="${v.imei}">${tr('Test')}</button>` : ''}</td>
-      <td class="num small">${v.today ? `<b>${n1(v.today.runningKm)} km</b> · ${n0(v.today.runMin)} ${tr('min driving')}${v.today.speeding ? ` · ⚠ ${v.today.speeding}` : ''}` : v.imei ? '—' : ''}</td></tr>`).join('')}</tbody></table></div>`;
-  $('#fcSave', box).onclick = (e) => runBusy(e.currentTarget, async () => { await api('/api/falcon/settings', { method: 'PUT', body: { travelUrl: $('#fcT', box).value, speedUrl: $('#fcS', box).value } }); toast(tr('Saved'), 'ok'); falconCard(box); });
+      <td class="small">${L ? `<span class="chip ${silent ? 'bad' : L.ignition ? 'ok' : 'info'}">${silent ? tr('Silent') : L.ignition ? tr('Engine on') : tr('Parked')}</span> ${L.speedKmh ? n0(L.speedKmh) + ' km/h · ' : ''}${esc((L.place || '').split(',').slice(0, 2).join(','))}<div class="muted">${tr('last signal')} ${ago(L.silentHours)}</div>` : v.imei ? '—' : ''}</td>
+      <td class="num small">${v.today ? `<b>${n1(v.today.runningKm)} km</b> · ${n0(v.today.runMin)} ${tr('min driving')}${v.today.speeding ? ` · ⚠ ${v.today.speeding}` : ''}` : v.imei ? '—' : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+  $('#fcSave', box).onclick = (e) => runBusy(e.currentTarget, async () => { const urls = {}; $$('[data-fu]', box).forEach((i) => { urls[i.dataset.fu] = i.value; }); await api('/api/falcon/settings', { method: 'PUT', body: { urls } }); toast(tr('Saved'), 'ok'); falconCard(box); });
   $('#fcNow', box).onclick = (e) => runBusy(e.currentTarget, async () => { await api('/api/falcon/sync', { method: 'POST' }); toast(tr('Data collected from Falcon'), 'ok'); falconCard(box); });
   $$('[data-fs]', box).forEach((b) => b.onclick = () => runBusy(b, async () => { await api('/api/falcon/imei', { method: 'PUT', body: { vehicleId: b.dataset.fs, imei: $(`[data-fi="${b.dataset.fs}"]`, box).value } }); toast(tr('Saved'), 'ok'); }));
   $$('[data-ft]', box).forEach((b) => b.onclick = () => runBusy(b, async () => {
     const x = await api('/api/falcon/test', { method: 'POST', body: { imei: b.dataset.ft } });
     modal(tr('Falcon answer'), x.length ? x.map((s) => `<p><b>${esc(s.plate || s.imei)}</b>: ${n1(s.runningKm)} km ${tr('today')} · ${tr('odometer')} ${n0(s.startOdo)} → ${n0(s.endOdo)} · ${tr('driving')} ${n0(s.runMin)} min · ${tr('idling')} ${n0(s.idleMin)} min · ${tr('top speed')} ${n0(s.maxKmh)} km/h · ${tr('speeding')} ${s.speeding}</p>`).join('') : `<p>${tr('Falcon answered, but sent nothing for this IMEI today.')}</p>`, [{ label: 'OK', cls: 'primary' }]);
   }));
+}
+
+
+/** v0.17.52: every stop the van's Falcon tracker recorded during the day, and what it was. */
+function trackerStopsCard(d) {
+  const st = d.trackerStops || [];
+  if (!st.length) return '';
+  const K = { donor: ['ok', 'At donor'], yard: ['info', 'Tarahum yard'], fuel: ['info', 'Fuel station'], other: ['warn', 'Not at a donor'] };
+  return `<div class="card"><h2>📡 ${tr('Stops from the GPS tracker')}</h2><div class="table-wrap"><table><thead><tr><th>${tr('Arrived')}</th><th>${tr('Left')}</th><th class="num">${tr('Minutes')}</th><th>${tr('What')}</th><th>${tr('Place')}</th></tr></thead><tbody>
+    ${st.map((s) => { const [c, l] = K[s.kind] || K.other; return `<tr><td>${fmtTime(s.arrivalUtc)}</td><td>${s.departUtc ? fmtTime(s.departUtc) : '—'}</td><td class="num">${n0(s.minutes)}${s.idleMin >= 3 ? `<div class="small muted">${tr('engine on')} ${n0(s.idleMin)}</div>` : ''}</td>
+      <td><span class="chip ${c}">${tr(l)}</span>${s.jobName ? ` <b>${esc(s.jobName)}</b>` : ''}</td><td class="small">${esc((s.place || '').split(',').slice(0, 3).join(','))}${s.lat ? ` · <a href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">${tr('map')}</a>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="small muted">${tr('Arrival at a donor is taken from the tracker when the van parked within 300 m of the donor\'s pin.')}</div></div>`;
 }

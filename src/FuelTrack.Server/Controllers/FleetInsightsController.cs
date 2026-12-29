@@ -267,7 +267,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         // v0.15.7: speed and a clear donor count
         double? TopKmh = null, DateTime? TopUtc = null, double? TopLat = null, double? TopLng = null, double[]? Bands = null,
         double OverLimitMin = 0, bool RoadLimits = false, bool LimitsPending = false, int Assigned = 0, int NotCollected = 0, int Open = 0, int Timed = 0,
-        double? TrackerKm = null, int TrackerSpeeding = 0, double? TrackerTopKmh = null, double? TrackerIdlePct = null);
+        double? TrackerKm = null, int TrackerSpeeding = 0, double? TrackerTopKmh = null, double? TrackerIdlePct = null, int Violations = 0, int ViolationPoints = 0);
 
     private async Task<Dictionary<Guid, (List<FleetDay> days, List<DayFacts> facts, List<FleetJob> jobs, List<FleetItem> items, List<FleetFine> fines)>> LoadAsync(
         List<Guid> drivers, DateOnly from, DateOnly to, CancellationToken ct)
@@ -292,12 +292,13 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         });
     }
 
-    private static Perf Compute(Guid id, string name, List<FleetDay> days, List<DayFacts> facts, List<FleetJob> jobs, List<FleetItem> items, List<FleetFine> fines, double? fleetKmPerL, double? care = null)
+    private static Perf Compute(Guid id, string name, List<FleetDay> days, List<DayFacts> facts, List<FleetJob> jobs, List<FleetItem> items, List<FleetFine> fines, double? fleetKmPerL, double? care = null, int vioCount = 0, int vioPoints = 0)
     {
         var visited = jobs.Where(j => j.ArrivedUtc != null || j.Status is FleetJobStatus.Collected or FleetJobStatus.Rejected or FleetJobStatus.NotAvailable).ToList();
         var outcome = jobs.Where(j => j.Status is FleetJobStatus.Collected or FleetJobStatus.Rejected or FleetJobStatus.NotAvailable or FleetJobStatus.Rescheduled).ToList();
         var collected = jobs.Count(j => j.Status == FleetJobStatus.Collected);
-        bool OnTime(FleetJob j) => j.ArrivedUtc is DateTime a && TimeOnly.FromDateTime(a.AddHours(4)) <= LateAt && DateOnly.FromDateTime(a.AddHours(4)) <= j.Date;
+        // v0.17.52: the van's GPS tracker arrival at the donor when there is one (the real time), otherwise the driver's tap
+        bool OnTime(FleetJob j) => (j.TrackerArrivedUtc ?? j.ArrivedUtc) is DateTime a && TimeOnly.FromDateTime(a.AddHours(4)) <= LateAt && DateOnly.FromDateTime(a.AddHours(4)) <= j.Date;
         var timed = jobs.Where(j => j.ArrivedUtc != null || j.Status == FleetJobStatus.Pending).ToList();
         var onTime = timed.Count(OnTime);
         var mins = jobs.Where(j => j.ArrivedUtc != null && j.DoneUtc != null).Select(j => (j.DoneUtc!.Value - j.ArrivedUtc!.Value).TotalMinutes).Where(m => m is > 0 and < 600).ToList();
@@ -318,7 +319,8 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         var tDays = days.Where(d => d.TrackerKm is > 0).ToList();
         var tKm = tDays.Sum(d => d.TrackerKm ?? 0); var tSpeed = tDays.Sum(d => d.TrackerSpeeding ?? 0);
         var tIdle = tDays.Sum(d => d.TrackerIdleMin ?? 0); var tRun = tDays.Sum(d => d.TrackerRunMin ?? 0);
-        double? trackerDriving = tKm > 5 ? Math.Clamp(100 - tSpeed * 100 / tKm * 5 - (tRun + tIdle > 0 ? 100 * tIdle / (tRun + tIdle) : 0) * 0.5, 0, 100) : null;
+        double? trackerDriving = tKm > 5 ? Math.Clamp(100 - tSpeed * 100 / tKm * 5 - (tRun + tIdle > 0 ? 100 * tIdle / (tRun + tIdle) : 0) * 0.5
+            - vioPoints * 100.0 / Math.Max(tKm, km) * 0.5, 0, 100) : null;   // v0.17.52: Falcon violation points per 100 km
         if (trackerDriving is double td) driving = driving is double dv ? (dv + td) / 2 : td;
         double? fuelPart = kmL is double k && fleetKmPerL is double fl && fl > 0 ? Math.Clamp((k / fl - 0.6) / 0.4 * 100, 0, 100) : null;
         double? finesPart = days.Count > 0 ? Math.Clamp(100 - fines.Count * 20 - fines.Sum(f => f.BlackPoints) * 5, 0, 100) : null;
@@ -337,7 +339,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
             Bands = Enumerable.Range(0, 5).Select(b => Math.Round(facts.Sum(x => x.Speed?.Bands[b] ?? 0), 1)).ToArray(),
             OverLimitMin = Math.Round(facts.Sum(x => x.Speed?.OverLimitMin ?? 0), 1), RoadLimits = facts.Any(x => x.Speed?.RoadLimits == true),
             TrackerKm = tKm > 0 ? Math.Round(tKm) : null, TrackerSpeeding = tSpeed, TrackerTopKmh = tDays.Max(d => d.TrackerMaxKmh),
-            TrackerIdlePct = tRun + tIdle > 0 ? Math.Round(100 * tIdle / (tRun + tIdle)) : null,
+            TrackerIdlePct = tRun + tIdle > 0 ? Math.Round(100 * tIdle / (tRun + tIdle)) : null, Violations = vioCount, ViolationPoints = vioPoints,
             LimitsPending = facts.Any(x => (x.Speed?.LimitsMissing ?? 0) > 0),
             Assigned = jobs.Count, NotCollected = outcome.Count - collected, Open = jobs.Count - outcome.Count, Timed = timed.Count,
         };
@@ -360,7 +362,11 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         var fkm = data.Values.SelectMany(v => v.facts).Sum(x => x.Km); var fl = data.Values.SelectMany(v => v.facts).Sum(x => x.Litres ?? 0);
         double? fleetKmL = fl > 1 ? fkm / fl : null;
         var care = await VehicleCareController.CareAsync(db, f, t, ct);
-        return drivers.Select(d => { var x = data[d.Id]; return Compute(d.Id, d.FullName, x.days, x.facts, x.jobs, x.items, x.fines, fleetKmL, care.TryGetValue(d.Id, out var c) ? c.Points : null); }).ToList();
+        // v0.17.52: tracker driving violations (Falcon Eco Driving) on the person who drove
+        var fu = f.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = t.ToDateTime(TimeOnly.MinValue).AddDays(1).AddHours(-4);
+        var vio = (await db.FalconViolations.AsNoTracking().Where(v => v.DriverId != null && v.Utc >= fu && v.Utc < tu).Select(v => new { v.DriverId, v.Points, v.Kind }).ToListAsync(ct))
+            .GroupBy(v => v.DriverId!.Value).ToDictionary(g => g.Key, g => (Count: g.Count(), Points: g.Sum(x => x.Points)));
+        return drivers.Select(d => { var x = data[d.Id]; var vv = vio.GetValueOrDefault(d.Id); return Compute(d.Id, d.FullName, x.days, x.facts, x.jobs, x.items, x.fines, fleetKmL, care.TryGetValue(d.Id, out var c) ? c.Points : null, vv.Count, vv.Points); }).ToList();
     }
 
     internal static object FleetAverage(List<Perf> all)

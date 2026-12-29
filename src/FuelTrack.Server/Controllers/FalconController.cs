@@ -30,28 +30,34 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
         var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool" || v.TrackerImei != null)).Select(v => new { v.Id, plate = v.PlateNumber, imei = v.TrackerImei, kind = "car" }).ToListAsync(ct);
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
         var days = await db.FalconDays.AsNoTracking().Where(d => d.Date == today).ToListAsync(ct);
+        var lives = await db.FalconLives.AsNoTracking().ToListAsync(ct);
+        var urls = new Dictionary<string, string?>();
+        foreach (var k in FalconSync.Defaults.Keys) urls[k.Replace("Falcon.", "")] = await FalconSync.UrlAsync(db, k, ct);
         return Ok(new
         {
-            travelUrl = await Get(FalconSync.KeyTravelUrl, ct), speedUrl = await Get(FalconSync.KeySpeedUrl, ct),
+            urls,
             lastOk = await Get(FalconSync.KeyLastOk, ct), lastError = await Get(FalconSync.KeyLastError, ct),
             vehicles = fleet.Concat(cars).OrderBy(v => v.plate).Select(v => new { v.Id, v.plate, v.imei, v.kind,
-                today = days.FirstOrDefault(d => d.VehicleId == v.Id) is { } d ? new { d.RunningKm, d.RunMin, d.IdleMin, d.MaxKmh, d.Speeding, updated = d.UpdatedUtc } : null }),
+                today = days.FirstOrDefault(d => d.VehicleId == v.Id) is { } d ? new { d.RunningKm, d.RunMin, d.IdleMin, d.MaxKmh, d.Speeding, updated = d.UpdatedUtc } : null,
+                live = lives.FirstOrDefault(l => l.VehicleId == v.Id) is { } l ? new { l.Lat, l.Lng, l.SpeedKmh, l.Ignition, l.Status, l.Place, l.LastDataUtc, l.InactiveDays,
+                    silentHours = l.LastDataUtc is DateTime ld ? Math.Round((DateTime.UtcNow - ld).TotalHours, 1) : (double?)null } : null }),
         });
     }
 
-    public record SettingsReq(string? TravelUrl, string? SpeedUrl);
+    public record SettingsReq(Dictionary<string, string?> Urls);
 
     [HttpPut("settings")]
     public async Task<IActionResult> Save(SettingsReq r, CancellationToken ct)
     {
         if (!User.IsAdmin()) return Forbid();
-        foreach (var (k, v) in new[] { (FalconSync.KeyTravelUrl, r.TravelUrl), (FalconSync.KeySpeedUrl, r.SpeedUrl) })
+        foreach (var k in FalconSync.Defaults.Keys)
         {
+            if (r.Urls is null || !r.Urls.TryGetValue(k.Replace("Falcon.", ""), out var v)) continue;
             var val = (v ?? "").Trim();
-            if (val.Length > 0 && !Uri.TryCreate(val, UriKind.Absolute, out _)) return BadRequest(new { message = "That address is not a web address." });
+            if (val.Length == 0) val = "-";   // emptied on purpose = switched off
+            if (val != "-" && !Uri.TryCreate(val, UriKind.Absolute, out _)) return BadRequest(new { message = "That address is not a web address." });
             var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == k, ct);
-            if (val.Length == 0) { if (row is not null) db.AppSettings.Remove(row); }
-            else if (row is null) db.AppSettings.Add(new AppSetting { Key = k, Value = val }); else row.Value = val;
+            if (row is null) db.AppSettings.Add(new AppSetting { Key = k, Value = val }); else row.Value = val;
         }
         await db.AppSettings.Where(x => x.Key == FalconSync.KeyPerImei).ExecuteDeleteAsync(ct);
         audit.Log(User.UserId(), "FalconSettings", "AppSetting", null, "Falcon API addresses saved");
@@ -89,7 +95,7 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
     public async Task<IActionResult> Test([FromBody] ImeiReq r, CancellationToken ct)
     {
         if (!await OfficeAsync(ct)) return Forbid();
-        var url = await Get(FalconSync.KeyTravelUrl, ct);
+        var url = await FalconSync.UrlAsync(db, FalconSync.KeyTravelUrl, ct);
         if (string.IsNullOrWhiteSpace(url)) return BadRequest(new { message = "Save the Travel Summary address first." });
         var imei = new string((r.Imei ?? "").Where(char.IsDigit).ToArray());
         if (imei.Length < 10) return BadRequest(new { message = "Type the tracker IMEI." });

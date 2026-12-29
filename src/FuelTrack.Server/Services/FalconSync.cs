@@ -16,7 +16,24 @@ namespace FuelTrack.Server.Services;
 public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, ILogger<FalconSync> log) : BackgroundService
 {
     public const string KeyTravelUrl = "Falcon.TravelUrl", KeySpeedUrl = "Falcon.SpeedUrl", KeyLastOk = "Falcon.LastOkUtc", KeyLastError = "Falcon.LastError",
-        KeyPerImei = "Falcon.PerImei", KeyBackfill = "Falcon.BackfillDone";
+        KeyPerImei = "Falcon.PerImei", KeyBackfill = "Falcon.BackfillDone",
+        KeyLiveUrl = "Falcon.LiveUrl", KeyStopsUrl = "Falcon.StopsUrl", KeyEcoUrl = "Falcon.EcoUrl", KeyInactiveUrl = "Falcon.InactiveUrl", KeyEcoSince = "Falcon.EcoSince";
+    /// <summary>The addresses Tarahum's Falcon account gave for each custom API (29 Dec 2026) - used until others are saved.</summary>
+    public static readonly Dictionary<string, string> Defaults = new()
+    {
+        [KeyTravelUrl] = "http://3.110.178.189/ReportServices/customapi/travelsummaryreport?user_api_config_id=321",
+        [KeySpeedUrl] = "http://3.110.178.189/ReportServices/customapi/speedvsdistancereport?user_api_config_id=322",
+        [KeyLiveUrl] = "http://3.110.178.189/ReportServices/customapi/objectstatusreport?user_api_config_id=323",
+        [KeyStopsUrl] = "http://3.110.178.189/ReportServices/customapi/stoppagedetail?user_api_config_id=324",
+        [KeyEcoUrl] = "http://3.110.178.189/ReportServices/customapi/driverratingdetail?user_api_config_id=325",
+        [KeyInactiveUrl] = "http://3.110.178.189/ReportServices/customapi/inactivesummary?user_api_config_id=326",
+    };
+    public static async Task<string?> UrlAsync(AppDbContext db, string key, CancellationToken ct)
+    {
+        var v = (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == key, ct))?.Value?.Trim();
+        if (v == "-") return null;                    // switched off on purpose
+        return string.IsNullOrEmpty(v) ? Defaults.GetValueOrDefault(key) : v;
+    }
     static readonly TimeSpan Every = TimeSpan.FromMinutes(2);
     static DateTime Dubai(DateTime utc) => utc.AddHours(4);
     static string F(DateTime dubai) => dubai.ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
@@ -43,6 +60,36 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
 
     public record Summary(string Imei, string? Plate, double RunningKm, double? StartOdo, double? EndOdo, DateTime? FirstOnUtc, DateTime? LastOffUtc,
         double RunMin, double IdleMin, double StopMin, double? MaxKmh, double? AvgKmh, int Speeding, int IdleCount, string? StartPlace, string? EndPlace);
+
+    /// <summary>v0.17.52: one call to any Falcon custom API; returns the "data" rows.</summary>
+    public async Task<List<JsonElement>> CallAsync(string url, Dictionary<string, string> body, CancellationToken ct)
+    {
+        var client = http.CreateClient("falcon");
+        client.Timeout = TimeSpan.FromSeconds(60);
+        using var res = await client.PostAsync(url, new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"), ct);
+        var text = await res.Content.ReadAsStringAsync(ct);
+        if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Falcon answered {(int)res.StatusCode}: {text[..Math.Min(200, text.Length)]}");
+        using var doc = JsonDocument.Parse(text);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String && !string.Equals(st.GetString(), "success", StringComparison.OrdinalIgnoreCase))
+        {
+            var msg = root.TryGetProperty("message", out var m) ? m.ToString() : st.GetString();
+            if (msg?.Contains("no data", StringComparison.OrdinalIgnoreCase) == true || msg?.Contains("not found", StringComparison.OrdinalIgnoreCase) == true) return new();
+            throw new InvalidOperationException("Falcon: " + msg);
+        }
+        return root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array ? data.EnumerateArray().Select(x => x.Clone()).ToList() : new();
+    }
+
+    static string? Str(JsonElement r, params string[] keys)
+    {
+        foreach (var k in keys)
+            if (r.TryGetProperty(k, out var v) && v.ValueKind is JsonValueKind.String or JsonValueKind.Number)
+            { var t = v.ValueKind == JsonValueKind.String ? v.GetString() : v.GetRawText(); if (!string.IsNullOrWhiteSpace(t) && t != "--" && t != "NA") return t.Trim(); }
+        return null;
+    }
+    static double? Num(JsonElement r, params string[] keys) => double.TryParse(Str(r, keys), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
+    static DateTime? When(JsonElement r, params string[] keys) => DateTime.TryParseExact(Str(r, keys), "dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? DateTime.SpecifyKind(t.AddHours(-4), DateTimeKind.Utc) : null;
+    static double Mins(string? hhmm) { if (string.IsNullOrWhiteSpace(hhmm)) return 0; var p = hhmm.Split(':'); return p.Length >= 2 && int.TryParse(p[0], out var h) && int.TryParse(p[1], out var m) ? h * 60 + m + (p.Length == 3 && int.TryParse(p[2], out var se) ? se / 60.0 : 0) : 0; }
 
     /// <summary>One call to the Travel Summary API. Returns one row per IMEI that answered.</summary>
     public async Task<List<Summary>> PullAsync(string url, IEnumerable<string> imeis, DateTime fromDubai, DateTime toDubai, CancellationToken ct)
@@ -97,7 +144,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var audit = scope.ServiceProvider.GetRequiredService<AuditService>();
-        var url = (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == KeyTravelUrl, ct))?.Value?.Trim();
+        var url = await UrlAsync(db, KeyTravelUrl, ct);
         if (string.IsNullOrEmpty(url)) return;
         await SeedImeisAsync(db, ct);
         var fleet = await db.FleetVehicles.Where(v => v.TrackerImei != null && v.TrackerImei != "").ToListAsync(ct);
@@ -159,6 +206,15 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
             }
         }
         await db.SaveChangesAsync(ct);
+        // v0.17.52 (agreed 29 Dec 2026): live positions, stops at donors, driving violations, silent trackers
+        var problems = new List<string>();
+        async Task Try(string what, Func<Task> work) { try { await work(); } catch (Exception ex) when (!ct.IsCancellationRequested) { problems.Add($"{what}: {ex.Message}"); db.ChangeTracker.Clear(); } }
+        await Try("Live", () => LiveAsync(db, audit, byImei, ct));
+        var rs = await scope.ServiceProvider.GetRequiredService<SettingsService>().GetAsync();
+        await Try("Stops", () => StopsAsync(db, fleet, (rs.OfficeLat, rs.OfficeLng), ct));
+        await Try("Eco driving", () => EcoAsync(db, ct));
+        await Try("Inactive", () => InactiveAsync(db, audit, byImei, ct));
+        if (problems.Count > 0) throw new InvalidOperationException(string.Join(" | ", problems));
         var row0 = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == KeyLastOk, ct);
         if (row0 is null) db.AppSettings.Add(new AppSetting { Key = KeyLastOk, Value = DateTime.UtcNow.ToString("O") }); else row0.Value = DateTime.UtcNow.ToString("O");
         var err = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == KeyLastError, ct);
@@ -192,6 +248,133 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
             if (c is not null) { c.TrackerImei = imei; used.Add(imei); changed = true; }
         }
         if (changed) await db.SaveChangesAsync(ct);
+    }
+
+    // ------------------------------------------------------------------ v0.17.52 live
+    async Task LiveAsync(AppDbContext db, AuditService audit, Dictionary<string, (Guid Id, string Plate)> byImei, CancellationToken ct)
+    {
+        var url = await UrlAsync(db, KeyLiveUrl, ct); if (url is null) return;
+        var rows = await CallAsync(url, new() { ["imei_nos"] = string.Join(",", byImei.Keys) }, ct);
+        var have = await db.FalconLives.ToListAsync(ct);
+        foreach (var r in rows)
+        {
+            var imei = Clean(Str(r, "imei_no", "display_imei_no")); if (imei.Length == 0) continue;
+            var x = have.FirstOrDefault(h => h.Imei == imei);
+            if (x is null) { x = new FalconLive { Imei = imei }; db.FalconLives.Add(x); have.Add(x); }
+            var coords = Str(r, "coordinates") ?? "";
+            var m = System.Text.RegularExpressions.Regex.Match(coords, @"(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)");
+            if (m.Success) { x.Lat = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture); x.Lng = double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture); }
+            x.VehicleId = byImei.TryGetValue(imei, out var v) ? v.Id : null; x.Plate = Str(r, "0bject_name", "object_name", "vehicle_information") ?? (byImei.TryGetValue(imei, out var v2) ? v2.Plate : null);
+            x.SpeedKmh = Num(r, "speed"); x.Ignition = Str(r, "ignition_status") is string ig ? ig.Equals("On", StringComparison.OrdinalIgnoreCase) : null;
+            x.Status = Str(r, "status_hidden", "vehicle_mode"); x.Place = Str(r, "location", "address"); x.LastDataUtc = When(r, "last_data"); x.UpdatedUtc = DateTime.UtcNow;
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    // ------------------------------------------------------------------ v0.17.52 stops: real arrival at donors, unplanned stops
+    async Task StopsAsync(AppDbContext db, List<FleetVehicle> fleet, (double, double) office, CancellationToken ct)
+    {
+        var url = await UrlAsync(db, KeyStopsUrl, ct); if (url is null) return;
+        var since = DateTime.UtcNow.AddDays(-2);
+        var ids = fleet.Select(v => v.Id).ToList();
+        // vans working now, or whose day ended in the last 30 minutes (one more look to catch the last stops)
+        var days = await db.FleetDays.Where(d => ids.Contains(d.VehicleId) && d.StartUtc >= since && (d.Status == FleetDayStatus.Active || (d.EndUtc != null && d.EndUtc > DateTime.UtcNow.AddMinutes(-30)))).ToListAsync(ct);
+        foreach (var d in days)
+        {
+            var v = fleet.First(x => x.Id == d.VehicleId); var imei = Clean(v.TrackerImei);
+            var rows = await CallAsync(url, new() { ["start_date_time"] = F(Dubai(d.StartUtc)), ["end_date_time"] = F(Dubai(d.EndUtc ?? DateTime.UtcNow)), ["imei_no"] = imei,
+                ["time_range_start_time"] = "", ["time_range_end_time"] = "", ["duration_filter_condition"] = "greater_than", ["duration_filter"] = "2" }, ct);
+            var jobs = await db.FleetJobs.Where(j => j.DayId == d.Id && j.Lat != null && j.Lng != null).ToListAsync(ct);
+            var stored = await db.FalconStops.Where(x => x.Imei == imei && x.ArrivalUtc >= d.StartUtc.AddHours(-1)).ToListAsync(ct);
+            foreach (var r in rows)
+            {
+                if (When(r, "arrival_time") is not DateTime arr) continue;
+                var x = stored.FirstOrDefault(s => s.ArrivalUtc == arr);
+                if (x is null) { x = new FalconStop { Imei = imei, ArrivalUtc = arr }; db.FalconStops.Add(x); stored.Add(x); }
+                var map = Str(r, "maplocation") ?? "";
+                var mm = System.Text.RegularExpressions.Regex.Match(map, @"^(-?\d+\.\d+),(-?\d+\.\d+)");
+                if (mm.Success) { x.Lat = double.Parse(mm.Groups[1].Value, CultureInfo.InvariantCulture); x.Lng = double.Parse(mm.Groups[2].Value, CultureInfo.InvariantCulture); }
+                var dep = When(r, "started_at2");
+                x.DepartUtc = dep is DateTime dd && dd > arr && (d.EndUtc is null || dd <= d.EndUtc.Value.AddHours(1)) ? dd : null;
+                x.Place = Str(r, "location"); x.ParkMin = Mins(Str(r, "park_time")); x.IdleMin = Mins(Str(r, "idle_duration")); x.VehicleId = v.Id; x.DayId = d.Id;
+                // what the stop was
+                FleetJob? near = x.Lat is double la && x.Lng is double lo ? jobs.Select(j => (j, km: FuelTrack.Core.Calc.GeoMath.HaversineKm(la, lo, j.Lat!.Value, j.Lng!.Value))).Where(t => t.km <= 0.3).OrderBy(t => t.km).Select(t => t.j).FirstOrDefault() : null;
+                if (near is not null)
+                {
+                    x.Kind = "donor"; x.JobId = near.Id; x.JobName = near.DonorName;
+                    if (near.TrackerArrivedUtc is null || arr < near.TrackerArrivedUtc) near.TrackerArrivedUtc = arr;
+                    if (x.DepartUtc is DateTime left && (near.TrackerLeftUtc is null || left > near.TrackerLeftUtc)) near.TrackerLeftUtc = left;
+                }
+                else if (x.Lat is double la2 && x.Lng is double lo2 && FuelTrack.Core.Calc.GeoMath.HaversineKm(la2, lo2, office.Item1, office.Item2) <= 0.5) x.Kind = "yard";
+                else if (System.Text.RegularExpressions.Regex.IsMatch(x.Place ?? "", "ENOC|ADNOC|EPPCO|Emarat|Petrol|Fuel|Gas Station", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) x.Kind = "fuel";
+                else x.Kind = "other";
+            }
+            await db.SaveChangesAsync(ct);
+        }
+    }
+
+    // ------------------------------------------------------------------ v0.17.52 driving violations on the person who drove
+    async Task EcoAsync(AppDbContext db, CancellationToken ct)
+    {
+        var url = await UrlAsync(db, KeyEcoUrl, ct); if (url is null) return;
+        var nowD = Dubai(DateTime.UtcNow);
+        // today, and yesterday once more after midnight
+        foreach (var day in new[] { DateOnly.FromDateTime(nowD), DateOnly.FromDateTime(nowD).AddDays(-1) })
+        {
+            if (day < DateOnly.FromDateTime(nowD) && nowD.TimeOfDay > TimeSpan.FromMinutes(30)) continue;
+            var rows = await CallAsync(url, new() { ["start_date_time"] = F(day.ToDateTime(TimeOnly.MinValue)), ["end_date_time"] = F(day == DateOnly.FromDateTime(nowD) ? nowD : day.ToDateTime(new TimeOnly(23, 59, 59))),
+                ["company_names"] = "Tarahum Charity Foundation", ["employee_nos"] = "" }, ct);
+            var fleet = await db.FleetVehicles.AsNoTracking().Select(v => new { v.Id, v.PlateNo }).ToListAsync(ct);
+            var cars = await db.Vehicles.AsNoTracking().Select(v => new { v.Id, v.PlateNumber, v.EmployeeId }).ToListAsync(ct);
+            var from = day.ToDateTime(TimeOnly.MinValue).AddHours(-4); var to = from.AddDays(1);
+            var have = await db.FalconViolations.Where(x => x.Utc >= from && x.Utc < to).ToListAsync(ct);
+            var days = await db.FleetDays.AsNoTracking().Where(d => d.StartUtc >= from.AddHours(-12) && d.StartUtc < to).Select(d => new { d.VehicleId, d.DriverId, d.StartUtc, d.EndUtc }).ToListAsync(ct);
+            var trips = await db.Trips.AsNoTracking().Where(t => t.StartUtc >= from.AddHours(-12) && t.StartUtc < to).Select(t => new { t.VehicleId, t.EmployeeId, t.StartUtc, t.EndUtc }).ToListAsync(ct);
+            var custody = await db.VehicleCustodies.AsNoTracking().Where(c => c.TakenUtc < to && (c.ReturnedUtc == null || c.ReturnedUtc > from)).Select(c => new { c.VehicleId, c.EmployeeId, c.TakenUtc, c.ReturnedUtc }).ToListAsync(ct);
+            foreach (var r in rows)
+            {
+                var plate = Str(r, "object_name", "vehicle_information") ?? ""; var kind = Str(r, "violation") ?? "Violation";
+                if (When(r, "data_time") is not DateTime utc || plate.Length == 0) continue;
+                if (have.Any(h => h.Plate == plate && h.Utc == utc && h.Kind == kind)) continue;
+                var vid = fleet.FirstOrDefault(v => Plates.Same(v.PlateNo, plate))?.Id ?? cars.FirstOrDefault(c => Plates.Same(c.PlateNumber, plate))?.Id;
+                Guid? driver = null;
+                if (vid is Guid g)
+                    driver = days.FirstOrDefault(d => d.VehicleId == g && d.StartUtc <= utc && (d.EndUtc ?? DateTime.UtcNow) >= utc)?.DriverId
+                        ?? trips.FirstOrDefault(t => t.VehicleId == g && t.StartUtc <= utc && (t.EndUtc ?? DateTime.UtcNow) >= utc)?.EmployeeId
+                        ?? custody.FirstOrDefault(c => c.VehicleId == g && c.TakenUtc <= utc && (c.ReturnedUtc ?? DateTime.UtcNow) >= utc)?.EmployeeId
+                        ?? cars.FirstOrDefault(c => c.Id == g)?.EmployeeId;
+                var x = new FalconViolation { Plate = plate, Utc = utc, Kind = kind, DurationMin = Mins(Str(r, "duration")), Points = (int)(Num(r, "penalty_points") ?? 0),
+                    Place = Str(r, "location"), MaxKmh = Num(r, "max_speed"), VehicleId = vid, DriverId = driver };
+                db.FalconViolations.Add(x); have.Add(x);
+            }
+            await db.SaveChangesAsync(ct);
+        }
+    }
+
+    // ------------------------------------------------------------------ v0.17.52 trackers that stopped reporting
+    async Task InactiveAsync(AppDbContext db, AuditService audit, Dictionary<string, (Guid Id, string Plate)> byImei, CancellationToken ct)
+    {
+        var lives = await db.FalconLives.Where(l => l.VehicleId != null).ToListAsync(ct);
+        var url = await UrlAsync(db, KeyInactiveUrl, ct);
+        var nowD = Dubai(DateTime.UtcNow);
+        if (url is not null && nowD.Minute < 3)   // once an hour is enough
+        {
+            var rows = await CallAsync(url, new() { ["start_date_time"] = F(nowD.AddDays(-1)), ["end_date_time"] = F(nowD), ["imei_nos"] = string.Join(",", byImei.Keys) }, ct);
+            foreach (var r in rows)
+                if (lives.FirstOrDefault(l => l.Imei == Clean(Str(r, "imei_no"))) is { } l) l.InactiveDays = (int)(Num(r, "inactive_days") ?? 0);
+        }
+        // silent for a day or more (no signal), or the Inactive report says so: tell the supervisors and the vehicle inspector, once a day
+        var who = await db.Employees.AsNoTracking().Where(e => e.IsActive && (e.FleetRole == FleetRole.Supervisor || e.IsVehicleInspector)).Select(e => e.Id).ToListAsync(ct);
+        foreach (var l in lives)
+        {
+            var silentH = l.LastDataUtc is DateTime ld ? (DateTime.UtcNow - ld).TotalHours : 0;
+            if ((silentH >= 24 || l.InactiveDays >= 1) && (l.SilentNotifiedUtc is null || l.SilentNotifiedUtc < DateTime.UtcNow.AddHours(-24)))
+            {
+                foreach (var id in who) audit.Notify(id, null, $"GPS tracker silent: {l.Plate}", $"The Falcon tracker on {l.Plate} has not reported for {(silentH >= 24 ? $"{silentH / 24:0} day(s)" : $"{l.InactiveDays} day(s)")}. Last place: {l.Place ?? "unknown"}. Check the tracker (power, SIM) or tell Falcon.", "#/settings");
+                l.SilentNotifiedUtc = DateTime.UtcNow;
+            }
+        }
+        await db.SaveChangesAsync(ct);
     }
 
     static string Clean(string? imei) => new string((imei ?? "").Where(char.IsDigit).ToArray());
