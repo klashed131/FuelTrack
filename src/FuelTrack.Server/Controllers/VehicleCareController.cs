@@ -170,29 +170,34 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
                 || await db.OdometerReadings.AnyAsync(x => x.VehicleId == g.Id, ct) || await db.FleetDays.AnyAsync(x => x.VehicleId == g.Id, ct);
             if (busy) return BadRequest(new { message = $"{g.Plate} ({(g.Kind == "fleet" ? "fleet" : "car")}) has its own trips or working days - keep that one and join the other into it." });
         }
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        foreach (var g in gone)
+        // v0.17.44: SQL Server's retrying strategy runs the whole move as one retriable unit (it refused a plain transaction)
+        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            var from = g.Id; var to = keep.Id;
-            await db.Trips.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
-            await db.OdometerReadings.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
-            await db.FuelReceipts.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
-            await db.FuelSettlements.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
-            await db.FleetFuelFills.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
-            await db.FleetVehicleRecords.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to).SetProperty(x => x.VehicleKind, keep.Kind == "fleet" ? "fleet" : "car"), ct);
-            await db.FleetDays.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
-            await db.VehicleCustodies.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
-            await db.FleetJobs.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
-            await db.FleetFines.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
-            await db.VehicleInspections.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
-            await db.DamageCases.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
-            await db.VehicleChecks.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
-            await db.SupervisorTasks.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
-            await RemoveVehicleRowAsync(g, me.Id, $"joined into {keep.Plate}", ct);
-        }
-        audit.Log(me.Id, "VehiclesMerged", g0(keep), keep.Id, $"{string.Join(", ", gone.Select(x => x.Plate))} -> {keep.Plate}");
-        await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            foreach (var g in gone)
+            {
+                var from = g.Id; var to = keep.Id;
+                await db.Trips.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+                await db.OdometerReadings.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+                await db.FuelReceipts.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+                await db.FuelSettlements.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+                await db.FleetFuelFills.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
+                await db.FleetVehicleRecords.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to).SetProperty(x => x.VehicleKind, keep.Kind == "fleet" ? "fleet" : "car"), ct);
+                await db.FleetDays.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+                await db.VehicleCustodies.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+                await db.FleetJobs.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
+                await db.FleetFines.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
+                await db.VehicleInspections.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+                await db.DamageCases.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+                await db.VehicleChecks.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, to), ct);
+                await db.SupervisorTasks.Where(x => x.VehicleId == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.VehicleId, (Guid?)to), ct);
+                await RemoveVehicleRowAsync(g, me.Id, $"joined into {keep.Plate}", ct);
+            }
+            audit.Log(me.Id, "VehiclesMerged", g0(keep), keep.Id, $"{string.Join(", ", gone.Select(x => x.Plate))} -> {keep.Plate}");
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        });
         await db.AppSettings.Where(x => x.Key == "Veh.Advice." + keep.Id).ExecuteDeleteAsync(ct);
         PerfCache.Clear();
         return Ok(new { merged = gone.Count });
