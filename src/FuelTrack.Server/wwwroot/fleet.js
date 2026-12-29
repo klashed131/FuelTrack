@@ -1458,7 +1458,7 @@ async function editFleetVehicle(v) {
   const people = (await api('/api/fleet/fines/options').catch(() => ({ people: [] }))).people;   // v0.17.16: section / person it is given to
   v = v || { type: 'Pickup', fuel: 'Petrol', isActive: true, odometerDigitCount: 6 };
   modal(isNew ? 'Add vehicle' : 'Edit ' + v.plateNo, `<div class="form">
-    ${field('Plate number', `<input name="plateNo" value="${esc(v.plateNo || '')}">`)}
+    ${plateFields(v.plateNo)}
     ${field('Vehicle (make / model)', `<input name="name" value="${esc(v.name || '')}" placeholder="e.g. Isuzu 3-ton pickup">`)}
     ${field('Type', `<select name="type">${['Pickup', 'Van', 'Truck', 'Other'].map((t) => opt(t, t, v.type)).join('')}</select>`)}
     ${field('Load capacity (tons)', `<input name="capacityTons" data-type="number" type="number" step="0.1" value="${v.capacityTons ?? ''}">`)}
@@ -1476,6 +1476,7 @@ async function editFleetVehicle(v) {
     [...(!isNew ? [{ label: '🗑 ' + tr('Delete'), cls: 'danger', onClick: async (m, close) => { close(); deleteVehicle(v.id, v.plateNo); } }] : []),
       { label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
+      f.plateNo = plateJoin(f);   // v0.17.48: plate code + plate number
       if (!f.plateNo) throw new Error(tr('Plate number is needed.'));
       await api(isNew ? '/api/fleet/vehicles' : '/api/fleet/vehicles/' + v.id, { method: isNew ? 'POST' : 'PUT', body: f });
       close(); toast('Saved', 'ok'); route();
@@ -2292,4 +2293,28 @@ async function vipUnlinked(host) {
     const x = await api('/api/fleet/vip-statement/assign', { method: 'POST', body: { tag: rows[i].tag, vehicleId: sel.value } });
     toast(`${x.linked} ${tr('fills linked')}`, 'ok'); route();
   }));
+}
+
+
+// ---------------------------------------------------------------- v0.17.48 (asked 29 Dec 2026): plate code and plate number edited separately
+const EMIRATE_WORDS = ['DXB', 'DUBAI', 'AUH', 'ABUDHABI', 'SHJ', 'SHARJAH', 'AJM', 'AJMAN', 'RAK', 'FUJ', 'FUJAIRAH', 'UAQ'];
+function plateSplit(p) {
+  const parts = String(p || '').toUpperCase().match(/[A-Z]+|[0-9]+/g) || [];
+  const rest = parts.filter((x) => !EMIRATE_WORDS.includes(x));
+  const num = rest.filter((x) => /^[0-9]/.test(x)).sort((a, b) => b.length - a.length)[0] || '';
+  const code = rest.find((x) => /^[A-Z]/.test(x) && x.length <= 3) || '';
+  const emirate = parts.find((x) => EMIRATE_WORDS.includes(x)) || '';
+  return { code, num, emirate };
+}
+function plateFields(plate) {
+  const p = plateSplit(plate);
+  return `${field(tr('Plate code'), `<input name="plateCode" value="${esc(p.code)}" maxlength="3" placeholder="K" style="text-transform:uppercase" data-nomic>`)}
+    ${field(tr('Plate number'), `<input name="plateNum" value="${esc(p.num)}" inputmode="numeric" maxlength="6" placeholder="68005" data-nomic>`)}
+    <input type="hidden" name="plateEmirate" value="${esc(p.emirate)}">`;
+}
+function plateJoin(f) {
+  const code = String(f.plateCode || '').toUpperCase().replace(/[^A-Z]/g, ''), num = String(f.plateNum || '').replace(/[^0-9]/g, '');
+  delete f.plateCode; delete f.plateNum; const em = f.plateEmirate; delete f.plateEmirate;
+  if (!num) return '';
+  return (em ? em + ' ' + (code ? code + ' ' : '') : (code ? code + '-' : '')) + num;
 }

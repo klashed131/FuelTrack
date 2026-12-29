@@ -1782,7 +1782,7 @@ async function pageCars(el) {
       ${field(tr('Car type'), `<select name="ownership">${[['Personal', tr('Personal (the employee’s own car)')], ['TarahumAssigned', tr('Tarahum car with a main user (also shared)')], ['TarahumPool', tr('Tarahum pool car (anyone takes it)')]].map(([k, l]) => opt(k, l, c.ownership || 'Personal')).join('')}</select>`, 'full')}
       ${c.registeredOwner ? `<div class="full small ${(c.registeredOwner === 'Tarahum') !== ['TarahumAssigned', 'TarahumPool'].includes(c.ownership) ? 'bad' : 'muted'}">${tr('Registration card owner (Tarahum AI)')}: ${tr(c.registeredOwner === 'Tarahum' ? 'Tarahum' : 'not Tarahum')}</div>` : ''}
       ${!isNew && ['TarahumAssigned', 'TarahumPool'].includes(c.ownership) ? `<div class="full"><button type="button" class="sm" id="carRep">${tr('Who drove it: custody and fuel check')}</button></div>` : ''}
-      ${field('Plate number', `<input name="plateNumber" value="${esc(c.plateNumber || '')}" placeholder="DXB A 12345">`)}
+      ${typeof plateFields === 'function' ? plateFields(c.plateNumber) : field('Plate number', `<input name="plateNumber" value="${esc(c.plateNumber || '')}" placeholder="DXB A 12345">`)}
       ${field('Fuel grade', `<select name="fuelGrade">${Object.entries(GRADES).map(([k, v]) => opt(k, v, c.fuelGrade)).join('')}</select>`)}
       ${field('Make', `<input name="make" id="carMake" list="carMakes" autocomplete="off" value="${esc(c.make || '')}" placeholder="Type to search, e.g. Toyota"><datalist id="carMakes"></datalist>`)}
       ${field('Model', `<input name="model" id="carModel" list="carModels" autocomplete="off" value="${esc(c.model || '')}" placeholder="Type to search, e.g. Corolla"><datalist id="carModels"></datalist>`)}
@@ -1797,6 +1797,8 @@ async function pageCars(el) {
     [...(!isNew ? [{ label: '🗑 ' + tr('Delete'), cls: 'danger', onClick: async (m, close) => { close(); deleteVehicle(c.id, c.plateNumber); } }] : []),
      { label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
+      if (typeof plateJoin === 'function' && 'plateNum' in f) f.plateNumber = plateJoin(f);   // v0.17.48: plate code + plate number
+      if (!f.plateNumber) throw new Error(tr('Plate number is needed.'));
       if (!f.employeeId) throw new Error('Choose the owner / driver.');
       if (!f.make || !f.model) throw new Error('Choose the make and model.');
       if (!isNew && f.make === c.make && f.model === c.model && Math.abs(f.ratedLPer100Km - c.ratedLPer100Km) > 0.05 && !f.figureSource) throw new Error(tr('Say where the new maker’s figure comes from.'));

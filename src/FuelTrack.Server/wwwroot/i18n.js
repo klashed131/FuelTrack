@@ -1583,6 +1583,7 @@ const AR = {
   'records': 'سجلات', 'inactive': 'غير نشطة',
   'ENOC fills not on any vehicle yet': 'تعبئات ENOC غير مرتبطة بأي مركبة', 'These fills are saved but not counted on a vehicle, because their tag or plate matches no vehicle (for example the plate code differs). Choose the vehicle and press Link: all their fills move to it, and future statements too.': 'هذه التعبئات محفوظة لكنها لا تُحسب على مركبة لأن بطاقتها أو لوحتها لا تطابق أي مركبة (مثلاً رمز اللوحة مختلف). اختر المركبة واضغط ربط: تنتقل إليها كل تعبئاتها والكشوف القادمة أيضاً.',
   'Plate on the statement': 'اللوحة في الكشف', 'Fills': 'التعبئات', 'Dates': 'التواريخ',
+  'Plate code': 'رمز اللوحة',
   'new fills saved': 'تعبئة جديدة محفوظة', 'already uploaded before (not counted twice)': 'مرفوعة سابقاً (لا تُحسب مرتين)', 'amounts corrected to include VAT': 'مبالغ صُححت لتشمل الضريبة',
   'earlier fills linked to their vehicle': 'تعبئات سابقة رُبطت بمركبتها', 'line(s) could not be saved – check them:': 'سطر/أسطر لم تُحفظ – راجعها:', 'Row': 'السطر',
   'Every fill in the statement is saved.': 'كل التعبئات في الكشف محفوظة.', 'Tags not on any vehicle yet': 'بطاقات غير مرتبطة بأي مركبة',
