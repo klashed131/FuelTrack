@@ -1575,6 +1575,11 @@ const AR = {
   'Working': 'يعمل',
   'Not working': 'لا يعمل',
   'Test it:': 'اختبره:', 'Works': 'يعمل',
+  'Tarahum cars': 'سيارات تراحم', 'Private cars': 'السيارات الخاصة', 'Private car': 'سيارة خاصة', 'On a trip': 'في رحلة',
+  'Private car (staff)': 'سيارة خاصة (موظف)', 'Fleet van': 'فان الأسطول', 'Fleet pickup': 'بيك أب الأسطول', 'Add as new vehicle': 'إضافة كمركبة جديدة', 'not in the system': 'غير موجودة في النظام',
+  'This plate is not in the system yet. Add it, and the bill is filed on it and counted in its costs.': 'هذه اللوحة غير موجودة في النظام. أضفها لتُحفظ الفاتورة عليها وتُحسب في تكاليفها.',
+  'Whose car / main user': 'صاحب السيارة / المستخدم الرئيسي', 'Add vehicle': 'إضافة المركبة', 'Vehicle added': 'تمت إضافة المركبة', 'This plate was already in the system - chosen.': 'هذه اللوحة موجودة في النظام – تم اختيارها.',
+  'Private cars: only what Tarahum pays (official trips) and the bills filed on them.': 'السيارات الخاصة: فقط ما تدفعه تراحم (الرحلات الرسمية) والفواتير المسجلة عليها.',
 
   'Google Gemini API key (free — photos, voice notes, documents, translation)': 'مفتاح Google Gemini (مجاني — الصور، الملاحظات الصوتية، المستندات، الترجمة)',
   'Gemini model': 'نموذج Gemini',

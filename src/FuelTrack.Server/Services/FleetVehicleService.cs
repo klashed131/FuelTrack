@@ -197,6 +197,25 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
             Math.Round(km, 0), collections, days.Count);
     }
 
+    /// <summary>v0.17.42: costs of a Tarahum car or a staff private car (private: only what Tarahum pays - official trips - plus bills filed on it).</summary>
+    public async Task<Costs> CarCostsAsync(Vehicle c, DateOnly from, DateOnly to, CancellationToken ct = default)
+    {
+        var fu = from.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc).AddHours(-4);
+        var tu = to.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc).AddDays(1).AddHours(-4);
+        var priv = c.Ownership is not ("TarahumAssigned" or "TarahumPool");
+        var trips = await db.Trips.AsNoTracking().Where(t => t.VehicleId == c.Id && t.StartUtc >= fu && t.StartUtc < tu && t.Status != TripStatus.Cancelled)
+            .Select(t => new { t.EstimatedCostAed, t.FinalDistanceKm, t.IsPersonal, t.OfficialKm, t.OfficialCostAed }).ToListAsync(ct);
+        var recs = await db.FleetVehicleRecords.AsNoTracking().Where(r => r.VehicleId == c.Id && r.Confirmed && r.Date >= from && r.Date <= to && r.CostAed != null).ToListAsync(ct);
+        var bills = recs.Where(r => r.Kind == VehicleRecordKind.Fuel).Sum(r => r.CostAed ?? 0);
+        decimal fuel; double km;
+        if (priv) { var off = trips.Where(t => !t.IsPersonal).ToList(); km = off.Sum(t => t.OfficialKm ?? t.FinalDistanceKm ?? 0); fuel = off.Sum(t => t.OfficialCostAed ?? t.EstimatedCostAed ?? 0) + bills; }
+        else { km = trips.Sum(t => t.FinalDistanceKm ?? 0); fuel = bills > 0 ? bills : trips.Sum(t => t.EstimatedCostAed ?? 0); }
+        decimal Sum(params VehicleRecordKind[] k) => recs.Where(r => k.Contains(r.Kind)).Sum(r => r.CostAed ?? 0);
+        return new Costs(Math.Round(fuel, 2), 0, Sum(VehicleRecordKind.Service, VehicleRecordKind.Repair, VehicleRecordKind.Tyres, VehicleRecordKind.Accident, VehicleRecordKind.CarWash),
+            Sum(VehicleRecordKind.Registration, VehicleRecordKind.Insurance, VehicleRecordKind.Permit), Sum(VehicleRecordKind.Fine, VehicleRecordKind.Other, VehicleRecordKind.Purchase),
+            Math.Round(km, 0), 0, trips.Count);
+    }
+
     /// <summary>Every dated event of the vehicle, newest first: records, documents and each month's fuel (point 26).</summary>
     public async Task<List<object>> TimelineAsync(FleetVehicle v, CancellationToken ct = default)
     {
@@ -271,6 +290,11 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
         var days = await db.FleetDays.AsNoTracking().Where(d => d.StartUtc >= fu && d.StartUtc < tu && d.Status == FleetDayStatus.Completed)
             .Select(d => new { d.VehicleId, d.StartUtc, d.FuelCostAed }).ToListAsync(ct);
         var fills = await db.FleetFuelFills.AsNoTracking().Where(f => f.Utc >= fu && f.Utc < tu && f.VehicleId != null).Select(f => new { f.VehicleId, f.Utc, f.AmountAed }).ToListAsync(ct);
+        // v0.17.42 (agreed 29 Dec 2026): Tarahum cars and staff private cars are in the same list
+        var carCosts = new List<(Vehicle V, Costs C)>();
+        foreach (var c in await db.Vehicles.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.PlateNumber).ToListAsync(ct))
+            carCosts.Add((c, await CarCostsAsync(c, from, to, ct)));
+        var carOwners = await db.Employees.AsNoTracking().Where(e => carCosts.Select(x => x.V.EmployeeId).Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
         var fuelByMonth = costs.Select(x => new
         {
             vehicleId = x.V.Id, x.V.PlateNo,
@@ -286,8 +310,12 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
             vehicles = costs.Select(x => new
             {
                 x.V.Id, x.V.PlateNo, x.V.Name, x.V.Type, status = x.V.Status.ToString(), x.C.Fuel, x.C.Litres, x.C.Maintenance, x.C.Renewals, x.C.Other, total = x.C.Total,
-                x.C.Km, perKm = x.C.PerKm, x.C.Collections, marketValueLowAed = x.V.MarketValueLowAed,
-            }).OrderByDescending(x => x.total),
+                x.C.Km, perKm = x.C.PerKm, x.C.Collections, marketValueLowAed = x.V.MarketValueLowAed, kind = "fleet", owner = (string?)null,
+            }).Concat(carCosts.Select(x => new
+            {
+                x.V.Id, PlateNo = x.V.PlateNumber, Name = $"{x.V.Make} {x.V.Model}".Trim(), Type = "Car", status = x.V.IsActive ? "" : "Inactive", x.C.Fuel, x.C.Litres, x.C.Maintenance, x.C.Renewals, x.C.Other, total = x.C.Total,
+                x.C.Km, perKm = x.C.PerKm, x.C.Collections, marketValueLowAed = (decimal?)null, kind = x.V.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private", owner = carOwners.GetValueOrDefault(x.V.EmployeeId),
+            })).OrderByDescending(x => x.total),
             fuelByMonth,
             byType = costs.GroupBy(x => x.V.Type).Select(g => new { type = g.Key, count = g.Count(), active = g.Count(x => x.V.IsActive) }),
         };

@@ -33,7 +33,7 @@ async function pageCareBody(el, id, q) {
     <div id="careBox"></div>`;
   $$('[data-t]', el).forEach((b) => b.onclick = () => (location.hash = '#/care?t=' + b.dataset.t));
   const box = $('#careBox', el);
-  if (tab === 'bills') return careBills(box, r.vehicles);
+  if (tab === 'bills') { let all = r.vehicles; try { all = (await api('/api/care/vehicles/refs')).vehicles; } catch { } return careBills(box, all); }   // v0.17.42: private cars too
   const cases = await api('/api/care/cases').catch(() => ({ cases: [] }));
   const due = r.vehicles.filter((v) => v.inspectionDue || v.checkDue).length;
   const max = Math.max(1, ...r.vehicles.map((v) => v.costs.total));
@@ -41,7 +41,7 @@ async function pageCareBody(el, id, q) {
     <div class="card"><h2>${tr('Cost per vehicle')} <span class="small muted">${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}</span></h2>
     <div class="table-wrap"><table><thead><tr><th>${tr('Vehicle')}</th><th class="num">${tr('Total')}</th><th style="width:18%"></th><th class="num">${tr('Per km')}</th><th class="num">${tr('Fuel')}</th><th class="num">${tr('Repairs and service')}</th><th class="num">${tr('Renewals')}</th><th>${tr('Inspection')}</th><th>${tr('Checklist')}</th><th>${tr('Tarahum AI')}</th></tr></thead><tbody>
     ${r.vehicles.sort((a, b) => b.costs.total - a.costs.total).map((v) => { const c = v.costs; const rep = c.maintenance + c.tyres + c.accident;
-      return `<tr class="click" data-v="${v.id}"><td><b>${esc(v.plate)}</b><div class="small muted">${esc(v.name)} · ${v.kind === 'car' ? tr('Tarahum car') : tr('Fleet van')}</div></td>
+      return `<tr class="click" data-v="${v.id}"><td><b>${esc(v.plate)}</b><div class="small muted">${esc(v.name)} · ${v.kind === 'car' ? tr('Tarahum car') : v.kind === 'private' ? tr('Private car (staff)') : tr('Fleet van')}</div></td>
         <td class="num"><b>${aedN(c.total)}</b></td><td><div class="ap-t"><i style="width:${c.total / max * 100}%;background:#4f46e5"></i></div></td><td class="num">${c.perKm != null ? c.perKm.toFixed(2) : '—'}</td>
         <td class="num">${n0(c.fuel)}</td><td class="num">${n0(rep)}</td><td class="num">${n0(c.renewals)}</td>
         <td>${v.inspectionDue ? `<span class="chip warn">${tr('Due')}</span>` : `<span class="chip ok">${fmtDate(v.lastInspection + 'T08:00:00Z')}</span>`}</td>
@@ -146,7 +146,7 @@ async function careBills(box, vehicles) {
     const el = $('#bWait', box);
     if (!w.length) { el.innerHTML = `<div class="empty">${tr('Nothing waiting.')}</div>`; return; }
     el.innerHTML = w.map((b) => `<div class="bill" data-b="${b.id}">
-        <div class="bill-g"><label>${tr('Vehicle')}<select data-f="vehicleId">${vOpt(b.vehicleId === '00000000-0000-0000-0000-000000000000' ? '' : b.vehicleId)}</select>${b.plateOnDocument ? `<small class="muted">${tr('on the document')}: ${esc(b.plateOnDocument)}</small>` : ''}</label>
+        <div class="bill-g"><label>${tr('Vehicle')}<select data-f="vehicleId">${vOpt(b.vehicleId === '00000000-0000-0000-0000-000000000000' ? '' : b.vehicleId)}</select>${b.plateOnDocument ? `<small class="muted">${tr('on the document')}: ${esc(b.plateOnDocument)}</small>` : ''}${!b.plate ? ` <button class="sm" data-a="new" type="button">➕ ${tr('Add as new vehicle')}</button>` : ''}</label>
         <label>${tr('What')}<select data-f="kind">${KINDS.map((k) => `<option value="${k}" ${k === b.kind ? 'selected' : ''}>${esc(tr(KIND_LABEL[k] || k))}</option>`).join('')}</select></label>
         <label>${tr('Date')}<input type="date" data-f="date" value="${b.date}"></label>
         <label>${tr('Cost (AED)')}<input type="number" step="0.01" data-f="costAed" value="${b.costAed ?? ''}"></label>
@@ -162,6 +162,14 @@ async function careBills(box, vehicles) {
         toast(tr('Filed'), 'ok'); card.remove();
       });
       $('[data-a="file"]', card).onclick = () => openDocument(`/api/care/records/${id}/file`, tr('Bill'));
+      const nb = $('[data-a="new"]', card);
+      if (nb) nb.onclick = async (e) => {
+        e.preventDefault();
+        const b = w.find((x) => x.id === id); const nv = await quickAddVehicle(b?.plateOnDocument || '');
+        if (!nv) return;
+        if (!vehicles.some((v) => v.id === nv.id)) vehicles.push({ id: nv.id, plate: nv.plate, name: nv.name, kind: nv.kind });
+        const sel = $('[data-f="vehicleId"]', card); sel.innerHTML = vOpt(nv.id); nb.remove();
+      };
       $('[data-a="del"]', card).onclick = async () => { if (!confirm(tr('Remove this upload?'))) return; await api(`/api/care/bills/${id}/confirm`, { method: 'POST', body: { remove: true } }); card.remove(); };
     });
   };
@@ -197,6 +205,7 @@ async function careVehicle(el, id) {
   loadPapers(id);
   $('#cvIns').onclick = (e) => runBusy(e.currentTarget, async () => { const x = await api('/api/care/inspections', { method: 'POST', body: { vehicleId: id, odometerKm: v.km || null } }); location.hash = '#/care?ins=' + x.id; });
   $('#cvChk').onclick = () => (location.hash = `#/care?check=${id}`);
+  if (v.kind === 'private') { $('#cvIns').hidden = true; $('#cvChk').hidden = true; }   // v0.17.42: inspections and checklists are for fleet and Tarahum cars
   if ($('#cvDates')) $('#cvDates').onclick = () => editDates(id, r.service);   // v0.17.15
   $('#cvAdv').onclick = (e) => runBusy(e.currentTarget, async () => { $('#cvAdvBox').innerHTML = `<div class="notice"><span class="spin"></span> ${tr('Tarahum AI is looking at the costs, repairs and known problems of this model…')}</div>`; $('#cvAdvBox').innerHTML = adviceHtml(await api(`/api/care/vehicles/${id}/advice`, { method: 'POST' })); });
   // v0.17.16 (agreed 27 Dec 2026): made by itself when there is none yet, or new bills / an inspection came in since

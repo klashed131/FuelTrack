@@ -48,9 +48,12 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
     private async Task<List<Ref>> VehiclesAsync(CancellationToken ct)
     {
         var fleet = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).ToListAsync(ct);
-        var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).ToListAsync(ct);
+        // v0.17.42 (agreed 29 Dec 2026): staff private cars too (kind "private") - they run on Tarahum fuel, and their bills are filed on them
+        var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive).ToListAsync(ct);
+        var owners = await db.Employees.AsNoTracking().Where(e => cars.Select(c => c.EmployeeId).Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
         return fleet.Select(v => new Ref(v.Id, "fleet", v.PlateNo, string.IsNullOrWhiteSpace(v.Name) ? v.Type : v.Name, v.Make, v.Model, v.Year, v.LastOdometerKm, v.MarketValueLowAed, v.AcquiredDate))
-            .Concat(cars.Select(c => new Ref(c.Id, "car", c.PlateNumber, $"{c.Make} {c.Model}".Trim(), c.Make, c.Model, c.Year, c.LastOdometerKm, null, null)))
+            .Concat(cars.Select(c => new Ref(c.Id, c.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private", c.PlateNumber,
+                $"{c.Make} {c.Model}".Trim() + (c.Ownership is "TarahumAssigned" or "TarahumPool" ? "" : $" · {owners.GetValueOrDefault(c.EmployeeId)}"), c.Make, c.Model, c.Year, c.LastOdometerKm, null, null)))
             .OrderBy(v => v.Plate).ToList();
     }
 
@@ -64,12 +67,72 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         return byDigits.FirstOrDefault(v => n.EndsWith(Norm(v.Plate)) || Norm(v.Plate).EndsWith(n)) ?? all.FirstOrDefault(v => Norm(v.Plate) == n);
     }
 
+    /// <summary>v0.17.42: every vehicle a bill can be filed on (fleet, Tarahum cars, private cars), and the people a car can belong to.</summary>
+    [HttpGet("vehicles/refs")]
+    public async Task<IActionResult> Refs(CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var all = await VehiclesAsync(ct);
+        var people = await db.Employees.AsNoTracking().Where(e => e.IsActive).OrderBy(e => e.FullName).Select(e => new { e.Id, e.FullName }).ToListAsync(ct);
+        return Ok(new { vehicles = all.Select(v => new { v.Id, v.Plate, v.Name, v.Kind }), people });
+    }
+
+    public record QuickVehicle(string Plate, string Kind, string? Make, string? Model, string? Type, Guid? EmployeeId);
+
+    /// <summary>v0.17.42 (agreed 29 Dec 2026): a bill's plate is not in the system - add the vehicle from the bill card.</summary>
+    [HttpPost("vehicles/quick")]
+    public async Task<IActionResult> QuickAdd(QuickVehicle r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var plate = (r.Plate ?? "").Trim().ToUpperInvariant();
+        if (Norm(plate).Length < 3) return BadRequest(new { message = "Type the plate number." });
+        var all = await VehiclesAsync(ct);
+        if (all.FirstOrDefault(v => Norm(v.Plate) == Norm(plate)) is { } have) return Ok(new { have.Id, plate = have.Plate, name = have.Name, kind = have.Kind, existed = true });
+        var make = (r.Make ?? "").Trim(); var model = (r.Model ?? "").Trim();
+        if (r.Kind == "fleet")
+        {
+            var v = new FleetVehicle { PlateNo = plate, Make = make.Length > 0 ? make : null, Model = model.Length > 0 ? model : null, Type = r.Type is "Van" or "Pickup" or "Truck" ? r.Type : "Van",
+                Name = $"{make} {model}".Trim(), Fuel = FleetFuel.Petrol, IsActive = true };
+            db.FleetVehicles.Add(v);
+            audit.Log(me.Id, "VehicleQuickAdded", nameof(FleetVehicle), v.Id, plate);
+            await db.SaveChangesAsync(ct);
+            return Ok(new { v.Id, plate, name = string.IsNullOrWhiteSpace(v.Name) ? v.Type : v.Name, kind = "fleet" });
+        }
+        if (r.EmployeeId is not Guid emp || !await db.Employees.AnyAsync(e => e.Id == emp, ct))
+            return BadRequest(new { message = r.Kind == "private" ? "Choose whose car it is." : "Choose the person who mainly uses this car." });
+        var c = new Vehicle { PlateNumber = plate, Make = make, Model = model, EmployeeId = emp, Ownership = r.Kind == "private" ? "Personal" : "TarahumAssigned", IsActive = true };
+        db.Vehicles.Add(c);
+        audit.Log(me.Id, "VehicleQuickAdded", nameof(Vehicle), c.Id, $"{plate} ({c.Ownership})");
+        await db.SaveChangesAsync(ct);
+        var owner = await db.Employees.AsNoTracking().Where(e => e.Id == emp).Select(e => e.FullName).FirstOrDefaultAsync(ct);
+        return Ok(new { c.Id, plate, name = $"{make} {model}".Trim() + (r.Kind == "private" ? $" · {owner}" : ""), kind = r.Kind == "private" ? "private" : "car" });
+    }
+
+    /// <summary>v0.17.42: the cars (Tarahum and private) for the Vehicles & costs list.</summary>
+    [HttpGet("cars")]
+    public async Task<IActionResult> Cars(CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var cars = await db.Vehicles.AsNoTracking().ToListAsync(ct);
+        var names = await db.Employees.AsNoTracking().Where(e => cars.Select(c => c.EmployeeId).Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+        var onTrip = await db.Trips.AsNoTracking().Where(t => t.Status == TripStatus.Active).Select(t => new { t.VehicleId, t.EmployeeId }).ToListAsync(ct);
+        return Ok(cars.OrderBy(c => c.PlateNumber).Select(c => new
+        {
+            c.Id, plateNo = c.PlateNumber, name = $"{c.Make} {c.Model}".Trim(), c.Year, kind = c.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private",
+            c.Ownership, owner = names.GetValueOrDefault(c.EmployeeId), fuel = c.FuelGrade.ToString(), lastOdometerKm = c.LastOdometerKm, c.IsActive,
+            inUseBy = onTrip.FirstOrDefault(t => t.VehicleId == c.Id) is { } t ? names.GetValueOrDefault(t.EmployeeId) ?? "" : null,
+        }));
+    }
+
     [HttpGet("vehicles")]
     public async Task<IActionResult> List(CancellationToken ct)
     {
         var me = await MeAsync(ct);
         if (!CanCare(me)) return Forbid();
-        var all = await VehiclesAsync(ct);
+        var all = (await VehiclesAsync(ct)).Where(v => v.Kind != "private").ToList();
         var ids = all.Select(v => v.Id).ToList();
         var insp = await db.VehicleInspections.AsNoTracking().Where(i => ids.Contains(i.VehicleId) && i.Status == "Done").GroupBy(i => i.VehicleId)
             .Select(g => new { g.Key, Last = g.Max(i => i.Date), Next = g.Max(i => i.NextDate) }).ToListAsync(ct);
@@ -112,11 +175,21 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         {
             var fu = from.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = to.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
             var trips = await db.Trips.AsNoTracking().Where(t => t.VehicleId == v.Id && t.StartUtc >= fu && t.StartUtc < tu && t.Status != TripStatus.Cancelled)
-                .Select(t => new { t.EstimatedCostAed, t.FinalDistanceKm }).ToListAsync(ct);
-            km = trips.Sum(t => t.FinalDistanceKm ?? 0);
-            // v0.17.15: petrol bills uploaded for the car are the real cost; without any, the trips' estimate is used
+                .Select(t => new { t.EstimatedCostAed, t.FinalDistanceKm, t.IsPersonal, t.OfficialKm, t.OfficialCostAed }).ToListAsync(ct);
             var bills = recs.Where(r => r.Kind == VehicleRecordKind.Fuel).Sum(r => r.CostAed ?? 0);
-            fuel = bills > 0 ? bills : trips.Sum(t => t.EstimatedCostAed ?? 0);
+            if (v.Kind == "private")
+            {
+                // v0.17.42: a private car counts only what Tarahum pays - the official part of its trips - plus bills filed on it
+                var off = trips.Where(t => !t.IsPersonal).ToList();
+                km = off.Sum(t => t.OfficialKm ?? t.FinalDistanceKm ?? 0);
+                fuel = off.Sum(t => t.OfficialCostAed ?? t.EstimatedCostAed ?? 0) + bills;
+            }
+            else
+            {
+                km = trips.Sum(t => t.FinalDistanceKm ?? 0);
+                // v0.17.15: petrol bills uploaded for the car are the real cost; without any, the trips' estimate is used
+                fuel = bills > 0 ? bills : trips.Sum(t => t.EstimatedCostAed ?? 0);
+            }
         }
         decimal Sum(params VehicleRecordKind[] k) => recs.Where(r => k.Contains(r.Kind)).Sum(r => r.CostAed ?? 0);
         var maint = Sum(VehicleRecordKind.Service, VehicleRecordKind.Repair); var tyres = Sum(VehicleRecordKind.Tyres); var acc = Sum(VehicleRecordKind.Accident);
@@ -419,7 +492,7 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         var insp = await db.VehicleInspections.AsNoTracking().Where(i => i.VehicleId == id && i.Status == "Done").OrderByDescending(i => i.Date).Take(6).ToListAsync(ct);
         var checks = await db.VehicleChecks.AsNoTracking().Where(c => c.VehicleId == id).OrderByDescending(c => c.Date).Take(6).ToListAsync(ct);
         var sb = new StringBuilder();
-        sb.AppendLine($"Vehicle: {v.Plate}, {v.Make} {v.Model} {v.Year}, {(v.Kind == "fleet" ? "collection van/pickup" : "Tarahum staff car")}; odometer {v.Km:0} km; market value {(v.MarketValue is decimal mv ? $"about AED {mv:N0}" : "unknown")}.");
+        sb.AppendLine($"Vehicle: {v.Plate}, {v.Make} {v.Model} {v.Year}, {(v.Kind == "fleet" ? "collection van/pickup" : v.Kind == "private" ? "staff member's private car used for Tarahum work (fuel paid by Tarahum)" : "Tarahum staff car")}; odometer {v.Km:0} km; market value {(v.MarketValue is decimal mv ? $"about AED {mv:N0}" : "unknown")}.");
         sb.AppendLine($"Last 12 months: total AED {year.Total:N0} (fuel {year.Fuel:N0}, service+repairs {year.Maintenance:N0}, tyres {year.Tyres:N0}, accident {year.Accident:N0}, renewals {year.Renewals:N0}, fines {year.Fines:N0}); {year.Km:N0} km; cost per km {year.PerKm?.ToString("0.00") ?? "-"} AED (similar vehicles average {avgPerKm:0.00}).");
         if (year.ByCategory.Count > 0) sb.AppendLine("Bill parts by category: " + string.Join(", ", year.ByCategory.OrderByDescending(x => x.Value).Select(x => $"{x.Key} AED {x.Value:N0}")));
         sb.AppendLine("Maintenance records (newest first):");

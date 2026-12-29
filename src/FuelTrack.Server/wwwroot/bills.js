@@ -65,7 +65,7 @@ async function billSplitFlow(file, out, vehicles, done, defaultVehicleId = null)
             <label>${tr('Supplier')}<input data-k="supplier" value="${esc(d.supplier || '')}"></label>
             <label>${tr('Invoice no.')}<input data-k="invoiceNo" data-nomic value="${esc(d.invoiceNo || '')}"></label>
             <label style="grid-column:1/-1">${tr('Title')}<input data-k="title" value="${esc(d.title || '')}"></label></div>
-          <div class="bs-sub"><b>${tr('Vehicle(s)')}</b>${d.vehicles.map((v, k) => `<div class="row" style="gap:6px;align-items:center"><select data-v="${k}">${vOpt(v.vehicleId)}</select>${v.asked && !v.vehicleId ? `<small class="muted">${tr('on the bill')}: ${esc(v.asked)}</small>` : ''}${d.vehicles.length > 1 ? `<input type="number" step="0.01" data-vs="${k}" value="${v.share}" style="width:80px"> %` : ''}${d.vehicles.length > 1 ? `<button class="link" data-vrm="${k}">×</button>` : ''}</div>`).join('')}
+          <div class="bs-sub"><b>${tr('Vehicle(s)')}</b>${d.vehicles.map((v, k) => `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><select data-v="${k}">${vOpt(v.vehicleId)}</select>${v.asked && !v.vehicleId ? `<small class="muted">${tr('on the bill')}: ${esc(v.asked)} – ${tr('not in the system')}</small> <button class="sm" data-vnew="${k}">➕ ${tr('Add as new vehicle')}</button>` : ''}${d.vehicles.length > 1 ? `<input type="number" step="0.01" data-vs="${k}" value="${v.share}" style="width:80px"> %` : ''}${d.vehicles.length > 1 ? `<button class="link" data-vrm="${k}">×</button>` : ''}</div>`).join('')}
             <button class="sm ghost" data-vadd>+ ${tr('Split with another vehicle')}</button></div>
           ${d.supporting ? `<div class="bs-sub"><span class="small muted">${tr('Supporting paper: no cost of its own')}${d.supportsDoc != null ? ` – ${tr('the cost is on bill')} #${d.supportsDoc + 1}` : ''}.</span>
             <label class="small"><input type="checkbox" data-k="supporting" checked style="width:auto"> ${tr('Supporting paper (no own cost)')}</label></div>` : `<div class="bs-sub"><b>${tr('Cost by kind (AED, with VAT)')}</b>${d.parts.map((p, k) => `<div class="row" style="gap:6px;align-items:center"><select data-pk="${k}">${BILL_KINDS.map((x) => `<option value="${x}" ${x === p.kind ? 'selected' : ''}>${esc(tr(KIND_LABEL?.[x] || x))}</option>`).join('')}</select><input type="number" step="0.01" data-pa="${k}" value="${p.amountAed ?? ''}" style="width:120px">${d.parts.length > 1 ? `<button class="link" data-prm="${k}">×</button>` : ''}</div>`).join('')}
@@ -79,6 +79,13 @@ async function billSplitFlow(file, out, vehicles, done, defaultVehicleId = null)
       const d = docs[+card.dataset.i];
       $$('[data-k]', card).forEach((inp) => inp.onchange = () => { const k = inp.dataset.k; d[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? (inp.value === '' ? null : +inp.value) : inp.value; if (k === 'skip') card.classList.toggle('skip', d.skip); if (k === 'supporting') { if (!d.supporting && !d.parts.length) d.parts = [{ kind: d.kind, amountAed: d.totalAed || 0 }]; draw(); } });
       $$('[data-v]', card).forEach((s) => s.onchange = () => { d.vehicles[+s.dataset.v].vehicleId = s.value; });
+      // v0.17.42: the plate on the bill is not in the system - add the vehicle here, the bill is filed on it
+      $$('[data-vnew]', card).forEach((b) => b.onclick = async () => {
+        const x = d.vehicles[+b.dataset.vnew]; const nv = await quickAddVehicle(x.asked);
+        if (!nv) return;
+        if (!r.vehicles.some((v) => v.id === nv.id)) r.vehicles.push({ id: nv.id, plate: nv.plate, name: nv.name });
+        x.vehicleId = nv.id; draw();
+      });
       $$('[data-vs]', card).forEach((s) => s.onchange = () => { d.vehicles[+s.dataset.vs].share = +s.value || 0; });
       $$('[data-vrm]', card).forEach((b) => b.onclick = () => { d.vehicles.splice(+b.dataset.vrm, 1); const e = Math.round(10000 / d.vehicles.length) / 100; d.vehicles.forEach((v) => (v.share = e)); draw(); });
       $('[data-vadd]', card).onclick = () => { d.vehicles.push({ vehicleId: '', share: 0 }); const e = Math.round(10000 / d.vehicles.length) / 100; d.vehicles.forEach((v) => (v.share = e)); draw(); };
@@ -140,4 +147,35 @@ function billCorrect(r, vehicles, after) {
       await api(`/api/care/bills/${r.id}/confirm`, { method: 'POST', body: { vehicleId: f.vehicleId || null, kind: f.kind, date: f.date, title: f.title, costAed: f.costAed === '' ? null : +f.costAed, odometerKm: f.odometerKm === '' ? null : +f.odometerKm } });
       close(); toast(tr('Saved'), 'ok'); after?.();
     } }]);
+}
+
+
+// ---------------------------------------------------------------- v0.17.42 (agreed 29 Dec 2026): add a vehicle from a bill's plate
+let QV_PEOPLE = null;
+async function quickAddVehicle(plate) {
+  if (!QV_PEOPLE) { try { QV_PEOPLE = (await api('/api/care/vehicles/refs')).people; } catch { QV_PEOPLE = []; } }
+  return new Promise((resolve) => {
+    let done = false;
+    const m = modal(tr('Add as new vehicle'), `<p class="small muted">${tr('This plate is not in the system yet. Add it, and the bill is filed on it and counted in its costs.')}</p>
+      <div class="form">
+        <label>${tr('Plate')}<input name="plate" value="${esc(plate || '')}" data-nomic></label>
+        <label>${tr('Type')}<select name="kind"><option value="fleet|Van">${tr('Fleet van')}</option><option value="fleet|Pickup">${tr('Fleet pickup')}</option><option value="car|">${tr('Tarahum car')}</option><option value="private|">${tr('Private car (staff)')}</option></select></label>
+        <label>${tr('Make')}<input name="make" placeholder="Toyota"></label>
+        <label>${tr('Model')}<input name="model" placeholder="Hiace"></label>
+        <label id="qvPerson" hidden>${tr('Whose car / main user')}<select name="employeeId"><option value="">${tr('— choose —')}</option>${QV_PEOPLE.map((p) => `<option value="${p.id}">${esc(p.fullName)}</option>`).join('')}</select></label>
+      </div>`, [
+      { label: tr('Cancel'), onClick: (mm, close) => { close(); } },
+      { label: tr('Add vehicle'), cls: 'primary', onClick: async (mm, close) => {
+        const f = readForm(mm); const [kind, type] = (f.kind || 'fleet|Van').split('|');
+        try {
+          const nv = await api('/api/care/vehicles/quick', { method: 'POST', body: { plate: f.plate, kind, type: type || null, make: f.make || null, model: f.model || null, employeeId: f.employeeId || null } });
+          toast(nv.existed ? tr('This plate was already in the system - chosen.') : tr('Vehicle added'), 'ok');
+          done = true; close(); resolve(nv);
+        } catch (e) { toast(e.message, 'err'); }
+      } }]);
+    const sel = m.querySelector('[name="kind"]'), per = m.querySelector('#qvPerson');
+    sel.onchange = () => { per.hidden = sel.value.startsWith('fleet'); };
+    const obs = new MutationObserver(() => { if (!document.body.contains(m) && !done) { obs.disconnect(); resolve(null); } });
+    obs.observe(document.body, { childList: true, subtree: true });
+  });
 }

@@ -56,7 +56,7 @@ async function pageFleet(el, _id, q) {
   const box = $('#ftab', el);
   if (tab === 'today' && office) return fleetToday(box);
   if (tab === 'drivers' && office) return q.get('v') === 'perf' ? fleetPerformance(box, q) : q.get('v') === 'fines' ? fleetFines(box, q) : fleetDrivers(box, q);
-  if (tab === 'vehicles' && office) { await fleetVehicles(box); const c = document.createElement('div'); box.appendChild(c); return fleetCosts(c, q); }
+  if (tab === 'vehicles' && office) { await fleetVehicles(box, q); const c = document.createElement('div'); box.appendChild(c); return fleetCosts(c, q); }
   if (tab === 'reports' && office) return fleetReports(box, q);
   if (tab === 'warehouse' && office) return fleetWarehouse(box, q);   // v0.15
   if (tab === 'dashboard' && office) return fleetDashboard(box, q);   // v0.15
@@ -1347,22 +1347,43 @@ async function fleetReports(box, q) {
 
 // ---------------------------------------------------------------- vehicles (point 22)
 const V_STATUS = { InUse: ['ok', 'In use'], Workshop: ['warn', 'In the workshop'], OffRoad: ['bad', 'Off the road'] };
-async function fleetVehicles(box) {
-  const [list, ren] = await Promise.all([api('/api/fleet/vehicles?all=true'), api('/api/fleet/renewals?days=30')]);
-  const byType = {}; list.forEach((v) => { byType[v.type] = (byType[v.type] || 0) + 1; });
+// v0.17.42 (agreed 29 Dec 2026): one list of every vehicle - fleet vans and pickups, Tarahum cars and staff private cars - with a type filter
+const VK_LABEL = { fleet: 'Fleet', car: 'Tarahum cars', private: 'Private cars' };
+const vkNow = (q) => (q && q.get('vk')) || 'all';
+function vkChips(q, counts) {
+  const cur = vkNow(q);
+  return `<div class="seg" style="margin:0 0 8px">${['all', 'fleet', 'car', 'private'].map((k) => `<button class="${k === cur ? 'on' : ''}" data-vk="${k}">${tr(k === 'all' ? 'All' : VK_LABEL[k])} (${k === 'all' ? Object.values(counts).reduce((a, b) => a + b, 0) : counts[k] || 0})</button>`).join('')}</div>`;
+}
+function vkWire(box, q) {
+  $$('[data-vk]', box).forEach((b) => { if (b.tagName === 'BUTTON') b.onclick = () => { const p = new URLSearchParams(q); p.set('t', 'vehicles'); p.set('vk', b.dataset.vk); location.hash = '#/fleet?' + p.toString(); }; });
+}
+async function fleetVehicles(box, q) {
+  const [list0, ren, cars] = await Promise.all([api('/api/fleet/vehicles?all=true'), api('/api/fleet/renewals?days=30'), api('/api/care/cars').catch(() => [])]);
+  const counts = { fleet: list0.length, car: cars.filter((c) => c.kind === 'car').length, private: cars.filter((c) => c.kind === 'private').length };
+  const vk = vkNow(q);
+  const list = vk === 'all' || vk === 'fleet' ? list0 : [];
+  const carRows = vk === 'all' ? cars : cars.filter((c) => c.kind === vk);
+  const byType = {}; list0.forEach((v) => { byType[v.type] = (byType[v.type] || 0) + 1; });
+  if (counts.car) byType[tr('Tarahum cars')] = counts.car;
+  if (counts.private) byType[tr('Private cars')] = counts.private;
   box.innerHTML = `<div class="tiles">${Object.entries(byType).map(([t, n]) => `<div class="tile"><div class="label">${esc(t)}</div><div class="value">${n}</div></div>`).join('')}
       <div class="tile ${ren.some((r) => r.overdue) ? 'bad' : ren.length ? 'warn' : 'ok'}"><div class="label">Due in 30 days</div><div class="value">${ren.length}</div><div class="sub">${ren.filter((r) => r.overdue).length} overdue</div></div></div>
     ${ren.length ? `<div class="card"><h2>Renewals and services due</h2><table><tbody>${ren.map((r) => `<tr class="click" data-veh="${r.vehicleId}"><td><b>${esc(r.plateNo)}</b></td><td>${esc(r.what)}</td><td>${r.due ? esc(r.due) : n0(r.dueKm) + ' km'}</td><td>${r.overdue ? '<span class="chip bad">Overdue</span>' : '<span class="chip warn">Due soon</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <div class="card"><div class="filters" style="margin:0"><div class="muted">${list.length} vehicles</div><div class="spacer"></div>
+    <div class="card">${vkChips(q, counts)}<div class="filters" style="margin:0"><div class="muted">${list.length + carRows.length} ${tr('vehicles')}</div><div class="spacer"></div>
       <button id="trk">${tr('Import tracker report (Falcon)')}</button><button id="vip">Upload ENOC VIP statement</button><input type="file" id="vipf" accept=".xlsx,.csv" hidden><button id="impV">📥 ${tr('Import vehicles from Excel')}</button><button class="primary" id="addV">+ Add vehicle</button></div>
     <div class="table-wrap"><table><thead><tr><th>Plate</th><th>Vehicle</th><th>Type</th><th>${tr('Section / given to')}</th><th>Capacity</th><th>Fuel</th><th>VIP tag</th><th class="num">Last km</th><th>Status</th><th></th></tr></thead>
     <tbody>${list.length ? list.map((v) => `<tr class="click" data-veh="${v.id}"><td><b>${esc(v.plateNo)}</b></td><td>${esc(v.name)}${v.year ? ` <span class="small muted">${v.year}</span>` : ''}</td><td>${esc(v.type)}</td><td>${v.assignedTo ? `👤 ${esc(v.assignedTo)}` : esc(v.section || '—')}</td><td>${v.capacityTons ? n1(v.capacityTons) + ' t' : '—'}</td>
       <td>${esc(v.fuel)}</td><td>${esc(v.vipTagNo || '—')}</td><td class="num">${n0(v.lastOdometerKm)}</td>
       <td>${v.isActive ? (v.inUseBy ? `<span class="chip ok">Out with ${esc(v.inUseBy)}</span>` : '<span class="chip info">Available</span>') : '<span class="chip">Inactive</span>'}</td>
-      <td><button class="ghost small" data-edit="${v.id}">Edit</button></td></tr>`).join('')
-      : '<tr><td colspan="10" class="empty">No vehicles yet. Add the vans and pickups, or import them from Excel.</td></tr>'}</tbody></table></div></div>`;
+      <td><button class="ghost small" data-edit="${v.id}">Edit</button></td></tr>`).join('') : ''}
+      ${carRows.map((c) => `<tr class="click" data-car="${c.id}"><td><b>${esc(c.plateNo)}</b></td><td>${esc(c.name)}${c.year ? ` <span class="small muted">${c.year}</span>` : ''}</td><td><span class="chip ${c.kind === 'private' ? 'warn' : 'info'}">${tr(c.kind === 'private' ? 'Private car' : 'Tarahum car')}</span></td><td>${c.owner ? `👤 ${esc(c.owner)}` : '—'}</td><td>—</td>
+      <td>${esc(c.fuel || '')}</td><td>—</td><td class="num">${n0(c.lastOdometerKm)}</td>
+      <td>${c.isActive ? (c.inUseBy != null ? `<span class="chip ok">${tr('On a trip')}${c.inUseBy ? ' · ' + esc(c.inUseBy) : ''}</span>` : '<span class="chip info">Available</span>') : '<span class="chip">Inactive</span>'}</td><td></td></tr>`).join('')}
+      ${!list.length && !carRows.length ? '<tr><td colspan="10" class="empty">No vehicles yet. Add the vans and pickups, or import them from Excel.</td></tr>' : ''}</tbody></table></div></div>`;
   const byId = Object.fromEntries(list.map((v) => [v.id, v]));
   $$('tr[data-veh]', box).forEach((r) => r.onclick = () => (location.hash = '#/fleetvehicle/' + r.dataset.veh));
+  $$('tr[data-car]', box).forEach((r) => r.onclick = () => (location.hash = '#/care/' + r.dataset.car));
+  vkWire(box, q);
   $$('[data-edit]', box).forEach((b) => b.onclick = (e) => { e.stopPropagation(); editFleetVehicle(byId[b.dataset.edit]); });
   $('#addV', box).onclick = () => editFleetVehicle(null);
   $('#impV', box).onclick = () => vehicleImport();
@@ -1581,18 +1602,21 @@ async function fleetCosts(box, q) {
   const t = q.get('to') || dubaiToday();
   const f = q.get('from') || t.slice(0, 5) + '01-01';
   const r = await api(`/api/fleet/fleet-report?from=${f}&to=${t}`);
-  const go = (a, b) => (location.hash = `#/fleet?t=costs&from=${a}&to=${b}`);
+  const vk = vkNow(q);
+  const tab = q.get('t') || 'costs';
+  const go = (a, b) => (location.hash = `#/fleet?t=${tab}&from=${a}&to=${b}${vk !== 'all' ? '&vk=' + vk : ''}`);
+  const rows = r.vehicles.filter((v) => vk === 'all' || (v.kind || 'fleet') === vk);
   const months = r.fuelByMonth[0]?.months.map((m) => m.month) || [];
   box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">From <input type="date" id="f1" value="${f}"> to <input type="date" id="f2" value="${t}"></div></div>
     ${r.renewals.length ? `<div class="card"><h2>Renewals and services (next 60 days)</h2><table><tbody>${r.renewals.map((x) => `<tr class="click" data-veh="${x.vehicleId}" data-vk="${x.kind || 'fleet'}"><td><b>${esc(x.plateNo)}</b></td><td>${esc(x.what)}</td><td>${x.due ? esc(x.due) : n0(x.dueKm) + ' km'}</td><td>${x.overdue ? '<span class="chip bad">Overdue</span>' : '<span class="chip warn">Due</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <div class="card"><h2>Spend per vehicle (costliest first)</h2><div class="table-wrap"><table><thead><tr><th>Vehicle</th><th class="num">Fuel</th><th class="num">Maintenance</th><th class="num">Registration / insurance</th><th class="num">Other</th><th class="num">Total AED</th><th class="num">km</th><th class="num">AED / km</th><th class="num">Collections</th></tr></thead><tbody>
-      ${[...r.vehicles].map((v) => `<tr class="click" data-veh="${v.id}"><td><b>${esc(v.plateNo)}</b><div class="small muted">${esc(v.name)} · ${esc((V_STATUS[v.status] || [, v.status])[1])}</div></td><td class="num">${aed(v.fuel)}</td><td class="num">${aed(v.maintenance)}</td><td class="num">${aed(v.renewals)}</td><td class="num">${aed(v.other)}</td><td class="num"><b>${aed(v.total)}</b></td><td class="num">${n0(v.km)}</td><td class="num">${v.perKm != null ? aed(v.perKm) : '—'}</td><td class="num">${v.collections}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">No vehicles.</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h2>Spend per vehicle (costliest first)</h2><div class="small muted" style="margin:-4px 0 6px">${tr('Private cars: only what Tarahum pays (official trips) and the bills filed on them.')}</div><div class="table-wrap"><table><thead><tr><th>Vehicle</th><th class="num">Fuel</th><th class="num">Maintenance</th><th class="num">Registration / insurance</th><th class="num">Other</th><th class="num">Total AED</th><th class="num">km</th><th class="num">AED / km</th><th class="num">Collections</th></tr></thead><tbody>
+      ${rows.map((v) => `<tr class="click" data-veh="${v.id}" data-vk="${v.kind === 'fleet' || !v.kind ? 'fleet' : 'car'}"><td><b>${esc(v.plateNo)}</b>${v.kind && v.kind !== 'fleet' ? ` <span class="chip ${v.kind === 'private' ? 'warn' : 'info'}">${tr(v.kind === 'private' ? 'Private car' : 'Tarahum car')}</span>` : ''}<div class="small muted">${esc(v.name)}${v.owner ? ' · 👤 ' + esc(v.owner) : ''}${v.status ? ' · ' + esc((V_STATUS[v.status] || [, v.status])[1]) : ''}</div></td><td class="num">${aed(v.fuel)}</td><td class="num">${aed(v.maintenance)}</td><td class="num">${aed(v.renewals)}</td><td class="num">${aed(v.other)}</td><td class="num"><b>${aed(v.total)}</b></td><td class="num">${n0(v.km)}</td><td class="num">${v.perKm != null ? aed(v.perKm) : '—'}</td><td class="num">${v.kind && v.kind !== 'fleet' ? '—' : v.collections}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">No vehicles.</td></tr>'}</tbody></table></div></div>
     <div class="card"><h2>Fuel cost by month (AED)</h2><div class="table-wrap"><table><thead><tr><th>Vehicle</th>${months.map((m) => `<th class="num">${esc(monthLabel(m))}</th>`).join('')}</tr></thead><tbody>
       ${r.fuelByMonth.map((v) => `<tr><td>${esc(v.plateNo)}</td>${v.months.map((m) => `<td class="num">${m.costAed ? aed(m.costAed) : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
       <div class="small muted">From ENOC VIP statements where uploaded, otherwise estimated from the working days.</div></div>`;
   $('#f1', box).onchange = (e) => go(e.target.value, t);
   $('#f2', box).onchange = (e) => go(f, e.target.value);
-  $$('[data-veh]', box).forEach((row) => row.onclick = () => (location.hash = (row.dataset.vk === 'car' ? '#/care/' : '#/fleetvehicle/') + row.dataset.veh));
+  $$('tr[data-veh]', box).forEach((row) => row.onclick = () => (location.hash = (row.dataset.vk === 'car' ? '#/care/' : '#/fleetvehicle/') + row.dataset.veh));
 }
 
 // ================================================================ v0.13.40 (agreed 23 Dec 2026)
