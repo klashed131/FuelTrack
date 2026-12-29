@@ -1813,6 +1813,8 @@ async function pageCars(el) {
   };
   $('#add').onclick = () => edit(null);
   if (typeof dupBanner === 'function') dupBanner($('#dupHost', el));   // v0.17.43: one plate = one vehicle
+  { const want = new URLSearchParams((location.hash.split('?')[1]) || '').get('edit');   // v0.17.51: opened from Vehicles & costs
+    if (want && byId[want]) { edit(byId[want]); setTimeout(() => { const b = $('#carRep'); if (b) b.onclick = () => carReport(want); }, 30); history.replaceState(null, '', '#/cars'); } }
   if ($('#impCars')) $('#impCars').onclick = () => (typeof vehicleImport === 'function' ? vehicleImport() : null);   // v0.17.16
   $$('tr[data-id]', el).forEach((tr) => tr.onclick = () => { edit(byId[tr.dataset.id]); setTimeout(() => { const b = $('#carRep'); if (b) b.onclick = () => carReport(tr.dataset.id); }, 30); });
 }

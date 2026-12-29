@@ -1383,11 +1383,12 @@ async function fleetVehicles(box, q) {
       <td><button class="ghost small" data-edit="${v.id}">Edit</button></td></tr>`).join('') : ''}
       ${carRows.map((c) => `<tr class="click" data-car="${c.id}"><td><b>${esc(c.plateNo)}</b></td><td>${esc(c.name)}${c.year ? ` <span class="small muted">${c.year}</span>` : ''}</td><td><span class="chip ${c.kind === 'private' ? 'warn' : 'info'}">${tr(c.kind === 'private' ? 'Private car' : 'Tarahum car')}</span></td><td>${c.owner ? `👤 ${esc(c.owner)}` : '—'}</td><td>—</td>
       <td>${esc(c.fuel || '')}</td><td>—</td><td class="num">${n0(c.lastOdometerKm)}</td>
-      <td>${c.isActive ? (c.inUseBy != null ? `<span class="chip ok">${tr('On a trip')}${c.inUseBy ? ' · ' + esc(c.inUseBy) : ''}</span>` : '<span class="chip info">Available</span>') : '<span class="chip">Inactive</span>'}</td><td></td></tr>`).join('')}
+      <td>${c.isActive ? (c.inUseBy != null ? `<span class="chip ok">${tr('On a trip')}${c.inUseBy ? ' · ' + esc(c.inUseBy) : ''}</span>` : '<span class="chip info">Available</span>') : '<span class="chip">Inactive</span>'}</td><td><button class="ghost small" data-cedit="${c.id}">Edit</button></td></tr>`).join('')}
       ${!list.length && !carRows.length ? '<tr><td colspan="10" class="empty">No vehicles yet. Add the vans and pickups, or import them from Excel.</td></tr>' : ''}</tbody></table></div></div>`;
   const byId = Object.fromEntries(list.map((v) => [v.id, v]));
   $$('tr[data-veh]', box).forEach((r) => r.onclick = () => (location.hash = '#/fleetvehicle/' + r.dataset.veh));
   $$('tr[data-car]', box).forEach((r) => r.onclick = () => (location.hash = '#/care/' + r.dataset.car));
+  $$('[data-cedit]', box).forEach((b) => b.onclick = (e) => { e.stopPropagation(); location.hash = '#/cars?edit=' + b.dataset.cedit; });   // v0.17.51: cars are edited in Cars
   vkWire(box, q);
   dupBanner($('#dupHost', box));   // v0.17.43
   $$('[data-edit]', box).forEach((b) => b.onclick = (e) => { e.stopPropagation(); editFleetVehicle(byId[b.dataset.edit]); });
