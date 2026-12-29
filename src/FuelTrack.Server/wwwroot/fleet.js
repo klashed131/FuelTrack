@@ -1391,13 +1391,11 @@ async function fleetVehicles(box, q) {
   $('#vip', box).onclick = () => $('#vipf', box).click();
   $('#trk', box).onclick = () => trackerImport();   // v0.15
   $('#vipf', box).onchange = async (e) => {
-    const file = e.target.files[0]; if (!file) return;
+    const file = e.target.files[0]; if (!file) return; e.target.value = '';   // the same file can be chosen again
     const fd = new FormData(); fd.append('file', file);
     try {
       const r = await api('/api/fleet/vip-statement', { method: 'POST', form: fd });
-      modal('ENOC VIP statement', r.message ? `<p>${esc(r.message)}</p>` : `<p><b>${r.added}</b> fills added · ${r.skipped} already in or unreadable.</p>
-        ${r.unmatched.length ? `<p class="small">No vehicle has these tags or plates yet: ${r.unmatched.map(esc).join(', ')}. Add the VIP tag number to the vehicle and upload again.</p>` : ''}
-        <p class="small muted">Each vehicle's fuel figure is measured from these litres once it has 500 km of odometer readings.</p>`, [{ label: 'OK', cls: 'primary', onClick: async (m, close) => { close(); route(); } }]);
+      vipResult(r);
     } catch (err) { fail(err); }
   };
 }
@@ -2242,5 +2240,33 @@ async function helperDetail(d, id, from, to, scoreCol, ini) {
     title: `${tr('Helper appraisal')} – ${p.name}`, subtitle: `${fmtDate(r.from + 'T08:00:00Z')} – ${fmtDate(r.to + 'T08:00:00Z')}`, lang: LANG, fileName: `Appraisal ${p.name} ${r.from} to ${r.to}`,
     tiles: [{ label: tr('Score'), value: `${p.score ?? '—'} / 100`, sub: A.rating, hi: true }, ...A.tiles],
     sections: A.sections.map(apDocSection),
+  }));
+}
+
+
+// ---------------------------------------------------------------- v0.17.45 (asked 29 Dec 2026): no fill is skipped – everything is shown
+async function vipResult(r) {
+  if (r.message) { modal('ENOC VIP statement', `<p>${esc(r.message)}</p>`, [{ label: 'OK', cls: 'primary' }]); return; }
+  let refs = { vehicles: [] }; try { refs = await api('/api/care/vehicles/refs'); } catch { }
+  const vOpt = `<option value="">${tr('— choose the vehicle —')}</option>` + refs.vehicles.map((v) => `<option value="${v.id}">${esc(v.plate)} · ${esc(v.name || '')}</option>`).join('');
+  const notSaved = (r.problems || []).filter((p) => !p.saved && !p.summary), info = (r.problems || []).filter((p) => p.saved || p.summary);
+  const m = modal('ENOC VIP statement', `<p><b>${r.added}</b> ${tr('new fills saved')} · <b>${r.alreadyIn}</b> ${tr('already uploaded before (not counted twice)')}${r.corrected ? ` · <b>${r.corrected}</b> ${tr('amounts corrected to include VAT')}` : ''}${r.relinked ? ` · <b>${r.relinked}</b> ${tr('earlier fills linked to their vehicle')}` : ''}.</p>
+    ${notSaved.length ? `<div class="notice warn small"><b>${notSaved.length} ${tr('line(s) could not be saved – check them:')}</b>${notSaved.map((p) => `<div>${tr('Row')} ${p.row}: ${esc(p.why)}<br><span class="muted">${esc(p.text)}</span></div>`).join('')}</div>` : `<div class="notice small" style="background:#ecfdf5">✓ ${tr('Every fill in the statement is saved.')}</div>`}
+    ${r.unmatched?.length ? `<h3 style="margin:14px 0 6px">${tr('Tags not on any vehicle yet')}</h3><p class="small muted">${tr('Their fills are saved. Choose the vehicle for each tag: all its fills are linked at once, and future statements too.')}</p>
+      <div class="table-wrap"><table><tbody>${r.unmatched.map((u, i) => `<tr><td><b>${esc(u.tag)}</b><div class="small muted">${esc(u.plate || '')}</div></td><td class="num">${u.fills} ${tr('fills')}<div class="small muted">AED ${n0(u.aed)}</div></td><td><select data-vt="${i}">${vOpt}</select></td><td><button class="sm primary" data-va="${i}">${tr('Link')}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${info.length ? `<details class="small" style="margin-top:10px"><summary>${info.length} ${tr('other lines (top-ups, refunds…)')}</summary>${info.map((p) => `<div>${tr('Row')} ${p.row}: ${esc(p.why)} <span class="muted">${esc(p.text)}</span></div>`).join('')}</details>` : ''}
+    <p class="small muted">${tr('Each vehicle\'s fuel figure is measured from these litres once it has 500 km of odometer readings.')}</p>`,
+    [{ label: 'OK', cls: 'primary', onClick: async (mm, close) => { close(); route(); } }], { wide: true });
+  // pre-choose the vehicle whose plate matches the plate on the statement
+  (r.unmatched || []).forEach((u, i) => {
+    const sel = $(`[data-vt="${i}"]`, m); const d = (u.plate || '').replace(/[^0-9]/g, '');
+    const hit = d.length >= 4 && refs.vehicles.find((v) => v.plate.replace(/[^0-9]/g, '') === d);
+    if (hit) sel.value = hit.id;
+  });
+  $$('[data-va]', m).forEach((b) => b.onclick = () => runBusy(b, async () => {
+    const i = +b.dataset.va, sel = $(`[data-vt="${i}"]`, m);
+    if (!sel.value) { toast(tr('Choose the vehicle first.'), 'err'); return; }
+    const x = await api('/api/fleet/vip-statement/assign', { method: 'POST', body: { tag: r.unmatched[i].tag, vehicleId: sel.value } });
+    b.closest('tr').innerHTML = `<td colspan="4" class="small">✓ ${esc(r.unmatched[i].tag)} → ${esc(sel.options[sel.selectedIndex].text)} · ${x.linked} ${tr('fills linked')}</td>`;
   }));
 }

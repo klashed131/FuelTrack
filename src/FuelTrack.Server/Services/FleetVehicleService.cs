@@ -42,54 +42,181 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
 
     /// <summary>
     /// ENOC VIP statement (Excel or CSV): Date, Tag (or Plate), Litres (Quantity), Amount, Product. Rows are matched to vehicles
-    /// by VIP tag number, then plate. The same row uploaded twice is stored once.
+    /// (fleet or Tarahum car) by VIP tag number, then plate.
+    /// v0.17.45 (asked 29 Dec 2026): no fill is ever dropped. Two fills that look alike (same tag, day, litres and amount) are both
+    /// kept; only a row already uploaded in an earlier statement is not counted twice. Refunds and zero-litre charges are kept.
+    /// Fills whose tag is on no vehicle are kept too and listed, so the tag can be given to its vehicle right away.
     /// </summary>
     public async Task<object> ImportVipStatementAsync(List<string[]> rows, Guid byId, CancellationToken ct = default)
     {
-        if (rows.Count < 2) return new { added = 0, skipped = 0, unmatched = new List<string>(), message = "The file has no rows." };
-        var head = rows[0].Select(h => h.Trim().ToLowerInvariant()).ToArray();
+        var problems = new List<object>();
+        if (rows.Count < 2) return new { added = 0, alreadyIn = 0, unmatched = new List<object>(), problems, message = "The file has no rows." };
+        // the heading row may sit under a title
+        static string Low(string x) => x.Trim().ToLowerInvariant();
+        var hr = Enumerable.Range(0, Math.Min(15, rows.Count)).FirstOrDefault(r => rows[r].Any(h => Low(h).Contains("date") || Low(h).Contains("التاريخ")) && rows[r].Any(h => Low(h).Contains("lit") || Low(h).Contains("qty") || Low(h).Contains("quantity") || Low(h).Contains("الكمية")));
+        var head = rows[hr].Select(Low).ToArray();
         int Col(params string[] names) => Array.FindIndex(head, h => names.Any(n => h.Contains(n)));
         int cDate = Col("date", "time", "التاريخ"), cTag = Col("tag", "rfid", "card", "البطاقة"), cPlate = Col("plate", "vehicle", "اللوحة"),
-            cLitres = Col("litre", "liter", "qty", "quantity", "volume", "الكمية", "لتر"), cAmount = Col("amount", "aed", "total", "value", "المبلغ"),
-            cProduct = Col("product", "fuel", "grade", "المنتج");
-        if (cDate < 0 || cLitres < 0) return new { added = 0, skipped = 0, unmatched = new List<string>(), message = "Date and litres columns are needed." };
-        var vehicles = await db.FleetVehicles.ToListAsync(ct);
+            cLitres = Col("litre", "liter", "qty", "quantity", "volume", "الكمية", "لتر"),
+            // the amount paid WITH VAT ("Total Amount"), never "Amount Without VAT" or the VAT column
+            cAmount = new[] { Col("total amount", "amount incl", "total aed", "المبلغ الإجمالي"), Col("total"), Array.FindIndex(head, h => (h.Contains("amount") || h.Contains("aed") || h.Contains("المبلغ")) && !h.Contains("without") && !h.Contains("vat") && !h.Contains("excl")) }.FirstOrDefault(x => x >= 0, -1),
+            cType = Col("transaction type", "type"), cStatus = Col("status", "الحالة"),
+            cProduct = Col("product", "fuel", "grade", "المنتج"), cTime = Array.FindIndex(head, h => h == "time" || h.Contains("trans time") || h == "الوقت");
+        if (cTime == cDate) cTime = -1;
+        if (cDate < 0 || cLitres < 0) return new { added = 0, alreadyIn = 0, unmatched = new List<object>(), problems, message = "Date and litres columns are needed." };
+        var fleet = await db.FleetVehicles.ToListAsync(ct);
+        var cars = await db.Vehicles.Where(c => c.IsActive || c.VipTagNo != null).ToListAsync(ct);   // any car fuelled on the VIP account
         static string Key(string? x) => new string((x ?? "").Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
-        int added = 0, skipped = 0;
-        var unmatched = new HashSet<string>();
+        int added = 0, alreadyIn = 0;
+        var unmatched = new Dictionary<string, (string Plate, int Fills, decimal Aed)>();
         var touched = new HashSet<Guid>();
-        FleetVehicle? Match(string tag, string plate) =>
-            vehicles.FirstOrDefault(x => tag.Length > 0 && Key(x.VipTagNo) == Key(tag))
-            ?? vehicles.FirstOrDefault(x => plate.Length > 0 && (Key(x.PlateNo) == Key(plate) || Key(plate).EndsWith(Key(x.PlateNo)) && Key(x.PlateNo).Length >= 4));
-        // v0.17.14 (audit): fills from earlier statements that matched no vehicle are linked now if the vehicle's tag or plate was added since
+        Guid? Match(string tag, string plate)
+        {
+            if (tag.Length > 0)
+            {
+                if (fleet.FirstOrDefault(x => Key(x.VipTagNo) == Key(tag)) is { } f) return f.Id;
+                if (cars.FirstOrDefault(x => Key(x.VipTagNo) == Key(tag)) is { } c) return c.Id;
+            }
+            if (plate.Length > 0)
+            {
+                if (fleet.FirstOrDefault(x => Plates.Same(x.PlateNo, plate)) is { } f) return f.Id;
+                if (cars.FirstOrDefault(x => Plates.Same(x.PlateNumber, plate)) is { } c) return c.Id;
+            }
+            return null;
+        }
+        // fills from earlier statements that matched no vehicle are linked now if the vehicle's tag or plate was added since
         var relinked = 0;
         foreach (var old in await db.FleetFuelFills.Where(f => f.VehicleId == null).ToListAsync(ct))
-            if (Match(old.TagNo ?? "", old.PlateNo ?? "") is FleetVehicle ov) { old.VehicleId = ov.Id; touched.Add(ov.Id); relinked++; }
-        for (var i = 1; i < rows.Count; i++)
+            if (Match(old.TagNo ?? "", old.PlateNo ?? "") is Guid ov) { old.VehicleId = ov; touched.Add(ov); relinked++; }
+        var seen = new Dictionary<string, int>();
+        // fills already stored from earlier uploads of overlapping statements: matched by tag/plate, minute and litres (not the amount,
+        // which earlier versions could have read without VAT) - so nothing is stored twice and old amounts are corrected
+        var fromU = DateTime.UtcNow.AddYears(-3);
+        var existing = await db.FleetFuelFills.Where(f => f.Utc >= fromU).ToListAsync(ct);
+        var claimed = new HashSet<long>();
+        int corrected = 0;
+        for (var i = hr + 1; i < rows.Count; i++)
         {
             string Cell(int c) => c >= 0 && c < rows[i].Length ? rows[i][c].Trim() : "";
-            var dateText = Cell(cDate);
-            DateTime local;
-            if (SheetReader.ParseDate(dateText) is DateOnly dOnly) local = dOnly.ToDateTime(new TimeOnly(12, 0));
-            else if (!DateTime.TryParse(dateText, CultureInfo.InvariantCulture, DateTimeStyles.None, out local)
-                     && !DateTime.TryParse(dateText, CultureInfo.GetCultureInfo("en-GB"), DateTimeStyles.None, out local)) { skipped++; continue; }
-            if (!double.TryParse(Cell(cLitres).Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out var litres) || litres <= 0) { skipped++; continue; }
-            decimal.TryParse(Cell(cAmount).Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out var amount);
+            var raw = string.Join(" | ", rows[i].Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()));
+            if (raw.Length == 0) continue;                                   // empty line
             var tag = Cell(cTag); var plate = Cell(cPlate);
+            var type = Cell(cType); var status = Cell(cStatus);
+            if (type.Contains("topup", StringComparison.OrdinalIgnoreCase) || type.Contains("top up", StringComparison.OrdinalIgnoreCase) || type.Contains("top-up", StringComparison.OrdinalIgnoreCase))
+            { problems.Add(new { row = i + 1, text = $"Top-up of the account: AED {Cell(cAmount)}", why = "Money loaded on the ENOC account – not a fill (not counted as fuel)", saved = false, summary = true }); continue; }
+            if (status.Length > 0 && !status.Contains("complet", StringComparison.OrdinalIgnoreCase) && !status.Contains("success", StringComparison.OrdinalIgnoreCase) && !status.Contains("approved", StringComparison.OrdinalIgnoreCase))
+            { problems.Add(new { row = i + 1, text = raw.Length > 160 ? raw[..160] : raw, why = $"Status \"{status}\" – not a completed fill, not counted", saved = false, summary = false }); continue; }
+            var litresText = Cell(cLitres).Replace(",", "").Replace("AED", "", StringComparison.OrdinalIgnoreCase).Trim();
+            var amountText = Cell(cAmount).Replace(",", "").Replace("AED", "", StringComparison.OrdinalIgnoreCase).Trim();
+            var hasLitres = double.TryParse(litresText, NumberStyles.Float, CultureInfo.InvariantCulture, out var litres);
+            var hasAmount = decimal.TryParse(amountText, NumberStyles.Float, CultureInfo.InvariantCulture, out var amount);
+            var when = ParseWhen(Cell(cDate), cTime >= 0 ? Cell(cTime) : "");
+            if (when is null)
+            {
+                // a total / summary line (no date, no tag) is not a fill; anything else is shown to be checked
+                var summary = tag.Length == 0 && plate.Length == 0 || raw.Contains("total", StringComparison.OrdinalIgnoreCase) || raw.Contains("الإجمالي") || raw.Contains("المجموع");
+                problems.Add(new { row = i + 1, text = raw.Length > 160 ? raw[..160] : raw, why = summary ? "Total / summary line – not a fill" : "Date could not be read – this fill was NOT saved, check it" , saved = false, summary });
+                continue;
+            }
+            if (!hasLitres && !hasAmount)
+            {
+                problems.Add(new { row = i + 1, text = raw.Length > 160 ? raw[..160] : raw, why = "No litres and no amount – this line was NOT saved, check it", saved = false, summary = false });
+                continue;
+            }
+            var utc = DateTime.SpecifyKind(when.Value.AddHours(-4), DateTimeKind.Utc);
+            var baseKey = $"{Key(tag)}|{Key(plate)}|{utc:yyyyMMddHHmm}|{litres:0.00}|{amount:0.00}";
+            var n = seen[baseKey] = seen.GetValueOrDefault(baseKey) + 1;      // the 2nd identical row in this file is a real 2nd fill
+            var key = n == 1 ? baseKey : $"{baseKey}#{n}";
+            // statements uploaded before v0.17.45 stored date-only rows at 12:00; those are recognised so nothing is counted twice
+            var oldKey = $"{Key(tag)}|{Key(plate)}|{DateTime.SpecifyKind(when.Value.Date.AddHours(12).AddHours(-4), DateTimeKind.Utc):yyyyMMddHHmm}|{litres:0.00}|{amount:0.00}" + (n == 1 ? "" : $"#{n}");
             var v = Match(tag, plate);
-            if (v is null) unmatched.Add(tag.Length > 0 ? tag : plate);
-            var utc = DateTime.SpecifyKind(local.AddHours(-4), DateTimeKind.Utc);
-            var key = $"{Key(tag)}|{Key(plate)}|{utc:yyyyMMddHHmm}|{litres:0.00}|{amount:0.00}";
-            if (await db.FleetFuelFills.AnyAsync(f => f.ImportKey == key, ct)) { skipped++; continue; }
-            db.FleetFuelFills.Add(new FleetFuelFill { VehicleId = v?.Id, TagNo = tag, PlateNo = plate, Utc = utc, Litres = litres, AmountAed = amount, Product = Cell(cProduct), ImportKey = key });
-            if (v is not null) touched.Add(v.Id);
+            var minute = new DateTime(utc.Year, utc.Month, utc.Day, utc.Hour, utc.Minute, 0, DateTimeKind.Utc);
+            var noonUtc = DateTime.SpecifyKind(when.Value.Date.AddHours(12).AddHours(-4), DateTimeKind.Utc);   // how earlier versions stored a date-only row
+            var same = existing.FirstOrDefault(f => !claimed.Contains(f.Id) && (f.ImportKey == key || f.ImportKey == oldKey
+                || (Key(f.TagNo) == Key(tag) && Key(f.PlateNo) == Key(plate) && Math.Abs(f.Litres - litres) < 0.005
+                    && ((f.Utc >= minute && f.Utc < minute.AddMinutes(1)) || f.Utc == noonUtc))));
+            if (same is not null)
+            {
+                claimed.Add(same.Id);
+                if (same.AmountAed != amount) { same.AmountAed = amount; corrected++; }
+                if (same.VehicleId is null && v is Guid lv) { same.VehicleId = lv; relinked++; }
+                if (same.VehicleId is Guid sv) touched.Add(sv);
+                alreadyIn++;
+                continue;
+            }
+            if (v is null)
+            {
+                var u = tag.Length > 0 ? tag : plate;
+                var prev = unmatched.GetValueOrDefault(u);
+                unmatched[u] = (prev.Plate is { Length: > 0 } ? prev.Plate : plate, prev.Fills + 1, prev.Aed + amount);
+            }
+            if (litres < 0 || amount < 0) problems.Add(new { row = i + 1, text = raw.Length > 160 ? raw[..160] : raw, why = "Refund / reversal – saved as a minus fill", saved = true, summary = false });
+            else if (litres == 0 && amount != 0) problems.Add(new { row = i + 1, text = raw.Length > 160 ? raw[..160] : raw, why = "Charge with no litres – saved (amount only)", saved = true, summary = false });
+            db.FleetFuelFills.Add(new FleetFuelFill { VehicleId = v, TagNo = tag, PlateNo = plate, Utc = utc, Litres = litres, AmountAed = amount, Product = Cell(cProduct), ImportKey = key });
+            if (v is Guid g) touched.Add(g);
             added++;
         }
         await db.SaveChangesAsync(ct);
-        foreach (var v in vehicles.Where(x => touched.Contains(x.Id))) await RemeasureAsync(v, ct);
-        audit.Log(byId, "VipStatementImported", nameof(FleetFuelFill), null, $"{added} fills added, {skipped} skipped, {relinked} earlier fills linked");
+        foreach (var v in fleet.Where(x => touched.Contains(x.Id))) await RemeasureAsync(v, ct);
+        audit.Log(byId, "VipStatementImported", nameof(FleetFuelFill), null, $"{added} fills added, {alreadyIn} already uploaded before ({corrected} amounts corrected to include VAT), {problems.Count} lines to look at, {relinked} earlier fills linked");
         await db.SaveChangesAsync(ct);
-        return new { added, skipped, relinked, unmatched = unmatched.Where(u => u.Length > 0).ToList() };
+        return new
+        {
+            added, alreadyIn, relinked, corrected, problems,
+            unmatched = unmatched.Where(u => u.Key.Length > 0).Select(u => new { tag = u.Key, plate = u.Value.Plate, fills = u.Value.Fills, aed = u.Value.Aed }).ToList(),
+        };
+    }
+
+    /// <summary>Date and time of a statement row: Excel serial numbers (with the time part), text dates with or without a time,
+    /// or a separate time column. A row with only a date is put at noon.</summary>
+    static DateTime? ParseWhen(string dateText, string timeText)
+    {
+        dateText = dateText.Trim();
+        if (dateText.Length == 0) return null;
+        DateTime? dt = null;
+        if (double.TryParse(dateText, NumberStyles.Float, CultureInfo.InvariantCulture, out var serial) && serial is > 30000 and < 80000)
+            dt = new DateTime(1899, 12, 30).AddDays(serial);
+        else if (DateTime.TryParseExact(dateText, new[] { "dd/MM/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm", "d/M/yyyy H:mm:ss", "d/M/yyyy H:mm", "dd-MM-yyyy HH:mm:ss", "dd-MM-yyyy HH:mm",
+                     "yyyy-MM-dd HH:mm:ss", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd HH:mm", "dd/MM/yyyy hh:mm:ss tt", "d/M/yyyy h:mm:ss tt", "dd-MMM-yyyy HH:mm:ss", "dd-MMM-yyyy HH:mm", "dd MMM yyyy HH:mm" },
+                     CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var exact)) dt = exact;
+        else if (SheetReader.ParseDate(dateText) is DateOnly d)
+        {
+            var t = System.Text.RegularExpressions.Regex.Match(dateText, @"(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]\.?m\.?)?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            dt = t.Success ? d.ToDateTime(TimeOnly.MinValue).AddHours(int.Parse(t.Groups[1].Value) % 12 + (t.Groups[4].Success && t.Groups[4].Value.StartsWith("p", StringComparison.OrdinalIgnoreCase) ? 12 : (t.Groups[4].Success ? 0 : int.Parse(t.Groups[1].Value) / 12 * 12)))
+                .AddMinutes(int.Parse(t.Groups[2].Value)).AddSeconds(t.Groups[3].Success ? int.Parse(t.Groups[3].Value) : 0) : d.ToDateTime(new TimeOnly(12, 0));
+        }
+        else if (DateTime.TryParse(dateText, CultureInfo.GetCultureInfo("en-GB"), DateTimeStyles.None, out var g)) dt = g;
+        if (dt is null) return null;
+        // a separate time column
+        if (timeText.Length > 0 && dt.Value.TimeOfDay == new TimeSpan(12, 0, 0) || timeText.Length > 0 && dt.Value.TimeOfDay == TimeSpan.Zero)
+        {
+            if (double.TryParse(timeText, NumberStyles.Float, CultureInfo.InvariantCulture, out var frac) && frac is >= 0 and < 1) dt = dt.Value.Date.AddDays(frac);
+            else if (TimeSpan.TryParse(timeText, CultureInfo.InvariantCulture, out var ts) && ts < TimeSpan.FromDays(1)) dt = dt.Value.Date + ts;
+            else if (DateTime.TryParse(timeText, CultureInfo.InvariantCulture, DateTimeStyles.None, out var tt)) dt = dt.Value.Date + tt.TimeOfDay;
+        }
+        return dt;
+    }
+
+    /// <summary>v0.17.45: gives a VIP tag to a vehicle (fleet or Tarahum car) and links every fill already uploaded with that tag.</summary>
+    public async Task<int> AssignVipTagAsync(string tag, Guid vehicleId, Guid byId, CancellationToken ct = default)
+    {
+        static string Key(string? x) => new string((x ?? "").Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+        var k = Key(tag);
+        if (k.Length < 3) throw new SheetFormatException("Choose a tag.");
+        var fv = await db.FleetVehicles.FirstOrDefaultAsync(x => x.Id == vehicleId, ct);
+        var cv = fv is null ? await db.Vehicles.FirstOrDefaultAsync(x => x.Id == vehicleId, ct) : null;
+        if (fv is null && cv is null) throw new SheetFormatException("Vehicle not found.");
+        // the tag belongs to one vehicle only
+        foreach (var o in (await db.FleetVehicles.Where(x => x.VipTagNo != null).ToListAsync(ct)).Where(x => Key(x.VipTagNo) == k && x.Id != vehicleId)) o.VipTagNo = null;
+        foreach (var o in (await db.Vehicles.Where(x => x.VipTagNo != null).ToListAsync(ct)).Where(x => Key(x.VipTagNo) == k && x.Id != vehicleId)) o.VipTagNo = null;
+        if (fv is not null) fv.VipTagNo = tag.Trim(); else cv!.VipTagNo = tag.Trim();
+        var fills = (await db.FleetFuelFills.Where(f => f.TagNo != null).ToListAsync(ct)).Where(f => Key(f.TagNo) == k).ToList();
+        foreach (var f in fills) f.VehicleId = vehicleId;
+        audit.Log(byId, "VipTagAssigned", fv is not null ? nameof(FleetVehicle) : nameof(Vehicle), vehicleId, $"tag {tag}: {fills.Count} fills linked");
+        await db.SaveChangesAsync(ct);
+        if (fv is not null) { await RemeasureAsync(fv, ct); await db.SaveChangesAsync(ct); }
+        PerfCache.Clear();
+        return fills.Count;
     }
 
     // ------------------------------------------------------------------ records and renewals
@@ -210,8 +337,18 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
         decimal fuel; double km;
         if (priv) { var off = trips.Where(t => !t.IsPersonal).ToList(); km = off.Sum(t => t.OfficialKm ?? t.FinalDistanceKm ?? 0); fuel = off.Sum(t => t.OfficialCostAed ?? t.EstimatedCostAed ?? 0) + bills; }
         else { km = trips.Sum(t => t.FinalDistanceKm ?? 0); fuel = bills > 0 ? bills : trips.Sum(t => t.EstimatedCostAed ?? 0); }
+        // v0.17.45: a car fuelled on the ENOC VIP account - the statement is the real fuel cost (plus petrol bills paid another way)
+        var vipFills = await db.FleetFuelFills.AsNoTracking().Where(f => f.VehicleId == c.Id && f.Utc >= fu && f.Utc < tu).ToListAsync(ct);
+        double litres = 0;
+        if (vipFills.Count > 0)
+        {
+            fuel = vipFills.Sum(f => f.AmountAed);
+            foreach (var b in recs.Where(r => r.Kind == VehicleRecordKind.Fuel && r.CostAed is decimal))
+                if (!vipFills.Any(f => DateOnly.FromDateTime(f.Utc.AddHours(4)) == b.Date && Math.Abs(f.AmountAed - b.CostAed!.Value) <= 1)) fuel += b.CostAed!.Value;
+            litres = Math.Round(vipFills.Sum(f => f.Litres), 1);
+        }
         decimal Sum(params VehicleRecordKind[] k) => recs.Where(r => k.Contains(r.Kind)).Sum(r => r.CostAed ?? 0);
-        return new Costs(Math.Round(fuel, 2), 0, Sum(VehicleRecordKind.Service, VehicleRecordKind.Repair, VehicleRecordKind.Tyres, VehicleRecordKind.Accident, VehicleRecordKind.CarWash),
+        return new Costs(Math.Round(fuel, 2), litres, Sum(VehicleRecordKind.Service, VehicleRecordKind.Repair, VehicleRecordKind.Tyres, VehicleRecordKind.Accident, VehicleRecordKind.CarWash),
             Sum(VehicleRecordKind.Registration, VehicleRecordKind.Insurance, VehicleRecordKind.Permit), Sum(VehicleRecordKind.Fine, VehicleRecordKind.Other, VehicleRecordKind.Purchase),
             Math.Round(km, 0), 0, trips.Count);
     }
@@ -304,6 +441,15 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
                 return new { month = m.ToString("yyyy-MM"), costAed = f.Count > 0 ? f.Sum(z => z.AmountAed) : days.Where(d => d.VehicleId == x.V.Id && PriceService.UaeMonth(d.StartUtc) == m).Sum(d => d.FuelCostAed ?? 0) };
             }),
         });
+        // v0.17.45: Tarahum cars on the VIP account in the month table too
+        var carFills = fills.Where(f => carCosts.Any(c => c.V.Id == f.VehicleId)).ToList();
+        var monthsN = Math.Max(1, (to.Year - from.Year) * 12 + to.Month - from.Month + 1);
+        var carMonths = carCosts.Where(x => carFills.Any(f => f.VehicleId == x.V.Id)).Select(x => new
+        {
+            vehicleId = x.V.Id, PlateNo = x.V.PlateNumber,
+            months = Enumerable.Range(0, monthsN).Select(i => new DateOnly(from.Year, from.Month, 1).AddMonths(i)).Select(m => new
+            { month = m.ToString("yyyy-MM"), costAed = carFills.Where(z => z.VehicleId == x.V.Id && PriceService.UaeMonth(z.Utc) == m).Sum(z => z.AmountAed) }),
+        });
         return new
         {
             renewals = await RenewalsAsync(60, ct),
@@ -316,7 +462,8 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
                 x.V.Id, PlateNo = x.V.PlateNumber, Name = $"{x.V.Make} {x.V.Model}".Trim(), Type = "Car", status = x.V.IsActive ? "" : "Inactive", x.C.Fuel, x.C.Litres, x.C.Maintenance, x.C.Renewals, x.C.Other, total = x.C.Total,
                 x.C.Km, perKm = x.C.PerKm, x.C.Collections, marketValueLowAed = (decimal?)null, kind = x.V.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private", owner = carOwners.GetValueOrDefault(x.V.EmployeeId),
             })).OrderByDescending(x => x.total),
-            fuelByMonth,
+            fuelByMonth = fuelByMonth.Select(x => new { x.vehicleId, x.PlateNo, months = x.months.Select(m => new { m.month, m.costAed }) })
+                .Concat(carMonths.Select(x => new { x.vehicleId, x.PlateNo, months = x.months.Select(m => new { m.month, m.costAed }) })),
             byType = costs.GroupBy(x => x.V.Type).Select(g => new { type = g.Key, count = g.Count(), active = g.Count(x => x.V.IsActive) }),
         };
     }

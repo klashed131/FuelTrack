@@ -77,6 +77,8 @@ public class Vehicle : Entity, IServicedVehicle
     /// <summary>v0.15 (agreed 24 Dec 2026): Personal (the employee's own car) | TarahumAssigned (a Tarahum car with a main user,
     /// e.g. a VIP car, also shared) | TarahumPool (a Tarahum car anyone takes). For Tarahum cars EmployeeId is the main user.</summary>
     public string Ownership { get; set; } = "Personal";
+    /// <summary>v0.17.45: the ENOC VIP tag fitted to this car (Tarahum cars fuelled on the VIP account), so statement fills land on it.</summary>
+    public string? VipTagNo { get; set; }
     /// <summary>v0.15: what Tarahum AI read on the registration card: "Tarahum" (owned by Tarahum), "Other" or null (not read yet).</summary>
     public string? RegisteredOwner { get; set; }
     public Guid EmployeeId { get; set; }

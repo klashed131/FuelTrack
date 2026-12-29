@@ -306,20 +306,11 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
             var fu = from.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = to.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
             var trips = await db.Trips.AsNoTracking().Where(t => t.VehicleId == v.Id && t.StartUtc >= fu && t.StartUtc < tu && t.Status != TripStatus.Cancelled)
                 .Select(t => new { t.EstimatedCostAed, t.FinalDistanceKm, t.IsPersonal, t.OfficialKm, t.OfficialCostAed }).ToListAsync(ct);
-            var bills = recs.Where(r => r.Kind == VehicleRecordKind.Fuel).Sum(r => r.CostAed ?? 0);
-            if (v.Kind == "private")
-            {
-                // v0.17.42: a private car counts only what Tarahum pays - the official part of its trips - plus bills filed on it
-                var off = trips.Where(t => !t.IsPersonal).ToList();
-                km = off.Sum(t => t.OfficialKm ?? t.FinalDistanceKm ?? 0);
-                fuel = off.Sum(t => t.OfficialCostAed ?? t.EstimatedCostAed ?? 0) + bills;
-            }
-            else
-            {
-                km = trips.Sum(t => t.FinalDistanceKm ?? 0);
-                // v0.17.15: petrol bills uploaded for the car are the real cost; without any, the trips' estimate is used
-                fuel = bills > 0 ? bills : trips.Sum(t => t.EstimatedCostAed ?? 0);
-            }
+            // v0.17.45: one calculation for cars everywhere (VIP statement fills, petrol bills, official trips for private cars)
+            var car = await db.Vehicles.AsNoTracking().FirstAsync(x => x.Id == v.Id, ct);
+            var cc = await fleetVehicles.CarCostsAsync(car, from, to, ct);
+            fuel = cc.Fuel; km = cc.Km;
+            _ = trips;
         }
         decimal Sum(params VehicleRecordKind[] k) => recs.Where(r => k.Contains(r.Kind)).Sum(r => r.CostAed ?? 0);
         var maint = Sum(VehicleRecordKind.Service, VehicleRecordKind.Repair); var tyres = Sum(VehicleRecordKind.Tyres); var acc = Sum(VehicleRecordKind.Accident);

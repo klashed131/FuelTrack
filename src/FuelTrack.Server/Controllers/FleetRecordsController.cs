@@ -306,6 +306,18 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     }
 
     /// <summary>ENOC VIP statement upload (point 37): real litres per vehicle, used to measure each vehicle's fuel figure.</summary>
+    public record VipAssign(string Tag, Guid VehicleId);
+
+    /// <summary>v0.17.45: a statement tag on no vehicle - give it to its vehicle; every fill with that tag is linked at once.</summary>
+    [HttpPost("vip-statement/assign")]
+    public async Task<IActionResult> AssignVip([FromBody] VipAssign r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var n = await vehicles.AssignVipTagAsync(r.Tag, r.VehicleId, me.Id, ct);
+        return Ok(new { linked = n });
+    }
+
     [HttpPost("vip-statement")]
     [RequestSizeLimit(20_000_000)]
     public async Task<IActionResult> VipStatement(IFormFile file, CancellationToken ct)
