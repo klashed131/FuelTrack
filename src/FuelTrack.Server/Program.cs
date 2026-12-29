@@ -237,6 +237,12 @@ app.UseStaticFiles(new StaticFileOptions
 app.Use(async (ctx, next) =>
 {
     try { await next(); }
+    catch (SheetFormatException fx) when (!ctx.Response.HasStarted)
+    {
+        ctx.Response.StatusCode = 400;
+        ctx.Response.ContentType = "application/json";
+        await ctx.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new { message = fx.Message }));
+    }
     catch (Exception ex) when (!ctx.Response.HasStarted && ex is not OperationCanceledException)
     {
         var id = Guid.NewGuid().ToString("N")[..8];

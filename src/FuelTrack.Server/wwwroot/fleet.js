@@ -831,7 +831,7 @@ async function fleetSchedule(box, q, office) {
   box.innerHTML = `<div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">
       <button id="prev">‹</button><input type="date" id="dpick" value="${date}"><button id="next">›</button><button id="today">Today</button>
       <span class="chip ${when === 'Today' ? 'ok' : 'info'}">${when}</span>
-      ${office ? `<select id="drv"><option value="">All drivers</option>${drivers.map((d) => opt(d.id, d.fullName, driver)).join('')}</select><div class="spacer"></div><button id="tpl">Excel template</button><button id="upload">Upload Excel</button><input type="file" id="xl" accept=".xlsx,.csv" hidden><button class="primary" id="addJob">+ Add donor</button>` : ''}
+      ${office ? `<select id="drv"><option value="">All drivers</option>${drivers.map((d) => opt(d.id, d.fullName, driver)).join('')}</select><div class="spacer"></div><button id="tpl">Excel template</button><button id="upload">Upload Excel</button><input type="file" id="xl" accept=".xlsx,.xls,.csv,.txt,.htm,.html" hidden><button class="primary" id="addJob">+ Add donor</button>` : ''}
     </div></div>
     ${office ? `<div class="sel-bar" id="selBar" hidden><b id="selN">0</b> ${tr('selected')}
       <select id="bDrv"><option value="">${tr('Keep driver')}</option><option value="none">${tr('— not assigned —')}</option>${drivers.map((d) => opt(d.id, d.fullName)).join('')}</select>
@@ -1370,7 +1370,7 @@ async function fleetVehicles(box, q) {
       <div class="tile ${ren.some((r) => r.overdue) ? 'bad' : ren.length ? 'warn' : 'ok'}"><div class="label">Due in 30 days</div><div class="value">${ren.length}</div><div class="sub">${ren.filter((r) => r.overdue).length} overdue</div></div></div>
     ${ren.length ? `<div class="card"><h2>Renewals and services due</h2><table><tbody>${ren.map((r) => `<tr class="click" data-veh="${r.vehicleId}"><td><b>${esc(r.plateNo)}</b></td><td>${esc(r.what)}</td><td>${r.due ? esc(r.due) : n0(r.dueKm) + ' km'}</td><td>${r.overdue ? '<span class="chip bad">Overdue</span>' : '<span class="chip warn">Due soon</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <div id="dupHost"></div><div class="card">${vkChips(q, counts)}<div class="filters" style="margin:0"><div class="muted">${list.length + carRows.length} ${tr('vehicles')}</div><div class="spacer"></div>
-      <button id="trk">${tr('Import tracker report (Falcon)')}</button><button id="vip">Upload ENOC VIP statement</button><input type="file" id="vipf" accept=".xlsx,.csv" hidden><button id="impV">📥 ${tr('Import vehicles from Excel')}</button><button class="primary" id="addV">+ Add vehicle</button></div>
+      <button id="trk">${tr('Import tracker report (Falcon)')}</button><button id="vip">Upload ENOC VIP statement</button><input type="file" id="vipf" accept=".xlsx,.xls,.csv,.txt,.htm,.html" hidden><button id="impV">📥 ${tr('Import vehicles from Excel')}</button><button class="primary" id="addV">+ Add vehicle</button></div>
     <div class="table-wrap"><table><thead><tr><th>Plate</th><th>Vehicle</th><th>Type</th><th>${tr('Section / given to')}</th><th>Capacity</th><th>Fuel</th><th>VIP tag</th><th class="num">Last km</th><th>Status</th><th></th></tr></thead>
     <tbody>${list.length ? list.map((v) => `<tr class="click" data-veh="${v.id}"><td><b>${esc(v.plateNo)}</b></td><td>${esc(v.name)}${v.year ? ` <span class="small muted">${v.year}</span>` : ''}</td><td>${esc(v.type)}</td><td>${v.assignedTo ? `👤 ${esc(v.assignedTo)}` : esc(v.section || '—')}</td><td>${v.capacityTons ? n1(v.capacityTons) + ' t' : '—'}</td>
       <td>${esc(v.fuel)}</td><td>${esc(v.vipTagNo || '—')}</td><td class="num">${n0(v.lastOdometerKm)}</td>
@@ -1405,7 +1405,7 @@ async function fleetVehicles(box, q) {
 // ---------------------------------------------------------------- v0.17.16: vehicles from an Excel list (vans, pickups and Tarahum cars)
 function vehicleImport() {
   const m = modal(tr('Import vehicles from Excel'), `<p class="muted">${tr('Choose the Excel list of vehicles. Vans and pickups go to the fleet with the section that uses them (or the person they are given to); company cars go to Tarahum cars, assigned to their person. You see everything first, nothing is saved until you press Import. A plate already in the system is updated, not added twice.')}</p>
-    <div class="row" style="gap:8px;flex-wrap:wrap"><input type="file" id="viF" accept=".xlsx,.csv"><a class="sm" href="#" id="viT">⬇ ${tr('Empty template')}</a></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><input type="file" id="viF" accept=".xlsx,.xls,.csv,.txt,.htm,.html"><a class="sm" href="#" id="viT">⬇ ${tr('Empty template')}</a></div>
     <div id="viL" style="margin-top:12px"></div>`, [{ label: tr('Close') }], { wide: true });
   m.querySelector('.modal')?.classList.add('xl');
   $('#viT', m).onclick = async (e) => { e.preventDefault(); saveBlob(await fetchBlob('/api/fleet/vehicles/import/template'), 'Tarahum vehicles - template.csv'); };
@@ -1678,7 +1678,7 @@ async function fleetRequests(box, q) {
       <label class="small muted">${tr('From')} <input type="date" id="rFrom" value="${S.from}"></label>
       <label class="small muted">${tr('To')} <input type="date" id="rTo" value="${S.to}"></label>
       <select id="rDrv"><option value="">${tr('All drivers')}</option>${drivers.map((d) => opt(d.id, d.fullName, S.drv)).join('')}</select>
-      <div class="spacer"></div><button id="nearBtn">💡 ${tr('Nearby donors')}</button><button id="bestOrd">${tr('Best order for a day')}</button><button id="tpl">${tr('Excel template')}</button><button id="upload">${tr('Upload Excel')}</button><input type="file" id="xl" accept=".xlsx,.csv" hidden>
+      <div class="spacer"></div><button id="nearBtn">💡 ${tr('Nearby donors')}</button><button id="bestOrd">${tr('Best order for a day')}</button><button id="tpl">${tr('Excel template')}</button><button id="upload">${tr('Upload Excel')}</button><input type="file" id="xl" accept=".xlsx,.xls,.csv,.txt,.htm,.html" hidden>
       <button class="primary" id="addJob">+ ${tr('Add donor')}</button></div></div>
     <div class="sel-bar" id="selBar" hidden><b id="selN">0</b> ${tr('selected')}
       <select id="bDrv"><option value="">${tr('Keep driver')}</option><option value="none">${tr('— not assigned —')}</option>${drivers.map((d) => opt(d.id, d.fullName)).join('')}</select>

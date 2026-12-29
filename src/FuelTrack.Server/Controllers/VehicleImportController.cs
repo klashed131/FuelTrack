@@ -51,7 +51,7 @@ public class VehicleImportController(AppDbContext db, AuditService audit) : Cont
         if (file is null || file.Length == 0) return BadRequest(new { message = "Choose the Excel file." });
         List<string[]> sheet;
         await using (var st = file.OpenReadStream())
-            sheet = file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ? SheetReader.ReadCsv(st) : SheetReader.ReadXlsx(st);
+            sheet = SheetReader.ReadAny(st, file.FileName);
         var people = (await db.Employees.AsNoTracking().Where(e => e.IsActive).Select(e => new { e.Id, e.FullName }).ToListAsync(ct)).Select(e => (e.Id, e.FullName)).ToList();
         var fleet = (await db.FleetVehicles.AsNoTracking().Select(v => new { v.Id, v.PlateNo }).ToListAsync(ct)).Select(v => (v.Id, v.PlateNo)).ToList();
         var cars = (await db.Vehicles.AsNoTracking().Select(v => new { v.Id, v.PlateNumber }).ToListAsync(ct)).Select(v => (v.Id, v.PlateNumber)).ToList();

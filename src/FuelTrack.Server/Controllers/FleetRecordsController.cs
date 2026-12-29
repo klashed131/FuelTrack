@@ -313,7 +313,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         var me = await MeAsync(ct);
         if (!IsOffice(me)) return Forbid();
         await using var st = file.OpenReadStream();
-        var rows = file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ? SheetReader.ReadCsv(st) : SheetReader.ReadXlsx(st);
+        var rows = SheetReader.ReadAny(st, file.FileName);
         return Ok(await vehicles.ImportVipStatementAsync(rows, me.Id, ct));
     }
 

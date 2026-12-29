@@ -8,18 +8,66 @@ using System.Xml.Linq;
 
 namespace FuelTrack.Server.Services;
 
+/// <summary>v0.17.45: a problem with the uploaded file itself - shown to the person as a plain message, not a server error.</summary>
+public class SheetFormatException(string message) : Exception(message) { }
+
 public static class SheetReader
 {
     private static readonly XNamespace S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     private static readonly XNamespace Pr = "http://schemas.openxmlformats.org/package/2006/relationships";
 
-    public static List<string[]> ReadXlsx(Stream stream)
+    /// <summary>v0.17.45: any spreadsheet file people actually upload. Real .xlsx (zip), "Excel" files that are really an HTML
+    /// table or text (many systems - ENOC, trackers - export these as .xls), and CSV/tab text all work. An old binary
+    /// Excel 97-2003 file gets a clear message instead of a server error.</summary>
+    public static List<string[]> ReadAny(Stream stream, string? fileName)
     {
         using var ms = new MemoryStream();
         stream.CopyTo(ms);
-        ms.Position = 0;
-        using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
+        var b = ms.ToArray();
+        if (b.Length == 0) throw new SheetFormatException("The file is empty.");
+        if (b.Length >= 4 && b[0] == 0x50 && b[1] == 0x4B) { ms.Position = 0; return ReadZip(ms); }
+        if (b.Length >= 8 && b[0] == 0xD0 && b[1] == 0xCF && b[2] == 0x11 && b[3] == 0xE0)
+            throw new SheetFormatException("This is an old Excel 97-2003 (.xls) file. Open it in Excel, choose File → Save As → Excel Workbook (.xlsx), and upload that file.");
+        var text = DecodeText(b);
+        if (text.IndexOf("<table", StringComparison.OrdinalIgnoreCase) >= 0) return ReadHtmlTable(text);
+        if (text.Contains('\0')) throw new SheetFormatException("This file is not a spreadsheet Tarahum Logistics can read. Save it as Excel Workbook (.xlsx) or CSV and upload again.");
+        return ReadCsv(new MemoryStream(Encoding.UTF8.GetBytes(text)));
+    }
+
+    public static List<string[]> ReadXlsx(Stream stream) => ReadAny(stream, null);
+
+    static string DecodeText(byte[] b)
+    {
+        if (b.Length >= 2 && b[0] == 0xFF && b[1] == 0xFE) return Encoding.Unicode.GetString(b, 2, b.Length - 2);
+        if (b.Length >= 2 && b[0] == 0xFE && b[1] == 0xFF) return Encoding.BigEndianUnicode.GetString(b, 2, b.Length - 2);
+        if (b.Length >= 4 && b[1] == 0 && b[3] == 0) return Encoding.Unicode.GetString(b);
+        return Encoding.UTF8.GetString(b).TrimStart('\uFEFF');
+    }
+
+    /// <summary>The first (largest) HTML table: one row per &lt;tr&gt;, one cell per &lt;td&gt;/&lt;th&gt;.</summary>
+    static List<string[]> ReadHtmlTable(string html)
+    {
+        var tables = System.Text.RegularExpressions.Regex.Matches(html, "<table[\\s\\S]*?</table>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var best = tables.Select(t => t.Value).OrderByDescending(t => System.Text.RegularExpressions.Regex.Matches(t, "<tr", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count).FirstOrDefault() ?? html;
+        var rows = new List<string[]>();
+        foreach (System.Text.RegularExpressions.Match tr in System.Text.RegularExpressions.Regex.Matches(best, "<tr[^>]*>([\\s\\S]*?)</tr>", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            var cells = System.Text.RegularExpressions.Regex.Matches(tr.Groups[1].Value, "<t[dh][^>]*>([\\s\\S]*?)</t[dh]>", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+                .Select(m => System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(m.Groups[1].Value, "<[^>]+>", " ")).Replace('\u00A0', ' ').Trim()).ToArray();
+            if (cells.Length > 0) rows.Add(cells);
+        }
+        if (rows.Count == 0) throw new SheetFormatException("No table was found in this file. Save it as Excel Workbook (.xlsx) and upload again.");
+        return rows;
+    }
+
+    static List<string[]> ReadZip(MemoryStream ms)
+    {
+        ZipArchive zip;
+        try { zip = new ZipArchive(ms, ZipArchiveMode.Read); }
+        catch (InvalidDataException) { throw new SheetFormatException("This Excel file is damaged or incomplete. Open it in Excel, save it again as .xlsx and upload that file."); }
+        using var _ = zip;
+        if (zip.GetEntry("xl/workbook.xml") is null) throw new SheetFormatException("This is not an Excel workbook (it may be a Word file or another zip). Upload the .xlsx statement or report.");
         XDocument? Load(string name) => zip.GetEntry(name) is { } e ? XDocument.Load(e.Open()) : null;
 
         var shared = Load("xl/sharedStrings.xml")?.Root?.Elements(S + "si")

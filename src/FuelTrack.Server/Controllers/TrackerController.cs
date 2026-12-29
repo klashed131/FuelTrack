@@ -47,7 +47,7 @@ public class TrackerController(AppDbContext db, Services.AuditService audit) : C
             await using var ms = new MemoryStream();
             await file.CopyToAsync(ms, ct);
             ms.Position = 0;
-            rows = file.FileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ? ReadXlsx(ms) : ReadCsv(ms);
+            rows = Services.SheetReader.ReadAny(ms, file.FileName);   // v0.17.45: .xlsx, HTML ".xls", CSV or tab text
         }
         catch (Exception ex) { return BadRequest(new { message = "The file could not be read: " + ex.Message + ". Export it from Falcon as Excel (.xlsx) or CSV." }); }
         // the header is the first row that names a latitude column

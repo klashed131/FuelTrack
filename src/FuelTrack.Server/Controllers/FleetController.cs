@@ -1058,7 +1058,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         if (!IsOffice(me)) return Forbid();
         List<string[]> rows;
         await using (var st = file.OpenReadStream())
-            rows = file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ? SheetReader.ReadCsv(st) : SheetReader.ReadXlsx(st);
+            rows = SheetReader.ReadAny(st, file.FileName);
         if (rows.Count < 2) return BadRequest(new { message = "The file has no rows under the headings." });
         // v0.13.38: the heading row may sit under a title; "Driver name" is the driver, not the donor
         var hr = Enumerable.Range(0, Math.Min(10, rows.Count)).FirstOrDefault(r => rows[r].Any(h => { var x = h.Trim().ToLowerInvariant(); return x.Contains("donor") || x.Contains("المتبرع") || x == "name" || x == "الاسم"; }));
