@@ -1581,6 +1581,8 @@ const AR = {
   'Join into the chosen one': 'دمج في المختارة', 'Join duplicates': 'دمج المكرر', 'copy/copies will be removed and everything on them moves to it.': 'نسخة/نسخ ستُحذف وينتقل كل ما عليها إليها.',
   'Join': 'دمج', 'Joined': 'تم الدمج', 'Delete vehicle': 'حذف المركبة', 'A vehicle with trips, bills or other history is made inactive instead, so its history stays.': 'المركبة التي لها رحلات أو فواتير أو سجل تُجعل غير نشطة بدلاً من الحذف، ليبقى سجلها.',
   'records': 'سجلات', 'inactive': 'غير نشطة',
+  'ENOC fills not on any vehicle yet': 'تعبئات ENOC غير مرتبطة بأي مركبة', 'These fills are saved but not counted on a vehicle, because their tag or plate matches no vehicle (for example the plate code differs). Choose the vehicle and press Link: all their fills move to it, and future statements too.': 'هذه التعبئات محفوظة لكنها لا تُحسب على مركبة لأن بطاقتها أو لوحتها لا تطابق أي مركبة (مثلاً رمز اللوحة مختلف). اختر المركبة واضغط ربط: تنتقل إليها كل تعبئاتها والكشوف القادمة أيضاً.',
+  'Plate on the statement': 'اللوحة في الكشف', 'Fills': 'التعبئات', 'Dates': 'التواريخ',
   'new fills saved': 'تعبئة جديدة محفوظة', 'already uploaded before (not counted twice)': 'مرفوعة سابقاً (لا تُحسب مرتين)', 'amounts corrected to include VAT': 'مبالغ صُححت لتشمل الضريبة',
   'earlier fills linked to their vehicle': 'تعبئات سابقة رُبطت بمركبتها', 'line(s) could not be saved – check them:': 'سطر/أسطر لم تُحفظ – راجعها:', 'Row': 'السطر',
   'Every fill in the statement is saved.': 'كل التعبئات في الكشف محفوظة.', 'Tags not on any vehicle yet': 'بطاقات غير مرتبطة بأي مركبة',

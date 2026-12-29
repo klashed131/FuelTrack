@@ -1611,12 +1611,14 @@ async function fleetCosts(box, q) {
     ${r.renewals.length ? `<div class="card"><h2>Renewals and services (next 60 days)</h2><table><tbody>${r.renewals.map((x) => `<tr class="click" data-veh="${x.vehicleId}" data-vk="${x.kind || 'fleet'}"><td><b>${esc(x.plateNo)}</b></td><td>${esc(x.what)}</td><td>${x.due ? esc(x.due) : n0(x.dueKm) + ' km'}</td><td>${x.overdue ? '<span class="chip bad">Overdue</span>' : '<span class="chip warn">Due</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <div class="card"><h2>Spend per vehicle (costliest first)</h2><div class="small muted" style="margin:-4px 0 6px">${tr('Private cars: only what Tarahum pays (official trips) and the bills filed on them.')}</div><div class="table-wrap"><table><thead><tr><th>Vehicle</th><th class="num">Fuel</th><th class="num">Maintenance</th><th class="num">Registration / insurance</th><th class="num">Other</th><th class="num">Total AED</th><th class="num">km</th><th class="num">AED / km</th><th class="num">Collections</th></tr></thead><tbody>
       ${rows.map((v) => `<tr class="click" data-veh="${v.id}" data-vk="${v.kind === 'fleet' || !v.kind ? 'fleet' : 'car'}"><td><b>${esc(v.plateNo)}</b>${v.kind && v.kind !== 'fleet' ? ` <span class="chip ${v.kind === 'private' ? 'warn' : 'info'}">${tr(v.kind === 'private' ? 'Private car' : 'Tarahum car')}</span>` : ''}<div class="small muted">${esc(v.name)}${v.owner ? ' · 👤 ' + esc(v.owner) : ''}${v.status ? ' · ' + esc((V_STATUS[v.status] || [, v.status])[1]) : ''}</div></td><td class="num">${aed(v.fuel)}</td><td class="num">${aed(v.maintenance)}</td><td class="num">${aed(v.renewals)}</td><td class="num">${aed(v.other)}</td><td class="num"><b>${aed(v.total)}</b></td><td class="num">${n0(v.km)}</td><td class="num">${v.perKm != null ? aed(v.perKm) : '—'}</td><td class="num">${v.kind && v.kind !== 'fleet' ? '—' : v.collections}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">No vehicles.</td></tr>'}</tbody></table></div></div>
+    <div id="vipUnl"></div>
     <div class="card"><h2>Fuel cost by month (AED)</h2><div class="table-wrap"><table><thead><tr><th>Vehicle</th>${months.map((m) => `<th class="num">${esc(monthLabel(m))}</th>`).join('')}</tr></thead><tbody>
       ${r.fuelByMonth.map((v) => `<tr><td>${esc(v.plateNo)}</td>${v.months.map((m) => `<td class="num">${m.costAed ? aed(m.costAed) : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
       <div class="small muted">From ENOC VIP statements where uploaded, otherwise estimated from the working days.</div></div>`;
   $('#f1', box).onchange = (e) => go(e.target.value, t);
   $('#f2', box).onchange = (e) => go(f, e.target.value);
   $$('tr[data-veh]', box).forEach((row) => row.onclick = () => (location.hash = (row.dataset.vk === 'car' ? '#/care/' : '#/fleetvehicle/') + row.dataset.veh));
+  vipUnlinked($('#vipUnl', box));   // v0.17.47
 }
 
 // ================================================================ v0.13.40 (agreed 23 Dec 2026)
@@ -2268,5 +2270,26 @@ async function vipResult(r) {
     if (!sel.value) { toast(tr('Choose the vehicle first.'), 'err'); return; }
     const x = await api('/api/fleet/vip-statement/assign', { method: 'POST', body: { tag: r.unmatched[i].tag, vehicleId: sel.value } });
     b.closest('tr').innerHTML = `<td colspan="4" class="small">✓ ${esc(r.unmatched[i].tag)} → ${esc(sel.options[sel.selectedIndex].text)} · ${x.linked} ${tr('fills linked')}</td>`;
+  }));
+}
+
+
+// ---------------------------------------------------------------- v0.17.47: ENOC fills on no vehicle yet - stays visible until each tag is linked
+async function vipUnlinked(host) {
+  if (!host) return;
+  let rows = []; try { rows = await api('/api/fleet/vip-statement/unlinked'); } catch { return; }
+  if (!rows.length) { host.innerHTML = ''; return; }
+  let refs = { vehicles: [] }; try { refs = await api('/api/care/vehicles/refs'); } catch { }
+  const vOpt = `<option value="">${tr('— choose the vehicle —')}</option>` + refs.vehicles.map((v) => `<option value="${v.id}">${esc(v.plate)} · ${esc(v.name || '')}</option>`).join('');
+  host.innerHTML = `<div class="card" style="border:1px solid #f59e0b"><h2>⚠ ${tr('ENOC fills not on any vehicle yet')}</h2>
+    <p class="small muted">${tr('These fills are saved but not counted on a vehicle, because their tag or plate matches no vehicle (for example the plate code differs). Choose the vehicle and press Link: all their fills move to it, and future statements too.')}</p>
+    <div class="table-wrap"><table><thead><tr><th>${tr('Tag')}</th><th>${tr('Plate on the statement')}</th><th class="num">${tr('Fills')}</th><th class="num">${tr('Litres')}</th><th class="num">AED</th><th>${tr('Dates')}</th><th></th><th></th></tr></thead><tbody>
+    ${rows.map((u, i) => `<tr><td><b>${esc(u.tag)}</b></td><td>${esc(u.plate || '—')}</td><td class="num">${u.fills}</td><td class="num">${n1(u.litres)}</td><td class="num"><b>${n0(u.aed)}</b></td><td class="small">${esc(u.from)} → ${esc(u.to)}</td><td><select data-ut="${i}">${vOpt}</select></td><td><button class="sm primary" data-ul="${i}">${tr('Link')}</button></td></tr>`).join('')}</tbody></table></div></div>`;
+  rows.forEach((u, i) => { const d = (u.plate || '').replace(/[^0-9]/g, ''); const hit = d.length >= 4 && refs.vehicles.find((v) => v.plate.replace(/[^0-9]/g, '') === d); if (hit) $(`[data-ut="${i}"]`, host).value = hit.id; });
+  $$('[data-ul]', host).forEach((b) => b.onclick = () => runBusy(b, async () => {
+    const i = +b.dataset.ul, sel = $(`[data-ut="${i}"]`, host);
+    if (!sel.value) { toast(tr('Choose the vehicle first.'), 'err'); return; }
+    const x = await api('/api/fleet/vip-statement/assign', { method: 'POST', body: { tag: rows[i].tag, vehicleId: sel.value } });
+    toast(`${x.linked} ${tr('fills linked')}`, 'ok'); route();
   }));
 }

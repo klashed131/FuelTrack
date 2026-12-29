@@ -306,6 +306,21 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     }
 
     /// <summary>ENOC VIP statement upload (point 37): real litres per vehicle, used to measure each vehicle's fuel figure.</summary>
+    /// <summary>v0.17.47: statement fills on no vehicle yet (their tag or plate matches none), grouped by tag - always visible until linked.</summary>
+    [HttpGet("vip-statement/unlinked")]
+    public async Task<IActionResult> VipUnlinked(CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!IsOffice(me)) return Forbid();
+        var f = await db.FleetFuelFills.AsNoTracking().Where(x => x.VehicleId == null).Select(x => new { x.TagNo, x.PlateNo, x.Utc, x.Litres, x.AmountAed }).ToListAsync(ct);
+        return Ok(f.GroupBy(x => string.IsNullOrWhiteSpace(x.TagNo) ? (x.PlateNo ?? "") : x.TagNo!).Where(g => g.Key.Length > 0).Select(g => new
+        {
+            tag = g.Key, plate = g.Select(x => x.PlateNo).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)), fills = g.Count(),
+            litres = Math.Round(g.Sum(x => x.Litres), 1), aed = g.Sum(x => x.AmountAed),
+            from = g.Min(x => x.Utc).AddHours(4).ToString("yyyy-MM-dd"), to = g.Max(x => x.Utc).AddHours(4).ToString("yyyy-MM-dd"),
+        }).OrderByDescending(x => x.aed));
+    }
+
     public record VipAssign(string Tag, Guid VehicleId);
 
     /// <summary>v0.17.45: a statement tag on no vehicle - give it to its vehicle; every fill with that tag is linked at once.</summary>
