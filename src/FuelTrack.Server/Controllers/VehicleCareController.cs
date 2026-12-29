@@ -833,7 +833,7 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         {
             foreach (var d in await db.FleetDays.AsNoTracking().Where(d => d.VehicleId == vehicleId && d.StartUtc >= fu && d.StartUtc < tu).ToListAsync(ct))
             {
-                var km = FuelTrack.Core.Calc.FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km;
+                var km = FuelTrack.Core.Calc.FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km;
                 var date = DateOnly.FromDateTime(d.StartUtc.AddHours(4));
                 var donors = await db.FleetJobs.AsNoTracking().CountAsync(j => j.DayId == d.Id, ct);
                 rows.Add((d.DriverId, "Driver", date, km, $"{donors} donors"));

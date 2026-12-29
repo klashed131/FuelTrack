@@ -228,7 +228,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         var pts = await db.FleetPoints.AsNoTracking().Where(p => p.DayId == d.Id).OrderBy(p => p.Utc)
             .Select(p => new { p.Utc, p.SpeedKmh, p.AccuracyM, p.Lat, p.Lng }).ToListAsync(ct);
         var seq = pts.Select(p => (p.Utc, p.SpeedKmh, p.AccuracyM)).ToList();
-        var km = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km;
+        var km = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km;
         // v0.15.7: speed - top speed, bands, and minutes over each road's own limit (TomTom); fixed 100 km/h without a key
         var spd = await speed.ForDayAsync(pts.Select(p => new SpeedPoint(p.Utc, p.Lat, p.Lng, p.SpeedKmh, p.AccuracyM)).ToList(), ct);
         DayFacts f;
@@ -266,7 +266,8 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         Dictionary<string, int?> Parts, int Fines, decimal FinesAed, int BlackPoints,
         // v0.15.7: speed and a clear donor count
         double? TopKmh = null, DateTime? TopUtc = null, double? TopLat = null, double? TopLng = null, double[]? Bands = null,
-        double OverLimitMin = 0, bool RoadLimits = false, bool LimitsPending = false, int Assigned = 0, int NotCollected = 0, int Open = 0, int Timed = 0);
+        double OverLimitMin = 0, bool RoadLimits = false, bool LimitsPending = false, int Assigned = 0, int NotCollected = 0, int Open = 0, int Timed = 0,
+        double? TrackerKm = null, int TrackerSpeeding = 0, double? TrackerTopKmh = null, double? TrackerIdlePct = null);
 
     private async Task<Dictionary<Guid, (List<FleetDay> days, List<DayFacts> facts, List<FleetJob> jobs, List<FleetItem> items, List<FleetFine> fines)>> LoadAsync(
         List<Guid> drivers, DateOnly from, DateOnly to, CancellationToken ct)
@@ -313,6 +314,12 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         // score (agreed 23 Dec 2026): on time 30%, collected 25%, driving behaviour 25%, fuel use 15%, road fines 5%
         // (a part with no data is left out and the rest re-weighted). Fines: 100 with none, minus 20 a fine and 5 a black point.
         double? driving = km > 5 ? Math.Clamp(100 - (os * 2 + (hb + ha) * 10 + idlePct * 0.5), 0, 100) : null;
+        // v0.17.49 (agreed 29 Dec 2026): the van's GPS tracker (Falcon) - speeding alerts per 100 km and engine idling - is half of the driving part
+        var tDays = days.Where(d => d.TrackerKm is > 0).ToList();
+        var tKm = tDays.Sum(d => d.TrackerKm ?? 0); var tSpeed = tDays.Sum(d => d.TrackerSpeeding ?? 0);
+        var tIdle = tDays.Sum(d => d.TrackerIdleMin ?? 0); var tRun = tDays.Sum(d => d.TrackerRunMin ?? 0);
+        double? trackerDriving = tKm > 5 ? Math.Clamp(100 - tSpeed * 100 / tKm * 5 - (tRun + tIdle > 0 ? 100 * tIdle / (tRun + tIdle) : 0) * 0.5, 0, 100) : null;
+        if (trackerDriving is double td) driving = driving is double dv ? (dv + td) / 2 : td;
         double? fuelPart = kmL is double k && fleetKmPerL is double fl && fl > 0 ? Math.Clamp((k / fl - 0.6) / 0.4 * 100, 0, 100) : null;
         double? finesPart = days.Count > 0 ? Math.Clamp(100 - fines.Count * 20 - fines.Sum(f => f.BlackPoints) * 5, 0, 100) : null;
         // v0.16.5 (agreed 25 Dec 2026): on time 25, collected 25, driving 25, fuel 10, fines 5, vehicle care 10
@@ -329,6 +336,8 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
             TopKmh = topDay?.Speed?.TopKmh, TopUtc = topDay?.Speed?.TopUtc, TopLat = topDay?.Speed?.TopLat, TopLng = topDay?.Speed?.TopLng,
             Bands = Enumerable.Range(0, 5).Select(b => Math.Round(facts.Sum(x => x.Speed?.Bands[b] ?? 0), 1)).ToArray(),
             OverLimitMin = Math.Round(facts.Sum(x => x.Speed?.OverLimitMin ?? 0), 1), RoadLimits = facts.Any(x => x.Speed?.RoadLimits == true),
+            TrackerKm = tKm > 0 ? Math.Round(tKm) : null, TrackerSpeeding = tSpeed, TrackerTopKmh = tDays.Max(d => d.TrackerMaxKmh),
+            TrackerIdlePct = tRun + tIdle > 0 ? Math.Round(100 * tIdle / (tRun + tIdle)) : null,
             LimitsPending = facts.Any(x => (x.Speed?.LimitsMissing ?? 0) > 0),
             Assigned = jobs.Count, NotCollected = outcome.Count - collected, Open = jobs.Count - outcome.Count, Timed = timed.Count,
         };

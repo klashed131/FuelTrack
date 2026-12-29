@@ -148,7 +148,7 @@ public partial class FleetReportService
         double km = 0; decimal fuel = 0;
         foreach (var d in days)
         {
-            km += FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km;
+            km += FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km;
             fuel += d.FuelCostAed ?? 0;
         }
         var areas = jobs.Select(j => AreaOf(j.Address)).Where(a => a != "—").Distinct(StringComparer.OrdinalIgnoreCase).Count();
@@ -284,7 +284,7 @@ public partial class FleetReportService
                 var t = js.Where(j => j.Status == FleetJobStatus.Collected).Select(j => FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc)).ToList();
                 return DocRender.Row(names.GetValueOrDefault(g.Key) ?? "—", g.Count(), js.Count, js.Count(j => j.Status == FleetJobStatus.Collected),
                     its.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count), (double)its.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
-                    Math.Round(g.Sum(d => FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km), 1),
+                    Math.Round(g.Sum(d => FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km), 1),
                     t.Count > 0 ? Math.Round(t.Average(x => x.WaitingMinutes ?? 0)) : null, t.Count > 0 ? Math.Round(t.Average(x => x.LoadingMinutes ?? 0)) : null);
             }).ToList();
             secs.Add(new DocSection(L("Drivers"), Columns: new() { new(L("Driver")), new(L("Days"), "int"), new(L("Donors visited"), "int"), new(L("Collected"), "int"), new(L("Items"), "int"),
@@ -299,7 +299,7 @@ public partial class FleetReportService
                 var col = jobs.Count(j => j.DayId is Guid x && ids.Contains(x) && j.Status == FleetJobStatus.Collected);
                 var f = g.Sum(d => d.FuelCostAed ?? 0);
                 return DocRender.Row($"{v?.PlateNo} {v?.Name}".Trim(), g.Count(),
-                    Math.Round(g.Sum(d => FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km), 1),
+                    Math.Round(g.Sum(d => FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km), 1),
                     Math.Round(g.Sum(d => d.Litres ?? 0), 1), (double)f, col, col > 0 ? (double)(f / col) : null);
             }).ToList();
             secs.Add(new DocSection(L("Vehicles and trips"), Columns: new() { new(L("Vehicle")), new(L("Days"), "int"), new(L("Km"), "dec1"), new(L("Fuel L"), "dec1"), new(L("Fuel AED"), "aed"),
@@ -315,7 +315,7 @@ public partial class FleetReportService
                 var v = vans.GetValueOrDefault(d.VehicleId);
                 return DocRender.Row(Fd(DateOnly.FromDateTime(d.StartUtc.AddHours(4))), names.GetValueOrDefault(d.DriverId) ?? "—", v?.PlateNo ?? "",
                     $"{Local(d.StartUtc)} – {(d.EndUtc is null ? "…" : Local(d.EndUtc))}",
-                    Math.Round(FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km, 1),
+                    Math.Round(FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km, 1),
                     $"{js.Count(j => j.Status == FleetJobStatus.Collected)} / {js.Count}", its.Where(i => i.Condition != ItemCondition.Rejected).Sum(i => i.Count),
                     its.Where(i => i.Condition == ItemCondition.Rejected).Sum(i => i.Count), (double)its.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)));
             }).ToList();

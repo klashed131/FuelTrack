@@ -145,7 +145,7 @@ td.n, th.n { text-align: end; white-space: nowrap; }
         var other = await db.FleetStops.AsNoTracking().Where(s => s.DayId == d.Id && s.Unexplained).OrderBy(s => s.FromUtc).ToListAsync(ct);
 
         var helpers = string.Join(", ", new[] { d.Helper1Id, d.Helper2Id }.Where(h => h is not null).Select(h => names.GetValueOrDefault(h!.Value)));
-        var dk = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc);
+        var dk = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm);
         var good = items.Where(i => i.Condition != ItemCondition.Rejected).ToList();
         var collected = good.Sum(i => i.Count);
         var rejected = items.Where(i => i.Condition == ItemCondition.Rejected).Sum(i => i.Count);
@@ -361,7 +361,7 @@ document.querySelectorAll('img.ph').forEach(function (im) {
             var facts = System.Text.Json.JsonSerializer.Serialize(new
             {
                 hours = Math.Round(((d.EndUtc ?? DateTime.UtcNow) - d.StartUtc).TotalHours, 1),
-                km = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km,
+                km = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km,
                 stops = jobs.Select(j => new { donor = j.DonorName, outcome = j.Status.ToString(), note = j.OutcomeNote,
                     waitingMin = FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc).WaitingMinutes }),
                 items = items.GroupBy(i => new { Canon(i).En, rejected = i.Condition == ItemCondition.Rejected })

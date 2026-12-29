@@ -316,7 +316,7 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
             if (!fills.Any(f => DateOnly.FromDateTime(f.Utc.AddHours(4)) == b.Date && Math.Abs(f.AmountAed - b.CostAed!.Value) <= 1)) fuel += b.CostAed!.Value;
         var litres = fills.Count > 0 ? fills.Sum(f => f.Litres) : days.Sum(d => d.Litres ?? 0);
         decimal Sum(params VehicleRecordKind[] k) => recs.Where(r => k.Contains(r.Kind)).Sum(r => r.CostAed ?? 0);
-        var km = days.Sum(d => FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km);
+        var km = days.Sum(d => FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km);
         var dayIds = days.Select(d => d.Id).ToList();
         var collections = await db.FleetJobs.AsNoTracking().CountAsync(j => j.DayId != null && dayIds.Contains(j.DayId.Value) && j.Status == FleetJobStatus.Collected, ct);
         return new Costs(fuel, Math.Round(litres, 1), Sum(VehicleRecordKind.Service, VehicleRecordKind.Repair, VehicleRecordKind.Tyres, VehicleRecordKind.Accident, VehicleRecordKind.CarWash),
@@ -361,7 +361,7 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
             list.Add((r.Date, new { type = "record", r.Id, date = r.Date.ToString("yyyy-MM-dd"), kind = r.Kind.ToString(), r.Title, r.Details, r.Workshop, r.CostAed,
                 r.OdometerKm, expiryDate = r.ExpiryDate?.ToString("yyyy-MM-dd"), r.ReferenceNo, hasDocument = r.DocumentPath != null, r.DocumentName, r.Confirmed, r.EstimateAed, r.Supporting, r.SharePct, warnings = r.Warnings }));
         var days = await db.FleetDays.AsNoTracking().Where(d => d.VehicleId == v.Id && d.Status == FleetDayStatus.Completed)
-            .Select(d => new { d.StartUtc, d.EndUtc, d.Litres, d.FuelCostAed, d.GpsKm, d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm }).ToListAsync(ct);
+            .Select(d => new { d.StartUtc, d.EndUtc, d.Litres, d.FuelCostAed, d.GpsKm, d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.TrackerKm }).ToListAsync(ct);
         var fills = await db.FleetFuelFills.AsNoTracking().Where(f => f.VehicleId == v.Id).Select(f => new { f.Utc, f.Litres, f.AmountAed }).ToListAsync(ct);
         var months = days.Select(d => PriceService.UaeMonth(d.StartUtc)).Concat(fills.Select(f => PriceService.UaeMonth(f.Utc))).Distinct();
         foreach (var m in months)
@@ -371,7 +371,7 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
             list.Add((m.AddMonths(1).AddDays(-1), new
             {
                 type = "fuel", date = m.ToString("yyyy-MM"), days = md.Count,
-                km = Math.Round(md.Sum(d => FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc).Km)),
+                km = Math.Round(md.Sum(d => FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km)),
                 litres = Math.Round(mf.Count > 0 ? mf.Sum(f => f.Litres) : md.Sum(d => d.Litres ?? 0), 1),
                 costAed = mf.Count > 0 ? mf.Sum(f => f.AmountAed) : md.Sum(d => d.FuelCostAed ?? 0), fromStatement = mf.Count > 0,
             }));

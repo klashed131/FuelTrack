@@ -67,6 +67,9 @@ builder.Services.AddHostedService<ThumbnailBackfill>();
 builder.Services.AddScoped<SpeedService>();   // v0.15.7
 builder.Services.AddHostedService<SpeedLimitFiller>();
 builder.Services.AddHostedService<WorkReminders>();   // v0.17.32
+builder.Services.AddHttpClient("falcon");
+builder.Services.AddSingleton<FalconSync>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<FalconSync>());   // v0.17.49: Falcon GPS tracker
 builder.Services.AddHostedService<LoadingEffortFiller>();
 builder.Services.AddHostedService<FuelTrack.Server.Controllers.VehicleCareReminder>();
 builder.Services.AddHostedService<FuelTrack.Server.Services.Vehicle3DMaker>();   // v0.16.6

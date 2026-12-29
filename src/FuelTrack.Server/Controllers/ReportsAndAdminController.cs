@@ -713,7 +713,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         {
             v.Id, v.EmployeeId, Owner = v.Employee!.FullName, v.PlateNumber, v.Make, v.Model, v.Year, v.FuelGrade, v.TankCapacityLitres,
             v.RatedLPer100Km, v.CityFactor, v.LearnedLPer100Km, v.LastOdometerKm, v.OdometerDisplayType, v.OdometerDigitCount,
-            HasOdometerProfile = v.OdoRegionW > 0, v.IsActive,
+            HasOdometerProfile = v.OdoRegionW > 0, v.IsActive, v.TrackerImei,   // v0.17.49
             // v0.12: the figure every calculation uses, where it comes from, and the bills' check
             FigureLPer100Km = Math.Round(v.RatedLPer100Km * v.CityFactor, 2), v.StartingFigureSource, v.FigureSourceNote, v.MeasuredLPer100Km, v.MeasuredKm,
             // v0.15: car type, the owner on the registration card, who has a Tarahum car now

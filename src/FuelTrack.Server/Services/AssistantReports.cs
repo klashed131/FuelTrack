@@ -101,7 +101,7 @@ public class AssistantReports(AppDbContext db, AccessService access, FleetVehicl
             {
                 // v0.17.17: the day's km as the drivers' scores work it out (a misread odometer photo no longer gives a million km)
                 var days = (await db.FleetDays.AsNoTracking().Where(x => x.StartUtc >= fu && x.StartUtc < tu).ToListAsync(ct))
-                    .Select(x => new { x.DriverId, Km = FuelTrack.Core.Calc.FleetCalc.DayKm(x.StartOdometerKm, x.EndOdometerKm, x.AiStartKm, x.AiEndKm, x.GpsKm, x.StartUtc, x.EndUtc).Km, x.FuelCostAed }).ToList();
+                    .Select(x => new { x.DriverId, Km = FuelTrack.Core.Calc.FleetCalc.DayKm(x.StartOdometerKm, x.EndOdometerKm, x.AiStartKm, x.AiEndKm, x.GpsKm, x.StartUtc, x.EndUtc, x.TrackerKm).Km, x.FuelCostAed }).ToList();
                 var jobs = await db.FleetJobs.AsNoTracking().Where(x => x.Date >= from && x.Date <= to && x.DriverId != null).Select(x => new { x.DriverId, x.Status }).ToListAsync(ct);
                 var fines = await db.FleetFines.AsNoTracking().Where(x => x.DriverId != null && x.Status == "Confirmed" && x.OccurredUtc >= fu && x.OccurredUtc < tu).Select(x => new { x.DriverId, x.AmountAed }).ToListAsync(ct);
                 tb = new Table("Fleet drivers", period, new() { "Driver", "Days", "Km", "Collected", "Not available", "Fuel AED", "Fines", "Fines AED" },

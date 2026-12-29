@@ -199,7 +199,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         {
             v.Id, v.PlateNo, v.Name, v.Type, v.CapacityTons, v.CargoLengthM, v.CargoWidthM, v.CargoHeightM,
             v.Section, v.AssignedToId, assignedTo = v.AssignedToId is Guid ai ? names.GetValueOrDefault(ai) : null, v.Make, v.Model, v.Year,   // v0.17.16
-            fuel = v.Fuel.ToString(), v.VipTagNo, v.LPer100Km, odometerDigitCount = v.OdometerDigitCount,
+            fuel = v.Fuel.ToString(), v.VipTagNo, v.TrackerImei, v.LPer100Km, odometerDigitCount = v.OdometerDigitCount,
             odometerDisplayType = v.OdometerDisplayType, v.LastOdometerKm, v.IsActive,
             inUseBy = busy.FirstOrDefault(b => b.VehicleId == v.Id) is { } b ? names.GetValueOrDefault(b.DriverId) : null,
         }));
@@ -1305,7 +1305,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var live = running ? await LiveStatusAsync(d, current, ct, openUnload, office.OfficeLat, office.OfficeLng, office.OfficeRadiusM) : null;
         var attention = detail || running ? Attention(d, jobs, items, current) : null;
         var times = jobs.Select(j => FleetCalc.Times(j.LegStartUtc, j.ArrivedUtc, j.LoadingUtc, j.DoneUtc)).ToList();
-        var dk = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc);
+        var dk = FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm);
         return new
         {
             d.Id, status = d.Status.ToString(), d.DriverId, driverName = names.GetValueOrDefault(d.DriverId),
@@ -1314,7 +1314,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             vehicle = v is null ? null : new { v.Id, v.PlateNo, v.Name, v.Type, fuel = v.Fuel.ToString(), odometerDigitCount = v.OdometerDigitCount, odometerDisplayType = v.OdometerDisplayType, v.LastOdometerKm },
             d.StartUtc, d.EndUtc, d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiStartStatus, d.AiEndKm, d.AiEndStatus, d.AiSummaryEn, d.AiSummaryAr,
             odometerKm = d.EndOdometerKm is double e ? Math.Round(e - d.StartOdometerKm, 1) : (double?)null,
-            kmUsed = dk.Km, kmSource = dk.Source, odometerOk = dk.OdometerOk,
+            kmUsed = dk.Km, kmSource = dk.Source, odometerOk = dk.OdometerOk, d.TrackerNote, d.TrackerMaxKmh, d.TrackerSpeeding, d.TrackerKm,   // v0.17.49
             d.GpsKm, d.DrivingMinutes, d.StoppedMinutes, d.StopCount, totalMinutes = Math.Round(minutes), d.Litres, d.FuelCostAed,
             hasStartPhoto = d.StartPhotoPath != null, hasEndPhoto = d.EndPhotoPath != null,
             last = d.LastSeenUtc is null ? null : new { lat = d.LastLat, lng = d.LastLng, speedKmh = d.LastSpeedKmh, utc = d.LastSeenUtc,

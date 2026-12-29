@@ -1793,11 +1793,14 @@ async function pageCars(el) {
       ${field('Recalculate trips from (when the figure changes)', `<input name="figureFrom" data-type="nullable" type="date" value="${new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 8)}01">`)}
       ${c.figureSourceNote ? `<div class="full small muted">${esc(c.figureSourceNote)}</div>` : ''}
       ${field('Odometer digits', `<input name="odometerDigitCount" data-type="number" type="number" min="4" max="7" value="${c.odometerDigitCount}">`)}
+      ${!isNew ? field(tr('Falcon tracker IMEI'), `<input name="trackerImei" data-nomic inputmode="numeric" maxlength="20" value="${esc(c.trackerImei || '')}" placeholder="869066062147831">`) : ''}
       <label class="check"><input type="checkbox" name="isActive" ${c.isActive ? 'checked' : ''}> Active</label></div>`,
     [...(!isNew ? [{ label: '🗑 ' + tr('Delete'), cls: 'danger', onClick: async (m, close) => { close(); deleteVehicle(c.id, c.plateNumber); } }] : []),
      { label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
       if (typeof plateJoin === 'function' && 'plateNum' in f) f.plateNumber = plateJoin(f);   // v0.17.48: plate code + plate number
+      const imeiNew = f.trackerImei; delete f.trackerImei;
+      if (!isNew && imeiNew !== undefined && imeiNew !== (c.trackerImei || '')) await api('/api/falcon/imei', { method: 'PUT', body: { vehicleId: c.id, imei: imeiNew } });   // v0.17.49
       if (!f.plateNumber) throw new Error(tr('Plate number is needed.'));
       if (!f.employeeId) throw new Error('Choose the owner / driver.');
       if (!f.make || !f.model) throw new Error('Choose the make and model.');
@@ -2107,6 +2110,7 @@ async function pageSettings(el) {
           <p class="muted small">${tr('The primary vehicle inspector gets all vehicle work (inspections, checklists, papers, renewals, oil and service, bills, ENOC and fines) - only he is reminded and scored on it. The secondary inspector only confirms (2nd signature). The head of supervisors gets late tasks first and a summary every Thursday.')}</p>
           <div class="form" id="frForm"><span class="spin"></span></div></div>` : ''}
         ${isAdmin() ? `<div class="card" id="wrCard"><h2>🧩 ${tr('Job roles and KPIs')}</h2><div id="wrBody"><span class="spin"></span></div></div>` : ''}
+        ${isAdmin() ? `<div class="card" id="fcCard"><h2>📡 ${tr('Falcon GPS tracker')}</h2><div id="fcBody"><span class="spin"></span></div></div>` : ''}
         ${isAdmin() ? `<div class="card"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
           <div class="form" id="aif">
@@ -2141,6 +2145,7 @@ async function pageSettings(el) {
     try { await api('/api/branding', { method: 'POST', form: fd }); await loadBranding(); toast('Branding saved', 'ok'); route(); } catch (e) { fail(e); }
   };
   if ($('#wrBody') && typeof workRolesCard === 'function') workRolesCard($('#wrBody'));   // v0.17.32
+  if ($('#fcBody') && typeof falconCard === 'function') falconCard($('#fcBody'));   // v0.17.49
   if ($('#frForm')) api('/api/fleet/roles').then((r) => {
     const f = $('#frForm');
     const sel = (k, label, list) => field(label, `<select name="${k}"><option value="">— ${tr('none')} —</option>${list.map((p) => `<option value="${p.id}" ${r[k] === p.id ? 'selected' : ''}>${esc(p.fullName)}${p.isVehicleInspector ? ' · ' + tr('inspector') : ''}</option>`).join('')}</select>`);

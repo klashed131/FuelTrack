@@ -79,6 +79,9 @@ public class Vehicle : Entity, IServicedVehicle
     public string Ownership { get; set; } = "Personal";
     /// <summary>v0.17.45: the ENOC VIP tag fitted to this car (Tarahum cars fuelled on the VIP account), so statement fills land on it.</summary>
     public string? VipTagNo { get; set; }
+    /// <summary>v0.17.49: the Falcon GPS tracker fitted to this van (IMEI), and how far its odometer is from the dashboard (dashboard - tracker).</summary>
+    public string? TrackerImei { get; set; }
+    public double? TrackerOffsetKm { get; set; }
     /// <summary>v0.15: what Tarahum AI read on the registration card: "Tarahum" (owned by Tarahum), "Other" or null (not read yet).</summary>
     public string? RegisteredOwner { get; set; }
     public Guid EmployeeId { get; set; }
@@ -576,6 +579,9 @@ public class FleetVehicle : Entity, IServicedVehicle
     public double? CargoHeightM { get; set; }
     public FleetFuel Fuel { get; set; }
     public string? VipTagNo { get; set; }
+    /// <summary>v0.17.49: the Falcon GPS tracker fitted to this van (IMEI), and how far its odometer is from the dashboard (dashboard - tracker).</summary>
+    public string? TrackerImei { get; set; }
+    public double? TrackerOffsetKm { get; set; }
     /// <summary>Litres per 100 km used until measured from the ENOC VIP statement.</summary>
     public double? LPer100Km { get; set; }
     public int OdometerDigitCount { get; set; } = 6;
@@ -825,6 +831,18 @@ public class FleetDay : Entity
     public double? EndLat { get; set; }
     public double? EndLng { get; set; }
     public double GpsKm { get; set; }
+    /// <summary>v0.17.49 (agreed 29 Dec 2026): what the van's Falcon GPS tracker recorded for exactly this working day (start to end).
+    /// When present, the tracker km is the day's official km; the odometer photos are checked against it.</summary>
+    public double? TrackerKm { get; set; }
+    public double? TrackerStartOdo { get; set; }
+    public double? TrackerEndOdo { get; set; }
+    public double? TrackerMaxKmh { get; set; }
+    public int? TrackerSpeeding { get; set; }
+    public double? TrackerIdleMin { get; set; }
+    public double? TrackerRunMin { get; set; }
+    public DateTime? TrackerUtc { get; set; }
+    /// <summary>Odometer photos vs tracker: null = fine or not checked; otherwise a short note shown to the supervisor.</summary>
+    public string? TrackerNote { get; set; }
     public double DrivingMinutes { get; set; }
     public double StoppedMinutes { get; set; }
     public int StopCount { get; set; }
@@ -1246,4 +1264,30 @@ public class WorkNote : Entity
     public string? OnId { get; set; }        // donor job id / vehicle id
     public string? OnName { get; set; }
     public bool Done { get; set; }
+}
+
+
+/// <summary>v0.17.49 (agreed 29 Dec 2026): one vehicle's day from the Falcon tracker "Travel Summary" API (vans and Tarahum cars).</summary>
+public class FalconDay
+{
+    public long Id { get; set; }
+    public string Imei { get; set; } = "";
+    public DateOnly Date { get; set; }
+    public Guid? VehicleId { get; set; }
+    public string? Plate { get; set; }
+    public double RunningKm { get; set; }
+    public double? StartOdo { get; set; }
+    public double? EndOdo { get; set; }
+    public DateTime? FirstOnUtc { get; set; }
+    public DateTime? LastOffUtc { get; set; }
+    public double RunMin { get; set; }
+    public double IdleMin { get; set; }
+    public double StopMin { get; set; }
+    public double? MaxKmh { get; set; }
+    public double? AvgKmh { get; set; }
+    public int Speeding { get; set; }
+    public int IdleCount { get; set; }
+    public string? StartPlace { get; set; }
+    public string? EndPlace { get; set; }
+    public DateTime UpdatedUtc { get; set; }
 }

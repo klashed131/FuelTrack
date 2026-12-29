@@ -206,6 +206,8 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             new("Harsh braking", Every(p.BrakesPer100), $"team: {Every(Avg(x => x.BrakesPer100))}", p.BrakesPer100 > Math.Max(0.5, Avg(x => x.BrakesPer100) * 1.5) ? "bad" : "good", null),
             new("Sudden starts", Every(p.AccelsPer100), $"team: {Every(Avg(x => x.AccelsPer100))}", p.AccelsPer100 > Math.Max(0.5, Avg(x => x.AccelsPer100) * 1.5) ? "bad" : "good", null),
             new("Engine running while parked", $"{p.IdlePct:0}%", $"team: {Avg(x => x.IdlePct):0}%", p.IdlePct > Math.Max(15, Avg(x => x.IdlePct) * 1.3) ? "bad" : "good", null),
+            new("GPS tracker: speeding alerts", p.TrackerKm is null ? "no tracker data" : p.TrackerSpeeding == 0 ? "None" : $"{p.TrackerSpeeding}", p.TrackerKm is double tkm ? $"{tkm:0} km on the tracker" : null, p.TrackerKm is null ? "info" : p.TrackerSpeeding * 100 / Math.Max(1, p.TrackerKm.Value) > 1 ? "bad" : "good", "From the van's Falcon tracker"),
+            new("GPS tracker: top speed", p.TrackerTopKmh is double tt ? $"{tt:0} km/h" : "—", p.TrackerIdlePct is double ip ? $"engine idling {ip:0}%" : null, p.TrackerTopKmh is > 120 ? "bad" : p.TrackerTopKmh is null ? "info" : "good", null),
             new("Fuel use", p.KmPerL is double kl ? $"{kl} km/L" : "—", null, Tone(p.Parts.GetValueOrDefault("fuel")), null),
             new("Road fines", p.Fines == 0 ? "None" : $"{p.Fines} (AED {p.FinesAed:N0})", null, p.Fines == 0 ? "good" : "bad", null),
         };

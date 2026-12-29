@@ -22,7 +22,7 @@ public class FleetCollectionService(AppDbContext db, RouteService routes, PriceS
     {
         var v = await db.FleetVehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == day.VehicleId, ct);
         // v0.13.6: only the km driven that day (its own out / in readings checked against the hours out and the GPS track)
-        var useKm = FleetCalc.DayKm(day.StartOdometerKm, day.EndOdometerKm, day.AiStartKm, day.AiEndKm, day.GpsKm, day.StartUtc, day.EndUtc).Km;
+        var useKm = FleetCalc.DayKm(day.StartOdometerKm, day.EndOdometerKm, day.AiStartKm, day.AiEndKm, day.GpsKm, day.StartUtc, day.EndUtc, day.TrackerKm).Km;
         var lp100 = await FigureAsync(v, ct);
         day.Litres = Math.Round(useKm * lp100 / 100, 1);
         var price = await prices.GetAsync(day.StartUtc, GradeOf(v));

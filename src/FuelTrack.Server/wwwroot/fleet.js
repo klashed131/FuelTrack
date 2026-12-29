@@ -984,6 +984,11 @@ async function jobRecord(j) {
 
 /** v0.13.6: where the day's km came from, and a warning when its odometer readings don't make sense together. */
 function kmNote(d, long = false) {
+  if (d.kmSource === 'tracker') {   // v0.17.49: km from the van's Falcon tracker
+    const t = `📡 ${tr('GPS tracker')}`;
+    if (d.trackerNote) return long ? `<div class="sub bad">${esc(d.trackerNote)}</div>` : `<div class="small bad" title="${esc(d.trackerNote)}">${t} ⚠</div>`;
+    return long ? `<div class="sub">${tr('Km from the van\'s GPS tracker')}${d.trackerMaxKmh ? ` · ${tr('top speed')} ${n0(d.trackerMaxKmh)} km/h` : ''}${d.trackerSpeeding ? ` · ${d.trackerSpeeding} ${tr('speeding alerts')}` : ''}</div>` : `<div class="small muted">${t}</div>`;
+  }
   if (d.endOdometerKm == null || d.odometerOk !== false) return '';
   const src = d.kmSource === 'ai' ? tr('Tarahum AI reading of the photos') : tr('GPS');
   return long ? `<div class="sub bad">${tr('Odometer readings do not make sense for this day; km from')} ${src}.</div>`
@@ -1467,6 +1472,7 @@ async function editFleetVehicle(v) {
     ${field('Cargo height (m)', `<input name="cargoHeightM" data-type="number" type="number" step="0.01" value="${v.cargoHeightM ?? ''}">`)}
     ${field('Fuel', `<select name="fuel">${['Petrol', 'Diesel'].map((t) => opt(t, t, v.fuel)).join('')}</select>`)}
     ${field('ENOC VIP tag no.', `<input name="vipTagNo" data-type="nullable" value="${esc(v.vipTagNo || '')}">`)}
+    ${!isNew ? field(tr('Falcon tracker IMEI'), `<input name="trackerImei" data-nomic inputmode="numeric" maxlength="20" value="${esc(v.trackerImei || '')}" placeholder="869066062147831">`) : ''}
     ${field('Fuel use L/100 km (only if no maker\'s figure or statement)', `<input name="lPer100Km" data-type="number" type="number" step="0.1" value="${v.lPer100Km ?? ''}" placeholder="pickup ~15">`)}
     ${field('Odometer digits', `<input name="odometerDigitCount" data-type="number" type="number" min="4" max="8" value="${v.odometerDigitCount ?? 6}">`)}
     ${field('Odometer display', `<select name="odometerDisplayType" data-type="nullable">${[['', 'Not sure'], ['DigitalSegment', 'LCD (segment digits)'], ['DigitalTft', 'Screen (TFT)'], ['Mechanical', 'Rolling numbers']].map(([k, l]) => opt(k, l, v.odometerDisplayType || '')).join('')}</select>`)}
@@ -1477,6 +1483,8 @@ async function editFleetVehicle(v) {
       { label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
       f.plateNo = plateJoin(f);   // v0.17.48: plate code + plate number
+      const imeiNew = f.trackerImei; delete f.trackerImei;
+      if (!isNew && imeiNew !== undefined && imeiNew !== (v.trackerImei || '')) await api('/api/falcon/imei', { method: 'PUT', body: { vehicleId: v.id, imei: imeiNew } });   // v0.17.49
       if (!f.plateNo) throw new Error(tr('Plate number is needed.'));
       await api(isNew ? '/api/fleet/vehicles' : '/api/fleet/vehicles/' + v.id, { method: isNew ? 'POST' : 'PUT', body: f });
       close(); toast('Saved', 'ok'); route();
@@ -2317,4 +2325,29 @@ function plateJoin(f) {
   delete f.plateCode; delete f.plateNum; const em = f.plateEmirate; delete f.plateEmirate;
   if (!num) return '';
   return (em ? em + ' ' + (code ? code + ' ' : '') : (code ? code + '-' : '')) + num;
+}
+
+
+// ---------------------------------------------------------------- v0.17.49 (agreed 29 Dec 2026): Falcon GPS tracker link (Settings)
+async function falconCard(box) {
+  let r; try { r = await api('/api/falcon/status'); } catch (e) { box.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; return; }
+  const ok = r.lastOk ? new Date(r.lastOk) : null;
+  box.innerHTML = `<p class="muted small">${tr('Every 2 minutes the server collects each vehicle\'s km, odometer, driving, idling and speeding from Falcon. The tracker km becomes the official km of a van\'s working day, the odometer photos are checked against it, and driving goes into driver performance.')}</p>
+    <div class="form"><div class="full">${field(tr('Travel Summary API address'), `<input id="fcT" value="${esc(r.travelUrl || '')}" placeholder="http://3.110.178.189/ReportServices/customapi/travelsummaryreport?user_api_config_id=321" data-nomic>`)}</div>
+      <div class="full">${field(tr('Speed vs Distance API address (optional)'), `<input id="fcS" value="${esc(r.speedUrl || '')}" placeholder="…speedvsdistancereport?user_api_config_id=322" data-nomic>`)}</div>
+      <div class="full row" style="gap:8px"><button class="primary" id="fcSave">${tr('Save')}</button><button id="fcNow">${tr('Collect now')}</button>
+        <span class="small ${r.lastError ? 'bad' : 'muted'}">${r.lastError ? '⚠ ' + esc(r.lastError) : ok ? tr('Last answer from Falcon') + ': ' + fmtDT(ok.toISOString()) : tr('Not connected yet')}</span></div></div>
+    <h3 style="margin:14px 0 6px">${tr('Tracker IMEI of each vehicle')}</h3>
+    <div class="table-wrap"><table><thead><tr><th>${tr('Vehicle')}</th><th>${tr('Tracker IMEI')}</th><th></th><th class="num">${tr('Today')}</th></tr></thead><tbody>
+    ${r.vehicles.map((v) => `<tr><td><b>${esc(v.plate)}</b> <span class="small muted">${v.kind === 'car' ? tr('Tarahum car') : tr('Fleet')}</span></td>
+      <td><input data-fi="${v.id}" value="${esc(v.imei || '')}" inputmode="numeric" maxlength="20" style="max-width:190px" data-nomic></td>
+      <td><button class="sm" data-fs="${v.id}">${tr('Save')}</button> ${v.imei ? `<button class="sm ghost" data-ft="${v.imei}">${tr('Test')}</button>` : ''}</td>
+      <td class="num small">${v.today ? `<b>${n1(v.today.runningKm)} km</b> · ${n0(v.today.runMin)} ${tr('min driving')}${v.today.speeding ? ` · ⚠ ${v.today.speeding}` : ''}` : v.imei ? '—' : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#fcSave', box).onclick = (e) => runBusy(e.currentTarget, async () => { await api('/api/falcon/settings', { method: 'PUT', body: { travelUrl: $('#fcT', box).value, speedUrl: $('#fcS', box).value } }); toast(tr('Saved'), 'ok'); falconCard(box); });
+  $('#fcNow', box).onclick = (e) => runBusy(e.currentTarget, async () => { await api('/api/falcon/sync', { method: 'POST' }); toast(tr('Data collected from Falcon'), 'ok'); falconCard(box); });
+  $$('[data-fs]', box).forEach((b) => b.onclick = () => runBusy(b, async () => { await api('/api/falcon/imei', { method: 'PUT', body: { vehicleId: b.dataset.fs, imei: $(`[data-fi="${b.dataset.fs}"]`, box).value } }); toast(tr('Saved'), 'ok'); }));
+  $$('[data-ft]', box).forEach((b) => b.onclick = () => runBusy(b, async () => {
+    const x = await api('/api/falcon/test', { method: 'POST', body: { imei: b.dataset.ft } });
+    modal(tr('Falcon answer'), x.length ? x.map((s) => `<p><b>${esc(s.plate || s.imei)}</b>: ${n1(s.runningKm)} km ${tr('today')} · ${tr('odometer')} ${n0(s.startOdo)} → ${n0(s.endOdo)} · ${tr('driving')} ${n0(s.runMin)} min · ${tr('idling')} ${n0(s.idleMin)} min · ${tr('top speed')} ${n0(s.maxKmh)} km/h · ${tr('speeding')} ${s.speeding}</p>`).join('') : `<p>${tr('Falcon answered, but sent nothing for this IMEI today.')}</p>`, [{ label: 'OK', cls: 'primary' }]);
+  }));
 }

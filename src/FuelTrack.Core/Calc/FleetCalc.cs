@@ -20,9 +20,16 @@ public static class FleetCalc
     /// Source: "odometer", "ai" or "gps".
     /// </summary>
     public static (double Km, string Source, bool OdometerOk) DayKm(double startKm, double? endKm, double? aiStartKm, double? aiEndKm,
-        double gpsKm, DateTime startUtc, DateTime? endUtc)
+        double gpsKm, DateTime startUtc, DateTime? endUtc, double? trackerKm = null)
     {
         var hours = Math.Max(0, ((endUtc ?? DateTime.UtcNow) - startUtc).TotalHours);
+        // v0.17.49 (agreed 29 Dec 2026): the van's GPS tracker is the official km when it reported for the day;
+        // the odometer photos are only checked against it (a gap over 5 km, or 10%, is "not OK")
+        if (trackerKm is double tk && tk >= 0 && (tk > 0 || endUtc is not null))
+        {
+            var ok = endKm is not double e2 || Math.Abs((e2 - startKm) - tk) <= Math.Max(5, tk * 0.10);
+            return (Math.Round(tk, 1), "tracker", ok);
+        }
         bool Fits(double km) => km >= 0 && km <= hours * 110 + 15 && (gpsKm < 1 || (km <= gpsKm * 1.6 + 20 && km >= gpsKm * 0.6 - 5));
         if (endKm is not double end) return (Math.Round(gpsKm, 1), "gps", true);
         var odo = end - startKm;
