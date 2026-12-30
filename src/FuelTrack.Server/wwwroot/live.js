@@ -73,13 +73,62 @@
   // v0.17.34 (28 Dec 2026, "doesn't respond when asked"): on iPhones the microphone gave silence when the sound was started
   // before the microphone. Now the microphone opens first; if it still sends only silence for a few seconds, the older
   // recorder is used instead; and the screen says when no sound comes from the microphone at all.
-  let micFrames = 0, micLoud = 0, micPeak = 0;
+  let micFrames = 0, micLoud = 0, micPeak = 0, lastFrameAt = 0;
+  // ---------------------------------------------------------------- v0.17.59 (asked 30 Dec 2026): focus on the person
+  // From the first words the call learns the voice of the person talking to it (how loud it is at the phone, and its pitch)
+  // and from then on only that voice is passed on: quieter voices further away, background talk and noise are sent as
+  // silence. While Tarahum AI is talking, only a clear, close voice can stop it (its own voice from the speaker cannot).
+  const F = { group: false, floor: 300, me: 0, meN: 0, pitch: 0, pitchN: 0, open: 0, run: 0, prev: null };
+  function rms(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * a[i]; return Math.sqrt(s / a.length); }
+  function pitchOf(a) {   // fundamental frequency of a voiced 40 ms frame at 16 kHz (0 when not clear)
+    let best = 0, bestLag = 0, e0 = 0;
+    for (let i = 0; i < a.length; i++) e0 += a[i] * a[i];
+    if (!e0) return 0;
+    for (let lag = 40; lag <= 228; lag++) {   // 400 Hz .. 70 Hz
+      let c = 0; for (let i = 0; i + lag < a.length; i++) c += a[i] * a[i + lag];
+      if (c > best) { best = c; bestLag = lag; }
+    }
+    return best / e0 > 0.45 && bestLag ? 16000 / bestLag : 0;
+  }
+  function focus(frame) {
+    const r = rms(frame);
+    // the background level follows the quiet moments
+    F.floor = r < F.floor ? F.floor * 0.9 + r * 0.1 : F.floor * 0.998 + r * 0.002;
+    const speaking = sources.length > 0;
+    let pass;
+    if (F.group) {   // everyone in the room: only noise is held back
+      pass = r > Math.max(F.floor * 2.5, 400);
+    } else if (!F.meN) {
+      // not learned yet: the first clear speech is the person
+      pass = r > Math.max(F.floor * 3, 500);
+      if (pass && !speaking) { F.me = r; F.meN = 1; }   // never learned from Tarahum AI's own voice
+    } else {
+      const gate = Math.max(F.floor * 2.5, F.me * (speaking ? 0.55 : 0.33));
+      pass = r > gate;
+      if (pass && F.pitchN > 15 && r < F.me * 0.9) {   // a voice clearly higher or lower than the person's, and not close: not them
+        const p = pitchOf(frame);
+        if (p && Math.abs(p - F.pitch) / F.pitch > 0.4) pass = false;
+      }
+    }
+    if (pass && !F.group && !speaking && F.meN) {   // the person's voice is learned only in "only me" mode, never while Tarahum AI talks
+      if (F.meN < 2000) { F.meN++; F.me = F.me + (r - F.me) / Math.min(F.meN, 60); }
+      if (r > F.me * 0.6) { const p = pitchOf(frame); if (p) { F.pitchN++; F.pitch = F.pitch ? F.pitch + (p - F.pitch) / Math.min(F.pitchN, 80) : p; } }
+    }
+    // while Tarahum AI talks, a voice must hold for a quarter of a second before it counts (a cough or a bang does not)
+    F.run = pass ? F.run + 1 : 0;
+    if (speaking && F.run < 6) pass = false;
+    if (pass) F.open = 8; else if (F.open > 0) F.open--;   // keep 320 ms after the last word, so word endings are not cut
+    const out = F.open > 0 ? frame : new Int16Array(frame.length);
+    if (F.open === 8 && F.prev && F.run === 1) { const both = new Int16Array(frame.length * 2); both.set(F.prev); both.set(frame, frame.length); F.prev = frame; return both; }   // the start of a word
+    F.prev = frame;
+    return out;
+  }
   function sendPcm(buf) {
-    micFrames++; const lv = micLevel(buf); if (lv > 0.02) micLoud++; micPeak = Math.max(micPeak, lv);
+    micFrames++; lastFrameAt = Date.now(); const lv = micLevel(buf); if (lv > 0.02) micLoud++; micPeak = Math.max(micPeak, lv);
     if (muted || !ready || !ws || ws.readyState !== 1) return;
     if (!sources.length) setLvl(lv);
     // v0.17.37: 120 ms per message (was 40 ms) - fewer, larger messages keep the phone and the line smooth
-    pend.push(new Int16Array(buf));
+    pend.push(focus(new Int16Array(buf)));
     if (pend.length < 3) return;
     const all = new Int16Array(pend.reduce((a, x) => a + x.length, 0)); let o = 0; for (const x of pend) { all.set(x, o); o += x.length; } pend = [];
     ws.send(JSON.stringify({ realtimeInput: { audio: { data: b64(all.buffer), mimeType: 'audio/pcm;rate=16000' } } }));
@@ -199,8 +248,7 @@
     if (!sc) return;
     if (sc.interrupted) { stopPlayback(); endAiTurn(); setState('listening', T('Listening…', 'أستمع…')); }
     if (sc.inputTranscription && sc.inputTranscription.text) {
-      if (aiTurnOpen) endAiTurn();
-      if (!youText) stopPlayback();
+      if (aiTurnOpen && !sources.length) endAiTurn();   // v0.17.59: only Google's "interrupted" stops the voice, not every sound heard
       youText += sc.inputTranscription.text; capYou();
     }
     if (sc.outputTranscription && sc.outputTranscription.text) {
@@ -222,6 +270,21 @@
   function sheet(html) { const s = $('#lvSheet'); s.innerHTML = '<button class="x" aria-label="Close">✕</button>' + html; s.hidden = false; s.querySelector('.x').onclick = () => (s.hidden = true); return s; }
   function sheetNote(t) { const s = $('#lvSheet'); const n = document.createElement('div'); n.className = 'to'; n.textContent = t; s.appendChild(n); setTimeout(() => (s.hidden = true), 2500); }
   function showUi(u) {
+    // v0.17.59: who the call listens to (said by the person: "focus on me" / "we are a group")
+    if (u.listen) { F.group = u.listen === 'group'; setState(sources.length ? 'speaking' : 'listening', F.group ? T('Listening to everyone', 'أستمع للجميع') : T('Listening to you only', 'أستمع إليك فقط')); }
+    // v0.17.59: photos from the system (items, odometer, fuel bills) - tap one to see it big
+    if (u.photos) {
+      const ph = u.photos.items || [];
+      turns.push({ role: 'ai', text: `${u.photos.title} (${ph.length})` });
+      const s = sheet(`<h3 dir="auto">${esc(T(u.photos.title, u.photos.title === 'Odometer photos' ? 'صور العداد' : u.photos.title === 'Fuel bills' ? 'فواتير الوقود' : 'الأغراض المستلمة'))}</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px">${ph.map((x, i) => `<figure style="margin:0"><img src="${x.src}" data-i="${i}" style="width:100%;height:120px;object-fit:cover;border-radius:10px;cursor:zoom-in;background:#0f172a"><figcaption dir="auto" style="font-size:11.5px;color:#475569;margin-top:3px">${esc(x.caption)}</figcaption></figure>`).join('')}</div>`);
+      s.querySelectorAll('img[data-i]').forEach((im) => (im.onclick = () => {
+        const x = ph[+im.dataset.i]; const big = document.createElement('div');
+        big.style.cssText = 'position:fixed;inset:0;background:rgba(2,6,23,.92);z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px';
+        big.innerHTML = `<img src="${x.src}" style="max-width:100%;max-height:82vh;border-radius:12px"><div dir="auto" style="color:#e2e8f0;margin-top:10px;font-size:14px">${esc(x.caption)}</div>`;
+        big.onclick = () => big.remove(); document.body.appendChild(big);
+      }));
+    }
     if (u.table) {
       const t = u.table, cols = t.columns || [], rows = t.rows || [];
       turns.push({ role: 'ai', text: t.title, table: t });
@@ -255,13 +318,30 @@
   async function keepAwake() {
     try { if ('wakeLock' in navigator && document.visibilityState === 'visible') { wake = await navigator.wakeLock.request('screen'); wake.addEventListener?.('release', () => { wake = null; }); } } catch { }
   }
-  let lostHidden = false;
+  let lostHidden = false, hiddenAt = 0, retrying = false;
+  // v0.17.59 (30 Dec 2026, "hangs after switching apps"): the phone stops the microphone and the sound of an app in the
+  // background, so the call was half alive when you came back. Now a call away for more than 2 seconds is reopened fresh
+  // (the conversation so far is kept), and a microphone that stops sending is noticed and the call reopened too.
+  function reopen() {
+    if (retrying || closed) return; retrying = true;
+    setState('connecting', T('Reconnecting…', 'إعادة الاتصال…'));
+    try { ws && ws.close(); } catch { }
+    host({ type: 'retry', voice: P.voice, turns });
+  }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || closed) return;
+    if (closed) return;
+    if (document.visibilityState !== 'visible') { hiddenAt = Date.now(); return; }
     if (!wake) keepAwake();
-    if (lostHidden || (ws && ws.readyState > 1)) { lostHidden = false; setState('connecting', T('Reconnecting…', 'إعادة الاتصال…')); host({ type: 'retry', voice: P.voice, turns }); }
-    else if (ctx && ctx.state !== 'running') ctx.resume().catch(() => { });
+    const away = hiddenAt ? Date.now() - hiddenAt : 0; hiddenAt = 0;
+    const micDead = micStream && micStream.getAudioTracks().some((t) => t.readyState === 'ended');
+    if (lostHidden || away > 2000 || micDead || (ws && ws.readyState > 1)) { lostHidden = false; reopen(); return; }
+    if (ctx && ctx.state !== 'running') ctx.resume().catch(() => reopen());
   });
+  setInterval(() => {   // watchdog: the microphone sends 25 times a second; silence from it for 4 s means the sound stopped
+    if (closed || !ready || document.visibilityState !== 'visible' || !lastFrameAt) return;
+    if (Date.now() - lastFrameAt > 4000 || (ctx && ctx.state === 'closed')) reopen();
+    else if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => { });
+  }, 1500);
   keepAwake();
   function voices() {
     const s = sheet(`<h3>${T('Voice', 'الصوت')}</h3><div class="sub">${T('Natural voices. Changing the voice restarts the call.', 'أصوات طبيعية. تغيير الصوت يعيد بدء المكالمة.')}</div>

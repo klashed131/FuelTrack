@@ -234,7 +234,13 @@ public partial class AssistantController
             Keep answers short and spoken: one to three sentences, then let them talk. Use everyday words, contractions and small natural reactions ("Sure", "Okay", "Got it", "Mm, let me check").
             Never read out lists, tables, symbols, links or long numbers digit by digit; say the key point and offer more. Round figures the way people say them.
             Answer immediately. If you need a moment for a tool, say a few words first ("One second, let me pull that up").
-            If they interrupt, stop and listen. If you did not catch something, ask briefly.
+            If they interrupt, stop and listen. If you did not catch something, or the words sound cut off or make no sense, ask them to say it again - never guess.
+            WHO IS TALKING: the call starts in "only me" mode: you talk with {first} only; ignore other voices, TV, radio or people in the background and never answer them.
+            If {first} says they are with a group ("we are a group", "listen to everyone", "talk to all of us"), call set_listening with mode "group": then several people may speak -
+            notice the different voices, ask a new voice its name once, address people by name, and when they discuss something give them clear options and a solution.
+            You cannot be sure who someone is from the voice alone: for anything personal or sensitive, ask. "Only me" / "focus on me" = set_listening mode "me".
+            SHOWING THINGS: never say you will show, send, open or provide something unless you call the tool for it in the same answer. If none of your tools can show it
+            (a photo, a document, a map…), say plainly you can't show that in the call and offer open_screen for the right screen instead.
             LANGUAGE: always answer in the language they speak right now - English, Arabic (UAE-friendly), Urdu, Hindi, Farsi (Persian), Balochi, Pashto or any other - and switch when they switch. Do not mix in English words in brackets.
             Farsi: answer in natural spoken Persian. Balochi: understand it (it is close to Farsi and Urdu) and answer in simple spoken Balochi; if a word is hard, use the Urdu or Farsi word. Never answer in English when they speak another language.
             If they ASK you to answer in a certain language ("answer me in English", "كلمني انجليزي", "Balochi a gap jan"), do exactly that from now on, even while they keep speaking another language, until they ask for a different one. Never apologise at length for the language - just switch.
@@ -244,6 +250,7 @@ public partial class AssistantController
             TOOLS: make_report shows a report on their screen from the real system data (only what they may see) - then tell them the headline in one or two sentences.
             think_deeper: use it for hard questions, calculations, comparisons or advice - say "Let me think about that for a second" first.
             open_screen: puts a button on the call screen to open that part of the app.
+            show_photos: shows photos from the system on the call screen - collected items (by donor, driver or what it is), odometer photos of a van's working day (by plate or driver), fuel bill photos (by plate or person). Use it whenever they ask to see a picture or photo.
             Google Search is available for news, prices, weather and general questions - use it whenever the answer depends on today's facts.
             You can also translate, explain, write messages, summarise, brainstorm and chat about anything, like a smart friend - and stay useful for their work.
             log_work saves what they did today (calls taken - accepted and rejected -, beneficiaries served, checks done, area ready) using the keys in MY DAILY WORK; confirm in a few words.
@@ -280,6 +287,22 @@ public partial class AssistantController
                     ["name"] = "open_screen",
                     ["description"] = "Offer a button on the call screen that opens a screen of the app. Screens: " + string.Join(" | ", Screens),
                     ["parameters"] = new JsonObject { ["type"] = "OBJECT", ["properties"] = new JsonObject { ["screen"] = new JsonObject { ["type"] = "STRING", ["description"] = "the screen key (the word before the colon)" } }, ["required"] = new JsonArray("screen") },
+                },
+                new JsonObject
+                {
+                    ["name"] = "show_photos",
+                    ["description"] = "Show photos from the system on the call screen: items = collected donated items; odometer = start/end odometer photos of vans' working days; bills = fuel bill photos.",
+                    ["parameters"] = new JsonObject { ["type"] = "OBJECT", ["properties"] = new JsonObject {
+                        ["what"] = new JsonObject { ["type"] = "STRING", ["description"] = "items | odometer | bills" },
+                        ["filter"] = new JsonObject { ["type"] = "STRING", ["description"] = "a donor name, driver or person name, plate or item word (optional)" },
+                        ["date"] = new JsonObject { ["type"] = "STRING", ["description"] = "yyyy-MM-dd (optional; default the last 7 days)" } },
+                        ["required"] = new JsonArray("what") },
+                },
+                new JsonObject
+                {
+                    ["name"] = "set_listening",
+                    ["description"] = "Who the call listens to: me = only the person on the call (default), group = everyone in the room.",
+                    ["parameters"] = new JsonObject { ["type"] = "OBJECT", ["properties"] = new JsonObject { ["mode"] = new JsonObject { ["type"] = "STRING", ["description"] = "me | group" } }, ["required"] = new JsonArray("mode") },
                 },
                 new JsonObject
                 {
@@ -347,7 +370,9 @@ public partial class AssistantController
         if (model.StartsWith("gemini-2.5") && fastVad) ((JsonObject)setup["generationConfig"]!)["enableAffectiveDialog"] = true;
         // v0.17.28: answers start as soon as the person stops talking (half a second of silence)
         if (fastVad) setup["realtimeInputConfig"] = new JsonObject { ["automaticActivityDetection"] = new JsonObject
-            { ["startOfSpeechSensitivity"] = "START_SENSITIVITY_HIGH", ["endOfSpeechSensitivity"] = "END_SENSITIVITY_HIGH", ["prefixPaddingMs"] = 20, ["silenceDurationMs"] = 450 } };
+            { ["startOfSpeechSensitivity"] = "START_SENSITIVITY_LOW", ["endOfSpeechSensitivity"] = "END_SENSITIVITY_HIGH", ["prefixPaddingMs"] = 200, ["silenceDurationMs"] = 600 } };
+        // v0.17.59: a clear voice must last 0.2 s to start a turn (noise, a cough or a door no longer stop the answer); the phone
+        // already passes on only the person's own voice
         return new JsonObject { ["setup"] = setup };
     }
 
@@ -374,6 +399,12 @@ public partial class AssistantController
                 if (hit is null) return (new JsonObject { ["result"] = "There is no such screen." }, null);
                 return (new JsonObject { ["result"] = "A button to open it is on the screen now." }, new JsonObject { ["screen"] = new JsonObject { ["key"] = key, ["label"] = hit.Split(':', 2)[1].Trim() } });
             }
+            if (name == "set_listening")
+            {
+                var mode = (S("mode") ?? "me").ToLowerInvariant().StartsWith("g") ? "group" : "me";
+                return (new JsonObject { ["result"] = mode == "group" ? "Now listening to everyone in the room." : "Now listening only to the person on the call." }, new JsonObject { ["listen"] = mode });
+            }
+            if (name == "show_photos") return await ShowPhotosAsync(me, (S("what") ?? "items").ToLowerInvariant(), S("filter"), S("date"), ct);
             if (name == "think_deeper")
             {
                 var q = S("question") ?? "";
@@ -411,6 +442,83 @@ public partial class AssistantController
         }
         catch (Exception ex) { return (new JsonObject { ["result"] = "That did not work: " + ex.Message }, null); }
         return (new JsonObject { ["result"] = "Unknown tool." }, null);
+    }
+
+    /// <summary>v0.17.59: photos for the call screen (sent as pictures inside the message; the call page has no sign-in of its own).
+    /// Office people see all; drivers and helpers only their own days.</summary>
+    async Task<(JsonObject ForAi, JsonObject? ForScreen)> ShowPhotosAsync(Employee me, string what, string? filter, string? date, CancellationToken ct)
+    {
+        var files = sp.GetRequiredService<FileStorage>();
+        var office = User.IsAdmin() || User.Role() == UserRole.Manager || me.FleetRole == FleetRole.Supervisor;
+        DateTime t0, t1;
+        if (DateOnly.TryParse(date, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d0))
+        { t0 = d0.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc).AddHours(-4); t1 = t0.AddDays(1); }
+        else { t0 = DateTime.UtcNow.AddDays(-7); t1 = DateTime.UtcNow.AddMinutes(5); }
+        var f = filter?.Trim();
+        var people = await db.Employees.AsNoTracking().Select(e => new { e.Id, e.FullName }).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+        bool Has(string? x) => string.IsNullOrEmpty(f) || (x ?? "").Contains(f, StringComparison.OrdinalIgnoreCase);
+        var pics = new List<(string Rel, string Caption, string? Crop)>();
+        if (what.StartsWith("odo"))
+        {
+            var days = await db.FleetDays.AsNoTracking().Where(x => x.StartUtc >= t0 && x.StartUtc < t1 && (office || x.DriverId == me.Id || x.Helper1Id == me.Id || x.Helper2Id == me.Id))
+                .OrderByDescending(x => x.StartUtc).Take(80).ToListAsync(ct);
+            var vans = await db.FleetVehicles.AsNoTracking().ToDictionaryAsync(v => v.Id, v => v.PlateNo, ct);
+            foreach (var x in days)
+            {
+                var plate = vans.GetValueOrDefault(x.VehicleId); var who = people.GetValueOrDefault(x.DriverId);
+                if (!Has(plate) && !Has(who)) continue;
+                var when = x.StartUtc.AddHours(4).ToString("d MMM");
+                if (x.StartPhotoPath != null) pics.Add((x.StartPhotoPath, $"{plate} · {who} · {when} · start", null));
+                if (x.EndPhotoPath != null) pics.Add((x.EndPhotoPath, $"{plate} · {who} · {when} · end", null));
+            }
+        }
+        else if (what.StartsWith("bill") || what.StartsWith("fuel") || what.StartsWith("receipt"))
+        {
+            var bills = await db.FuelReceipts.AsNoTracking().Where(x => x.PhotoPath != null && x.ReceiptUtc >= t0 && x.ReceiptUtc < t1 && (office || x.EmployeeId == me.Id))
+                .OrderByDescending(x => x.ReceiptUtc).Take(80).ToListAsync(ct);
+            var cars = await db.Vehicles.AsNoTracking().ToDictionaryAsync(v => v.Id, v => v.PlateNumber, ct);
+            foreach (var x in bills)
+            {
+                var plate = cars.GetValueOrDefault(x.VehicleId); var who = people.GetValueOrDefault(x.EmployeeId);
+                if (!Has(plate) && !Has(who) && !Has(x.StationName)) continue;
+                pics.Add((x.PhotoPath!, $"{plate} · {who} · {x.ReceiptUtc.AddHours(4):d MMM HH:mm} · {x.TotalAed:0.##} AED", null));
+            }
+        }
+        else
+        {
+            var items = await (from i in db.FleetItems.AsNoTracking()
+                               join j in db.FleetJobs.AsNoTracking() on i.JobId equals j.Id
+                               where i.PhotoPath != null && i.CreatedUtc >= t0 && i.CreatedUtc < t1
+                               orderby i.CreatedUtc descending
+                               select new { i.PhotoPath, i.CropBox, i.Count, i.Category, i.Description, j.DonorName, j.DriverId, i.CreatedUtc }).Take(300).ToListAsync(ct);
+            foreach (var x in items)
+            {
+                if (!office && x.DriverId != me.Id) continue;
+                var who = x.DriverId is Guid dr ? people.GetValueOrDefault(dr) : null;
+                if (!Has(x.DonorName) && !Has(x.Category) && !Has(x.Description) && !Has(who)) continue;
+                pics.Add((x.PhotoPath!, $"{x.Count} × {x.Description ?? x.Category} · {x.DonorName} · {x.CreatedUtc.AddHours(4):d MMM}", x.CropBox));
+            }
+        }
+        var shown = new JsonArray(); long bytes = 0; var captions = new List<string>();
+        foreach (var p in pics)
+        {
+            if (shown.Count >= 8 || bytes > 5_000_000) break;
+            var full = files.FullPath(p.Rel);
+            if (!System.IO.File.Exists(full)) { if (System.IO.File.Exists(p.Rel)) full = p.Rel; else continue; }
+            var use = p.Crop is not null ? await Thumbnails.ItemImageAsync(full, p.Crop, false) : full;
+            if (new FileInfo(use).Length > 900_000)
+            {
+                var small = full + ".m.jpg";   // a 900 px copy for the call screen
+                if (System.IO.File.Exists(small) || await Thumbnails.MakeAsync(full, small, null, 900)) use = small;
+            }
+            var b = await System.IO.File.ReadAllBytesAsync(use, ct);
+            bytes += b.Length;
+            shown.Add(new JsonObject { ["src"] = "data:image/jpeg;base64," + Convert.ToBase64String(b), ["caption"] = p.Caption });
+            captions.Add(p.Caption);
+        }
+        if (shown.Count == 0) return (new JsonObject { ["result"] = $"No {what} photos found" + (f is null ? "" : $" for \"{f}\"") + " in that time. Say so, and ask for another name, plate or day." }, null);
+        return (new JsonObject { ["result"] = $"{shown.Count} photo(s) shown on the screen (of {pics.Count} found): " + string.Join("; ", captions) },
+            new JsonObject { ["photos"] = new JsonObject { ["title"] = what.StartsWith("odo") ? "Odometer photos" : what.StartsWith("bill") || what.StartsWith("fuel") ? "Fuel bills" : "Collected items", ["items"] = shown } });
     }
 
     async Task<JsonObject> SendDraftAsync(Employee me, JsonObject s, CancellationToken ct)
