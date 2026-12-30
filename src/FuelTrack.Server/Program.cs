@@ -291,4 +291,23 @@ app.MapGet("/api/health", () => Results.Ok(new { status = "ok", serverUtc = Date
         product = "FuelTrack", developer = "Faraz Moula", copyright = $"© {DateTime.UtcNow.Year} Faraz Moula. All rights reserved." }))
    .AllowAnonymous();
 
+// v0.17.64 (asked 30 Dec 2026): the upgrade's system check - database, files and AI set-up. Answers only on this computer
+// (not through the internet tunnel, which always adds CF-Connecting-IP).
+app.MapGet("/api/health/deep", async (HttpContext http, AppDbContext db, FileStorage files, AiService ai) =>
+{
+    var ip = http.Connection.RemoteIpAddress;
+    if (ip is null || !System.Net.IPAddress.IsLoopback(ip) || http.Request.Headers.ContainsKey("CF-Connecting-IP")) return Results.NotFound();
+    var checks = new List<object>(); var ok = true;
+    async Task Check(string name, Func<Task<string>> f)
+    {
+        try { checks.Add(new { name, ok = true, detail = await f() }); }
+        catch (Exception ex) { ok = false; checks.Add(new { name, ok = false, detail = ex.GetType().Name + ": " + ex.Message }); }
+    }
+    await Check("Database", async () => $"{await db.Employees.CountAsync()} employees, {await db.Vehicles.CountAsync()} cars, {await db.FleetJobs.IgnoreQueryFilters().CountAsync()} donor visits, {await db.FleetItems.CountAsync()} items");
+    await Check("Database writes", async () => { var k = "Maint.HealthCheck"; var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == k); if (row is null) db.AppSettings.Add(new AppSetting { Key = k, Value = DateTime.UtcNow.ToString("o") }); else row.Value = DateTime.UtcNow.ToString("o"); await db.SaveChangesAsync(); return "ok"; });
+    await Check("Photos folder", async () => { var t = files.FullPath(Path.Combine("healthcheck", "write-test.txt")); Directory.CreateDirectory(Path.GetDirectoryName(t)!); await File.WriteAllTextAsync(t, "ok"); File.Delete(t); return "writable"; });
+    await Check("Tarahum AI", async () => await ai.VisionReadyAsync() ? "set up" : "no AI key saved (AI features off)");
+    return Results.Ok(new { ok, version = typeof(Program).Assembly.GetName().Version?.ToString(), checks });
+}).AllowAnonymous();
+
 app.Run();
