@@ -2114,6 +2114,7 @@ async function pageSettings(el) {
           <div class="form" id="frForm"><span class="spin"></span></div></div>` : ''}
         ${isAdmin() ? `<div class="card" id="wrCard"><h2>🧩 ${tr('Job roles and KPIs')}</h2><div id="wrBody"><span class="spin"></span></div></div>` : ''}
         ${isAdmin() ? `<div class="card" id="fcCard"><h2>📡 ${tr('Falcon GPS tracker')}</h2><div id="fcBody"><span class="spin"></span></div></div>` : ''}
+        ${isDev() ? `<div class="card" id="nxCard"><h2>🔗 ${tr('Tarahum BMS link')}</h2><div id="nxBody"><span class="spin"></span></div></div>` : ''}
         ${isAdmin() ? `<div class="card"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
           <div class="form" id="aif">
@@ -2149,6 +2150,7 @@ async function pageSettings(el) {
   };
   if ($('#wrBody') && typeof workRolesCard === 'function') workRolesCard($('#wrBody'));   // v0.17.32
   if ($('#fcBody') && typeof falconCard === 'function') falconCard($('#fcBody'));   // v0.17.49
+  if ($('#nxBody')) nexusCard($('#nxBody'));   // v0.17.61
   if ($('#frForm')) api('/api/fleet/roles').then((r) => {
     const f = $('#frForm');
     const sel = (k, label, list) => field(label, `<select name="${k}"><option value="">— ${tr('none')} —</option>${list.map((p) => `<option value="${p.id}" ${r[k] === p.id ? 'selected' : ''}>${esc(p.fullName)}${p.isVehicleInspector ? ' · ' + tr('inspector') : ''}</option>`).join('')}</select>`);
@@ -2681,4 +2683,25 @@ function recDelete(table, id, done) {
       await api(`/api/super/data/${encodeURIComponent(table)}/${id}/delete`, { method: 'POST', body: { confirm: readForm(m).confirm } });
       close(); toast(tr('Deleted'), 'ok'); done();
     } }]);
+}
+
+
+// ---------------------------------------------------------------- v0.17.61 (Tarahum Nexus): the link key for Tarahum BMS
+async function nexusCard(box) {
+  let r; try { r = await api('/api/nexus/link'); } catch (e) { box.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; return; }
+  box.innerHTML = `<p class="muted small">${tr('Tarahum BMS uses Tarahum AI from here to read Emirates ID photos: it finds the card, crops and straightens it and reads the number, name, dates and nationality. BMS proves who it is with a link key. Make a key here, then paste it in BMS → Settings → Tarahum AI. The photos are not kept here.')}</p>
+    <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
+      <span class="chip ${r.hasKey ? 'ok' : 'info'}">${r.hasKey ? tr('Link key made') : tr('No link key yet')}</span>
+      ${r.aiReady ? '' : `<span class="chip bad">${tr('Tarahum AI is not set up')}</span>`}
+      ${r.lastUsed ? `<span class="small muted">${tr('Last used')}: ${fmtDT(r.lastUsed)} · ${n0(r.reads)} ${tr('IDs read')}</span>` : ''}
+      <button id="nxNew" class="${r.hasKey ? '' : 'primary'}">${r.hasKey ? tr('Make a new key (the old one stops)') : tr('Make the link key')}</button></div>
+    <div id="nxShow" style="margin-top:10px"></div>`;
+  $('#nxNew', box).onclick = (e) => runBusy(e.currentTarget, async () => {
+    if (r.hasKey && !confirm(tr('Make a new key? BMS stops reading IDs with AI until the new key is pasted there.'))) return;
+    const x = await api('/api/nexus/link/new', { method: 'POST' });
+    $('#nxShow', box).innerHTML = `<div class="notice"><b>${tr('Copy this key now – it is shown only once:')}</b>
+      <div class="row" style="gap:8px;margin-top:6px"><input id="nxKey" value="${esc(x.key)}" readonly style="font-family:monospace" data-nomic><button id="nxCopy">${tr('Copy')}</button></div>
+      <div class="small muted" style="margin-top:6px">${tr('Paste it in BMS → Settings → Tarahum AI, with this address:')} <b>${esc(location.origin)}</b></div></div>`;
+    $('#nxCopy', box).onclick = async () => { try { await navigator.clipboard.writeText(x.key); toast(tr('Copied'), 'ok'); } catch { $('#nxKey', box).select(); } };
+  });
 }

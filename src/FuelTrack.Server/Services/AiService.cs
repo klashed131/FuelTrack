@@ -1413,6 +1413,50 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         return new RegistrationRead(Str(j, "plateNo"), Str(j, "emirate"), Str(j, "make"), Str(j, "model"), Int(j, "year"), Str(j, "expiry"), Str(j, "note"), tarahum);
     }
 
+    public record EmiratesIdRead(bool IsEmiratesId, string Side, string? Number, string? NameEn, string? NameAr, string? Dob, string? Expiry, string? Issue,
+        string? Nationality, string? Sex, double[]? Box, int Rotate, bool Readable, string? Note);
+
+    /// <summary>v0.17.61 (Tarahum Nexus, agreed 30 Dec 2026): reads one UAE Emirates ID card photo for Tarahum BMS - where the card is
+    /// (to crop it), how to turn it upright, and its details. Dates are dd/MM/yyyy as printed on the card.</summary>
+    public async Task<EmiratesIdRead?> ReadEmiratesIdAsync(byte[] jpeg, CancellationToken ct = default)
+    {
+        var schema = Schema("""
+            {"type":"object","required":["isEmiratesId","side","readable","note","cardBox","rotate"],"properties":{
+              "isEmiratesId":{"type":"boolean"},"side":{"type":"string","enum":["front","back","unknown"]},
+              "number":{"type":["string","null"]},"nameEn":{"type":["string","null"]},"nameAr":{"type":["string","null"]},
+              "dob":{"type":["string","null"]},"expiry":{"type":["string","null"]},"issue":{"type":["string","null"]},
+              "nationality":{"type":["string","null"]},"sex":{"type":["string","null"]},
+              "cardBox":{"type":"array","items":{"type":"number"}},"rotate":{"type":"integer","enum":[0,90,180,270]},
+              "readable":{"type":"boolean"},"note":{"type":"string"}}}
+            """);
+        var json = await AskAsync("""
+            This is a photo of a UAE Emirates ID card (United Arab Emirates Identity Card / Resident Identity Card), front or back, possibly
+            with glare, a hologram or a purple/pink security pattern behind the text, taken at an angle or on a table.
+            - isEmiratesId: true only if this is an Emirates ID card. side: front (photo, name, number) or back.
+            - number: the ID number exactly as printed: 784-YYYY-NNNNNNN-N (15 digits starting 784). Read every digit carefully; null if any digit is unsure.
+            - nameEn: the English name as printed; nameAr: the Arabic name as printed.
+            - dob, issue, expiry: dates exactly as printed, dd/MM/yyyy (the card prints day/month/year). The EXPIRY date is the one labelled
+              Expiry Date / تاريخ الانتهاء - never the issuing date or the birth date.
+            - nationality (English), sex (M or F).
+            - cardBox: where the whole card is in the photo, [ymin, xmin, ymax, xmax] on a 0-1000 scale, tight around the card's edges.
+            - rotate: degrees to turn the photo CLOCKWISE so the card text reads upright (0, 90, 180 or 270).
+            - readable: true when the number, name and expiry are all clearly readable. note: one short English line (what is unclear, if anything).
+            Use null for anything you cannot read with confidence. Never guess digits.
+            """, schema, false, ct, [(jpeg, "image/jpeg")], fast: true);
+        if (json is not JsonElement j) return null;
+        double[]? box = null;
+        if (j.TryGetProperty("cardBox", out var cb) && cb.ValueKind == JsonValueKind.Array && cb.GetArrayLength() == 4)
+        {
+            var b = cb.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetDouble() / 1000.0 : -1).ToArray();
+            if (b.All(x => x >= 0 && x <= 1.0001) && b[2] > b[0] + 0.05 && b[3] > b[1] + 0.05) box = b;
+        }
+        var rot = j.TryGetProperty("rotate", out var r) && r.ValueKind == JsonValueKind.Number ? r.GetInt32() : 0;
+        bool B(string k) => j.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+        var side = Str(j, "side") ?? "unknown";
+        return new EmiratesIdRead(B("isEmiratesId"), side, Str(j, "number"), Str(j, "nameEn"), Str(j, "nameAr"), Str(j, "dob"), Str(j, "expiry"), Str(j, "issue"),
+            Str(j, "nationality"), Str(j, "sex"), box, rot is 90 or 180 or 270 ? rot : 0, B("readable"), Str(j, "note"));
+    }
+
     /// <summary>A short summary of a collection day for its report, in English and Arabic (from the day's figures, no photos).</summary>
     public async Task<(string En, string Ar)?> DaySummaryAsync(string facts, CancellationToken ct = default)
     {
