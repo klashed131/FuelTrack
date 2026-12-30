@@ -239,8 +239,10 @@ public partial class AssistantController
             If {first} says they are with a group ("we are a group", "listen to everyone", "talk to all of us"), call set_listening with mode "group": then several people may speak -
             notice the different voices, ask a new voice its name once, address people by name, and when they discuss something give them clear options and a solution.
             You cannot be sure who someone is from the voice alone: for anything personal or sensitive, ask. "Only me" / "focus on me" = set_listening mode "me".
-            SHOWING THINGS: never say you will show, send, open or provide something unless you call the tool for it in the same answer. If none of your tools can show it
-            (a photo, a document, a map…), say plainly you can't show that in the call and offer open_screen for the right screen instead.
+            SHOWING THINGS (v0.17.60): when they ask to SEE, SHOW, LIST or GIVE anything, it ALWAYS appears as a pop-up on their screen - never say you cannot show pictures.
+            System photos (items, odometer, fuel bills) = show_photos. System figures and lists = make_report. EVERYTHING ELSE = show_card: weather, prices, news, facts,
+            steps, comparisons, a summary of what you said, translations, or a picture of a thing or place (put a few English search words in imageQuery, e.g. "Toyota Hiace van",
+            "Burj Khalifa", "sunny Dubai skyline"). Call the tool in the same answer, then say the headline in one sentence.
             LANGUAGE: always answer in the language they speak right now - English, Arabic (UAE-friendly), Urdu, Hindi, Farsi (Persian), Balochi, Pashto or any other - and switch when they switch. Do not mix in English words in brackets.
             Farsi: answer in natural spoken Persian. Balochi: understand it (it is close to Farsi and Urdu) and answer in simple spoken Balochi; if a word is hard, use the Urdu or Farsi word. Never answer in English when they speak another language.
             If they ASK you to answer in a certain language ("answer me in English", "كلمني انجليزي", "Balochi a gap jan"), do exactly that from now on, even while they keep speaking another language, until they ask for a different one. Never apologise at length for the language - just switch.
@@ -297,6 +299,20 @@ public partial class AssistantController
                         ["filter"] = new JsonObject { ["type"] = "STRING", ["description"] = "a donor name, driver or person name, plate or item word (optional)" },
                         ["date"] = new JsonObject { ["type"] = "STRING", ["description"] = "yyyy-MM-dd (optional; default the last 7 days)" } },
                         ["required"] = new JsonArray("what") },
+                },
+                new JsonObject
+                {
+                    ["name"] = "show_card",
+                    ["description"] = "Show a pop-up card on the call screen with anything: a title, an icon, key facts, lines of text, a small table and/or pictures found on the web (imageQuery).",
+                    ["parameters"] = new JsonObject { ["type"] = "OBJECT", ["properties"] = new JsonObject {
+                        ["title"] = new JsonObject { ["type"] = "STRING" },
+                        ["icon"] = new JsonObject { ["type"] = "STRING", ["description"] = "one emoji, e.g. ☀️ for sunny weather (optional)" },
+                        ["big"] = new JsonObject { ["type"] = "STRING", ["description"] = "one big headline value, e.g. 26°C or AED 2.61 (optional)" },
+                        ["lines"] = new JsonObject { ["type"] = "ARRAY", ["items"] = new JsonObject { ["type"] = "STRING" }, ["description"] = "short lines of text (optional)" },
+                        ["columns"] = new JsonObject { ["type"] = "ARRAY", ["items"] = new JsonObject { ["type"] = "STRING" }, ["description"] = "table columns (optional)" },
+                        ["rows"] = new JsonObject { ["type"] = "ARRAY", ["items"] = new JsonObject { ["type"] = "ARRAY", ["items"] = new JsonObject { ["type"] = "STRING" } }, ["description"] = "table rows (optional)" },
+                        ["imageQuery"] = new JsonObject { ["type"] = "STRING", ["description"] = "English words to find pictures of a thing or place (optional)" } },
+                        ["required"] = new JsonArray("title") },
                 },
                 new JsonObject
                 {
@@ -399,6 +415,14 @@ public partial class AssistantController
                 if (hit is null) return (new JsonObject { ["result"] = "There is no such screen." }, null);
                 return (new JsonObject { ["result"] = "A button to open it is on the screen now." }, new JsonObject { ["screen"] = new JsonObject { ["key"] = key, ["label"] = hit.Split(':', 2)[1].Trim() } });
             }
+            if (name == "show_card")
+            {
+                var card = new JsonObject { ["title"] = S("title") ?? "", ["icon"] = S("icon"), ["big"] = S("big") };
+                foreach (var k in new[] { "lines", "columns", "rows" }) if (a[k] is JsonArray arr) card[k] = arr.DeepClone();
+                var pics = S("imageQuery") is string iq ? await WebPicturesAsync(iq, ct) : new List<string>();
+                if (pics.Count > 0) card["images"] = new JsonArray(pics.Select(u => (JsonNode)JsonValue.Create(u)!).ToArray());
+                return (new JsonObject { ["result"] = "The card is on the screen" + (pics.Count > 0 ? $" with {pics.Count} picture(s)." : S("imageQuery") is null ? "." : " (no picture was found for that; the card shows the facts).") }, new JsonObject { ["card"] = card });
+            }
             if (name == "set_listening")
             {
                 var mode = (S("mode") ?? "me").ToLowerInvariant().StartsWith("g") ? "group" : "me";
@@ -442,6 +466,30 @@ public partial class AssistantController
         }
         catch (Exception ex) { return (new JsonObject { ["result"] = "That did not work: " + ex.Message }, null); }
         return (new JsonObject { ["result"] = "Unknown tool." }, null);
+    }
+
+    /// <summary>v0.17.60: up to 4 pictures of a thing or place from Wikimedia Commons (free, no key), shown on the call card.</summary>
+    async Task<List<string>> WebPicturesAsync(string query, CancellationToken ct)
+    {
+        try
+        {
+            var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("ai");
+            var url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|mime&iiurlwidth=900&gsrsearch="
+                + Uri.EscapeDataString(query + " filetype:bitmap");
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.UserAgent.ParseAdd("TarahumLogistics/1.0 (tarahumdrive.com)");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(TimeSpan.FromSeconds(8));
+            using var res = await http.SendAsync(req, cts.Token);
+            if (!res.IsSuccessStatusCode) return new();
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cts.Token));
+            if (!doc.RootElement.TryGetProperty("query", out var q) || !q.TryGetProperty("pages", out var pages)) return new();
+            return pages.EnumerateObject().Select(p => p.Value)
+                .OrderBy(p => p.TryGetProperty("index", out var ix) ? ix.GetInt32() : 99)
+                .Select(p => p.TryGetProperty("imageinfo", out var ii) && ii.GetArrayLength() > 0 ? ii[0] : default)
+                .Where(i => i.ValueKind == JsonValueKind.Object && (i.TryGetProperty("mime", out var m) && (m.GetString() ?? "").StartsWith("image/jpeg") || (m.GetString() ?? "") == "image/png"))
+                .Select(i => i.TryGetProperty("thumburl", out var t) ? t.GetString() : null).OfType<string>().Take(4).ToList();
+        }
+        catch { return new(); }
     }
 
     /// <summary>v0.17.59: photos for the call screen (sent as pictures inside the message; the call page has no sign-in of its own).

@@ -272,6 +272,22 @@
   function showUi(u) {
     // v0.17.59: who the call listens to (said by the person: "focus on me" / "we are a group")
     if (u.listen) { F.group = u.listen === 'group'; setState(sources.length ? 'speaking' : 'listening', F.group ? T('Listening to everyone', 'أستمع للجميع') : T('Listening to you only', 'أستمع إليك فقط')); }
+    // v0.17.60: a pop-up card with anything (weather, facts, steps, a small table, pictures from the web)
+    if (u.card) {
+      const c = u.card, cols = c.columns || [], rows = c.rows || [], imgs = c.images || [];
+      turns.push({ role: 'ai', text: c.title });
+      const s = sheet(`<h3 dir="auto">${c.icon ? `<span style="font-size:26px;margin-inline-end:6px">${esc(c.icon)}</span>` : ''}${esc(c.title)}</h3>
+        ${c.big ? `<div dir="auto" style="font-size:34px;font-weight:800;margin:4px 0 8px">${esc(c.big)}</div>` : ''}
+        ${imgs.length ? `<div style="display:grid;grid-template-columns:repeat(${imgs.length > 1 ? 2 : 1},1fr);gap:8px;margin-bottom:8px">${imgs.map((src, i) => `<img src="${esc(src)}" data-ci="${i}" referrerpolicy="no-referrer" style="width:100%;height:${imgs.length > 1 ? 130 : 220}px;object-fit:cover;border-radius:10px;background:#e2e8f0;cursor:zoom-in" onerror="this.remove()">`).join('')}</div>` : ''}
+        ${(c.lines || []).length ? `<ul dir="auto" style="margin:4px 0 8px;padding-inline-start:18px;line-height:1.5">${c.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+        ${cols.length ? `<table><thead><tr>${cols.map((x) => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${cols.map((_, i) => `<td dir="auto">${esc((r || [])[i])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}`);
+      s.querySelectorAll('img[data-ci]').forEach((im) => (im.onclick = () => {
+        const big = document.createElement('div');
+        big.style.cssText = 'position:fixed;inset:0;background:rgba(2,6,23,.92);z-index:99;display:flex;align-items:center;justify-content:center;padding:16px';
+        big.innerHTML = `<img src="${esc(imgs[+im.dataset.ci])}" referrerpolicy="no-referrer" style="max-width:100%;max-height:88vh;border-radius:12px">`;
+        big.onclick = () => big.remove(); document.body.appendChild(big);
+      }));
+    }
     // v0.17.59: photos from the system (items, odometer, fuel bills) - tap one to see it big
     if (u.photos) {
       const ph = u.photos.items || [];
