@@ -106,11 +106,15 @@ Future<OdometerCapture?> _aiCheck(BuildContext context, OdometerCapture cap, int
   return OdometerCapture(cap.photoPath, cap.ocrValue, cap.confidence, cap.expected, ai, cap.texts, cap.box);
 }
 
+const _liveScanner = false;
+
 Future<OdometerCapture?> _scanOdometer(BuildContext context,
     {required String title, required Map<String, dynamic> vehicle, double? lastKm, double? gpsKmSinceLast}) async {
   final digits = (vehicle['odometerDigitCount'] as num?)?.toInt() ?? 6;
   final style = '${vehicle['odometerDisplayType'] ?? ''}';
-  if (await FtVision.scannerSupported()) {
+  // v0.17.53 (30 Dec 2026): the live scanner is off on both phones - the driver takes an ordinary photo, Tarahum AI finds,
+  // crops and reads the ODO. (The live scanner took photos by itself and read whatever was in view.)
+  if (_liveScanner && await FtVision.scannerSupported()) {
     final expected = (lastKm != null && gpsKmSinceLast != null) ? lastKm + gpsKmSinceLast : null;
     // "Retake" on the check screen opens the scanner again right here – the trip details already
     // chosen (car, official/personal, purpose…) stay; only Cancel in the scanner leaves.
@@ -191,22 +195,29 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
 Future<Object?> _aiOneTap(BuildContext context, OdometerScan sc, double? expected, int digits) async {
   final full = sc.fullPath!;
   // Android photos can be turned by an EXIF tag: make the picture upright (and not over 2400 px) so Tarahum AI's box fits it
-  if (Platform.isAndroid) await Isolate.run(() => _upright(full));
+  // v0.17.53: the photo is made upright, and a small copy (1600 px) is sent to Tarahum AI so the answer comes fast;
+  // the crop is cut from the full-size photo so the number stays sharp
+  final small = await Isolate.run(() => _upright(full));
   if (!context.mounted) return 'cancel';
   final nav = Navigator.of(context);
   var skipped = false;
   showDialog(context: context, barrierDismissible: false, builder: (_) => AlertDialog(
-    content: Row(children: [
-      const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4)), const SizedBox(width: 14),
-      Expanded(child: Text(tr('Tarahum AI is reading the odometer…'))),
+    content: Column(mainAxisSize: MainAxisSize.min, children: [
+      ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.file(File(full), height: 150, fit: BoxFit.cover, cacheWidth: 600)),
+      const SizedBox(height: 14),
+      Row(children: [
+        const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4)), const SizedBox(width: 14),
+        Expanded(child: Text(tr('Tarahum AI is reading the odometer…'))),
+      ]),
     ]),
     actions: [TextButton(onPressed: () { skipped = true; nav.pop(); }, child: Text(tr('Skip')))],
   ));
   Map<String, dynamic>? r;
   try {
-    r = Map<String, dynamic>.from(await Api.multipart('/api/ai/read-odometer', {'digits': digits.toString()}, full, field: 'photo')
-        .timeout(const Duration(seconds: 25)) as Map);
+    r = Map<String, dynamic>.from(await Api.multipart('/api/ai/read-odometer', {'digits': digits.toString()}, small ?? full, field: 'photo')
+        .timeout(const Duration(seconds: 20)) as Map);
   } catch (_) {}
+  if (small != null) _del(small);
   if (!skipped && context.mounted) nav.pop();
   if (!context.mounted) return 'cancel';
   if (skipped || r == null || r['status'] == null) { if (sc.photoPath != null) _del(full); return null; }
@@ -269,13 +280,21 @@ String? _cropTo(String path, List<double> b) {
   }
 }
 
-void _upright(String path) {
+/// Makes the photo upright (EXIF), keeps it at most 3200 px, and writes a 1600 px copy for Tarahum AI. Returns the copy's path.
+String? _upright(String path) {
   try {
     var im = img.decodeJpg(File(path).readAsBytesSync());
-    if (im == null) return;
+    if (im == null) return null;
     im = img.bakeOrientation(im);
     final side = im.width > im.height ? im.width : im.height;
-    if (side > 2400) im = im.width >= im.height ? img.copyResize(im, width: 2400) : img.copyResize(im, height: 2400);
-    File(path).writeAsBytesSync(img.encodeJpg(im, quality: 88));
-  } catch (_) {}
+    if (side > 3200) im = im.width >= im.height ? img.copyResize(im, width: 3200) : img.copyResize(im, height: 3200);
+    File(path).writeAsBytesSync(img.encodeJpg(im, quality: 92));
+    if (side <= 1700) return null;
+    final sm = im.width >= im.height ? img.copyResize(im, width: 1600) : img.copyResize(im, height: 1600);
+    final dest = '$path.ai.jpg';
+    File(dest).writeAsBytesSync(img.encodeJpg(sm, quality: 85));
+    return dest;
+  } catch (_) {
+    return null;
+  }
 }
