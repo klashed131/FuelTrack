@@ -140,6 +140,7 @@ using (var scope = app.Services.CreateScope())
     else db.Database.EnsureCreated();                                // first run before any migration was added
     await Seed.RunAsync(db, app.Configuration, scope.ServiceProvider.GetRequiredService<IPasswordHasher<Employee>>());
     try { await new WorkService(db).SeedAsync(); } catch (Exception ex) { app.Logger.LogWarning(ex, "Job roles seed"); }   // v0.17.32
+    try { await PilotState.LoadAsync(db); } catch (Exception ex) { app.Logger.LogWarning(ex, "Pilot mode state"); }   // v0.17.66
 
     // One-time: re-check recent fuel bills with the current receipt reader (fixes findings made by older versions)
     const string recheckKey = "Maint.RecheckReceipts.v0.8";
@@ -285,6 +286,17 @@ app.UseSwaggerUI(c => c.DocumentTitle = "FuelTrack API");
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });   // v0.17.22: Tarahum AI live voice call
 app.UseCors();
 app.UseAuthentication();
+// v0.17.66: pilot mode - requests of pilot users (and pilot handovers from Tarahum BMS) are noted so they can be removed later
+app.Use(async (ctx, next) =>
+{
+    if (PilotState.On)
+    {
+        var id = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        PilotState.Active = (Guid.TryParse(id, out var g) && PilotState.Users.Contains(g))
+            || ((ctx.Request.Path.Value ?? "").StartsWith("/api/nexus/") && ctx.Request.Headers["X-Pilot"] == "1");
+    }
+    await next();
+});
 app.UseAuthorization();
 app.MapControllers();
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok", serverUtc = DateTime.UtcNow, version = typeof(Program).Assembly.GetName().Version?.ToString(),

@@ -24,8 +24,10 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
         return me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager || User.SeesEveryone();
     }
 
+    internal static HashSet<Guid> PilotIds = new();
     private static object Item(FleetItem i, FleetJob j, string? driver) => new
     {
+        pilot = PilotIds.Contains(i.Id),
         i.Id, i.JobId, i.PhotoId, i.CropBox, hasPhoto = i.PhotoPath != null, i.Category, i.CategoryAr, i.Description, i.DescriptionAr, i.Count,
         condition = i.Condition.ToString(), valueLowAed = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed),
         i.ReceiveStatus, i.ReceivedCount, i.ReceivedUtc, i.ReceiveNote, i.StockStatus, i.StockLocation, i.StockOutUtc, i.StockOutTo, i.StockOutNote,
@@ -139,6 +141,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
         var st = string.IsNullOrWhiteSpace(status) ? "InStock" : status;
         var items = await db.FleetItems.AsNoTracking().Where(i => st == "All" ? i.StockStatus != null : i.StockStatus == st)
             .OrderByDescending(i => i.ReceivedUtc).Take(3000).ToListAsync(ct);
+        PilotIds = Services.PilotState.On ? (await db.PilotChanges.AsNoTracking().Where(x => x.Kind == "Added").Select(x => x.EntityId).ToListAsync(ct)).ToHashSet() : new();
         var jobIds = items.Select(i => i.JobId).Distinct().ToList();
         var jobs = await db.FleetJobs.IgnoreQueryFilters().AsNoTracking().Where(j => jobIds.Contains(j.Id) && (j.ArchivedUtc == null || j.Status == FleetJobStatus.StockIn)).ToDictionaryAsync(j => j.Id, ct);
         var names = await db.Employees.AsNoTracking().ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
@@ -253,6 +256,8 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
         var t = DateOnly.TryParse(to, out var b) ? b : today;
         var fu = f.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = t.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
         var all = await db.FleetItems.AsNoTracking().Where(i => i.StockStatus != null).ToListAsync(ct);
+        // v0.17.66: pilot mode test records are not counted
+        if (Services.PilotState.On) { var pil = (await db.PilotChanges.AsNoTracking().Where(x => x.Kind == "Added").Select(x => x.EntityId).ToListAsync(ct)).ToHashSet(); all = all.Where(i => !pil.Contains(i.Id)).ToList(); }
         var jids = all.Select(i => i.JobId).Distinct().ToList();
         var jobs = await db.FleetJobs.IgnoreQueryFilters().AsNoTracking().Where(j => jids.Contains(j.Id)).ToDictionaryAsync(j => j.Id, ct);
         int N(FleetItem i) => i.ReceivedCount ?? i.Count;

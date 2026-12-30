@@ -210,7 +210,8 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         return Ok(new { ok = true, problems });
     }
 
-    public record ReturnIn(int SubmissionId, string? Reason);
+    /// <summary>RemoveNew (v0.17.66): the distribution was deleted in BMS - items that were only recorded at that handover are removed, not put in stock.</summary>
+    public record ReturnIn(int SubmissionId, string? Reason, bool RemoveNew = false);
 
     /// <summary>A BMS distribution was cancelled: its pieces go back in stock (a split part joins its piece again).</summary>
     [HttpPost("return")]
@@ -222,6 +223,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         var from = await db.FleetItems.Where(i => parents.Contains(i.Id)).ToDictionaryAsync(i => i.Id, ct);
         foreach (var i in items)
         {
+            if (r.RemoveNew && i.ReceiveNote == FoundAtHandover) { db.FleetItems.Remove(i); continue; }
             if (i.SplitFromId is Guid pid && from.TryGetValue(pid, out var p) && p.StockStatus == "InStock")
             {
                 p.Count += i.Count; p.ReceivedCount = Avail(p) + Avail(i); p.UpdatedUtc = DateTime.UtcNow;
@@ -232,7 +234,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
             i.StockOutNote = $"Returned: BMS distribution #{r.SubmissionId} cancelled{(string.IsNullOrWhiteSpace(r.Reason) ? "" : " - " + r.Reason)}";
             i.BmsSubmissionId = null; i.BmsHouseholdNo = null; i.BmsHouseholdName = null; i.UpdatedUtc = DateTime.UtcNow;
         }
-        audit.Log(null, "BmsStockReturn", nameof(FleetItem), null, $"BMS distribution #{r.SubmissionId} cancelled: {items.Count} piece(s) back in stock");
+        audit.Log(null, "BmsStockReturn", nameof(FleetItem), null, $"BMS distribution #{r.SubmissionId} {(r.RemoveNew ? "deleted" : "cancelled")}: {items.Count} piece(s) back in stock{(r.RemoveNew ? " (items recorded only at that handover removed)" : "")}");
         await db.SaveChangesAsync(ct);
         PerfCache.Clear();
         return Ok(new { ok = true, returned = items.Count });

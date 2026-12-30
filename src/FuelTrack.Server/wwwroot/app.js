@@ -2114,6 +2114,7 @@ async function pageSettings(el) {
           <div class="form" id="frForm"><span class="spin"></span></div></div>` : ''}
         ${isAdmin() ? `<div class="card" id="wrCard"><h2>🧩 ${tr('Job roles and KPIs')}</h2><div id="wrBody"><span class="spin"></span></div></div>` : ''}
         ${isAdmin() ? `<div class="card" id="fcCard"><h2>📡 ${tr('Falcon GPS tracker')}</h2><div id="fcBody"><span class="spin"></span></div></div>` : ''}
+        ${isDev() ? `<div class="card" id="pilotCard"><h2>🧪 ${tr('Pilot mode')}</h2><div id="pilotBody"><span class="spin"></span></div></div>` : ''}
         ${isDev() ? `<div class="card" id="nxCard"><h2>🔗 ${tr('Tarahum BMS link')}</h2><div id="nxBody"><span class="spin"></span></div></div>` : ''}
         ${isAdmin() ? `<div class="card"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
@@ -2151,6 +2152,7 @@ async function pageSettings(el) {
   if ($('#wrBody') && typeof workRolesCard === 'function') workRolesCard($('#wrBody'));   // v0.17.32
   if ($('#fcBody') && typeof falconCard === 'function') falconCard($('#fcBody'));   // v0.17.49
   if ($('#nxBody')) nexusCard($('#nxBody'));   // v0.17.61
+  if ($('#pilotBody')) pilotCard($('#pilotBody'));   // v0.17.66
   if ($('#frForm')) api('/api/fleet/roles').then((r) => {
     const f = $('#frForm');
     const sel = (k, label, list) => field(label, `<select name="${k}"><option value="">— ${tr('none')} —</option>${list.map((p) => `<option value="${p.id}" ${r[k] === p.id ? 'selected' : ''}>${esc(p.fullName)}${p.isVehicleInspector ? ' · ' + tr('inspector') : ''}</option>`).join('')}</select>`);
@@ -2704,4 +2706,47 @@ async function nexusCard(box) {
       <div class="small muted" style="margin-top:6px">${tr('Paste it in BMS → Settings → Tarahum AI, with this address:')} <b>${esc(location.origin)}</b></div></div>`;
     $('#nxCopy', box).onclick = async () => { try { await navigator.clipboard.writeText(x.key); toast(tr('Copied'), 'ok'); } catch { $('#nxKey', box).select(); } };
   });
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// v0.17.66 (asked by Faraz Moula, 30 Dec 2026): pilot mode - an orange banner for pilot users, and the switch in Settings
+let pilotSeen = null;
+async function pilotBanner() {
+  if (!S.access) return;
+  try {
+    const p = await api('/api/pilot');
+    let b = document.getElementById('pilotBanner');
+    if (p.on && p.me) {
+      if (!b) { b = document.createElement('div'); b.id = 'pilotBanner'; b.style.cssText = 'position:sticky;top:0;z-index:9999;background:#ea580c;color:#fff;font-weight:700;text-align:center;padding:8px 12px;font-size:14px'; document.body.prepend(b); }
+      b.textContent = '🧪 ' + tr('PILOT MODE – test data. Everything you do now is removed when pilot mode is switched off.');
+    } else if (b) b.remove();
+    pilotSeen = p;
+  } catch { }
+}
+setInterval(pilotBanner, 60000);
+document.addEventListener('DOMContentLoaded', () => setTimeout(pilotBanner, 1500));
+window.addEventListener('hashchange', () => { if (!pilotSeen) pilotBanner(); });
+
+async function pilotCard(box) {
+  const p = await api('/api/pilot');
+  const people = await api('/api/admin/employees').catch(() => []);
+  const on = p.on;
+  box.innerHTML = `<p class="muted">${tr('For testing: everything the pilot users do while pilot mode is on (here and in Tarahum BMS) is removed when you switch it off. Real work by everyone else is never touched.')}</p>
+    <div class="tile" style="margin:8px 0;background:${on ? '#fff7ed' : '#f1f5f9'}"><div class="label">${tr('Pilot mode')}</div><div class="value" style="color:${on ? '#ea580c' : '#475569'}">${on ? tr('ON') : tr('OFF')}</div>
+      <div class="sub">${on ? `${tr('since')} ${fmtDT(p.since)} · ${n0(p.changes)} ${tr('pilot changes so far')}` : ''}</div></div>
+    <div class="small" style="margin:8px 0 4px;font-weight:700">${tr('Pilot users')}</div>
+    <div id="pilotUsers" style="max-height:220px;overflow:auto;border:1px solid var(--line,#e5e7eb);border-radius:10px;padding:8px">${people.filter((e) => e.isActive !== false).map((e) => `<label style="display:flex;gap:8px;align-items:center;padding:3px 0"><input type="checkbox" value="${e.id}" ${p.users.includes(e.id) || e.id === S.me?.id ? 'checked' : ''} style="width:auto"> ${esc(e.fullName)}</label>`).join('')}</div>
+    <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap">${on ? `<button class="primary" id="pilotSave">${tr('Save pilot users')}</button><button class="danger" id="pilotOff">${tr('Switch off and REMOVE all pilot work')}</button>` : `<button class="primary" id="pilotOn">${tr('Switch pilot mode ON')}</button>`}</div>
+    <p class="small muted">${tr('Tarahum BMS follows this switch within a minute. Pick the BMS pilot users in BMS Settings.')}</p>`;
+  const users = () => [...box.querySelectorAll('#pilotUsers input:checked')].map((c) => c.value);
+  const onBtn = box.querySelector('#pilotOn'), save = box.querySelector('#pilotSave'), off = box.querySelector('#pilotOff');
+  if (onBtn) onBtn.onclick = (e) => runBusy(e.currentTarget, async () => { await api('/api/pilot/on', { method: 'POST', body: { users: users() } }); toast(tr('Pilot mode is ON'), 'ok'); pilotCard(box); pilotBanner(); });
+  if (save) save.onclick = (e) => runBusy(e.currentTarget, async () => { await api('/api/pilot/on', { method: 'POST', body: { users: users() } }); toast(tr('Saved'), 'ok'); pilotCard(box); });
+  if (off) off.onclick = () => modal(tr('Switch pilot mode off'), `<p>${tr('Everything the pilot users did since pilot mode was switched on is removed from Tarahum Logistics (and Tarahum BMS removes its own). A copy is kept.')}</p><label class="field"><span>${tr('Type REMOVE to confirm')}</span><input name="c"></label>`,
+    [{ label: tr('Cancel') }, { label: tr('Remove pilot work'), cls: 'danger', onClick: async (m, close) => {
+      const c = m.querySelector('[name=c]').value.trim();
+      const r = await api('/api/pilot/off', { method: 'POST', body: { confirm: c } });
+      close(); toast(`${tr('Pilot mode off')} – ${n0(r.removed)} ${tr('pilot changes taken back')}`, 'ok'); pilotCard(box); pilotBanner();
+    } }]);
 }

@@ -25,6 +25,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<DeviceSync> DeviceSyncs => Set<DeviceSync>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
+    public DbSet<PilotChange> PilotChanges => Set<PilotChange>();   // v0.17.66 pilot mode
     public DbSet<Place> Places => Set<Place>();
     public DbSet<FleetVehicle> FleetVehicles => Set<FleetVehicle>();
     public DbSet<FleetDay> FleetDays => Set<FleetDay>();
@@ -210,5 +211,25 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FalconViolation>(e => { e.HasIndex(x => new { x.Plate, x.Utc, x.Kind }).IsUnique(); e.HasIndex(x => new { x.DriverId, x.Utc }); e.Property(x => x.Plate).HasMaxLength(30); e.Property(x => x.Kind).HasMaxLength(40); });
         b.Entity<FalconDay>(e => { e.HasIndex(x => new { x.Imei, x.Date }).IsUnique(); e.HasIndex(x => new { x.VehicleId, x.Date }); e.Property(x => x.Imei).HasMaxLength(30); });
         b.Entity<FleetFuelFill>(e => { e.HasIndex(x => x.ImportKey).IsUnique(); e.HasIndex(x => new { x.VehicleId, x.Utc }); e.Property(x => x.AmountAed).HasPrecision(10, 2); e.Property(x => x.ImportKey).HasMaxLength(200); });
+    }
+
+    // v0.17.66 (asked 30 Dec 2026): pilot mode - every change a pilot user makes is noted, so switching pilot mode off removes it
+    public override int SaveChanges(bool acceptAllChangesOnSuccess) { NotePilot(); return base.SaveChanges(acceptAllChangesOnSuccess); }
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) { NotePilot(); return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+    private void NotePilot()
+    {
+        if (!FuelTrack.Server.Services.PilotState.Active) return;
+        var notes = new List<PilotChange>();
+        foreach (var e in ChangeTracker.Entries())
+        {
+            if (e.Entity is not Entity ent || e.Entity is PilotChange) continue;
+            var kind = e.State switch { EntityState.Added => "Added", EntityState.Modified => "Modified", EntityState.Deleted => "Deleted", _ => null };
+            if (kind is null) continue;
+            string? json = null;
+            if (kind != "Added")
+                try { json = System.Text.Json.JsonSerializer.Serialize(e.OriginalValues.ToObject(), e.Entity.GetType(), FuelTrack.Server.Services.PilotState.Json); } catch { }
+            notes.Add(new PilotChange { Kind = kind, TypeName = e.Entity.GetType().FullName ?? "", EntityId = ent.Id, Json = json });
+        }
+        if (notes.Count > 0) PilotChanges.AddRange(notes);
     }
 }

@@ -1352,3 +1352,14 @@ public class FalconViolation
     public double? MaxKmh { get; set; }
     public Guid? DriverId { get; set; }
 }
+
+
+/// <summary>v0.17.66 (asked by Faraz Moula, 30 Dec 2026): one change made in pilot mode by a pilot user (or a pilot BMS handover),
+/// so it can be taken back when pilot mode is switched off. Added = remove it; Modified / Deleted = put the old values back.</summary>
+public class PilotChange : Entity
+{
+    public string Kind { get; set; } = "";        // Added | Modified | Deleted
+    public string TypeName { get; set; } = "";    // the entity's full .NET type name
+    public Guid EntityId { get; set; }
+    public string? Json { get; set; }             // the values before the change (Modified / Deleted)
+}

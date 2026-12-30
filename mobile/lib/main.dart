@@ -13,6 +13,7 @@ import 'ui/home_page.dart';
 import 'ui/main_shell.dart';
 import 'ui/login_page.dart';
 import 'ui/theme.dart';
+import 'ui/pilot_banner.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -47,7 +48,7 @@ class FuelTrackApp extends StatelessWidget {
           // v0.17.34 (asked 28 Dec 2026): a very large phone text size no longer breaks the layouts (kept between 0.9x and 1.12x)
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(textScaler: MediaQuery.of(context).textScaler.clamp(minScaleFactor: 0.9, maxScaleFactor: 1.12)),
-            child: BrandWatermark(child: child ?? const SizedBox())),
+            child: PilotBanner(child: BrandWatermark(child: child ?? const SizedBox()))),
           home: Api.loggedIn ? const MainShell() : const LoginPage(),
         ),
       );
