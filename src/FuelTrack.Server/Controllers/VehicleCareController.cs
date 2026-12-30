@@ -381,6 +381,7 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
     [RequestSizeLimit(150_000_000)]
     public async Task<IActionResult> Bills([FromForm(Name = "files")] List<IFormFile> uploads, CancellationToken ct)
     {
+        if (Request.Query["async"] == "1") { var mem = await MemFiles(uploads, ct); return StartJob(c => c.Bills(mem, CancellationToken.None)); }   // v0.17.56
         var me = await MeAsync(ct);
         if (!IsOffice(me)) return Forbid();
         if (uploads.Count == 0) return BadRequest(new { message = "Choose one or more files." });

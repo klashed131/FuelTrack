@@ -329,7 +329,7 @@ async function aiFileIt(i, btn) {
       fd.append('kind', f.kind === 'registration' ? 'Registration' : 'Insurance'); f.blobs.forEach((b) => fd.append('files', b));
       const r = await api(`/api/care/vehicles/${vid}/papers`, { method: 'POST', form: fd });
       f.done = `${tr('Filed to the vehicle papers')}${r.filled?.length ? ' · ' + tr('filled') + ': ' + r.filled.map((x) => tr(x)).join(', ') : ''}`;
-    } else if (f.kind === 'bill') { f.blobs.forEach((b) => fd.append('files', b)); const r = await api('/api/care/bills', { method: 'POST', form: fd }); f.done = r.map((x) => `${x.plate || tr('vehicle not found')} · ${x.kind || ''} · ${x.costAed ?? ''} AED`).join('; '); }
+    } else if (f.kind === 'bill') { f.blobs.forEach((b) => fd.append('files', b)); const r = await careJob('/api/care/bills', fd); f.done = r.map((x) => `${x.plate || tr('vehicle not found')} · ${x.kind || ''} · ${x.costAed ?? ''} AED`).join('; '); }
     else if (f.kind === 'fine') { f.blobs.forEach((b) => fd.append('files', b)); const r = await api('/api/fleet/fines/read', { method: 'POST', form: fd }); f.done = `${r.added} ${tr('fines read')}`; }
     else if (f.kind === 'enoc') { fd.append('file', f.blobs[0]); const r = await api('/api/fleet/vip-statement', { method: 'POST', form: fd }); f.done = r.message || `${r.added} ${tr('fills added')}`; }
     drawAi();

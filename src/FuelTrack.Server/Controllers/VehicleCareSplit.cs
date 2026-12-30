@@ -18,11 +18,69 @@ namespace FuelTrack.Server.Controllers;
 
 public partial class VehicleCareController
 {
+    // ---------------------------------------------------------------- v0.17.56: long uploads run in the background
+    // Cloudflare stops waiting for an answer after 100 seconds (error 524). The portal now sends ?async=1: the files are taken,
+    // the work runs in the background with the same user, and the portal asks every few seconds until the answer is ready.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (DateTime Utc, bool Done, int Status, object? Value)> Jobs = new();
+
+    static async Task<List<IFormFile>> MemFiles(List<IFormFile> list, CancellationToken ct)
+    {
+        var outp = new List<IFormFile>();
+        foreach (var f in list)
+        {
+            var ms = new MemoryStream();
+            await f.CopyToAsync(ms, ct);
+            ms.Position = 0;
+            outp.Add(new FormFile(ms, 0, ms.Length, f.Name, f.FileName) { Headers = new HeaderDictionary(), ContentType = f.ContentType ?? "" });
+        }
+        return outp;
+    }
+
+    IActionResult StartJob(Func<VehicleCareController, Task<IActionResult>> work)
+    {
+        var scopes = HttpContext.RequestServices.GetRequiredService<IServiceScopeFactory>();
+        var user = User;
+        var id = Guid.NewGuid();
+        foreach (var old in Jobs.Where(j => j.Value.Utc < DateTime.UtcNow.AddHours(-3)).Select(j => j.Key).ToList()) Jobs.TryRemove(old, out _);
+        Jobs[id] = (DateTime.UtcNow, false, 0, null);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = scopes.CreateScope();
+                var c = ActivatorUtilities.CreateInstance<VehicleCareController>(scope.ServiceProvider);
+                c.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = user, RequestServices = scope.ServiceProvider } };
+                var r = await work(c);
+                var (st, val) = r switch
+                {
+                    ObjectResult o => (o.StatusCode ?? 200, o.Value),
+                    StatusCodeResult sc => (sc.StatusCode, (object?)null),
+                    ForbidResult => (403, new { message = "Not allowed." }),
+                    _ => (200, (object?)null),
+                };
+                Jobs[id] = (DateTime.UtcNow, true, st, val);
+            }
+            catch (Exception ex) { Jobs[id] = (DateTime.UtcNow, true, 500, new { message = "Tarahum AI could not finish: " + ex.Message }); }
+        });
+        return Ok(new { jobId = id });
+    }
+
+    /// <summary>The answer of a background upload: { done:false } while it runs, then { done:true, status, result }.</summary>
+    [HttpGet("bills/jobs/{id:guid}")]
+    public IActionResult Job(Guid id)
+    {
+        if (!Jobs.TryGetValue(id, out var j)) return NotFound(new { message = "This upload is no longer known (the server was restarted). Upload it again." });
+        if (!j.Done) return Ok(new { done = false });
+        return Ok(new { done = true, status = j.Status, result = j.Value });
+    }
+
     /// <summary>Reads the pages (pictures, in order) of one scan with many bills.</summary>
     [HttpPost("bills/split/read")]
     [RequestSizeLimit(150_000_000)]
     public async Task<IActionResult> SplitRead([FromForm(Name = "pages")] List<IFormFile> pages, CancellationToken ct)
     {
+        // v0.17.56: many pages take Tarahum AI longer than the internet link waits (100 s, error 524): read in the background
+        if (Request.Query["async"] == "1") { var mem = await MemFiles(pages, ct); return StartJob(c => c.SplitRead(mem, CancellationToken.None)); }
         var me = await MeAsync(ct);
         if (!IsOffice(me)) return Forbid();
         if (pages.Count == 0 || pages.Count > 60) return BadRequest(new { message = "Send 1 to 60 pages." });

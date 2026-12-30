@@ -131,7 +131,7 @@ async function careBills(box, vehicles) {
     out.innerHTML = `<div class="notice"><span class="spin"></span> ${tr('Tarahum AI is reading')} ${list.length} ${tr('file(s)…')}</div>`;
     const fd = new FormData(); [...list].forEach((f) => fd.append('files', f));
     try {
-      const res = await api('/api/care/bills', { method: 'POST', form: fd });
+      const res = await careJob('/api/care/bills', fd, out);   // v0.17.56: in the background (no error 524)
       out.innerHTML = `<ul class="pf-sum">${res.map((x) => `<li>${esc(x.file)}: ${x.ok ? (x.plate ? `<span class="chip ok">${esc(x.plate)}</span> ${esc(x.kind)} · ${esc(x.title || '')} · ${aedN(x.costAed)}` : `<span class="chip warn">${tr('vehicle not found')}</span> ${x.plateOnDocument ? esc(x.plateOnDocument) : ''}`) : `<span class="chip ${x.duplicate ? 'info' : 'bad'}">${esc(x.message)}</span>`}</li>`).join('')}</ul>`;
     } catch (e) { out.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
     loadWait();

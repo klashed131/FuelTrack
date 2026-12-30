@@ -1599,6 +1599,7 @@ const AR = {
   'Leave a box empty to clear it. Saved without checks – you decide.': 'اترك الخانة فارغة لمسحها. يُحفظ دون تحقق – القرار لك.',
   'Delete record': 'حذف السجل',
   'The record is deleted. A copy is kept on the server and the delete is in the audit log.': 'سيُحذف السجل. تُحفظ نسخة على الخادم ويُسجَّل الحذف في سجل التدقيق.',
+  'Tarahum AI is taking too long. Try again, or upload fewer pages at a time.': 'ذكاء تراحم يستغرق وقتاً طويلاً. حاول مرة أخرى أو ارفع صفحات أقل في كل مرة.',
   'Stops from the GPS tracker': 'التوقفات من جهاز التتبع', 'At donor': 'عند المتبرع', 'Tarahum yard': 'ساحة تراحم', 'Fuel station': 'محطة وقود', 'Not at a donor': 'ليس عند متبرع',
   'Stop not at a donor': 'توقف ليس عند متبرع', 'Engine on': 'المحرك يعمل', 'Parked': 'متوقفة', 'Silent': 'لا إشارة', 'last signal': 'آخر إشارة', 'days ago': 'أيام مضت',
   'Empty a box to switch that part off.': 'أفرغ أي خانة لإيقاف ذلك الجزء.', 'engine on': 'المحرك يعمل',

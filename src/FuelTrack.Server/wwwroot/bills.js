@@ -43,7 +43,7 @@ async function billSplitFlow(file, out, vehicles, done, defaultVehicleId = null)
   }
   out.innerHTML = `<div class="notice"><span class="spin"></span> ${tr('Tarahum AI is reading')} ${pages.length} ${tr('pages, finding each bill, its vehicle, date and cost… (about a minute)')}</div>`;
   const fd = new FormData(); pages.forEach((p, i) => fd.append('pages', p.blob, `p${i + 1}.jpg`));
-  const r = await api('/api/care/bills/split/read', { method: 'POST', form: fd });
+  const r = await careJob('/api/care/bills/split/read', fd, out);   // v0.17.56: in the background (no error 524 on long scans)
   const docs = r.docs.map((d) => ({ ...d, skip: false,
     vehicles: d.vehicles.length ? d.vehicles.map((v) => ({ vehicleId: v.vehicleId || '', asked: v.asked, share: Math.round(10000 / d.vehicles.length) / 100 })) : [{ vehicleId: defaultVehicleId || '', asked: null, share: 100 }],   // no plate: the vehicle whose page it was uploaded on
     parts: d.byKind.length ? d.byKind.map((p) => ({ kind: p.kind, amountAed: p.amountAed })) : [{ kind: d.kind, amountAed: d.totalAed || 0 }] }));
@@ -208,4 +208,26 @@ function deleteVehicle(id, plate, done) {
       const r = await api(`/api/care/vehicles/${id}/delete`, { method: 'POST', body: { confirm: readForm(m).confirm } });
       close(); toast(r.deleted ? tr('Deleted') : r.message, r.deleted ? 'ok' : 'info'); done ? done() : route();
     } }]);
+}
+
+
+/** v0.17.56: sends an upload that Tarahum AI reads in the background, then asks every 3 seconds until the answer is ready.
+ *  (Cloudflare stops waiting after 100 seconds - error 524 - so long reads no longer keep the request open.) */
+async function careJob(url, fd, note) {
+  const { jobId } = await api(url + (url.includes('?') ? '&' : '?') + 'async=1', { method: 'POST', form: fd });
+  const t0 = Date.now();
+  for (;;) {
+    await new Promise((res) => setTimeout(res, 3000));
+    let j;
+    try { j = await api(`/api/care/bills/jobs/${jobId}`); } catch (e) { if (/no longer known/.test(e.message)) throw e; continue; }   // a short network hiccup: ask again
+    if (j.done) {
+      if (j.status >= 400) throw new Error((j.result && j.result.message) || `${tr('Something went wrong')} (${j.status})`);
+      return j.result;
+    }
+    const sec = Math.round((Date.now() - t0) / 1000);
+    const live = note && note.querySelector && note.querySelector('[data-job-sec]');
+    if (live) live.textContent = ` · ${sec} s`;
+    else if (note && note.querySelector && note.querySelector('.notice')) note.querySelector('.notice').insertAdjacentHTML('beforeend', `<span class="muted" data-job-sec> · ${sec} s</span>`);
+    if (Date.now() - t0 > 20 * 60000) throw new Error(tr('Tarahum AI is taking too long. Try again, or upload fewer pages at a time.'));
+  }
 }
