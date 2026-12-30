@@ -101,7 +101,15 @@
   async function startAudio() {
     if (!micStream) {
       try { micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
-      catch (e) { setState('', T('Allow the microphone for Tarahum AI, then tap to try again.', 'اسمح لتراحم AI باستخدام الميكروفون ثم اضغط للمحاولة مجدداً.')); $('#lvStart').hidden = false; return false; }
+      catch (e) {
+        // v0.17.58: say exactly why the microphone could not be used
+        const n = (e && e.name) || '';
+        const msg = !window.isSecureContext ? T('The microphone works only on https://tarahumdrive.com – open the portal from that address.', 'الميكروفون يعمل فقط على https://tarahumdrive.com – افتح البوابة من هذا العنوان.')
+          : n === 'NotFoundError' || n === 'OverconstrainedError' ? T('No microphone found on this computer. Connect a headset or microphone, then tap to try again.', 'لا يوجد ميكروفون في هذا الجهاز. وصّل سماعة أو ميكروفون ثم اضغط للمحاولة مجدداً.')
+          : n === 'NotReadableError' || n === 'AbortError' ? T('Another program (Teams, Zoom…) is using the microphone. Close it, then tap to try again.', 'برنامج آخر (Teams أو Zoom…) يستخدم الميكروفون. أغلقه ثم اضغط للمحاولة مجدداً.')
+          : T('The browser blocked the microphone. Click the lock icon next to the address, set Microphone to Allow, reload, then tap to try again.', 'المتصفح منع الميكروفون. اضغط رمز القفل بجانب العنوان واختر السماح للميكروفون ثم أعد التحميل واضغط للمحاولة.');
+        setState('', msg); $('#lvStart').hidden = false; return false;
+      }
     }
     ctx = ctx || new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     if (ctx.state === 'suspended') { try { await ctx.resume(); } catch { } }
