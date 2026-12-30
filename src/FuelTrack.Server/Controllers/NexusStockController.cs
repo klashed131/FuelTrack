@@ -195,33 +195,55 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         var types = stock.GroupBy(i => i.Category).OrderByDescending(g => g.Count()).Select(g => g.Key).ToList();
         var seen = await ai.SeeItemsAsync(photos, mode, r.DotX, r.DotY, types, ct);
         if (seen is null) return StatusCode(503, new { message = AiService.LastGeminiError ?? "Tarahum AI could not look at the photo right now." });
+        var seeSec = Math.Round(sw.Elapsed.TotalSeconds, 1);
         var jobs = await JobsAsync(stock.Select(i => i.JobId), ct);
-        var taken = new HashSet<Guid>();
-        var results = new List<object>();
-        foreach (var it in seen)
+        // v0.17.68 speed: every item is checked AT THE SAME TIME (not one after another), each against its 40 most likely
+        // stock pieces in two parallel AI calls of 20. Photos of stock pieces are prepared once and shared.
+        var pics = new System.Collections.Concurrent.ConcurrentDictionary<Guid, Task<byte[]?>>();
+        Task<byte[]?> PicOf(FleetItem i) => pics.GetOrAdd(i.Id, _ => Pic512(i));
+        var gate = new SemaphoreSlim(6);
+        async Task<(List<FleetItem> Cands, byte[] Crop, HashSet<Guid>? Same, int Checked)> CheckAsync(AiService.SeenItem it)
         {
             var typeSet = it.StockTypes.Select(t => t.Trim().ToLowerInvariant()).ToHashSet();
             var w = Words(it.Description);
-            var cands = stock.Where(i => !taken.Contains(i.Id) && (typeSet.Contains(i.Category.Trim().ToLowerInvariant()) || SameKind(i.Category, it.Category)))
-                .OrderByDescending(i => Words(i.Description).Intersect(w).Count()).ThenByDescending(i => i.ReceivedUtc).Take(60).ToList();
+            var cands = stock.Where(i => typeSet.Contains(i.Category.Trim().ToLowerInvariant()) || SameKind(i.Category, it.Category))
+                .OrderByDescending(i => Words(i.Description).Intersect(w).Count()).ThenByDescending(i => i.ReceivedUtc).ToList();
             var crop = await CropAsync(photos[0], it.Box);
             var what = $"{it.Category}{(string.IsNullOrWhiteSpace(it.Description) ? "" : " - " + it.Description)}";
-            var found = new List<(FleetItem Item, int Take)>(); var need = it.Count; var checkedN = 0; var failed = false;
-            for (var b = 0; b < cands.Count && need > 0; b += 10)
+            var look = cands.Take(40).ToList();
+            var same = new HashSet<Guid>(); var failed = false;
+            var calls = Enumerable.Range(0, (look.Count + 19) / 20).Select(async k =>
             {
+                var part = look.Skip(k * 20).Take(20).ToList();
                 var batch = new List<(FleetItem Item, byte[] Pic)>();
-                foreach (var c in cands.Skip(b).Take(10)) if (await Pic512(c) is byte[] pic) batch.Add((c, pic));
-                checkedN += cands.Skip(b).Take(10).Count();
-                if (batch.Count == 0) continue;
-                var same = await ai.SamePieceAsync(crop, what, batch.Select(x => (x.Pic, $"{x.Item.Category}: {x.Item.Description}")).ToList(), ct);
-                if (same is null) { failed = true; break; }
-                foreach (var ix in same.OrderBy(x => x))
+                foreach (var c in part) if (await PicOf(c) is byte[] pic) batch.Add((c, pic));
+                if (batch.Count == 0) return;
+                await gate.WaitAsync(ct);
+                try
+                {
+                    var r = await ai.SamePieceAsync(crop, what, batch.Select(x => (x.Pic, $"{x.Item.Category}: {x.Item.Description}")).ToList(), ct);
+                    if (r is null) { failed = true; return; }
+                    lock (same) foreach (var ix in r) same.Add(batch[ix].Item.Id);
+                }
+                finally { gate.Release(); }
+            }).ToList();
+            await Task.WhenAll(calls);
+            return (cands, crop, failed && same.Count == 0 ? null : same, look.Count);
+        }
+        var checks = await Task.WhenAll(seen.Select(CheckAsync));
+        var taken = new HashSet<Guid>();
+        var results = new List<object>();
+        for (var n = 0; n < seen.Count; n++)
+        {
+            var it = seen[n]; var (cands, crop, sameIds, checkedN) = checks[n];
+            var failed = sameIds is null;
+            var found = new List<(FleetItem Item, int Take)>(); var need = it.Count;
+            if (sameIds is not null)
+                foreach (var p in cands.Where(c => sameIds.Contains(c.Id) && !taken.Contains(c.Id)))
                 {
                     if (need <= 0) break;
-                    var p = batch[ix].Item; var n = Math.Min(need, Avail(p));
-                    found.Add((p, n)); need -= n; taken.Add(p.Id);
+                    var k = Math.Min(need, Avail(p)); found.Add((p, k)); need -= k; taken.Add(p.Id);
                 }
-            }
             var cond = FuelTrack.Core.Calc.FleetCalc.SuggestCondition(it.Score);
             var rows = new List<object>();
             foreach (var f in found)
@@ -244,7 +266,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
                 thumb = "data:image/jpeg;base64," + Convert.ToBase64String(crop.Length < 1_500_000 ? crop : photos[0]),
             });
         }
-        return Ok(new { items = results, stockLines = stock.Count, seconds = Math.Round(sw.Elapsed.TotalSeconds, 1) });
+        return Ok(new { items = results, stockLines = stock.Count, seconds = Math.Round(sw.Elapsed.TotalSeconds, 1), seeSeconds = seeSec });
     }
 
     public record ReserveIn(string Ref, List<Guid>? Ids, bool Release = false, int Minutes = 45);

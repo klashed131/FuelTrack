@@ -304,7 +304,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     // ================================================================== v0.13.13: live item camera
     private bool liteFirst;
     private bool quick;
-    private bool geminiFirst;   // v0.17.16: the chat's quick answers go to Gemini Flash first even when a Claude key is set
+    // v0.17.68: per call (AsyncLocal) so parallel stock checks cannot switch each other back to the slow path
+    private static readonly AsyncLocal<bool> geminiFirstFlag = new();
+    private bool geminiFirst { get => geminiFirstFlag.Value; set => geminiFirstFlag.Value = value; }   // v0.17.16: the chat's quick answers go to Gemini Flash first even when a Claude key is set
     private bool camera;   // v0.13.21: a live camera reading - spread over every free model that can see photos
     private static int cameraTurn;
     private static List<string>? cameraModels;
