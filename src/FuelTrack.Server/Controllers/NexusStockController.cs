@@ -139,21 +139,26 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
     }
 
     public record Pick(Guid Id, int Count);
-    public record OutIn(int SubmissionId, string? HouseholdNo, string? HouseholdName, string? Category, List<Pick> Picks);
+    /// <summary>v0.17.65 (agreed 30 Dec 2026): an item handed out that was never checked in (the bed frame, clothes, food...):
+    /// it is recorded as received AND given out at once, from the handover photo, and flagged for the warehouse.</summary>
+    public record NewItem(Guid Ref, string Category, string? Description, int Count, string? Photo);
+    public record OutIn(int SubmissionId, string? HouseholdNo, string? HouseholdName, string? Category, List<Pick>? Picks, List<NewItem>? NewItems = null);
+    public const string FoundAtHandover = "Found at handover – not checked in at receiving";
 
     /// <summary>BMS saved a distribution: its pieces leave the stock (part of a count becomes its own item).</summary>
     [HttpPost("out")]
     public async Task<IActionResult> Out([FromBody] OutIn r, CancellationToken ct)
     {
         if (!await KeyOk(ct)) return NoKey();
-        if (r.SubmissionId <= 0 || r.Picks is null || r.Picks.Count == 0) return BadRequest(new { message = "Nothing to give out." });
+        var picksIn = r.Picks ?? new(); var newIn = r.NewItems ?? new();
+        if (r.SubmissionId <= 0 || picksIn.Count + newIn.Count == 0) return BadRequest(new { message = "Nothing to give out." });
         if (await db.FleetItems.AnyAsync(i => i.BmsSubmissionId == r.SubmissionId, ct)) return Ok(new { ok = true, already = true });
-        var ids = r.Picks.Select(p => p.Id).ToList();
+        var ids = picksIn.Select(p => p.Id).ToList();
         var items = await db.FleetItems.Where(i => ids.Contains(i.Id)).ToDictionaryAsync(i => i.Id, ct);
         var problems = new List<string>();
         var to = $"BMS household {r.HouseholdNo} – {r.HouseholdName}".Trim();
         var now = DateTime.UtcNow;
-        foreach (var p in r.Picks)
+        foreach (var p in picksIn)
         {
             if (!items.TryGetValue(p.Id, out var i)) { problems.Add($"{p.Id}: not found"); continue; }
             if (i.StockStatus != "InStock") { problems.Add($"{i.Category}: already {i.StockStatus?.ToLowerInvariant() ?? "not in stock"} ({i.StockOutTo})"); continue; }
@@ -174,7 +179,32 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
             given.StockOutNote = $"Tarahum BMS distribution #{r.SubmissionId}{(string.IsNullOrWhiteSpace(r.Category) ? "" : " (" + r.Category + ")")}";
             given.BmsSubmissionId = r.SubmissionId; given.BmsHouseholdNo = r.HouseholdNo; given.BmsHouseholdName = r.HouseholdName; given.UpdatedUtc = now;
         }
-        audit.Log(null, "BmsStockOut", nameof(FleetItem), null, $"BMS distribution #{r.SubmissionId} to household {r.HouseholdNo}: {r.Picks.Count} piece(s){(problems.Count > 0 ? " - " + string.Join("; ", problems) : "")}");
+        if (newIn.Count > 0)
+        {
+            var job = new FleetJob { Date = DateOnly.FromDateTime(now.AddHours(4)), DonorName = "Found at handover (BMS #" + r.SubmissionId + ")", Status = FleetJobStatus.StockIn,
+                Notes = FoundAtHandover, Items = string.Join(", ", newIn.Select(x => $"{x.Count} × {x.Category}")) };
+            db.FleetJobs.Add(job);
+            foreach (var x in newIn)
+            {
+                string? rel = null;
+                if (!string.IsNullOrWhiteSpace(x.Photo))
+                    try { using var ms = new MemoryStream(B64(x.Photo)); if (ms.Length > 1000) rel = (await files.SaveAsync("fleet", Guid.NewGuid(), ms)).path; } catch { }
+                var n = Math.Clamp(x.Count, 1, 100000);
+                db.FleetItems.Add(new FleetItem
+                {
+                    JobId = job.Id, PhotoPath = rel, PhotoId = Guid.NewGuid(), Category = (x.Category ?? "Item").Trim(), Description = x.Description?.Trim(), Count = n, Condition = ItemCondition.Good,
+                    Confirmed = true, ReceiveStatus = "Received", ReceivedCount = n, ReceivedUtc = now, ReceiveNote = FoundAtHandover,
+                    StockStatus = "Distributed", StockOutUtc = now, StockOutTo = to.Length > 400 ? to[..400] : to,
+                    StockOutNote = $"Tarahum BMS distribution #{r.SubmissionId}{(string.IsNullOrWhiteSpace(r.Category) ? "" : " (" + r.Category + ")")}",
+                    BmsSubmissionId = r.SubmissionId, BmsHouseholdNo = r.HouseholdNo, BmsHouseholdName = r.HouseholdName,
+                });
+            }
+            // the warehouse is told: these were never checked in when they arrived
+            var rules = await new SettingsService(db).GetAsync();
+            foreach (var who in new[] { rules.WarehouseReceiverId, rules.WarehouseBackupId }.OfType<Guid>().Distinct())
+                audit.Notify(who, null, $"Not checked in: {newIn.Count} item(s) handed out by BMS", $"BMS distribution #{r.SubmissionId} gave out {string.Join(", ", newIn.Select(x => $"{x.Count} × {x.Category}"))} that were never received in the warehouse. Check how they arrived.", "#/fleet?t=warehouse&v=out");
+        }
+        audit.Log(null, "BmsStockOut", nameof(FleetItem), null, $"BMS distribution #{r.SubmissionId} to household {r.HouseholdNo}: {picksIn.Count} piece(s), {newIn.Count} not checked in before{(problems.Count > 0 ? " - " + string.Join("; ", problems) : "")}");
         await db.SaveChangesAsync(ct);
         PerfCache.Clear();
         return Ok(new { ok = true, problems });

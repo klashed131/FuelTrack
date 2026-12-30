@@ -767,6 +767,8 @@ const AR = {
   'Receiving': 'الاستلام',
   'Stock': 'المخزون',
   'Given out': 'تم صرفه',
+  'Not checked in at receiving': 'لم يُسجَّل عند الاستلام',
+  'found at handover': 'وُجد عند التسليم',
   'Stock in': 'إدخال مخزون',
   'Received vs donated': 'المستلم مقابل الموزع',
   'Add stock from another source': 'إضافة مخزون من مصدر آخر',

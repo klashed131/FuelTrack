@@ -29,7 +29,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
         i.Id, i.JobId, i.PhotoId, i.CropBox, hasPhoto = i.PhotoPath != null, i.Category, i.CategoryAr, i.Description, i.DescriptionAr, i.Count,
         condition = i.Condition.ToString(), valueLowAed = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed),
         i.ReceiveStatus, i.ReceivedCount, i.ReceivedUtc, i.ReceiveNote, i.StockStatus, i.StockLocation, i.StockOutUtc, i.StockOutTo, i.StockOutNote,
-        donor = j.DonorName, donorPhone = j.DonorPhone, stockIn = j.Status == FleetJobStatus.StockIn, i.BmsSubmissionId, i.BmsHouseholdNo, i.BmsHouseholdName, date = j.Date.ToString("yyyy-MM-dd"), driver, i.IsElectrical, i.WorkingStatus,
+        donor = j.DonorName, donorPhone = j.DonorPhone, stockIn = j.Status == FleetJobStatus.StockIn, foundAtHandover = i.ReceiveNote == NexusStockController.FoundAtHandover, i.BmsSubmissionId, i.BmsHouseholdNo, i.BmsHouseholdName, date = j.Date.ToString("yyyy-MM-dd"), driver, i.IsElectrical, i.WorkingStatus,
     };
 
     /// <summary>Collected items of one date (by working day and donor), with what the warehouse has checked in.</summary>
@@ -285,6 +285,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
             from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"),
             received = received.Sum(N), donated = given.Sum(N), viaBms = given.Where(i => i.BmsSubmissionId != null).Sum(N), disposed = disposed.Sum(N), inStock = stock.Sum(N),
             families = given.Where(i => i.BmsHouseholdNo != null).Select(i => i.BmsHouseholdNo).Distinct().Count(),
+            foundAtHandover = given.Where(i => i.ReceiveNote == NexusStockController.FoundAtHandover).Sum(N),
             valueDonatedAed = given.Sum(i => FleetCalc.ReportValue(i.Condition, N(i), i.UnitValueLowAed)),
             byType, bySource, oldest,
         });
