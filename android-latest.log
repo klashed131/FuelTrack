@@ -1,7 +1,7 @@
 == Flutter
 Flutter 3.50.4 • channel stable • https://github.com/flutter/flutter.git
-Framework • revision fd84ba6db8 (10 days ago) • 2026-12-18 15:50:26 -0800
-Engine • hash 6aa67838bbe1e919781ec2a6ce134be17d726f7e (revision 9cd60c2018) (13 days ago) • 2026-12-15 23:03:13.000Z
+Framework • revision fd84ba6db8 (11 days ago) • 2026-12-18 15:50:26 -0800
+Engine • hash 6aa67838bbe1e919781ec2a6ce134be17d726f7e (revision 9cd60c2018) (14 days ago) • 2026-12-15 23:03:13.000Z
 Tools • Dart 3.14.4 • DevTools 2.61.0
 == Create Android project files
 == Configure Android
@@ -187,7 +187,7 @@ warning • The value of the local variable 'ar' isn't used. Try removing the va
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:787:75 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/ask_ai_page.dart:823:140 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/camera_page.dart:4:1 • deprecated_member_use
-   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/camera_page.dart:273:54 • deprecated_member_use
+   info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/camera_page.dart:308:54 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/car_picker.dart:2:1 • deprecated_member_use
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/car_setup_page.dart:1:1 • deprecated_member_use
    info • 'value' is deprecated and shouldn't be used. Use initialValue instead. This will set the initial value for the form field. This feature was deprecated after v3.33.0-1.0.pre. Try replacing the use of the deprecated member with the replacement • lib/ui/car_setup_page.dart:215:59 • deprecated_member_use
@@ -430,7 +430,7 @@ Preparing "Install CMake 3.22.1 v.3.22.1".
 Installing CMake 3.22.1 in /usr/local/lib/android/sdk/cmake/3.22.1
 "Install CMake 3.22.1 v.3.22.1" complete.
 "Install CMake 3.22.1 v.3.22.1" finished.
-Running Gradle task 'assembleRelease'...                          374.3s
+Running Gradle task 'assembleRelease'...                          334.2s
 ✓ Built build/app/outputs/flutter-apk/app-release.apk (84.5MB)
--rw-r--r-- 1 runner runner 84513705 Dec 29 03:51 build/FuelTrack.apk
+-rw-r--r-- 1 runner runner 84530089 Dec 30 02:48 build/FuelTrack.apk
 == BUILD OK
