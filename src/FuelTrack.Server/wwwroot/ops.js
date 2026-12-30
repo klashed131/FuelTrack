@@ -145,8 +145,9 @@ async function whStock(body, status, q) {
   } }]);
   const out = $('#whOut', body);
   if (out) out.onclick = () => modal(tr('Give out or dispose'), `<div class="form">
-      ${field(tr('What happens'), `<select name="status"><option value="Distributed">${tr('Given to a beneficiary / programme')}</option><option value="Disposed">${tr('Disposed (not usable)')}</option></select>`, 'full')}
-      ${field(tr('Given to (name, programme or BMS number)'), '<input name="to" data-type="nullable">', 'full')}
+      <p class="small muted full">${tr('Families are served through Tarahum BMS (the handover page there records them). Use this only for a programme or event, or to dispose of items.')}</p>
+      ${field(tr('What happens'), `<select name="status"><option value="Distributed">${tr('Given to a programme / event (not a family)')}</option><option value="Disposed">${tr('Disposed (not usable)')}</option></select>`, 'full')}
+      ${field(tr('Programme or event'), '<input name="to" data-type="nullable">', 'full')}
       ${field(tr('Note'), '<input name="note" data-type="nullable">', 'full')}</div>`,
     [{ label: tr('Cancel') }, { label: tr('Save'), cls: 'primary', onClick: async (m, close) => {
       const f = readForm(m);
@@ -165,6 +166,7 @@ async function whStockIn(body) {
       ${field(tr('What it is (item type)'), '<input name="category" required placeholder="TV, Sofa, Food box, Gift card…">')}
       ${field(tr('Description'), '<input name="description" placeholder="55 inch Samsung, AED 200 card…">')}
       ${field(tr('How many'), '<input name="count" type="number" min="1" value="1">')}
+      ${field(tr('Unit'), `<select name="unit">${['piece', 'kg', 'bag', 'box', 'carton', 'set', 'pair'].map((u) => `<option value="${u}">${tr(u)}</option>`).join('')}</select>`)}
       ${field(tr('Enter as separate pieces'), `<select name="pieces"><option value="1">${tr('No – one line with a count (plates, food boxes)')}</option><option value="each">${tr('Yes – each piece on its own (televisions, fridges)')}</option></select>`)}
       ${field(tr('Condition'), `<select name="condition"><option value="New">${tr('New')}</option><option value="Excellent">${tr('Excellent')}</option><option value="Good">${tr('Good')}</option></select>`)}
       ${field(tr('Place in the warehouse'), '<input name="place" data-type="nullable">')}
@@ -183,7 +185,7 @@ async function whStockIn(body) {
     const n = Number(el('count').value) || 0;
     const fd = new FormData();
     fd.append('photo', file);
-    for (const k of ['source', 'category', 'description', 'condition', 'place', 'note']) fd.append(k, el(k).value || '');
+    for (const k of ['source', 'category', 'description', 'condition', 'place', 'note', 'unit']) fd.append(k, el(k).value || '');
     fd.append('count', String(n)); fd.append('pieces', el('pieces').value === 'each' ? String(Math.min(n, 200)) : '1');
     const r = await api('/api/warehouse/stock/in', { method: 'POST', form: fd });
     toast(`${tr('Added to stock')}: ${n} × ${el('category').value}`, 'ok');
@@ -200,6 +202,10 @@ async function whFlow(body, q) {
       <label class="small muted">${tr('To')} <input type="date" id="flT" value="${r.to}"></label><button id="flGo">${tr('Show')}</button></div></div>
     <div class="tiles">${tile('Received', n0(r.received), tr('items'))}${tile('Donated', n0(r.donated), `${n0(r.viaBms)} ${tr('through BMS')}`)}${tile('Families served', n0(r.families), 'BMS')}
       ${tile('Not checked in at receiving', n0(r.foundAtHandover || 0), tr('found at handover'))}${tile('Disposed', n0(r.disposed), tr('items'))}${tile('In stock now', n0(r.inStock), tr('items'))}${tile('Value donated (low)', n0(r.valueDonatedAed), 'AED')}</div>
+    ${(() => { let m = null; try { m = r.bmsMatch ? JSON.parse(r.bmsMatch) : null; } catch { } if (!m) return ''; const bad = (m.rows || []).filter((x) => !x.ok);
+      return `<div class="card"><h3 style="margin-top:0">${tr('Tarahum BMS match check')} <span class="chip ${bad.length ? 'bad' : 'ok'}">${bad.length ? bad.length + ' ' + tr('differences') : tr('all match')}</span></h3>
+      <div class="small muted">${tr('Checked')} ${esc((m.checked || '').slice(0, 16).replace('T', ' '))} · ${n0(m.total)} ${tr('BMS distributions with stock')}</div>
+      ${bad.length ? `<div class="table-wrap"><table><thead><tr><th>BMS #</th><th>${tr('Family')}</th><th>BMS</th><th>Logistics</th><th>${tr('Problem')}</th></tr></thead><tbody>${bad.slice(0, 50).map((x) => `<tr><td>${x.id}</td><td>${esc(x.family || '')}</td><td>${n0(x.bms)}</td><td>${n0(x.logistics)}</td><td>${esc(x.problem || '')}</td></tr>`).join('')}</tbody></table></div><p class="small muted">${tr('Fix them in Tarahum BMS: Settings → Match check.')}</p>` : ''}</div>`; })()}
     <div class="card"><h3 style="margin-top:0">${tr('By item type')}</h3><div class="table-wrap"><table><thead><tr><th>${tr('Item')}</th><th>${tr('Received')}</th><th>${tr('Donated')}</th><th>${tr('Through BMS')}</th><th>${tr('Disposed')}</th><th>${tr('In stock now')}</th><th>${tr('Days in stock (average)')}</th></tr></thead>
       <tbody>${r.byType.map((x) => `<tr><td><b>${esc(x.category)}</b></td><td>${n0(x.received)}</td><td>${n0(x.donated)}</td><td>${n0(x.viaBms)}</td><td>${n0(x.disposed)}</td><td>${n0(x.inStock)}</td><td>${x.avgDays ? n0(x.avgDays) : '—'}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">${tr('Nothing in this period.')}</td></tr>`}</tbody></table></div></div>
     <div class="card"><h3 style="margin-top:0">${tr('By donor / source')}</h3><div class="table-wrap"><table><thead><tr><th>${tr('Donor / source')}</th><th>${tr('Received')}</th><th>${tr('Donated')}</th></tr></thead>

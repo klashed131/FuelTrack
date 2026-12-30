@@ -1486,6 +1486,80 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         finally { geminiFirst = false; }
     }
 
+    // v0.17.67 (agreed 30 Dec 2026): the new handover page - one item under the dot, every item in the photo, or clothes on a table
+    public record SeenItem(int Index, string Category, string? Description, string? Brand, string? Size, int Count, int? Score, decimal? LowAed, decimal? HighAed,
+        bool Electrical, string? Set, List<string> StockTypes, int[]? Box);
+    public async Task<List<SeenItem>?> SeeItemsAsync(IReadOnlyList<byte[]> photos, string mode, double? dotX, double? dotY, IReadOnlyCollection<string> stockTypes, CancellationToken ct = default)
+    {
+        geminiFirst = true;
+        try
+        {
+            var schema = Schema("""
+                {"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object",
+                  "required":["category","description","brand","size","count","score","lowAed","highAed","electrical","set","stockTypes","box"],
+                  "properties":{"category":{"type":"string"},"description":{"type":"string"},"brand":{"type":["string","null"]},"size":{"type":["string","null"]},
+                    "count":{"type":"integer"},"score":{"type":"integer"},"lowAed":{"type":["number","null"]},"highAed":{"type":["number","null"]},
+                    "electrical":{"type":"boolean"},"set":{"type":["string","null"]},"stockTypes":{"type":"array","items":{"type":"string"}},
+                    "box":{"type":"array","items":{"type":"integer"}}}}}}}
+                """);
+            var what = mode switch
+            {
+                "dot" => $"ONLY the single item at the point x={dotX ?? 0.5:0.00}, y={dotY ?? 0.5:0.00} of the FIRST photo (0..1 from the top-left). Ignore everything else, even items touching it. Return exactly one item.",
+                "clothes" => "every piece of clothing, shoes or bag laid out on the table (several photos may show the same pieces: count each piece ONCE). Group identical pieces (same type, colour and size) with a count.",
+                _ => "EVERY separate item being handed over, counted (5 plates = one line with count 5). Ignore walls, floors, people and the room.",
+            };
+            var json = await AskAsync($"""
+                These {photos.Count} photo(s) were taken at a charity's handover desk: donated items a family is receiving now. List {what}
+                For each item:
+                - category: short English name (Sofa, Bed frame, Mattress, Nightstand, Dresser, Table lamp, T-shirt, Rice bag...). description: type, colour, material, size in a few words.
+                - brand: from a visible logo or label, else null. size: printed or clear size (120x200, 55 inch, M, 6 years), else null. count: how many.
+                - score: condition 0-100 (100 = new). lowAed / highAed: the typical UAE second-hand price range for ONE such item in this condition (dubizzle-style), in AED.
+                - electrical: needs power or batteries. set: when items clearly belong together as one set (a bedroom set: bed frame + mattress + nightstands + dresser of the same
+                  style; a sofa set; a dining set), the same short set name for all of them (e.g. "Bedroom set - single, grey"); else null.
+                - stockTypes: which of these names from the charity's stock this item could be filed under (any that fit, else empty): {string.Join(", ", stockTypes.Take(200))}.
+                - box: where it is in the FIRST photo where it appears, [ymin,xmin,ymax,xmax] 0-1000.
+                Return only the JSON.
+                """, schema, false, ct, photos.Select(b => (b, "image/jpeg")).ToArray(), true, photos.Select(b => Image(b, "image/jpeg")).ToArray());
+            if (json is not JsonElement j || !j.TryGetProperty("items", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+            var list = new List<SeenItem>(); var k = 0;
+            foreach (var x in arr.EnumerateArray())
+            {
+                decimal? D(string n) => x.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDecimal() : null;
+                int? I(string n) => x.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
+                var types = x.TryGetProperty("stockTypes", out var st) && st.ValueKind == JsonValueKind.Array ? st.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList() : new List<string>();
+                int[]? box = x.TryGetProperty("box", out var bx) && bx.ValueKind == JsonValueKind.Array && bx.GetArrayLength() == 4 ? bx.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.Number ? Math.Clamp(e.GetInt32(), 0, 1000) : 0).ToArray() : null;
+                list.Add(new SeenItem(k++, Str(x, "category") ?? "Item", Str(x, "description"), Str(x, "brand"), Str(x, "size"), Math.Clamp(I("count") ?? 1, 1, 9999), I("score"),
+                    D("lowAed"), D("highAed"), x.TryGetProperty("electrical", out var el) && el.ValueKind == JsonValueKind.True, Str(x, "set"), types, box));
+                if (mode == "dot") break;
+            }
+            return list;
+        }
+        finally { geminiFirst = false; }
+    }
+
+    /// <summary>v0.17.67: is any of these numbered stock photos the SAME physical piece as the item in the handover photo? Only an exact match counts.</summary>
+    public async Task<HashSet<int>?> SamePieceAsync(byte[] item, string what, IReadOnlyList<(byte[] Photo, string Text)> candidates, CancellationToken ct = default)
+    {
+        if (candidates.Count == 0) return new();
+        geminiFirst = true;
+        try
+        {
+            var schema = Schema("""{"type":"object","required":["same"],"properties":{"same":{"type":"array","items":{"type":"integer"}}}}""");
+            var list = string.Join("\n", candidates.Select((c, i) => $"{i}: {c.Text}"));
+            var json = await AskAsync($"""
+                The FIRST photo shows a donated item being handed to a family now: {what}.
+                The next {candidates.Count} photos are numbered 0 to {candidates.Count - 1}; each was taken when one piece was collected from a donor:
+                {list}
+                same: the numbers of the photos that show THE SAME PHYSICAL PIECE (same model and shape, same colour and pattern, same details, marks or damage),
+                not just the same kind of item. Be strict: when you are not sure it is the very same piece, leave it out. Return only the JSON.
+                """, schema, false, ct, new[] { (item, "image/jpeg") }.Concat(candidates.Select(c => (c.Photo, "image/jpeg"))).ToArray(), true,
+                new[] { item }.Concat(candidates.Select(c => c.Photo)).Select(b => Image(b, "image/jpeg")).ToArray());
+            if (json is not JsonElement j || !j.TryGetProperty("same", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+            return arr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).Where(i => i >= 0 && i < candidates.Count).ToHashSet();
+        }
+        finally { geminiFirst = false; }
+    }
+
     /// <summary>Which of the numbered stock photos (taken when each piece was collected) show the same piece as the handover photos.</summary>
     public async Task<HashSet<int>?> MatchPiecesAsync(IReadOnlyList<byte[]> handover, IReadOnlyList<(byte[] Photo, string Text)> candidates, CancellationToken ct = default)
     {

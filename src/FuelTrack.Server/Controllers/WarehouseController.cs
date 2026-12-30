@@ -215,7 +215,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
     [HttpPost("stock/in")]
     [RequestSizeLimit(20_000_000)]
     public async Task<IActionResult> StockIn([FromForm] string source, [FromForm] string category, [FromForm] string? description, [FromForm] int count,
-        [FromForm] string? condition, [FromForm] string? place, [FromForm] string? note, [FromForm] int? pieces, IFormFile? photo, CancellationToken ct)
+        [FromForm] string? condition, [FromForm] string? place, [FromForm] string? note, [FromForm] int? pieces, IFormFile? photo, [FromForm] string? unit, CancellationToken ct)
     {
         if (!await OfficeAsync(ct)) return Forbid();
         if (string.IsNullOrWhiteSpace(source)) return BadRequest(new { message = "Say where the stock came from (supplier, donor or programme)." });
@@ -238,7 +238,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
             {
                 JobId = job.Id, PhotoPath = rel, PhotoId = photoId, Category = category.Trim(), Description = description?.Trim(), Count = cnt, Condition = cond,
                 Confirmed = true, ByEmployeeId = me, ReceiveStatus = "Received", ReceivedCount = cnt, ReceivedUtc = now, ReceivedById = me,
-                StockStatus = "InStock", StockLocation = place?.Trim(), ReceiveNote = "Stock in: " + source.Trim(),
+                StockStatus = "InStock", StockLocation = place?.Trim(), ReceiveNote = "Stock in: " + source.Trim(), Unit = string.IsNullOrWhiteSpace(unit) || unit == "piece" ? null : unit.Trim(),
             });
         }
         audit.Log(me, "WarehouseStockIn", nameof(FleetItem), null, $"{count} × {category.Trim()} from {source.Trim()}");
@@ -293,6 +293,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
             foundAtHandover = given.Where(i => i.ReceiveNote == NexusStockController.FoundAtHandover).Sum(N),
             valueDonatedAed = given.Sum(i => FleetCalc.ReportValue(i.Condition, N(i), i.UnitValueLowAed)),
             byType, bySource, oldest,
+            bmsMatch = (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == "Nexus.MatchReport", ct))?.Value,
         });
     }
 }

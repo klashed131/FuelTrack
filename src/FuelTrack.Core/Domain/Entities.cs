@@ -750,6 +750,11 @@ public class FleetItem : Entity
     public string? BmsHouseholdName { get; set; }
     /// <summary>When part of a piece's count was given out, the given part became its own item; this is the item it came from.</summary>
     public Guid? SplitFromId { get; set; }
+    /// <summary>v0.17.67: reserved for a BMS handover being prepared (ticked on a tablet) until this time, so no other tablet takes it.</summary>
+    public DateTime? ReservedUntil { get; set; }
+    public string? ReservedFor { get; set; }
+    /// <summary>v0.17.67: unit of the count for stock in (piece, kg, bag, box, carton, set, pair); null = piece.</summary>
+    public string? Unit { get; set; }
 
     public Guid JobId { get; set; }
     public Guid? DayId { get; set; }
