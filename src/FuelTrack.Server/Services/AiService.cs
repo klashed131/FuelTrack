@@ -1420,6 +1420,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
     /// (to crop it), how to turn it upright, and its details. Dates are dd/MM/yyyy as printed on the card.</summary>
     public async Task<EmiratesIdRead?> ReadEmiratesIdAsync(byte[] jpeg, CancellationToken ct = default)
     {
+        // v0.17.62: Gemini Flash first for ID cards (a few seconds); Claude answers only when Gemini cannot
+        geminiFirst = true;
         var schema = Schema("""
             {"type":"object","required":["isEmiratesId","side","readable","note","cardBox","rotate"],"properties":{
               "isEmiratesId":{"type":"boolean"},"side":{"type":"string","enum":["front","back","unknown"]},
@@ -1443,6 +1445,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             - readable: true when the number, name and expiry are all clearly readable. note: one short English line (what is unclear, if anything).
             Use null for anything you cannot read with confidence. Never guess digits.
             """, schema, false, ct, [(jpeg, "image/jpeg")], fast: true);
+        geminiFirst = false;
         if (json is not JsonElement j) return null;
         double[]? box = null;
         if (j.TryGetProperty("cardBox", out var cb) && cb.ValueKind == JsonValueKind.Array && cb.GetArrayLength() == 4)
