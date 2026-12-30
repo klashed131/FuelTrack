@@ -36,13 +36,13 @@ jobs:
           ./gradlew --no-daemon assembleRelease
           APK=app/build/outputs/apk/release/app-release.apk
           "$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner" verify --print-certs "$APK" | head -3
-          cp "$APK" "$GITHUB_WORKSPACE/Tarahum_BMS_Android_v1.1.0.apk"
+          cp "$APK" "$GITHUB_WORKSPACE/Tarahum_BMS_Android_v1.1.1.apk"
           rm -f "$RUNNER_TEMP/tarahum.jks"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "bms-android-build-${{ github.run_number }}" Tarahum_BMS_Android_v1.1.0.apk \
+          gh release create "bms-android-build-${{ github.run_number }}" Tarahum_BMS_Android_v1.1.1.apk \
             -R "${{ github.repository }}" --target "${{ github.sha }}" \
             --title "Tarahum BMS Android build ${{ github.run_number }}" \
-            --notes "Tarahum BMS Android 1.1.0 (live camera on the handover page). Commit ${{ github.sha }}" --prerelease
+            --notes "Tarahum BMS Android 1.1.1 (live camera on the handover page). Commit ${{ github.sha }}" --prerelease
