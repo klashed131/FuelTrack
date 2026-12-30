@@ -89,7 +89,7 @@ builder.Services.AddScoped<FleetCollectionService>();
 builder.Services.AddScoped<FleetReportService>();
 builder.Services.AddScoped<CostValueService>();   // v0.17.29
 builder.Services.AddScoped<FleetVehicleService>();
-builder.Services.AddHttpClient("ai", c => c.Timeout = TimeSpan.FromSeconds(120));
+builder.Services.AddHttpClient("ai", c => c.Timeout = TimeSpan.FromSeconds(300));   // v0.17.56: long scans are read in the background
 builder.Services.AddHostedService<FleetHousekeeping>();
 builder.Services.AddHostedService<AiChecksService>();
 builder.Services.AddHttpClient("geo", c => c.Timeout = TimeSpan.FromSeconds(12)).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });

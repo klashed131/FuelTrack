@@ -675,6 +675,16 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 "amountAed":{"type":["number","null"]}}}}}}}}}
         """);
 
+    // v0.17.56: the first pass over a whole scan only finds the documents (pages, plates, estimate / supporting) - a short
+    // answer even for 40+ pages; every document's details are then read from its own pages (ReadOneSplitDocAsync).
+    // Asking for every detail of 30 bills in one answer took longer than Tarahum AI is allowed to take.
+    private static readonly Dictionary<string, JsonElement> GroupSchema = Schema("""
+        {"type":"object","additionalProperties":false,"required":["docs"],"properties":{"docs":{"type":"array","items":{"type":"object","additionalProperties":false,
+          "required":["pages","isEstimate","supporting","supportsDoc","plates","warnings","title"],
+          "properties":{"pages":{"type":"array","items":{"type":"integer"}},"isEstimate":{"type":"boolean"},"supporting":{"type":"boolean"},"supportsDoc":{"type":["integer","null"]},
+            "plates":{"type":"array","items":{"type":"string"}},"warnings":{"type":"array","items":{"type":"string"}},"title":{"type":"string"}}}}}}
+        """);
+
     /// <summary>One scan with many bills: finds each document (its pages, even when scanned out of order), reads it, and says what
     /// needs a person's eye (no plate, another plate, several vehicles, an estimate, no date, a fine for another vehicle).</summary>
     public async Task<List<SplitDoc>?> SplitBillsAsync(IReadOnlyList<(byte[] Data, string Mime)> pages, IReadOnlyList<string> knownPlates, CancellationToken ct = default)
@@ -704,7 +714,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Do not guess numbers that are not on the documents. Return only the JSON.
             """;
         var blocks = pages.Select(x => Image(x.Data, x.Mime)).ToArray();
-        var json = await AskAsync(prompt + "\nEach picture has its page number printed in a dark band at its top (PAGE n OF N): use those numbers.", SplitSchema, webSearch: false, ct, pages.ToArray(), blocks);
+        var json = await AskAsync(prompt + "\nEach picture has its page number printed in a dark band at its top (PAGE n OF N): use those numbers." +
+            "\nIn THIS step only find the documents: for each give pages, plates, isEstimate, supporting, supportsDoc, warnings and a short title. " +
+            "Do not read amounts, dates or lines now - each document is read in detail afterwards from its own pages.", GroupSchema, webSearch: false, ct, pages.ToArray(), blocks);
         if (json is not JsonElement j || !j.TryGetProperty("docs", out var docs) || docs.ValueKind != JsonValueKind.Array) return null;
         var first = docs.EnumerateArray().Select(d => ParseSplitDoc(d, pages.Count)).OfType<SplitDoc>().ToList();
         // v0.17.36 (28 Dec 2026, "skips bills, wrong amounts, details of another document"): every page must be in a bill -
