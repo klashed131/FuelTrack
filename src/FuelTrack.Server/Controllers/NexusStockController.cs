@@ -144,7 +144,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
     // v0.17.67 (agreed 30 Dec 2026): the new handover page. Tarahum AI sees the item(s) - the one under the dot, every item in the photo,
     // or clothes on a table - and checks EVERY piece of that kind in the stock by photo. Only two answers: the same piece (in stock),
     // or not in stock after the whole check. No "similar" choices. Values follow the Logistics pricing rules.
-    public record ScanIn(List<string> Images, string? Mode, double? DotX, double? DotY, string? Ref);
+    public record ScanIn(List<string> Images, string? Mode, double? DotX, double? DotY, string? Ref, string? Phase = null);
 
     async Task<byte[]?> Pic512(FleetItem i)
     {
@@ -179,8 +179,22 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         catch { return photo; }
     }
 
+    // v0.17.69 speed: the scan is done in two steps so staff see the items at once.
+    //   1) scan (phase "see"): one AI look at the photo -> the items are shown straight away as "checking the stock".
+    //   2) scan/check for each item, all at the same time -> each card turns "in stock" or "not in stock" as soon as it is done.
+    // The old one-step scan (no phase) still works and uses the same checks.
+    sealed class ScanState
+    {
+        public required byte[] Photo; public required List<AiService.SeenItem> Seen; public required List<FleetItem> Stock;
+        public required Dictionary<Guid, FleetJob> Jobs; public readonly HashSet<Guid> Taken = new(); public DateTime Until;
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, Task<byte[]?>> Pics = new();
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<int, Task<byte[]>> Crops = new();
+    }
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ScanState> Scans = new();
+    static readonly SemaphoreSlim AiGate = new(8);
+
     [HttpPost("scan")]
-    [RequestSizeLimit(60_000_000)]
+    [RequestSizeLimit(40_000_000)]
     public async Task<IActionResult> Scan([FromBody] ScanIn r, CancellationToken ct)
     {
         if (!await KeyOk(ct)) return NoKey();
@@ -191,82 +205,108 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         catch { return BadRequest(new { message = "The photo could not be read." }); }
         if (photos.Count == 0) return BadRequest(new { message = "Send at least one photo of the items." });
         var mode = r.Mode is "dot" or "clothes" ? r.Mode : "whole";
-        var stock = await Free(r.Ref).ToListAsync(ct);
+        var stock = await Free(r.Ref).AsNoTracking().ToListAsync(ct);
         var types = stock.GroupBy(i => i.Category).OrderByDescending(g => g.Count()).Select(g => g.Key).ToList();
         var seen = await ai.SeeItemsAsync(photos, mode, r.DotX, r.DotY, types, ct);
         if (seen is null) return StatusCode(503, new { message = AiService.LastGeminiError ?? "Tarahum AI could not look at the photo right now." });
         var seeSec = Math.Round(sw.Elapsed.TotalSeconds, 1);
-        var jobs = await JobsAsync(stock.Select(i => i.JobId), ct);
-        // v0.17.68 speed: every item is checked AT THE SAME TIME (not one after another), each against its 40 most likely
-        // stock pieces in two parallel AI calls of 20. Photos of stock pieces are prepared once and shared.
-        var pics = new System.Collections.Concurrent.ConcurrentDictionary<Guid, Task<byte[]?>>();
-        Task<byte[]?> PicOf(FleetItem i) => pics.GetOrAdd(i.Id, _ => Pic512(i));
-        var gate = new SemaphoreSlim(6);
-        async Task<(List<FleetItem> Cands, byte[] Crop, HashSet<Guid>? Same, int Checked)> CheckAsync(AiService.SeenItem it)
+        var state = new ScanState { Photo = photos[0], Seen = seen, Stock = stock, Jobs = await JobsAsync(stock.Select(i => i.JobId), ct), Until = DateTime.UtcNow.AddMinutes(20) };
+        foreach (var k in Scans.Where(x => x.Value.Until < DateTime.UtcNow).Select(x => x.Key).ToList()) Scans.TryRemove(k, out _);
+        if (r.Phase == "see")
         {
-            var typeSet = it.StockTypes.Select(t => t.Trim().ToLowerInvariant()).ToHashSet();
-            var w = Words(it.Description);
-            var cands = stock.Where(i => typeSet.Contains(i.Category.Trim().ToLowerInvariant()) || SameKind(i.Category, it.Category))
-                .OrderByDescending(i => Words(i.Description).Intersect(w).Count()).ThenByDescending(i => i.ReceivedUtc).ToList();
-            var crop = await CropAsync(photos[0], it.Box);
-            var what = $"{it.Category}{(string.IsNullOrWhiteSpace(it.Description) ? "" : " - " + it.Description)}";
-            var look = cands.Take(40).ToList();
-            var same = new HashSet<Guid>(); var failed = false;
-            var calls = Enumerable.Range(0, (look.Count + 19) / 20).Select(async k =>
+            var id = Guid.NewGuid().ToString("N"); Scans[id] = state;
+            var list = new List<object>();
+            for (var n = 0; n < seen.Count; n++)
             {
-                var part = look.Skip(k * 20).Take(20).ToList();
-                var batch = new List<(FleetItem Item, byte[] Pic)>();
-                foreach (var c in part) if (await PicOf(c) is byte[] pic) batch.Add((c, pic));
-                if (batch.Count == 0) return;
-                await gate.WaitAsync(ct);
-                try
-                {
-                    var r = await ai.SamePieceAsync(crop, what, batch.Select(x => (x.Pic, $"{x.Item.Category}: {x.Item.Description}")).ToList(), ct);
-                    if (r is null) { failed = true; return; }
-                    lock (same) foreach (var ix in r) same.Add(batch[ix].Item.Id);
-                }
-                finally { gate.Release(); }
-            }).ToList();
-            await Task.WhenAll(calls);
-            return (cands, crop, failed && same.Count == 0 ? null : same, look.Count);
+                var it = seen[n]; var crop = await CropOf(state, n);
+                list.Add(new { it.Index, check = n, it.Category, it.Description, it.Brand, it.Size, it.Count, it.Set, it.Electrical, status = "checking",
+                    thumb = "data:image/jpeg;base64," + Convert.ToBase64String(crop.Length < 1_500_000 ? crop : photos[0]) });
+            }
+            return Ok(new { scanId = id, items = list, stockLines = stock.Count, seconds = seeSec });
         }
-        var checks = await Task.WhenAll(seen.Select(CheckAsync));
-        var taken = new HashSet<Guid>();
+        var checks = await Task.WhenAll(Enumerable.Range(0, seen.Count).Select(n => CheckOne(state, n, ct)));
         var results = new List<object>();
-        for (var n = 0; n < seen.Count; n++)
+        for (var n = 0; n < seen.Count; n++) results.Add(await Result(state, n, checks[n]));
+        return Ok(new { items = results, stockLines = stock.Count, seconds = Math.Round(sw.Elapsed.TotalSeconds, 1), seeSeconds = seeSec });
+    }
+
+    public record CheckIn(string ScanId, int Check);
+
+    [HttpPost("scan/check")]
+    public async Task<IActionResult> ScanCheck([FromBody] CheckIn r, CancellationToken ct)
+    {
+        if (!await KeyOk(ct)) return NoKey();
+        if (!Scans.TryGetValue(r.ScanId ?? "", out var state) || r.Check < 0 || r.Check >= state.Seen.Count)
+            return NotFound(new { message = "This photo check has expired - take the photo again." });
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var c = await CheckOne(state, r.Check, ct);
+        var item = await Result(state, r.Check, c);
+        return Ok(new { item, seconds = Math.Round(sw.Elapsed.TotalSeconds, 1) });
+    }
+
+    Task<byte[]> CropOf(ScanState s, int n) => s.Crops.GetOrAdd(n, _ => CropAsync(s.Photo, s.Seen[n].Box));
+
+    async Task<(List<FleetItem> Cands, HashSet<Guid>? Same, int Checked)> CheckOne(ScanState s, int n, CancellationToken ct)
+    {
+        var it = s.Seen[n];
+        var typeSet = it.StockTypes.Select(t => t.Trim().ToLowerInvariant()).ToHashSet();
+        var w = Words(it.Description);
+        var cands = s.Stock.Where(i => typeSet.Contains(i.Category.Trim().ToLowerInvariant()) || SameKind(i.Category, it.Category))
+            .OrderByDescending(i => Words(i.Description).Intersect(w).Count()).ThenByDescending(i => i.ReceivedUtc).ToList();
+        var crop = await CropOf(s, n);
+        var what = $"{it.Category}{(string.IsNullOrWhiteSpace(it.Description) ? "" : " - " + it.Description)}";
+        var look = cands.Take(40).ToList();
+        var same = new HashSet<Guid>(); var failed = false;
+        await Task.WhenAll(Enumerable.Range(0, (look.Count + 19) / 20).Select(async k =>
         {
-            var it = seen[n]; var (cands, crop, sameIds, checkedN) = checks[n];
-            var failed = sameIds is null;
-            var found = new List<(FleetItem Item, int Take)>(); var need = it.Count;
-            if (sameIds is not null)
-                foreach (var p in cands.Where(c => sameIds.Contains(c.Id) && !taken.Contains(c.Id)))
+            var batch = new List<(FleetItem Item, byte[] Pic)>();
+            foreach (var c in look.Skip(k * 20).Take(20)) if (await s.Pics.GetOrAdd(c.Id, _ => Pic512(c)) is byte[] pic) batch.Add((c, pic));
+            if (batch.Count == 0) return;
+            await AiGate.WaitAsync(ct);
+            try
+            {
+                var res = await ai.SamePieceAsync(crop, what, batch.Select(x => (x.Pic, $"{x.Item.Category}: {x.Item.Description}")).ToList(), ct);
+                if (res is null) { failed = true; return; }
+                lock (same) foreach (var ix in res) same.Add(batch[ix].Item.Id);
+            }
+            finally { AiGate.Release(); }
+        }));
+        return (cands, failed && same.Count == 0 ? null : same, look.Count);
+    }
+
+    async Task<object> Result(ScanState s, int n, (List<FleetItem> Cands, HashSet<Guid>? Same, int Checked) c)
+    {
+        var it = s.Seen[n]; var crop = await CropOf(s, n);
+        var failed = c.Same is null;
+        var found = new List<(FleetItem Item, int Take)>(); var need = it.Count;
+        if (c.Same is not null)
+            lock (s.Taken)
+                foreach (var p in c.Cands.Where(x => c.Same.Contains(x.Id) && !s.Taken.Contains(x.Id)))
                 {
                     if (need <= 0) break;
-                    var k = Math.Min(need, Avail(p)); found.Add((p, k)); need -= k; taken.Add(p.Id);
+                    var k = Math.Min(need, Avail(p)); found.Add((p, k)); need -= k; s.Taken.Add(p.Id);
                 }
-            var cond = FuelTrack.Core.Calc.FleetCalc.SuggestCondition(it.Score);
-            var rows = new List<object>();
-            foreach (var f in found)
-            {
-                var t = await ThumbAsync(f.Item); var j = jobs.GetValueOrDefault(f.Item.JobId);
-                rows.Add(new { id = f.Item.Id, f.Item.Category, f.Item.CategoryAr, f.Item.Description, take = f.Take, available = Avail(f.Item), condition = f.Item.Condition.ToString(),
-                    donor = j?.DonorName, date = j?.Date.ToString("yyyy-MM-dd"), place = f.Item.StockLocation, unit = f.Item.Unit,
-                    value = FuelTrack.Core.Calc.FleetCalc.ReportValue(f.Item.Condition, f.Take, f.Item.UnitValueLowAed),
-                    thumb = t is null ? null : "data:image/jpeg;base64," + Convert.ToBase64String(t) });
-            }
-            // a new item: the same pricing rule as a collected item (low end x count; electrical items count 0 until tested)
-            var newValue = need > 0 && !it.Electrical ? FuelTrack.Core.Calc.FleetCalc.ReportValue(cond, need, it.LowAed) : 0m;
-            results.Add(new
-            {
-                it.Index, it.Category, it.Description, it.Brand, it.Size, it.Count, it.Set, it.Electrical, it.Box, condition = cond.ToString(), score = it.Score,
-                unitLowAed = it.LowAed, unitHighAed = it.HighAed,
-                status = failed ? "unchecked" : need <= 0 ? "in" : found.Count > 0 ? "partial" : "new",
-                missing = Math.Max(0, need), checkedCount = checkedN, sameKindInStock = cands.Count,
-                pieces = rows, newValue,
-                thumb = "data:image/jpeg;base64," + Convert.ToBase64String(crop.Length < 1_500_000 ? crop : photos[0]),
-            });
+        var cond = FuelTrack.Core.Calc.FleetCalc.SuggestCondition(it.Score);
+        var rows = new List<object>();
+        foreach (var f in found)
+        {
+            var t = await ThumbAsync(f.Item); var j = s.Jobs.GetValueOrDefault(f.Item.JobId);
+            rows.Add(new { id = f.Item.Id, f.Item.Category, f.Item.CategoryAr, f.Item.Description, take = f.Take, available = Avail(f.Item), condition = f.Item.Condition.ToString(),
+                donor = j?.DonorName, date = j?.Date.ToString("yyyy-MM-dd"), place = f.Item.StockLocation, unit = f.Item.Unit,
+                value = FuelTrack.Core.Calc.FleetCalc.ReportValue(f.Item.Condition, f.Take, f.Item.UnitValueLowAed),
+                thumb = t is null ? null : "data:image/jpeg;base64," + Convert.ToBase64String(t) });
         }
-        return Ok(new { items = results, stockLines = stock.Count, seconds = Math.Round(sw.Elapsed.TotalSeconds, 1), seeSeconds = seeSec });
+        // a new item: the same pricing rule as a collected item (low end x count; electrical items count 0 until tested)
+        var newValue = need > 0 && !it.Electrical ? FuelTrack.Core.Calc.FleetCalc.ReportValue(cond, need, it.LowAed) : 0m;
+        return new
+        {
+            it.Index, check = n, it.Category, it.Description, it.Brand, it.Size, it.Count, it.Set, it.Electrical, it.Box, condition = cond.ToString(), score = it.Score,
+            unitLowAed = it.LowAed, unitHighAed = it.HighAed,
+            status = failed ? "unchecked" : need <= 0 ? "in" : found.Count > 0 ? "partial" : "new",
+            missing = Math.Max(0, need), checkedCount = c.Checked, sameKindInStock = c.Cands.Count,
+            pieces = rows, newValue,
+            thumb = "data:image/jpeg;base64," + Convert.ToBase64String(crop.Length < 1_500_000 ? crop : s.Photo),
+        };
     }
 
     public record ReserveIn(string Ref, List<Guid>? Ids, bool Release = false, int Minutes = 45);
