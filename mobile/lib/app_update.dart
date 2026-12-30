@@ -102,7 +102,7 @@ class UpdateBanner extends StatelessWidget {
           items.add(_box(
             color: Brand.warn,
             icon: Icons.autorenew,
-            title: d <= 0 ? tr('FuelTrack must be renewed today') : '${tr('FuelTrack must be renewed in')} $d ${tr(d == 1 ? 'day' : 'days')}',
+            title: d <= 0 ? tr('Tarahum Logistics must be renewed today') : '${tr('Tarahum Logistics must be renewed in')} $d ${tr(d == 1 ? 'day' : 'days')}',
             text: 'Open AltStore and tap Refresh All, or connect to the office Wi-Fi. If it is not renewed, the app will not open until it is.',
             button: 'Open AltStore',
             onTap: AppUpdate.openAltStore,
@@ -113,7 +113,7 @@ class UpdateBanner extends StatelessWidget {
             color: Brand.primary,
             icon: Icons.system_update,
             title: '${tr('New version available')}: ${u.latestVersion}${Platform.isIOS && u.latestBuild != null ? ' (${u.latestBuild})' : ''}',
-            text: Platform.isIOS ? 'Open AltStore → My Apps and tap Update next to FuelTrack. Your trips and sign-in are kept.' : 'Download and install the update. Your trips and sign-in are kept.',
+            text: Platform.isIOS ? 'Open AltStore → My Apps and tap Update next to Tarahum Logistics. Your trips and sign-in are kept.' : 'Download and install the update. Your trips and sign-in are kept.',
             button: Platform.isIOS ? 'Open AltStore' : 'Download update',
             onTap: Platform.isIOS
                 ? AppUpdate.openAltStore

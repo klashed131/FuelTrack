@@ -9,6 +9,32 @@ cost, raises findings, and builds the justification for each top-up.
 This package contains **the server, the database and rules, and the web dashboard** (in
 `src/FuelTrack.Server/wwwroot`). The mobile app (iPhone/Android) connects to the same server.
 
+## What's new in v0.12 (fleet collections)
+- **Day trip and stops:** each stop shows driving, nearly there, waiting for the donor and loading,
+  with the road distance, time and fuel to it. Calls to the donor are counted. The van's real
+  stopping point becomes the donor's pin for next time. Stops can be ordered nearest or farthest
+  first, the schedule can be uploaded from Excel, and the day ends only after the last stop.
+- **Items:** the team photographs the items, the AI groups and counts them and suggests the
+  condition (New, Excellent, Good, Rejected), and the driver confirms with taps. Rejections need a
+  reason. Values are low-end estimates of UAE second-hand prices.
+- **Voice notes:** drivers hold a button and speak in any language. Notes are saved in English and
+  Arabic. No typing.
+- **Reports:** a branded day report (English or Arabic, PDF when Edge or Chrome is on the server),
+  collection summaries by area, driver, vehicle and donor, and the rejected-items list.
+- **Fleet vehicles:** register details, renewals and service reminders, a timeline of every
+  document (read by the AI and confirmed by a person), cost per km, market value estimate, a cost
+  and history report, and a fleet cost report. ENOC VIP statements give the real litres.
+- **Fuel calculation fixes:** three bugs found in the audit are fixed (unlogged km, fills without
+  odometer, the distance used when odometer and GPS disagree). Each car's trips use the maker's
+  official figure × 1.20 for UAE driving. The figure from the bills is shown only as a check.
+  Changing a figure needs its source, is logged and recalculates trips from a chosen date.
+- **Own-pocket fuel:** staff can mark a bill as paid from their own pocket. Those litres first pay
+  back Tarahum fuel used for personal driving, and the rest is their own fuel, used first when
+  they drive for themselves.
+- **AI services (Settings):** an Anthropic key (photos, documents, prices, translation), an OpenAI
+  key (voice to text) and an optional Google Maps key. Everything works without them, with the
+  office filling in by hand.
+
 ## What's new in v0.3
 - **Branding:** the organisation name and logo (Settings → Branding) appear on the login page,
   the dashboard and printed reports. The developer credit (© Faraz Moula, all rights reserved) is

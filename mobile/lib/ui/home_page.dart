@@ -1,3 +1,7 @@
+import 'detected_drives_card.dart';
+import '../drive_detector.dart';
+import 'phone_health_banner.dart';
+import 'tarahum_car_card.dart';
 import 'dart:async';
 import 'package:flutter/material.dart' hide Text;
 import 't.dart';
@@ -19,11 +23,14 @@ import '../i18n.dart';
 import 'reimbursement_page.dart';
 import 'allowance_page.dart';
 import 'my_trips_page.dart';
+import 'dart:io';
+import 'package:ft_vision/ft_vision.dart';
 import '../api.dart';
 import '../app_update.dart';
 import 'portal_page.dart';
 import 'trip_start_sheet.dart';
 import 'fleet_pages.dart';
+import 'fuel_statement.dart';
 import 'places.dart';
 import 'team_page.dart';
 import 'trip_detail_page.dart';
@@ -33,6 +40,7 @@ import 'receipt_page.dart';
 import 'requests_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -48,11 +56,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _loadExtras() async {
     try {
-      final f = await Api.get('/api/fuel-account');
+      // v0.14.0: the odometer-based fuel statement replaces "Tarahum fuel in your car"
+      final f = await Api.get('/api/fuel/statement');
       final a = await Api.get('/api/allowance/mine').catchError((_) => null);
       if (!mounted) return;
       setState(() {
-        _fuel = f is Map && f['hasCar'] == true ? Map<String, dynamic>.from(f['account'] as Map) : null;
+        _fuel = f is Map && f['vehicleId'] != null ? Map<String, dynamic>.from(f) : null;
         _allow = a is Map ? Map<String, dynamic>.from(a) : null;
       });
     } catch (_) {}
@@ -64,6 +73,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     TripService.I.addListener(_refresh);
     AppUpdate.I.check(force: true);
+    DriveDetector.I.load().then((_) => DriveDetector.I.check());   // v0.15
+    _registerPush();
     AppState.I.addListener(_refresh);
     _loadRecent();
     _sync(quiet: true);
@@ -78,6 +89,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
+  /// v0.15: push notifications (work once the app is installed from TestFlight with the Apple Developer account)
+  static bool _pushDone = false;
+  Future<void> _registerPush() async {
+    if (_pushDone || !Platform.isIOS) return;
+    _pushDone = true;
+    final t = await FtVision.pushToken();
+    if (t != null && t.isNotEmpty) { try { await Api.post('/api/push/register', {'token': t, 'platform': 'ios'}); } catch (_) {} }
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -90,7 +110,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) { _sync(quiet: true); AppState.I.refreshInbox(); AppUpdate.I.check(); }
+    if (state == AppLifecycleState.resumed) { _sync(quiet: true); AppState.I.refreshInbox(); AppUpdate.I.check(); DriveDetector.I.check(); }
   }
 
   void _refresh() { if (mounted) setState(() {}); }
@@ -116,16 +136,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       unawaited(_loadExtras());
       if (mounted) setState(() => _syncing = false);
     }
-  }
-
-  Future<double?> _lastOdometer(String vehicleId) async {
-    final d = await LocalDb.db;
-    final local = Sqflite.firstIntValue(await d.rawQuery('SELECT CAST(MAX(confirmed) AS INTEGER) FROM readings WHERE vehicle_id = ?', [vehicleId]));
-    final server = (AppState.I.vehicle(vehicleId)?['lastOdometerKm'] as num?)?.toDouble();
-    final l = local?.toDouble();
-    if (l == null) return server;
-    if (server == null) return l;
-    return l > server ? l : server;
   }
 
   Future<String> _saveReading(OdometerCapture c, String vehicleId, String kind, double? lat, double? lng) async {
@@ -158,9 +168,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // Official or personal, purpose and destination are asked now, at the start
     final intent = await askTripIntent(context, at: posFuture);
     if (intent == null || !mounted) return;
-    final last = await _lastOdometer(v['id']);
-    if (!mounted) return;
-    final cap = await captureOdometer(context, title: 'Start: odometer', vehicle: v, lastKm: last);
+    // v0.13.6: the start reading is read as it is, without comparing it with an earlier trip (another car may have been used)
+    final cap = await captureOdometer(context, title: 'Start: odometer', vehicle: v);
     if (cap == null) return;
     final pos = await posFuture;
     if (pos == null) { if (mounted) snack(context, 'Could not get your location. Try again outside.', error: true); return; }
@@ -222,6 +231,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             IconButton(icon: _syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
                 onPressed: () => _sync()),
             KeyedSubtree(key: AppTour.keys['bell'], child: const NotificationBell()),
+            IconButton(icon: const Icon(Icons.auto_awesome), tooltip: tr('Tarahum AI'),   // v0.16: the chat
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AskAiPage(page: 'home')))),
+            IconButton(icon: const Icon(Icons.help_outline), tooltip: tr('Help'),   // v0.14.0: FAQs + Ask Tarahum AI
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpPage()))),
             const Spacer(),
             Padding(padding: const EdgeInsets.only(right: 10), child: Image.asset('assets/brand/logo.png', height: 36)),
           ]),
@@ -238,16 +251,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               Text(DateFormat('EEEE, d MMMM').format(DateTime.now()), style: const TextStyle(color: Brand.ink2)),
             ]),
           ),
+          // v0.17.23: Start trip (or the running trip) is always first, then the fuel so far; Tarahum cars at the bottom
+          KeyedSubtree(key: AppTour.keys['start'], child: t.running ? _runningCard(t) : _startCard()),
+          const SizedBox(height: 14),
           const UpdateBanner(),
+          const PhoneHealthBanner(),   // v0.15
+          const DetectedDrivesCard(),   // v0.15: drives with no trip recorded
           const FleetHomeCard(),
-          if (!t.running) ...[
+          // v0.17.4: one fuel card (odometer based); the old month card only for someone with no statement
+          if (_fuel == null) ...[
             MonthUsageCard(month: DateFormat('yyyy-MM').format(DateTime.now()), employeeId: '${s.me?['id'] ?? ''}'),
             const SizedBox(height: 14),
           ],
+          if (_fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: FuelStatementCard(s: _fuel!)), const SizedBox(height: 14)],
           const PlaceSuggestCard(),
-          KeyedSubtree(key: AppTour.keys['start'], child: t.running ? _runningCard(t) : _startCard()),
-          const SizedBox(height: 14),
-          if (_fuel != null) ...[KeyedSubtree(key: AppTour.keys['fuel'], child: _fuelCard(_fuel!)), const SizedBox(height: 14)],
           if (status != null) ...[_usageCard(s, status), const SizedBox(height: 14)],
           Row(children: [
             Expanded(child: KeyedSubtree(key: AppTour.keys['card'], child: _tile(Icons.credit_card, 'Card & top-ups', card == null ? '—' : '${aed(s.balance(status) ?? (card['estimatedBalanceAed'] as num?))} AED',
@@ -344,41 +361,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ]),
           if (_recent.isEmpty) const Panel(child: Text('No trips yet. Tap “Start trip” before you drive for work.', style: TextStyle(color: Brand.ink2))),
           for (final r in _recent) _tripRow(r),
+          // v0.17.23: Tarahum cars in their own section at the bottom, hidden while a trip is running
+          if (!t.running) ...[
+            const SizedBox(height: 22),
+            TarahumCarCard(onChanged: _loadExtras),   // v0.15: take / return a Tarahum car
+          ],
         ]),
       ),
     );
-  }
-
-  /// Estimated Tarahum fuel in the car and the work kilometres it still covers.
-  Widget _fuelCard(Map<String, dynamic> a) {
-    double n(String k) => (a[k] as num?)?.toDouble() ?? 0;
-    final tank = n('tankLitres'), inCar = n('inCarLitres');
-    final pct = tank <= 0 ? 0.0 : (inCar / tank).clamp(0.0, 1.0);
-    final color = pct < .15 ? Brand.bad : pct < .35 ? Brand.warn : Brand.ok;
-    return Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        const Icon(Icons.local_gas_station_outlined, color: Brand.primary),
-        const SizedBox(width: 8),
-        const Expanded(child: Text('Tarahum fuel in your car', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
-        Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(color: const Color(0xFFEEF2F7), borderRadius: BorderRadius.circular(99)),
-            child: const Text('estimate', style: TextStyle(fontSize: 11, color: Brand.ink2))),
-      ]),
-      const SizedBox(height: 12),
-      Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Text('${inCar.toStringAsFixed(0)} L', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
-        const SizedBox(width: 10),
-        Expanded(child: Padding(padding: const EdgeInsets.only(bottom: 5),
-            child: Text('≈ ${n('workKmLeft').toStringAsFixed(0)} ${tr('km of work driving left')}', style: const TextStyle(color: Brand.ink2)))),
-      ]),
-      const SizedBox(height: 8),
-      ClipRRect(borderRadius: BorderRadius.circular(99),
-          child: LinearProgressIndicator(value: pct, minHeight: 10, color: color, backgroundColor: const Color(0xFFE2E8F0))),
-      const SizedBox(height: 8),
-      Text('${tr('A full')} ${tank.toStringAsFixed(0)} L ${tr('tank covers about')} ${n('fullTankRangeKm').toStringAsFixed(0)} km '
-          '(${n('lPer100Km').toStringAsFixed(1)} L/100 km). ${tr('Your actual driving may differ.')}',
-          style: const TextStyle(color: Brand.ink2, fontSize: 12.5)),
-    ]));
   }
 
   String _greeting() {
@@ -660,7 +650,7 @@ class _SummaryPageState extends State<SummaryPage> {
             if (_purpose == 'Other work') ...[
               const SizedBox(height: 10),
               TextField(controller: _other, maxLines: 2, maxLength: 150,
-                  decoration: InputDecoration(labelText: tr('What was the trip for? (optional)'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
+                  decoration: InputDecoration(suffixIcon: MicButton(controller: _other), labelText: tr('What was the trip for? (optional)'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
             ],
             if (widget.fromHome) ...[
             const SizedBox(height: 16),

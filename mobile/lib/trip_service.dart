@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
@@ -35,18 +36,40 @@ class Notify {
   }
 
   static const _details = NotificationDetails(
-      android: AndroidNotificationDetails('fueltrack', 'FuelTrack',
+      android: AndroidNotificationDetails('fueltrack', 'Tarahum Logistics',
           channelDescription: 'Approvals, top-ups, findings and trip alerts', importance: Importance.high, priority: Priority.high),
       iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true, interruptionLevel: InterruptionLevel.timeSensitive));
 
   static Future<void> show(int id, String title, String body) => plugin.show(id, tr(title), tr(body), _details);
+
+  static Future<void> _lock = Future.value();
+  /// v0.13.35: a notice from the office pops up on the phone once only. Every check (bell, Today, fleet) uses this one list,
+  /// one check at a time, and a notice keeps one phone id, so it replaces itself instead of stacking.
+  static Future<void> once(Map<String, dynamic> n) {
+    final run = _lock.then((_) async {
+      final id = '${n['id']}';
+      final seen = ((await LocalDb.get('alerted') as List?)?.cast<String>() ?? <String>[]).toList();
+      if (seen.contains(id)) return;
+      seen.add(id);
+      await LocalDb.put('alerted', seen.length > 500 ? seen.sublist(seen.length - 500) : seen);
+      // v0.13.38: with the app open the notice shows inside the app (banner and bell) only - not also in the phone's
+      // notification panel. The panel is for when the app is in the background.
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) return;
+      final link = '${n['link'] ?? ''}';
+      // the same donor keeps the same phone alert: a change replaces the older alert
+      final key = link.startsWith('fleet:') ? link : id;
+      try { await show(1000 + (key.hashCode & 0x7fff), '${n['title']}', '${n['body']}'); } catch (_) {}
+    });
+    _lock = run.catchError((_) {});
+    return run;
+  }
 
   /// Re-armed every time the car moves. If the car stops moving, it fires after [minutes].
   static Future<void> armIdle(int minutes) async {
     await plugin.cancel(idleId);
     await plugin.zonedSchedule(
       idleId, tr('Still on your trip?'),
-      tr('You haven\'t moved for $minutes minutes. If you have arrived and finished, open FuelTrack and stop the trip.'),
+      tr('You haven\'t moved for $minutes minutes. If you have arrived and finished, open Tarahum Logistics and stop the trip.'),
       tz.TZDateTime.now(tz.UTC).add(Duration(minutes: minutes)), _details,
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -61,7 +84,7 @@ class Notify {
     await plugin.cancel(tarahumId);
     await plugin.zonedSchedule(
       tarahumId, tr('Back at Tarahum?'),
-      tr('You have been at Tarahum for 10 minutes and your trip is still running. Open FuelTrack and end the trip.'),
+      tr('You have been at Tarahum for 10 minutes and your trip is still running. Open Tarahum Logistics and end the trip.'),
       tz.TZDateTime.now(tz.UTC).add(const Duration(minutes: 10)), _details,
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -124,8 +147,8 @@ class TripService extends ChangeNotifier {
     if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
     if (p == LocationPermission.denied || p == LocationPermission.deniedForever) {
       return Platform.isAndroid
-          ? 'FuelTrack needs location access to record trips. Open Settings → Apps → FuelTrack → Permissions → Location → "Allow only while using the app".'
-          : 'FuelTrack needs location access to record trips. Open Settings → FuelTrack → Location → "Always".';
+          ? 'Tarahum Logistics needs location access to record trips. Open Settings → Apps → Tarahum Logistics → Permissions → Location → "Allow only while using the app".'
+          : 'Tarahum Logistics needs location access to record trips. Open Settings → Tarahum Logistics → Location → "Always".';
     }
     // Android keeps recording through the trip notification (foreground service), so "while using" is enough there.
     if (p == LocationPermission.whileInUse && Platform.isIOS) {
@@ -208,7 +231,7 @@ class TripService extends ChangeNotifier {
             distanceFilter: 15,
             intervalDuration: const Duration(seconds: 5),
             foregroundNotificationConfig: ForegroundNotificationConfig(
-              notificationTitle: tr('FuelTrack is recording your trip'),
+              notificationTitle: tr('Tarahum Logistics is recording your trip'),
               notificationText: tr('Your route is recorded until you stop the trip.'),
               notificationIcon: const AndroidResource(name: 'ic_stat_fueltrack', defType: 'drawable'),
               enableWakeLock: true,

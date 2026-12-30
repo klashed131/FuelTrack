@@ -102,6 +102,24 @@ public class OnboardingController(AppDbContext db, AgreementService agreements, 
         return PhysicalFile(sig.FormPath, "text/html; charset=utf-8");
     }
 
+    /// <summary>v0.13.27: the signed agreement as a PDF, printed now if it was never printed (or the printer failed before).</summary>
+    [HttpGet("signatures/{id:guid}/pdf")]
+    public async Task<IActionResult> FormPdf(Guid id, [FromServices] AccessService access, CancellationToken ct)
+    {
+        var sig = await db.AgreementSignatures.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (sig is null) return NotFound();
+        if (sig.EmployeeId != User.UserId() && !User.IsAdmin() && !await access.CanViewAsync(User, sig.EmployeeId)) return NotFound();
+        if (sig.PdfPath is not string pdf || !System.IO.File.Exists(pdf))
+        {
+            if (!System.IO.File.Exists(sig.FormPath)) return NotFound();
+            pdf = Path.ChangeExtension(sig.FormPath, ".pdf");
+            if (!await FuelTrack.Server.Services.PdfPrinter.PrintAsync(sig.FormPath, pdf, null, ct))
+                return StatusCode(503, new { message = "The PDF could not be made on the server. " + (FuelTrack.Server.Services.PdfPrinter.LastError ?? "") });
+            sig.PdfPath = pdf; await db.SaveChangesAsync(ct);
+        }
+        return PhysicalFile(pdf, "application/pdf", $"{sig.ReferenceNo}.pdf");
+    }
+
     // One-time links so the phone app can open a signed form in the phone's browser (no sign-in there)
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Guid Id, DateTime Until)> FormLinks = new();
 
@@ -172,6 +190,15 @@ public class OnboardingController(AppDbContext db, AgreementService agreements, 
 
     public record PublishRequest(string BodyEn, string BodyAr, string StatementsEn, string StatementsAr);
 
+    /// <summary>v0.15: the wording to add for work-hours location (Tarahum cars) and drive reminders, to review and publish.</summary>
+    [HttpGet("agreement/location-update")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public IActionResult LocationUpdate() => Ok(new
+    {
+        clauseEn = AgreementService.Clause71AEn, clauseAr = AgreementService.Clause71AAr,
+        statementEn = AgreementService.Statement71AEn, statementAr = AgreementService.Statement71AAr,
+    });
+
     [HttpGet("agreement")]
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> Agreement(CancellationToken ct)
@@ -197,6 +224,13 @@ public class OnboardingController(AppDbContext db, AgreementService agreements, 
             PublishedUtc = DateTime.UtcNow, PublishedById = User.UserId(), IsCurrent = true
         };
         db.AgreementVersions.Add(v);
+        // v0.15: a version with clause 7.1A (location in work hours / Tarahum cars, motion-only reminders) turns those on for the people who sign it
+        if (v.BodyEn.Contains("7.1A"))
+        {
+            var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == AgreementService.WorkHoursKey, ct);
+            if (row is null) db.AppSettings.Add(new AppSetting { Key = AgreementService.WorkHoursKey, Value = v.VersionNo.ToString() });
+            else row.Value = v.VersionNo.ToString();
+        }
         audit.Log(User.UserId(), "AgreementPublished", nameof(AgreementVersion), v.Id, $"v{v.VersionNo}");
         audit.Notify(null, UserRole.Employee, "New agreement version",
             $"Version {v.VersionNo}.0 of the staff agreement was published. Please read and sign it when you next open FuelTrack.", "/");
@@ -237,10 +271,10 @@ public class VehicleDocumentsController(AppDbContext db, FileStorage files, Audi
         await System.IO.File.WriteAllBytesAsync(path, bytes, ct);
         v.RegistrationCardPath = path; v.RegistrationCardUtc = DateTime.UtcNow; v.UpdatedUtc = DateTime.UtcNow;
         audit.Log(User.UserId(), "RegistrationCardUploaded", nameof(Vehicle), v.Id, plateMatch ? "plate found on card" : "plate NOT found on card");
-        if (!plateMatch)
+        if (!plateMatch && v.EmployeeId is Guid vEmp)
             db.Flags.Add(new Flag
             {
-                EmployeeId = v.EmployeeId, Code = FlagCode.ReceiptVehicleMismatch, Severity = FlagSeverity.Warning, Status = FlagStatus.Open,
+                EmployeeId = vEmp, Code = FlagCode.ReceiptVehicleMismatch, Severity = FlagSeverity.Warning, Status = FlagStatus.Open,
                 Message = $"The plate {v.PlateNumber} could not be found on the uploaded registration card. Please check the card photo."
             });
         await db.SaveChangesAsync(ct);
@@ -252,7 +286,7 @@ public class VehicleDocumentsController(AppDbContext db, FileStorage files, Audi
     {
         var v = await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (v?.RegistrationCardPath is null || !System.IO.File.Exists(v.RegistrationCardPath)) return NotFound();
-        if (v.EmployeeId != User.UserId() && !await access.CanViewAsync(User, v.EmployeeId)) return NotFound();
+        if (v.EmployeeId != User.UserId() && !(v.EmployeeId is Guid ve ? await access.CanViewAsync(User, ve) : User.IsInRole("Admin") || User.IsInRole("SuperAdmin"))) return NotFound();
         return PhysicalFile(v.RegistrationCardPath, "image/jpeg");
     }
 }
@@ -398,7 +432,9 @@ public class AllowanceController(AppDbContext db, AccessService access, AuditSer
         var trips = await db.Trips.AsNoTracking()
             .Where(t => employeeIds.Contains(t.EmployeeId) && t.StartUtc < endUtc && t.Status != TripStatus.Active)
             .Select(t => new { t.Id, t.EmployeeId, t.StartUtc, t.Status, km = t.FinalDistanceKm ?? 0, t.Purpose, t.IsManual, t.AllowanceMonth,
-                open = db.Flags.Any(f => f.TripId == t.Id && f.Status == FlagStatus.Open && f.Severity != FlagSeverity.Info) })
+                open = db.Flags.Any(f => f.TripId == t.Id && f.Status == FlagStatus.Open && f.Severity != FlagSeverity.Info),
+                // v0.15 (agreed 24 Dec 2026): no allowance for trips in a Tarahum car
+                tarahumCar = db.Vehicles.Any(v => v.Id == t.VehicleId && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")) })
             .OrderBy(t => t.StartUtc).ToListAsync(ct);
         var list = new List<TripCheck>();
         foreach (var day in trips.GroupBy(t => (t.EmployeeId, t.StartUtc.AddHours(4).Date)))
@@ -408,6 +444,7 @@ public class AllowanceController(AppDbContext db, AccessService access, AuditSer
             {
                 string state, reason;
                 if (t.AllowanceMonth is not null) { state = "paid"; reason = $"Approved in {t.AllowanceMonth}"; counted++; }
+                else if (t.tarahumCar) { state = "not_eligible"; reason = "Tarahum car: no allowance"; }
                 else if (t.Status == TripStatus.Cancelled) { state = "not_eligible"; reason = t.IsManual ? "Missed trip not approved by the manager" : "Trip cancelled"; }
                 else if (t.Status == TripStatus.PendingApproval) { state = "waiting"; reason = "Missed trip waiting for manager approval"; }
                 else if (t.km < MinKm) { state = "not_eligible"; reason = $"Shorter than {MinKm:0} km ({t.km:0.0} km)"; }

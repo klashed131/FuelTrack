@@ -11,6 +11,7 @@ import '../trip_service.dart';
 import 'onboarding_page.dart';
 import 'receipt_page.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 class ReimbursementPage extends StatefulWidget {
   const ReimbursementPage({super.key});
@@ -163,7 +164,7 @@ class _ReimbursementPageState extends State<ReimbursementPage> {
         ]),
         _field(_total, 'Total incl. VAT (AED)', number: true),
         TextField(controller: _reason, maxLines: 3,
-            decoration: InputDecoration(labelText: tr('Why was the fuel card not used?'))),
+            decoration: InputDecoration(suffixIcon: MicButton(controller: _reason), labelText: tr('Why was the fuel card not used?'))),
         const SizedBox(height: 10),
         CheckboxListTile(
           value: _terms, contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading,

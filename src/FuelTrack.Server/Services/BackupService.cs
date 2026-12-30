@@ -66,10 +66,11 @@ public class BackupService(IServiceScopeFactory scopes, IConfiguration config, I
                 ok = false; msg = "Backup failed: " + ex.Message;
                 log.LogError(ex, "Backup failed");
                 audit.Notify(null, UserRole.Admin, "Daily backup failed", msg, "/settings");
+                await scope.ServiceProvider.GetRequiredService<ProblemLog>().ReportAsync("backup-failed", "Backup", "The daily backup failed", msg, "#/settings", "Error");
             }
             await SetAsync(db, KeyLastUtc, DateTime.UtcNow.ToString("o"));
             await SetAsync(db, KeyLastResult, msg);
-            if (ok) await SetAsync(db, KeyLastOk, DateTime.UtcNow.ToString("o"));
+            if (ok) { await SetAsync(db, KeyLastOk, DateTime.UtcNow.ToString("o")); await scope.ServiceProvider.GetRequiredService<ProblemLog>().ResolveAsync("backup-failed"); }
             audit.Log(null, ok ? "BackupDone" : "BackupFailed", "Backup", null, msg);
             await db.SaveChangesAsync(ct);
             return (ok, msg);
@@ -139,6 +140,7 @@ public class BackupService(IServiceScopeFactory scopes, IConfiguration config, I
         foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
         {
             var rel = Path.GetRelativePath(from, f);
+            if (rel.StartsWith("tilecache", StringComparison.OrdinalIgnoreCase) || rel.StartsWith("backups", StringComparison.OrdinalIgnoreCase)) continue;   // v0.15: map pictures are not data
             var dst = Path.Combine(to, rel);
             var src = new FileInfo(f);
             var d = new FileInfo(dst);

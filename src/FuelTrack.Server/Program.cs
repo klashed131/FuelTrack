@@ -57,9 +57,43 @@ builder.Services.AddScoped<FuelUsageService>();
 builder.Services.AddScoped<TopUpService>();
 builder.Services.AddScoped<AgreementService>();
 builder.Services.AddScoped<FuelAccountService>();
+builder.Services.AddScoped<FuelStatementService>();   // v0.14.0
+builder.Services.AddScoped<DataCleanupService>();   // v0.14.2
+builder.Services.AddSingleton<ProblemLog>();   // v0.15
+builder.Services.AddScoped<CarCustodyService>();   // v0.15
+builder.Services.AddSingleton<PushService>();   // v0.15
+builder.Services.AddScoped<RoutePlanner>();   // v0.15
+builder.Services.AddHostedService<ThumbnailBackfill>();
+builder.Services.AddScoped<SpeedService>();   // v0.15.7
+builder.Services.AddHostedService<SpeedLimitFiller>();
+builder.Services.AddHostedService<WorkReminders>();   // v0.17.32
+builder.Services.AddHttpClient("falcon");
+builder.Services.AddSingleton<FalconSync>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<FalconSync>());   // v0.17.49: Falcon GPS tracker
+builder.Services.AddHostedService<LoadingEffortFiller>();
+builder.Services.AddHostedService<FuelTrack.Server.Controllers.VehicleCareReminder>();
+builder.Services.AddHostedService<FuelTrack.Server.Services.Vehicle3DMaker>();   // v0.16.6
+builder.Services.AddHostedService<FuelTrack.Server.Services.TripRecalculator>();   // v0.17.1
+builder.Services.AddHostedService<FuelTrack.Server.Services.SupervisorTodo>();   // v0.17.3   // v0.16.1   // v0.15.8   // v0.15.1: previews for older photos
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PushService>());
+builder.Services.AddHttpClient("push");
+builder.Services.AddHostedService<HealthMonitor>();   // v0.15
 builder.Services.AddScoped<ReportService>();
 builder.Services.AddScoped<DemoDataService>();
 builder.Services.AddScoped<CardStatusService>();
+// v0.12 fleet collections, vehicle records and the online AI
+builder.Services.AddScoped<AiService>();
+builder.Services.AddScoped<AssistantReports>();   // v0.17.16
+builder.Services.AddSingleton<GeminiLiveStream>();
+builder.Services.AddScoped<FleetCollectionService>();
+builder.Services.AddScoped<FleetReportService>();
+builder.Services.AddScoped<CostValueService>();   // v0.17.29
+builder.Services.AddScoped<FleetVehicleService>();
+builder.Services.AddHttpClient("ai", c => c.Timeout = TimeSpan.FromSeconds(300));   // v0.17.56: long scans are read in the background
+builder.Services.AddHostedService<FleetHousekeeping>();
+builder.Services.AddHostedService<AiChecksService>();
+builder.Services.AddHttpClient("geo", c => c.Timeout = TimeSpan.FromSeconds(12)).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<DonorLocator>();   // v0.13.45: map positions from short links / addresses   // v0.13: Tarahum AI checks of odometer photos, fuel bills, registration cards
 builder.Services.AddSingleton<LivePositions>();
 builder.Services.AddSingleton<FileStorage>();
 builder.Services.AddHttpClient<RouteService>(c => c.Timeout = TimeSpan.FromSeconds(8));
@@ -91,7 +125,12 @@ builder.Services.AddSwaggerGen(c =>
 });
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 
+// v0.17.29: answers are sent compressed (smaller, quicker over the internet)
+builder.Services.AddResponseCompression(o => { o.EnableForHttps = true; o.Providers.Add<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProvider>(); o.Providers.Add<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProvider>(); });
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
 var app = builder.Build();
+app.UseResponseCompression();
 
 // ---------- Create / upgrade the database, then seed ----------
 using (var scope = app.Services.CreateScope())
@@ -100,6 +139,8 @@ using (var scope = app.Services.CreateScope())
     if (db.Database.GetMigrations().Any()) db.Database.Migrate();   // normal path once migrations exist
     else db.Database.EnsureCreated();                                // first run before any migration was added
     await Seed.RunAsync(db, app.Configuration, scope.ServiceProvider.GetRequiredService<IPasswordHasher<Employee>>());
+    try { await new WorkService(db).SeedAsync(); } catch (Exception ex) { app.Logger.LogWarning(ex, "Job roles seed"); }   // v0.17.32
+    try { await PilotState.LoadAsync(db); } catch (Exception ex) { app.Logger.LogWarning(ex, "Pilot mode state"); }   // v0.17.66
 
     // One-time: re-check recent fuel bills with the current receipt reader (fixes findings made by older versions)
     const string recheckKey = "Maint.RecheckReceipts.v0.8";
@@ -121,7 +162,9 @@ using (var scope = app.Services.CreateScope())
 // personal split, impossible-odometer check). Runs in the background so the portal is available straight away.
 app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
 {
-    const string key = "Maint.Recalculate.v0.11";   // v0.11: driving behaviour + place names on existing trips
+    // v0.12: fixed figure per car (maker's × UAE factor), no traffic weight, lower distance on odometer/GPS mismatch,
+    // personal fuel bills - every recent trip is recalculated once with the agreed rules
+    const string key = "Maint.Recalculate.v0.12";
     try
     {
         using var scope = app.Services.CreateScope();
@@ -193,14 +236,90 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 
+// v0.13.5: every server error is written to logs\errors-yyyy-MM-dd.log and the app / portal get the real reason
+// (instead of only "Server error (500)"), so a problem can be found without remote access to the server.
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (SheetFormatException fx) when (!ctx.Response.HasStarted)
+    {
+        ctx.Response.StatusCode = 400;
+        ctx.Response.ContentType = "application/json";
+        await ctx.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new { message = fx.Message }));
+    }
+    catch (Exception ex) when (!ctx.Response.HasStarted && ex is not OperationCanceledException)
+    {
+        var id = Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "logs");
+            Directory.CreateDirectory(dir);
+            await File.AppendAllTextAsync(Path.Combine(dir, $"errors-{DateTime.UtcNow.AddHours(4):yyyy-MM-dd}.log"),
+                $"{DateTime.UtcNow.AddHours(4):HH:mm:ss} [{id}] {ctx.Request.Method} {ctx.Request.Path}{Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch { }
+        app.Logger.LogError(ex, "Request {Path} failed ({Id})", ctx.Request.Path, id);
+        var inner = ex; while (inner.InnerException is not null) inner = inner.InnerException;
+        ctx.Response.StatusCode = 500;
+        ctx.Response.ContentType = "application/json";
+        var msg = $"Server error {id}: {inner.GetType().Name}: {inner.Message}";
+        await ctx.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new { message = msg.Length > 300 ? msg[..300] : msg }));
+    }
+});
+
+// v0.15.2: a portal or app request that takes more than 5 seconds is listed on the Problems page, so slow screens can be found
+app.Use(async (ctx, next) =>
+{
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    await next();
+    var path = ctx.Request.Path.Value ?? "";
+    if (path.StartsWith("/api/") && ctx.Request.Method == "GET" && !ctx.WebSockets.IsWebSocketRequest)
+        SpeedStats.Add(System.Text.RegularExpressions.Regex.Replace(path, "[0-9a-fA-F-]{32,36}|(?<=/)\\d+(?=/|$)", "{id}"), sw.ElapsedMilliseconds);   // v0.17.29: speed check
+    if (sw.ElapsedMilliseconds > 5000 && path.StartsWith("/api/") && !path.Contains("/photo/") && !path.Contains("/report") && ctx.Request.Method == "GET")
+    {
+        var key = System.Text.RegularExpressions.Regex.Replace(path, "[0-9a-fA-F-]{32,36}", "{id}");
+        ProblemLog.Current?.Report("slow:" + key, "Speed", $"Slow screen: {key}", $"Took {sw.ElapsedMilliseconds / 1000.0:0.0} s to answer", severity: "Info");
+    }
+});
 app.UseSwagger();
 app.UseSwaggerUI(c => c.DocumentTitle = "FuelTrack API");
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });   // v0.17.22: Tarahum AI live voice call
 app.UseCors();
 app.UseAuthentication();
+// v0.17.66: pilot mode - requests of pilot users (and pilot handovers from Tarahum BMS) are noted so they can be removed later
+app.Use(async (ctx, next) =>
+{
+    if (PilotState.On)
+    {
+        var id = ctx.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        PilotState.Active = (Guid.TryParse(id, out var g) && PilotState.Users.Contains(g))
+            || ((ctx.Request.Path.Value ?? "").StartsWith("/api/nexus/") && ctx.Request.Headers["X-Pilot"] == "1");
+    }
+    await next();
+});
 app.UseAuthorization();
 app.MapControllers();
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok", serverUtc = DateTime.UtcNow, version = typeof(Program).Assembly.GetName().Version?.ToString(),
         product = "FuelTrack", developer = "Faraz Moula", copyright = $"© {DateTime.UtcNow.Year} Faraz Moula. All rights reserved." }))
    .AllowAnonymous();
+
+// v0.17.64 (asked 30 Dec 2026): the upgrade's system check - database, files and AI set-up. Answers only on this computer
+// (not through the internet tunnel, which always adds CF-Connecting-IP).
+app.MapGet("/api/health/deep", async (HttpContext http, AppDbContext db, FileStorage files, AiService ai) =>
+{
+    var ip = http.Connection.RemoteIpAddress;
+    if (ip is null || !System.Net.IPAddress.IsLoopback(ip) || http.Request.Headers.ContainsKey("CF-Connecting-IP")) return Results.NotFound();
+    var checks = new List<object>(); var ok = true;
+    async Task Check(string name, Func<Task<string>> f)
+    {
+        try { checks.Add(new { name, ok = true, detail = await f() }); }
+        catch (Exception ex) { ok = false; checks.Add(new { name, ok = false, detail = ex.GetType().Name + ": " + ex.Message }); }
+    }
+    await Check("Database", async () => $"{await db.Employees.CountAsync()} employees, {await db.Vehicles.CountAsync()} cars, {await db.FleetJobs.IgnoreQueryFilters().CountAsync()} donor visits, {await db.FleetItems.CountAsync()} items");
+    await Check("Database writes", async () => { var k = "Maint.HealthCheck"; var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == k); if (row is null) db.AppSettings.Add(new AppSetting { Key = k, Value = DateTime.UtcNow.ToString("o") }); else row.Value = DateTime.UtcNow.ToString("o"); await db.SaveChangesAsync(); return "ok"; });
+    await Check("Photos folder", async () => { var t = files.FullPath(Path.Combine("healthcheck", "write-test.txt")); Directory.CreateDirectory(Path.GetDirectoryName(t)!); await File.WriteAllTextAsync(t, "ok"); File.Delete(t); return "writable"; });
+    await Check("Tarahum AI", async () => await ai.VisionReadyAsync() ? "set up" : "no AI key saved (AI features off)");
+    return Results.Ok(new { ok, version = typeof(Program).Assembly.GetName().Version?.ToString(), checks });
+}).AllowAnonymous();
 
 app.Run();

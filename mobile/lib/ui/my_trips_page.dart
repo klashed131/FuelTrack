@@ -8,7 +8,9 @@ import '../api.dart';
 import '../app_state.dart';
 import '../i18n.dart';
 import 'team_page.dart';
+import 'fuel_statement.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 class MyTripsPage extends StatefulWidget {
   const MyTripsPage({super.key});
@@ -264,6 +266,29 @@ class _MyTripDetailState extends State<MyTripDetail> {
     }
   }
 
+  /// v0.17.11: what the driving score is made of, in plain words.
+  void _whyScore(BuildContext context, Map t) {
+    int n(String k) => (t[k] as num?)?.round() ?? 0;
+    final lines = <String>[
+      if (n('over120Count') > 0) '${tr('Over 120 km/h')}: ${n('over120Count')}× (${hm(t['over120Minutes'] as num?)})',
+      if (n('harshBrakeCount') > 0) '${tr('Harsh braking')}: ${n('harshBrakeCount')}×',
+      if (n('harshAccelCount') > 0) '${tr('Harsh acceleration')}: ${n('harshAccelCount')}×',
+      if (n('longIdleCount') > 0) '${tr('Idling over 5 minutes')}: ${n('longIdleCount')}×',
+      if (n('nightMinutes') > 0) '${tr('Driving after 10 pm')}: ${hm(t['nightMinutes'] as num?)}',
+    ];
+    showDialog(context: context, builder: (c) => AlertDialog(
+      title: Text('${tr('Driving score')}: ${(t['drivingScore'] as num).round()}/100'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Starts at 100. Points come off for speeding over 120 km/h, harsh braking or acceleration, long idling and night driving. 85+ is good, 65–84 fair, under 65 needs attention.',
+            style: TextStyle(color: Brand.ink2, fontSize: 13)),
+        const SizedBox(height: 10),
+        if (lines.isEmpty) const Text('Nothing special on this trip.')
+        else ...lines.map((l) => Padding(padding: const EdgeInsets.only(bottom: 4), child: w.Text('• $l'))),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+    ));
+  }
+
   Widget _mini(String v, String l, {Color? color}) => Expanded(child: Panel(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -283,7 +308,7 @@ class _MyTripDetailState extends State<MyTripDetail> {
           const SizedBox(height: 4),
           w.Text([t['startPlace'], t['endPlace']].where((x) => (x ?? '').toString().isNotEmpty).join('  →  '), style: const TextStyle(color: Brand.ink2)),
           const SizedBox(height: 8),
-          w.Text('${km1(t['finalDistanceKm'] as num?)} km · ${t['plate'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          w.Text('${km1(t['finalDistanceKm'] as num?)} km · ${t['plate'] ?? ''}${t['distanceSource'] == 'Route' ? ' · ${tr('road route, estimated')}' : ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
         ])),
         const SizedBox(height: 10),
         OutlinedButton.icon(
@@ -309,8 +334,19 @@ class _MyTripDetailState extends State<MyTripDetail> {
             const SizedBox(width: 8),
             _mini(hm(t['idleMinutes'] as num?), 'idle'),
             const SizedBox(width: 8),
-            _mini(tr(((t['drivingScore'] as num) >= 85) ? 'Good' : ((t['drivingScore'] as num) >= 65) ? 'Fair' : 'Needs attention'), 'driving',
-                color: ((t['drivingScore'] as num) >= 85) ? Brand.ok : ((t['drivingScore'] as num) >= 65) ? Brand.warn : Brand.bad),
+            // v0.17.11: the driving score out of 100 with its word under it (no cut-off text); tap it to see why
+            Expanded(child: GestureDetector(
+              onTap: () => _whyScore(context, t),
+              child: Panel(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  w.Text('${(t['drivingScore'] as num).round()}/100', maxLines: 1, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15,
+                      color: ((t['drivingScore'] as num) >= 85) ? Brand.ok : ((t['drivingScore'] as num) >= 65) ? Brand.warn : Brand.bad)),
+                  Text(((t['drivingScore'] as num) >= 85) ? 'Good driving' : ((t['drivingScore'] as num) >= 65) ? 'Fair driving' : 'Needs attention',
+                      maxLines: 2, style: const TextStyle(color: Brand.ink2, fontSize: 11)),
+                ]),
+              ),
+            )),
           ]),
         ],
         const SizedBox(height: 20),
@@ -338,11 +374,11 @@ class _MyTripDetailState extends State<MyTripDetail> {
         if (!_personal && _purpose == 'Other work') ...[
           const SizedBox(height: 10),
           TextField(controller: _other, maxLines: 2, maxLength: 150,
-              decoration: InputDecoration(labelText: tr('What was the trip for?'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
+              decoration: InputDecoration(suffixIcon: MicButton(controller: _other), labelText: tr('What was the trip for?'), hintText: tr('e.g. Donation delivery to a family in Al Quoz'))),
         ],
         const SizedBox(height: 14),
         TextField(controller: _notes, maxLines: 4, maxLength: 1000,
-            decoration: InputDecoration(labelText: tr('Other information (optional)'), hintText: tr('Anything your manager should know about this trip'))),
+            decoration: InputDecoration(suffixIcon: MicButton(controller: _notes), labelText: tr('Other information (optional)'), hintText: tr('Anything your manager should know about this trip'))),
         const SizedBox(height: 10),
         FilledButton(
           onPressed: _busy ? null : _save, style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
@@ -409,8 +445,16 @@ class MonthUsageCard extends StatefulWidget {
 
 class _MonthUsageCardState extends State<MonthUsageCard> {
   late Future<dynamic> _f = _fetch();
-  Future<dynamic> _fetch() {
-    final q = widget.employeeId == null || widget.employeeId!.isEmpty ? '' : '&employeeId=${widget.employeeId}';
+  Map<String, dynamic>? _st;   // v0.17.4: the one fuel card (odometer based) for this month
+  Future<dynamic> _fetch() async {
+    final me = AppState.I.me?['id'];
+    final id = widget.employeeId == null || widget.employeeId!.isEmpty ? null : widget.employeeId;
+    try {
+      final st = await Api.get(id == null || id == me ? '/api/fuel/statement?month=${widget.month}' : '/api/fuel/statement/$id?month=${widget.month}');
+      _st = st is Map && st['vehicleId'] != null ? Map<String, dynamic>.from(st) : null;
+    } catch (_) { _st = null; }
+    if (_st != null) return const {'rows': []};
+    final q = id == null ? '' : '&employeeId=$id';
     return Api.get('/api/usage/monthly?month=${widget.month}$q');
   }
 
@@ -426,6 +470,7 @@ class _MonthUsageCardState extends State<MonthUsageCard> {
     return FutureBuilder<dynamic>(
       future: _f,
       builder: (context, snap) {
+        if (snap.hasData && _st != null) return FuelStatementCard(s: _st!);
         final rows = snap.hasData ? ((snap.data as Map)['rows'] as List? ?? const []) : const [];
         if (rows.isEmpty) return const SizedBox.shrink();
         final r = Map<String, dynamic>.from(rows.first as Map);
@@ -458,6 +503,7 @@ class _MonthUsageCardState extends State<MonthUsageCard> {
               col('Personal', personalColor, n('personalKm'), n('personalLitres'), n('personalAed'),
                   unlogged > 0 ? '${tr('incl.')} ${km1(unlogged)} km ${tr('without a trip')}' : null),
             ]),
+            // v0.14.0: own fuel is now part of the fuel statement (My fuel); the old credit box is not shown
             const SizedBox(height: 8),
             w.Text(
               '${tr('Fuel bills')}: ${km1(n('billsLitres'))} L · ${aed(n('billsAed'))} ${tr('AED')}   ·   '
@@ -466,6 +512,56 @@ class _MonthUsageCardState extends State<MonthUsageCard> {
           ]),
         );
       },
+    );
+  }
+}
+
+
+/// v0.13.6 (agreed 20 Dec 2026): fuel paid from the employee's own pocket against their personal use, kept apart from
+/// Tarahum's fuel. Left-over fuel is their credit and covers their next personal driving.
+class _OwnFuelBox extends StatelessWidget {
+  final Map<String, dynamic> o;
+  const _OwnFuelBox(this.o);
+
+  @override
+  Widget build(BuildContext context) {
+    num v(String k) => (o[k] as num?) ?? 0;
+    final bal = v('balanceAed');
+    final ok = bal >= 0;
+    final c = ok ? const Color(0xFF059669) : const Color(0xFFD97706);
+    Widget line(String label, String value) => Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Row(children: [
+            Expanded(child: w.Text(tr(label), style: const TextStyle(color: Brand.ink2, fontSize: 13))),
+            w.Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ]),
+        );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: c.withOpacity(.07), borderRadius: BorderRadius.circular(14), border: Border.all(color: c.withOpacity(.3))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        w.Text(tr('Your own fuel'), style: TextStyle(color: c, fontWeight: FontWeight.w800)),
+        if (v('carriedAed') != 0)
+          line(v('carriedAed') > 0 ? 'Credit from earlier months' : 'Not covered from earlier months',
+              '${km1(v('carriedLitres').abs())} L · ${aed(v('carriedAed').abs())} ${tr('AED')}'),
+        line('Paid by you this month', '${km1(v('paidLitres'))} L · ${aed(v('paidAed'))} ${tr('AED')}'),
+        line('Your personal use this month', '${km1(v('usedLitres'))} L · ${aed(v('usedAed'))} ${tr('AED')}'),
+        const Divider(height: 14),
+        Row(children: [
+          Icon(ok ? Icons.check_circle : Icons.error_outline, color: c, size: 18),
+          const SizedBox(width: 6),
+          Expanded(
+              child: w.Text(ok ? tr('Personal use covered by your own fuel') : '${tr('Still to cover')}: ${aed(-bal)} ${tr('AED')}',
+                  style: TextStyle(color: c, fontWeight: FontWeight.w700))),
+        ]),
+        if (ok && bal > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: w.Text('${tr('Your fuel credit')}: ${km1(v('balanceLitres'))} L · ${aed(bal)} ${tr('AED')}. ${tr('It covers your next personal driving.')}',
+                style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+          ),
+      ]),
     );
   }
 }

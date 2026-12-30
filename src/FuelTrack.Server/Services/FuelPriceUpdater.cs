@@ -41,7 +41,7 @@ public class FuelPriceUpdater(IServiceScopeFactory scopes, IHttpClientFactory ht
         while (!stop.IsCancellationRequested)
         {
             try { await CheckAsync(stop); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogError(ex, "Fuel price check failed"); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogError(ex, "Fuel price check failed"); ProblemLog.Current?.Report("fuel-price-check", "Fuel prices", "The monthly fuel price check failed", ProblemLog.Detail(ex), "#/prices"); }   // v0.17.14 (audit)
             var day = DateTime.UtcNow.AddHours(4).Day;
             var nearChange = day >= 27 || day <= 2;
             await Task.Delay(nearChange ? TimeSpan.FromHours(1) : TimeSpan.FromHours(Math.Max(1, config.GetValue("FuelPrices:CheckEveryHours", 6))), stop);
@@ -161,6 +161,8 @@ public class FuelPriceUpdater(IServiceScopeFactory scopes, IHttpClientFactory ht
         var billList = await db.FuelReceipts.Where(r => r.ReceiptUtc >= from && r.ReceiptUtc < to && r.Status == ReceiptStatus.Submitted).ToListAsync(ct);
         foreach (var r in billList) await receipts.ProcessAsync(r, ct);
         await db.SaveChangesAsync(ct);
+        // v0.12 fix: fleet working days (vans and pickups) are re-priced too
+        await sp.GetRequiredService<FleetCollectionService>().RecalcMonthAsync(month, ct);
         return tripList.Count + billList.Count;
     }
 

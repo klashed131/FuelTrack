@@ -1,0 +1,97 @@
+# v0.15 (agreed with Faraz Moula, 24 Dec 2026): iPhone app to TestFlight, signed for push notifications.
+# Ready to use once Tarahum has an Apple Developer account. Add these repository secrets yourself (never in chat):
+#   APPLE_TEAM_ID            the 10-character Team ID (developer.apple.com > Membership)
+#   ASC_KEY_ID               App Store Connect API key ID (App Store Connect > Users and Access > Integrations > Keys, role Admin)
+#   ASC_ISSUER_ID            the Issuer ID shown on the same page
+#   ASC_KEY_P8               the whole .p8 file text of that key
+# The app record "Tarahum Logistics" with bundle id ae.tarahum.fueltrack must exist in App Store Connect first.
+# Run it from GitHub: Actions > "iPhone app to TestFlight" > Run workflow.
+name: iPhone app to TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Build Mac'
+        default: 'macos-15'
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 60
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Check the Apple secrets
+        shell: bash
+        run: |
+          for v in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            if [ -z "${!v}" ]; then echo "::error::Secret $v is missing. Add it in GitHub > Settings > Secrets and variables > Actions."; exit 1; fi
+          done
+      - uses: actions/checkout@v4
+      - name: Pick the newest Xcode
+        shell: bash
+        run: |
+          X=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
+          xcodebuild -version
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.x'
+          channel: stable
+          cache: true
+      - name: Prepare (push entitlement, signing team)
+        shell: bash
+        working-directory: mobile
+        run: |
+          flutter create --platforms=ios --org ae.tarahum --project-name fueltrack . >/dev/null
+          rm -rf test
+          bash ios_setup.sh
+          flutter pub get
+          cat > ios/Runner/Runner.entitlements <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>aps-environment</key><string>production</string></dict></plist>
+          PLIST
+          sed -i '' 's/^          //' ios/Runner/Runner.entitlements
+          gem list xcodeproj -i >/dev/null || sudo gem install xcodeproj --no-document
+          ruby -e '
+            require "xcodeproj"
+            p = Xcodeproj::Project.open("ios/Runner.xcodeproj")
+            t = p.targets.find { |x| x.name == "Runner" }
+            t.build_configurations.each do |c|
+              c.build_settings["CODE_SIGN_ENTITLEMENTS"] = "Runner/Runner.entitlements"
+              c.build_settings["DEVELOPMENT_TEAM"] = ENV["APPLE_TEAM_ID"]
+              c.build_settings["CODE_SIGN_STYLE"] = "Automatic"
+              c.build_settings["PRODUCT_BUNDLE_IDENTIFIER"] = "ae.tarahum.fueltrack"
+            end
+            p.save'
+          mkdir -p ~/private_keys
+          printf '%s' "$ASC_KEY_P8" > ~/private_keys/AuthKey_$ASC_KEY_ID.p8
+      - name: Build and sign (App Store)
+        shell: bash
+        working-directory: mobile
+        run: |
+          N=$((1000 + ${{ github.run_number }}))
+          flutter build ios --release --no-codesign --build-number $N
+          cd ios
+          xcodebuild -workspace Runner.xcworkspace -scheme Runner -configuration Release -archivePath $RUNNER_TEMP/Runner.xcarchive \
+            -allowProvisioningUpdates -authenticationKeyPath ~/private_keys/AuthKey_$ASC_KEY_ID.p8 \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" archive
+          cat > $RUNNER_TEMP/export.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>method</key><string>app-store-connect</string><key>teamID</key><string>$APPLE_TEAM_ID</string>
+          <key>signingStyle</key><string>automatic</string><key>destination</key><string>upload</string></dict></plist>
+          EOF
+          sed -i '' 's/^          //' $RUNNER_TEMP/export.plist
+          xcodebuild -exportArchive -archivePath $RUNNER_TEMP/Runner.xcarchive -exportOptionsPlist $RUNNER_TEMP/export.plist \
+            -exportPath $RUNNER_TEMP/export -allowProvisioningUpdates -authenticationKeyPath ~/private_keys/AuthKey_$ASC_KEY_ID.p8 \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          echo "Uploaded to App Store Connect. It appears in TestFlight after Apple's processing (about 10-30 minutes)."

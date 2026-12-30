@@ -11,6 +11,7 @@ import 'approvals_page.dart';
 import 'my_trips_page.dart';
 import 'theme.dart';
 import 'trip_map.dart';
+import 'mic_button.dart';
 
 DateTime? _utc(dynamic v) {
   if (v == null) return null;
@@ -307,7 +308,7 @@ class _ServerTripPageState extends State<ServerTripPage> {
     final note = TextEditingController();
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       title: Text(accept ? 'Approve as work trip' : 'Reject this trip'),
-      content: TextField(controller: note, decoration: InputDecoration(labelText: tr(accept ? 'Note (optional)' : 'Reason for rejecting'))),
+      content: TextField(controller: note, decoration: InputDecoration(suffixIcon: MicButton(controller: note), labelText: tr(accept ? 'Note (optional)' : 'Reason for rejecting'))),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(accept ? 'Approve' : 'Reject')),
@@ -360,6 +361,19 @@ class _ServerTripPageState extends State<ServerTripPage> {
           Text('${start == null ? '' : DateFormat('d MMM, HH:mm').format(start)} – ${end == null ? '' : DateFormat.Hm().format(end)}'
               '${t['purpose'] == null ? '' : ' · ${t['purpose']}'}', style: const TextStyle(color: Brand.ink2)),
         ])),
+        // v0.17.6: why a finished trip has no km yet (what the server received), so it is never a mystery
+        if (d['noKm'] != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: Brand.warn.withOpacity(.08), borderRadius: BorderRadius.circular(14), border: Border.all(color: Brand.warn.withOpacity(.35))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Why there are no km yet', style: TextStyle(fontWeight: FontWeight.w800, color: Brand.warn)),
+              const SizedBox(height: 4),
+              Text('${d['noKm']}', style: const TextStyle(fontSize: 13, height: 1.4)),
+            ]),
+          ),
+        ],
         const SizedBox(height: 10),
         Row(children: [
           Expanded(child: _fig('${km1(t['finalDistanceKm'] as num?)} km', 'Distance')),
@@ -431,7 +445,7 @@ class _ServerTripPageState extends State<ServerTripPage> {
     final rows = <(String, String)>[
       ('Odometer', n('startOdometerKm') == null ? '—' : '${NumberFormat('#,##0').format(n('startOdometerKm'))} → ${n('endOdometerKm') == null ? '—' : NumberFormat('#,##0').format(n('endOdometerKm'))} = ${f1(odoKm)} km'),
       ('GPS route', gpsKm == null ? 'not recorded' : '${f1(gpsKm)} km'),
-      ('Distance used', '${f1(n('finalDistanceKm'))} km (${src == 'Odometer' ? tr('from odometer') : src == 'Gps' ? tr('from GPS') : tr('not counted')})'),
+      ('Distance used', '${f1(n('finalDistanceKm'))} km (${src == 'Odometer' ? tr('from odometer') : src == 'Gps' ? tr('from GPS') : src == 'Route' ? tr('from the road route (estimated)') : tr('not counted')})'),
       ('Car', '${v['make'] ?? ''} ${v['model'] ?? ''} · ${v['fuelGrade'] ?? ''}'.trim()),
       ('Consumption', learned != null
           ? '${f1(used)} L/100 km (${tr('learned from this car\'s fuel bills')})'

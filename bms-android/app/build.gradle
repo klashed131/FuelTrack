@@ -1,0 +1,19 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'ae.tarahum.bms'
+    buildFeatures { buildConfig true }
+    compileSdk 35
+    defaultConfig { applicationId 'ae.tarahum.bms'; minSdk 26; targetSdk 35; versionCode 3; versionName '1.1.1' }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    signingConfigs {
+        release {
+            if (System.getenv('BMS_KEYSTORE_FILE')) {
+                storeFile file(System.getenv('BMS_KEYSTORE_FILE'))
+                storePassword System.getenv('BMS_KEYSTORE_PASSWORD')
+                keyAlias(System.getenv('BMS_KEY_ALIAS') ?: 'tarahum-bms')
+                keyPassword System.getenv('BMS_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes { release { minifyEnabled false; if (System.getenv('BMS_KEYSTORE_FILE')) signingConfig signingConfigs.release } }
+}

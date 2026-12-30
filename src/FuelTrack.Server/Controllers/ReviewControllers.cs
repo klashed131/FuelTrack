@@ -35,6 +35,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
                 t.GpsDistanceKm, t.OdometerDistanceKm, t.EstimatedLitres, t.EstimatedCostAed, t.MaxSpeedKmh, t.OverSpeedMinutes, t.ReviewStatus,
                 t.IsPersonal, t.StartedFromHome, t.EndedAtHome, t.AwayChoice, t.Destination, t.OfficialKm, t.PersonalKm, t.OfficialLitres, t.PersonalLitres,
                 t.OfficialCostAed, t.PersonalCostAed, t.StartLat, t.StartLng, t.AvgSpeedKmh, t.DrivingMinutes, t.IdleMinutes, t.DrivingScore,
+                t.HarshBrakeCount, t.HarshAccelCount, t.Over120Count, t.Over120Minutes, t.LongIdleCount, t.NightMinutes,
                 OpenFlags = db.Flags.Count(fl => fl.TripId == t.Id && fl.Status == FlagStatus.Open)
             }).ToListAsync(ct);
         var stays = await places.StaysBeforeAsync(items.Select(i => (i.Id, i.EmployeeId, i.StartUtc, i.StartLat, i.StartLng)).ToList(), ct);
@@ -43,6 +44,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
             i.FinalDistanceKm, i.DistanceSource, i.GpsDistanceKm, i.OdometerDistanceKm, i.EstimatedLitres, i.EstimatedCostAed, i.MaxSpeedKmh,
             i.OverSpeedMinutes, i.ReviewStatus, i.IsPersonal, i.StartedFromHome, i.EndedAtHome, i.AwayChoice, i.Destination, i.OfficialKm, i.PersonalKm,
             i.OfficialLitres, i.PersonalLitres, i.OfficialCostAed, i.PersonalCostAed, i.AvgSpeedKmh, i.DrivingMinutes, i.IdleMinutes, i.DrivingScore, i.OpenFlags,
+            i.HarshBrakeCount, i.HarshAccelCount, i.Over120Count, i.Over120Minutes, i.LongIdleCount, i.NightMinutes,   // v0.17.11: why the driving score
             StayBeforeMinutes = stays.TryGetValue(i.Id, out var st) ? st.Minutes : (double?)null, StayPlace = st?.Place }) });
     }
 
@@ -50,6 +52,26 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
+        // v0.14.5: a finished trip whose calculation failed at upload is worked out now, when it is opened
+        var pending = await db.Trips.FirstOrDefaultAsync(x => x.Id == id && (x.Status == TripStatus.Completed || x.Status == TripStatus.AutoEnded)
+            && x.ReviewStatus != ReviewStatus.Reviewed
+            && ((x.StartOdometerReadingId != null && x.EndOdometerReadingId != null && (x.StartOdometerKm == null || x.EndOdometerKm == null))
+                || (x.FinalDistanceKm == null && !x.IsManual)), ct);   // v0.17.6: a trip with no km is worked out again when opened
+        string? calcError = null;
+        if (pending is not null && await access.CanViewAsync(User, pending.EmployeeId))
+        {
+            var pl = HttpContext.RequestServices.GetRequiredService<ProblemLog>();
+            try
+            {
+                await processor.ProcessAsync(pending, ct); await db.SaveChangesAsync(ct); await pl.ResolveAsync($"trip-calc:{id}");
+                if (processor.Warnings.Count > 0) calcError = "Worked out, but some parts failed: " + string.Join(" | ", processor.Warnings);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                calcError = ex.GetBaseException().Message; db.ChangeTracker.Clear();
+                await pl.ReportAsync($"trip-calc:{id}", "Trips", "A trip could not be calculated", ProblemLog.Detail(ex), $"#/trips?id={id}", "Error");
+            }
+        }
         var t = await db.Trips.AsNoTracking().Include(x => x.Stops).Include(x => x.Vehicle).Include(x => x.Employee)
             .FirstOrDefaultAsync(x => x.Id == id, ct);
         if (t is null || !await access.CanViewAsync(User, t.EmployeeId)) return NotFound();
@@ -57,13 +79,32 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
         var track = await db.GpsPoints.AsNoTracking().Where(p => p.TripId == id).OrderBy(p => p.TimestampUtc)
             .Select(p => new { t = p.TimestampUtc, lat = p.Lat, lng = p.Lng, acc = p.AccuracyM, speed = p.SpeedKmh }).ToListAsync(ct);
         var readings = await db.OdometerReadings.AsNoTracking().Where(r => r.TripId == id)
-            .Select(r => new { r.Id, r.Kind, r.CapturedUtc, r.OcrValueKm, r.OcrConfidence, r.ConfirmedValueKm, r.WasEdited, r.ExpectedValueKm,
+            .Select(r => new { r.Id, r.Kind, r.CapturedUtc, r.OcrValueKm, r.OcrConfidence, r.ConfirmedValueKm, r.WasEdited, r.ExpectedValueKm, r.AiValueKm, r.AiStatus, r.AiNote,
                 Photo = r.PhotoPath == null ? null : $"/api/files/odometer/{r.Id}" }).ToListAsync(ct);
         var flags = await db.Flags.AsNoTracking().Where(f => f.TripId == id).OrderByDescending(f => f.Severity).ToListAsync(ct);
         var stay = (await places.StaysBeforeAsync(new[] { (t.Id, t.EmployeeId, t.StartUtc, t.StartLat, t.StartLng) }, ct)).GetValueOrDefault(t.Id);
 
+        // v0.17.6: when a finished trip still has no km, say exactly why (what the server has for it), in plain words
+        string? noKm = null;
+        if (t.FinalDistanceKm is null && t.Status is not (TripStatus.Completed or TripStatus.AutoEnded or TripStatus.Cancelled))
+            noKm = $"The server still has this trip as {t.Status} (running): the end of the trip has not reached the server, so nothing is calculated yet. "
+                + $"Trip end time on the server: {(t.EndUtc is DateTime eu ? eu.AddHours(4).ToString("dd MMM HH:mm") : "none")} · GPS points: {track.Count}";
+        else if (t.FinalDistanceKm is null && t.Status is TripStatus.Completed or TripStatus.AutoEnded)
+        {
+            var good = track.Count(p => p.acc is null or <= 500);
+            var parts = new List<string>
+            {
+                $"GPS: {track.Count} points received" + (track.Count >= 2 ? $", {good} usable, distance from them {(t.GpsDistanceKm is double g ? g.ToString("0.#") + " km" : "none")}" : ""),
+                $"Odometer: start {(t.StartOdometerKm is double a1 ? a1.ToString("#,##0") : readings.Any(r => r.Kind == OdometerReadingKind.TripStart) ? "photo not read" : "no photo")}, end {(t.EndOdometerKm is double b1 ? b1.ToString("#,##0") : readings.Any(r => r.Kind == OdometerReadingKind.TripEnd) ? "photo not read" : "no photo")}",
+                $"Road route start → end: {(t.ExpectedRouteKm is double rk ? rk.ToString("0.#") + " km" : "not found")}",
+            };
+            if (calcError is not null) parts.Insert(0, "The calculation failed: " + calcError);
+            noKm = string.Join(" · ", parts);
+        }
+
         return Ok(new
         {
+            noKm,
             trip = new
             {
                 t.Id, t.EmployeeId, Employee = t.Employee?.FullName, Vehicle = new { t.Vehicle!.Id, t.Vehicle.PlateNumber, t.Vehicle.Make, t.Vehicle.Model, t.Vehicle.Year, t.Vehicle.EngineLitres, t.Vehicle.Cylinders, t.Vehicle.FuelGrade,
@@ -81,7 +122,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
                 t.OfficialCostAed, t.PersonalCostAed, t.TrafficFactor, t.SplitNote,
                 Stops = t.Stops.OrderBy(s => s.ArrivedUtc).Select(s => new { s.Lat, s.Lng, s.PlaceName, s.ArrivedUtc, s.LeftUtc, s.Note })
             },
-            track, readings,
+            track, readings, calcError,
             flags = flags.Select(f => new FlagDto(f.Id, f.Code, f.Severity, f.Message, f.Status, f.TripId, f.ReceiptId, f.CreatedUtc))
         });
     }
@@ -89,7 +130,7 @@ public class TripsController(AppDbContext db, AccessService access, TripProcesso
     public record ManualTripRequest(Guid VehicleId, DateTime StartUtc, DateTime EndUtc, string? StartPlace, string? EndPlace,
         string? Purpose, double? Km, double? StartOdometerKm, double? EndOdometerKm, string? Reason);
 
-    public const int ManualTripMaxDays = 7;
+    public const int ManualTripMaxDays = 3;   // v0.14.0 (agreed 24 Dec 2026): forgotten work trips within 3 days, manager approves
 
     /// <summary>
     /// A work trip the employee forgot to record. No GPS, so it is marked "added later" and only counts as work
@@ -236,7 +277,7 @@ public class ReceiptsController(AppDbContext db, AccessService access, AuditServ
             .Join(db.Employees, r => r.EmployeeId, emp => emp.Id, (r, emp) => new
             {
                 r.Id, r.EmployeeId, r.VehicleId, Employee = emp.FullName, r.ReceiptUtc, r.StationName, r.ReceiptNumber, r.FuelGrade, r.Litres,
-                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.OdometerKm, r.Status, r.WasEdited,
+                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.IsPersonal, r.OdometerKm, r.Status, r.WasEdited, r.AiStatus, r.AiJson,
                 Photo = r.PhotoPath == null ? null : "/api/files/receipt/" + r.Id,
                 Flags = db.Flags.Where(fl => fl.ReceiptId == r.Id && fl.Status == FlagStatus.Open)
                     .Select(fl => new { fl.Code, fl.Severity, fl.Message }).ToList(),
@@ -250,7 +291,8 @@ public class ReceiptsController(AppDbContext db, AccessService access, AuditServ
             return new
             {
                 r.Id, r.EmployeeId, r.Employee, r.ReceiptUtc, r.StationName, r.ReceiptNumber, r.FuelGrade, r.Litres,
-                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.OdometerKm, r.Status, r.WasEdited, r.Photo, r.Flags,
+                r.PricePerLitre, r.TotalAed, r.IsFullTank, r.IsPersonal, r.OdometerKm, r.Status, r.WasEdited, r.Photo, r.Flags,
+                r.AiStatus, ai = r.AiJson == null ? (System.Text.Json.JsonElement?)null : System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(r.AiJson),
                 usage = use.GetValueOrDefault(r.Id),
                 fromPhoto = string.IsNullOrWhiteSpace(r.OcrRawText) ? null : new
                 {
@@ -266,7 +308,14 @@ public class ReceiptsController(AppDbContext db, AccessService access, AuditServ
     {
         var r = await db.FuelReceipts.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (r is null) return NotFound();
-        if (!await access.CanApproveAsync(User, r.EmployeeId)) return Forbid();
+        // v0.13.6: an admin may reject any bill, their own too (rejecting pays nobody). Verifying your own bill stays with
+        // another approver (agreement clause 2.7: nobody approves their own item), and the reason is said plainly.
+        var own = r.EmployeeId == User.UserId();
+        var admin = User.Role() is UserRole.Admin or UserRole.Developer || User.IsSuper();
+        if (!(own && admin && !req.Accept) && !await access.CanApproveAsync(User, r.EmployeeId))
+            return BadRequest(new { message = own
+                ? "You can reject your own bill, but verifying it needs another approver (nobody approves their own item)."
+                : "Only this employee's manager, an admin or finance can verify or reject this bill." });
         r.Status = req.Accept ? ReceiptStatus.Verified : ReceiptStatus.Rejected;
         r.ReviewNote = req.Note; r.ReviewedById = User.UserId(); r.UpdatedUtc = DateTime.UtcNow;
         foreach (var f in await db.Flags.Where(f => f.ReceiptId == id && f.Status == FlagStatus.Open).ToListAsync(ct))

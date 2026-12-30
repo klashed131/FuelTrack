@@ -31,7 +31,11 @@ function mdToHtml(md) {
 S.onb = null;
 async function onboardingGate() {
   // asked once per sign-in; a failed answer is remembered too, so pages don't wait on it again
-  if (S.onb === null) S.onb = await api('/api/onboarding').catch(() => false);
+  // v0.17.29: if the answer failed (slow line), it is asked again after 8 seconds and the agreement or tour then shows by itself
+  if (S.onb === null) S.onb = await api('/api/onboarding').catch(() => {
+    setTimeout(async () => { if (S.onb !== false || !S.access) return; S.onb = null; if (!(await onboardingGate()) && typeof afterRender === 'function') afterRender(); }, 8000);
+    return false;
+  });
   if (!S.onb) return false;
   if (S.onb.needsAgreement) { renderAgreement(); return true; }
   if (S.onb.needsCar && !S.onb.noCarForWork && !sessionStorage.getItem('ft_card_later')) { renderCarSetup(); return true; }
@@ -88,6 +92,7 @@ function renderAgreement() {
       <tr><th>Job title</th><td data-noi18n>${esc(a.employee.jobTitle || '—')}</td><th>Department</th><td data-noi18n>${esc(a.employee.department || '—')}</td></tr></table>
     <div class="agreement-text" data-noi18n dir="${a.language === 'ar' ? 'rtl' : 'ltr'}">${mdToHtml(a.body)}</div>
     <div class="agreement-statements" data-noi18n dir="${a.language === 'ar' ? 'rtl' : 'ltr'}">
+      <label class="check all"><input type="checkbox" id="stAll"> <span><b>${a.language === 'ar' ? 'تحديد الكل: قرأت جميع البنود أدناه وأوافق عليها' : 'Select all: I have read and agree to all the statements below'}</b></span></label>
       ${a.statements.map((s, i) => `<label class="check"><input type="checkbox" class="st" data-i="${i}"> <span>${esc(s)}</span></label>`).join('')}
     </div>
     ${field('Declaration of interests (write "None" if there is nothing to declare)', '<textarea id="decl" rows="2" data-noi18n>' + (LANG === 'ar' ? 'لا يوجد' : 'None') + '</textarea>', 'full')}
@@ -96,7 +101,11 @@ function renderAgreement() {
     <div class="onb-actions"><button class="primary" id="signBtn" disabled>Sign and continue</button></div>`);
   const pad = signaturePad($('#sig'));
   const check = () => { $('#signBtn').disabled = $$('.st').some((c) => !c.checked) || pad.isEmpty(); };
-  $$('.st').forEach((c) => c.addEventListener('change', check));
+  // v0.13.26: one tick for all statements (each one can still be ticked or unticked on its own)
+  const all = $('#stAll');
+  const syncAll = () => { const n = $$('.st').filter((c) => c.checked).length; all.checked = n === $$('.st').length; all.indeterminate = n > 0 && !all.checked; };
+  all.addEventListener('change', () => { $$('.st').forEach((c) => { c.checked = all.checked; }); check(); });
+  $$('.st').forEach((c) => c.addEventListener('change', () => { syncAll(); check(); }));
   $('#sig').addEventListener('signed', check);
   $('#sigClear').onclick = () => pad.clear();
   $('#signBtn').onclick = async () => {
@@ -218,7 +227,7 @@ async function renderCarSetup() {
 function tourSteps() {
   const office = isOffice();
   const steps = [
-    { text: `Welcome to FuelTrack, ${(S.me.fullName || '').split(' ')[0]}. This short tour shows where everything is.` },
+    { text: `Welcome to Tarahum Logistics, ${(S.me.fullName || '').split(' ')[0]}. This short tour shows where everything is.` },
     { sel: '.nav a[href="#/me"]', text: 'My dashboard: your trips, the Tarahum fuel in your car, your allowance and your requests at a glance.' },
   ];
   if (office) steps.push({ sel: '.nav a[href="#/overview"]', text: 'Overview: every driver you are responsible for, with anything that needs attention first.' });
@@ -237,7 +246,7 @@ function tourSteps() {
   steps.push(
     { sel: '#bell', text: 'Notifications: approvals, top-ups and messages appear here.' },
     { sel: '.topbar .lang-switch', text: 'Switch between English and Arabic at any time.' },
-    { sel: '#tourBtn', text: 'You are ready. Record trips and fuel bills with the FuelTrack app on your phone. Press ? to see this tour again.' },
+    { sel: '#tourBtn', text: 'You are ready. Record trips and fuel bills with the Tarahum Logistics app on your phone. Press ? to see this tour again.' },
   );
   return steps;
 }
@@ -297,7 +306,7 @@ function afterRender() {
     $('#bell').before(b);
   }
   if (S.onb && !S.onb.tourWebDone && !S.tourShown) { S.tourShown = true; setTimeout(startTour, 500); }
-  if (['settings', 'employees'].includes(location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) && isAdmin() && !$('#appFiles')) appFilesCard();
+  if (['settings'].includes(location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) && isAdmin() && !$('#appFiles')) appFilesCard();
   // Registration card postponed: a reminder button on My dashboard
   if (S.onb?.needsCar && !S.onb.noCarForWork && (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'me') === 'me' && !$('#addCard')) {
     const host = $('#content .page-head');
@@ -377,20 +386,23 @@ async function pageAllowance(el, _id, q) {
   if ($('#paid')) $('#paid').onclick = async () => {
     try { const r = await api('/api/allowance/paid', { method: 'POST', body: { month } }); toast(`${r.count} marked as paid`, 'ok'); route(); } catch (e) { fail(e); }
   };
-  $('#csv').onclick = () => {
-    const rows = [['Employee', 'Employee ID', 'Department', 'Month', 'Trips', 'Amount AED', 'Approved by', 'Approved', 'Paid']]
-      .concat(data.rows.map((r) => [r.employee, r.employeeNo, r.department || '', month, r.trips, r.amountAed, r.approved?.by || '', r.approved ? fmtDT(r.approved.utc) : '', r.approved?.paidUtc ? fmtDT(r.approved.paidUtc) : '']));
-    const csv = '﻿' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `Vehicle allowance ${month}.csv`; a.click();
-  };
+  exportButtons($('#csv'), () => tableModel(tr('Vehicle allowance'), monthLabel(month),
+    [['Employee'], ['Employee ID'], ['Department'], ['Trips', 'int'], ['Amount AED', 'aed'], ['Approved by'], ['Approved'], ['Paid']],
+    [...data.rows.map((r) => [r.employee, r.employeeNo, r.department || '', r.trips, r.amountAed, r.approved?.by || '', r.approved ? fmtDT(r.approved.utc) : '', r.approved?.paidUtc ? fmtDT(r.approved.paidUtc) : '']),
+      { cells: [tr('Total'), '', '', data.rows.reduce((t, r) => t + (r.trips || 0), 0), data.rows.reduce((t, r) => t + (r.amountAed || 0), 0), '', '', ''], style: 'total' }],
+    { fileName: `Vehicle allowance ${month}` }));
 }
 
 // ---------- signed agreements (HR / admin) ----------
-async function openForm(id) {
-  try {
-    const blob = await api(`/api/onboarding/signatures/${id}/form`, { raw: true }).then((r) => r.blob());
-    window.open(URL.createObjectURL(blob), '_blank');
-  } catch (e) { fail(e); }
+/** v0.13.27: the signed agreement opens in the popup; it downloads as a PDF only (no Excel for agreements). */
+function openForm(id) {
+  docView({ title: tr('Signed agreement'), view: () => ({ url: `/api/onboarding/signatures/${id}/form?format=html` }),
+    pdf: async () => {
+      let name = 'Signed agreement.pdf';
+      const blob = await pdfOr(async () => { const r = await api(`/api/onboarding/signatures/${id}/pdf`, { raw: true });
+        name = decodeURIComponent((r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/)?.[1] || name); return r.blob(); },
+      () => fetchBlob(`/api/onboarding/signatures/${id}/form?format=html`));
+      return { blob, name }; } });
 }
 
 async function pageAgreements(el) {
@@ -416,6 +428,8 @@ async function pageAgreements(el) {
     const v = await api('/api/onboarding/agreement');
     modal(`Publish version ${v.versionNo + 1}.0`, `
       <p class="notice warn">Publishing a new version asks every employee to read and sign it again at their next sign-in.</p>
+      ${v.bodyEn.includes('7.1A') ? '' : `<div class="notice" style="margin-bottom:10px"><b>${tr('Location update (v0.15)')}</b>: ${tr('Tarahum cars (location in work hours while someone has the car) and drive reminders from the motion sensor need clause 7.1A and its statement. Add them, read them, then publish. They only start for each person after they sign.')}
+        <div style="margin-top:8px"><button type="button" class="sm" id="add71a">${tr('Add clause 7.1A and its statement')}</button></div></div>`}
       <div class="form">
         ${field('Agreement text (English)', `<textarea name="bodyEn" rows="12" data-noi18n>${esc(v.bodyEn)}</textarea>`, 'full')}
         ${field('Agreement text (Arabic)', `<textarea name="bodyAr" rows="12" dir="rtl" data-noi18n>${esc(v.bodyAr)}</textarea>`, 'full')}
@@ -425,6 +439,18 @@ async function pageAgreements(el) {
         const r = await api('/api/onboarding/agreement', { method: 'POST', body: readForm(m) });
         toast(`Version ${r.versionNo}.0 published`, 'ok'); close(); route();
       } }], { wide: true });
+    const add = $('#add71a');
+    if (add) add.onclick = async () => {
+      const u = await api('/api/onboarding/agreement/location-update');
+      const put = (name, text, after) => { const t = $(`textarea[name=${name}]`); if (!t || t.value.includes(text.slice(0, 20))) return;
+        const i = after ? t.value.indexOf(after) : -1;
+        if (i >= 0) { const end = t.value.indexOf('\n\n', i); t.value = end >= 0 ? t.value.slice(0, end) + '\n\n' + text + t.value.slice(end) : t.value + '\n\n' + text; }
+        else t.value = t.value.trimEnd() + '\n\n' + text; };
+      put('bodyEn', u.clauseEn, '7.1 '); put('bodyAr', u.clauseAr, '7.1 ');
+      const st = (name, text) => { const t = $(`textarea[name=${name}]`); if (t && !t.value.includes(text.slice(0, 20))) t.value = t.value.trimEnd() + '\n' + text; };
+      st('statementsEn', u.statementEn); st('statementsAr', u.statementAr);
+      add.disabled = true; add.textContent = tr('Added - read it, then publish');
+    };
   };
 }
 

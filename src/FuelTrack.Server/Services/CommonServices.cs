@@ -7,6 +7,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FuelTrack.Server.Services;
 
+/// <summary>v0.17.28: the time after which a donor not reached is late (from Settings, kept fresh whenever the rules are read).</summary>
+public static class FleetClock { public static TimeOnly LateAt = new(13, 30); }
+
 public class SettingsService(AppDbContext db)
 {
     private const string Key = "rules";
@@ -15,13 +18,16 @@ public class SettingsService(AppDbContext db)
     public async Task<RuleSettings> GetAsync()
     {
         var row = await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == Key);
-        return row is null ? new RuleSettings() : JsonSerializer.Deserialize<RuleSettings>(row.Value, Json) ?? new RuleSettings();
+        var r = row is null ? new RuleSettings() : JsonSerializer.Deserialize<RuleSettings>(row.Value, Json) ?? new RuleSettings();
+        if (TimeOnly.TryParse(r.FleetLateAt, out var la)) FleetClock.LateAt = la;
+        return r;
     }
 
     public async Task SaveAsync(RuleSettings settings)
     {
         var row = await db.AppSettings.FirstOrDefaultAsync(s => s.Key == Key);
         var json = JsonSerializer.Serialize(settings, Json);
+        if (TimeOnly.TryParse(settings.FleetLateAt, out var la)) FleetClock.LateAt = la;
         if (row is null) db.AppSettings.Add(new AppSetting { Key = Key, Value = json });
         else row.Value = json;
         await db.SaveChangesAsync();
@@ -121,6 +127,9 @@ public class FileStorage(IConfiguration config)
         await content.CopyToAsync(fs);
     }
 
+    /// <summary>v0.14.0: full paths of a request's documents (for Tarahum AI's review).</summary>
+    public List<string> DocFiles(Guid id) => Directory.Exists(DocDir(id)) ? Directory.GetFiles(DocDir(id)).OrderBy(File.GetCreationTimeUtc).ToList() : new();
+
     /// <summary>Full path of a document, or null (also blocks any attempt to leave the folder).</summary>
     public string? DocPath(Guid id, string name)
     {
@@ -168,6 +177,52 @@ public class RouteService(HttpClient http, IConfiguration config, ILogger<RouteS
             log.LogWarning(ex, "Route lookup failed");
             return null;
         }
+    }
+
+    /// <summary>
+    /// v0.12: road km and drive minutes for a leg between two stops. Google Maps when an admin added a key
+    /// (Settings → AI services), otherwise the free OpenStreetMap route service. (null, null) when neither answers.
+    /// </summary>
+    public async Task<(double? Km, double? Minutes, string Source)> LegAsync(double lat1, double lng1, double lat2, double lng2, string? googleKey, CancellationToken ct = default, string? tomTomKey = null)
+    {
+        // v0.13.53: TomTom (free key, live traffic) when there is no Google key
+        if (string.IsNullOrWhiteSpace(googleKey) && !string.IsNullOrWhiteSpace(tomTomKey))
+        {
+            try
+            {
+                var url = FormattableString.Invariant($"https://api.tomtom.com/routing/1/calculateRoute/{lat1},{lng1}:{lat2},{lng2}/json?traffic=true&travelMode=car&routeType=fastest&key={Uri.EscapeDataString(tomTomKey.Trim())}");
+                using var doc = JsonDocument.Parse(await http.GetStringAsync(url, ct));
+                var sum = doc.RootElement.GetProperty("routes")[0].GetProperty("summary");
+                return (Math.Round(sum.GetProperty("lengthInMeters").GetDouble() / 1000.0, 1), Math.Round(sum.GetProperty("travelTimeInSeconds").GetDouble() / 60.0, 0), "TomTom");
+            }
+            catch (Exception ex) { log.LogWarning(ex, "TomTom leg lookup failed"); }
+        }
+        if (!string.IsNullOrWhiteSpace(googleKey))
+        {
+            try
+            {
+                var url = FormattableString.Invariant($"https://maps.googleapis.com/maps/api/distancematrix/json?origins={lat1},{lng1}&destinations={lat2},{lng2}&departure_time=now&key={Uri.EscapeDataString(googleKey)}");
+                using var doc = JsonDocument.Parse(await http.GetStringAsync(url, ct));
+                var el = doc.RootElement.GetProperty("rows")[0].GetProperty("elements")[0];
+                if (el.GetProperty("status").GetString() == "OK")
+                {
+                    var km = el.GetProperty("distance").GetProperty("value").GetDouble() / 1000.0;
+                    var sec = (el.TryGetProperty("duration_in_traffic", out var dt) ? dt : el.GetProperty("duration")).GetProperty("value").GetDouble();
+                    return (Math.Round(km, 1), Math.Round(sec / 60.0, 0), "Google Maps");
+                }
+            }
+            catch (Exception ex) { log.LogWarning(ex, "Google leg lookup failed"); }
+        }
+        try
+        {
+            var url = FormattableString.Invariant($"{BaseUrl}/route/v1/driving/{lng1},{lat1};{lng2},{lat2}?overview=false");
+            using var doc = JsonDocument.Parse(await http.GetStringAsync(url, ct));
+            var routes = doc.RootElement.GetProperty("routes");
+            if (routes.GetArrayLength() == 0) return (null, null, "");
+            var r = routes[0];
+            return (Math.Round(r.GetProperty("distance").GetDouble() / 1000.0, 1), Math.Round(r.GetProperty("duration").GetDouble() / 60.0, 0), "OpenStreetMap");
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Leg lookup failed"); return (null, null, ""); }
     }
 
     /// <summary>

@@ -10,7 +10,7 @@ public enum OdometerDisplayType { DigitalSegment = 0, DigitalTft = 1, Mechanical
 
 public enum TripStatus { Active = 0, Completed = 1, AutoEnded = 2, Cancelled = 3, PendingApproval = 4 }   // 4 = added later, waits for the manager
 
-public enum DistanceSource { None = 0, Gps = 1, Odometer = 2 }
+public enum DistanceSource { None = 0, Gps = 1, Odometer = 2, Route = 3 }   // v0.17.1: Route = road distance from start to end (no usable GPS or odometer)
 
 public enum ReviewStatus { Pending = 0, Ok = 1, Flagged = 2, Reviewed = 3 }
 
@@ -68,7 +68,18 @@ public enum FlagCode
     ReceiptDetailsMismatch,
     ManualTrip,
     // added v0.9.6 (kept at the end)
-    ImpossibleOdometer
+    ImpossibleOdometer,
+    // added v0.13: Tarahum AI checks of the photos (kept at the end)
+    AiOdometerDiffers,
+    AiPhotoSuspicious,
+    AiReceiptDiffers,
+    AiNotFuelReceipt,
+    AiRegistrationDiffers,
+    // added v0.14.0: odometer-based fuel statement (kept at the end)
+    FuelNotExplainedByKm,
+    PersonalFuelOwed,
+    // added v0.17.1 (kept at the end)
+    DistanceFromRoute
 }
 
 // ---------- Fleet (vans / pickups, v0.10) ----------
@@ -76,5 +87,13 @@ public enum FlagCode
 public enum FleetRole { None = 0, Driver = 1, Helper = 2, Supervisor = 3 }
 public enum FleetFuel { Petrol = 0, Diesel = 1 }
 public enum FleetDayStatus { Active = 0, Completed = 1 }
-/// <summary>Donor collection outcome.</summary>
-public enum FleetJobStatus { Pending = 0, Arrived = 1, Collected = 2, NotAvailable = 3, Rescheduled = 4, Cancelled = 5, Rejected = 6 }
+/// <summary>Donor collection state. v0.12: Arrived = at the door, waiting for the donor; Loading = the team is loading.</summary>
+public enum FleetJobStatus { Pending = 0, Arrived = 1, Collected = 2, NotAvailable = 3, Rescheduled = 4, Cancelled = 5, Rejected = 6, Loading = 7, StockIn = 8 }
+
+// ---------- Fleet collections (v0.12) ----------
+/// <summary>Condition of a collected item. Only New, Excellent and Good are collected (Tarahum rule: nothing below 65%).</summary>
+public enum ItemCondition { New = 0, Excellent = 1, Good = 2, Rejected = 3 }
+public enum RejectReason { None = 0, Damaged = 1, TooOld = 2, NotFitToDistribute = 3, Other = 4, NotWorking = 5 }
+public enum FleetVehicleStatus { InUse = 0, Workshop = 1, OffRoad = 2 }
+/// <summary>A line on a vehicle's timeline.</summary>
+public enum VehicleRecordKind { Service = 0, Repair = 1, Registration = 2, Insurance = 3, Permit = 4, Purchase = 5, Fine = 6, Tyres = 7, Accident = 8, Other = 9, CarWash = 10, Fuel = 11 }   // v0.17.15: car wash and petrol bills

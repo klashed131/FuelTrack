@@ -14,14 +14,48 @@ import VisionKit
 public class FtVisionPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "ft_vision", binaryMessenger: registrar.messenger())
-    registrar.addMethodCallDelegate(FtVisionPlugin(), channel: channel)
+    FtVisionPlugin.channel = channel
+    let instance = FtVisionPlugin()
+    registrar.addMethodCallDelegate(instance, channel: channel)
+    registrar.addApplicationDelegate(instance)   // v0.15: push token
+    DutyWake.shared.resume()   // v0.13.52
   }
 
   private var docDelegate: DocDelegate?
+  static var pushResult: FlutterResult?
+
+  // v0.15: Apple gives the push token (or says no, e.g. a build without the push entitlement)
+  public func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+    if let r = FtVisionPlugin.pushResult { FtVisionPlugin.pushResult = nil; r(hex) }
+  }
+  public func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    if let r = FtVisionPlugin.pushResult { FtVisionPlugin.pushResult = nil; r(nil) }
+  }
+  static var channel: FlutterMethodChannel?
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
+    case "eta":
+      RouteEta.run(fromLat: args["fromLat"] as? Double ?? 0, fromLng: args["fromLng"] as? Double ?? 0,
+                   to: args["to"] as? [[String: Any]] ?? [], result: result)
+    case "dutyWake":
+      DutyWake.shared.set(args["on"] as? Bool ?? false)
+      result(DutyWake.shared.permission())
+    case "locationPermission":
+      result(DutyWake.shared.permission())
+    case "motionDrives":   // v0.15: drives from the motion sensor (no location)
+      MotionDrives.query(from: Date(timeIntervalSince1970: (args["fromMs"] as? Double ?? 0) / 1000),
+                         to: Date(timeIntervalSince1970: (args["toMs"] as? Double ?? Date().timeIntervalSince1970 * 1000) / 1000), result: result)
+    case "pushToken":   // v0.15: ask Apple for this phone's push token (only works in a build signed for push, e.g. TestFlight)
+      FtVisionPlugin.pushResult = result
+      DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+        if let r = FtVisionPlugin.pushResult { FtVisionPlugin.pushResult = nil; r(nil) }
+      }
+    case "lowPower":   // v0.15: Low Power Mode slows background location
+      result(ProcessInfo.processInfo.isLowPowerModeEnabled)
     case "recognize":
       recognize(args, result)
     case "shrink":
@@ -31,9 +65,16 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
         let out = FtVisionPlugin.shrink(path, maxSide: maxSide) ?? path
         DispatchQueue.main.async { result(out) }
       }
+    case "cropBox":
+      let path = args["path"] as? String ?? ""
+      let box = (args["box"] as? [NSNumber] ?? []).map { CGFloat(truncating: $0) }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let out = FtVisionPlugin.cropBox(path, box)
+        DispatchQueue.main.async { result(out) }
+      }
     case "appInfo":
       result(FtVisionPlugin.appInfo())
-    case "scannerSupported", "scanOdometer", "scanDocument":
+    case "scannerSupported", "scanOdometer", "scanDocument", "scanItems":
       // VisionKit / UIKit must be used on the main thread
       Task { @MainActor in self.handleUI(call.method, args, result) }
     default:
@@ -78,12 +119,28 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
       vc.titleText = args["title"] as? String ?? "Odometer"
       vc.arabic = (args["lang"] as? String) == "ar"
       vc.style = args["style"] as? String ?? ""
+      vc.aiMode = args["ai"] as? Bool ?? false
       vc.completion = { res in result(res) }
       vc.modalPresentationStyle = .fullScreen
       AVCaptureDevice.requestAccess(for: .video) { granted in
         DispatchQueue.main.async {
           if granted { FtVisionPlugin.topController()?.present(vc, animated: true) }
-          else { result(FlutterError(code: "camera", message: "Camera access is off. Open iPhone Settings → FuelTrack → Camera.", details: nil)) }
+          else { result(FlutterError(code: "camera", message: "Camera access is off. Open iPhone Settings → Tarahum Logistics → Camera.", details: nil)) }
+        }
+      }
+    case "scanItems":
+      // v0.13.14: live item camera; each photo is sent to Flutter at once ("itemShot"), the count when closed
+      let vc = ItemScannerController()
+      vc.baseUrl = args["baseUrl"] as? String ?? ""
+      vc.token = args["token"] as? String ?? ""
+      vc.arabic = (args["lang"] as? String) == "ar"
+      vc.onShot = { info in FtVisionPlugin.channel?.invokeMethod("itemShot", arguments: info) }
+      vc.completion = { n in result(n) }
+      vc.modalPresentationStyle = .fullScreen
+      AVCaptureDevice.requestAccess(for: .video) { granted in
+        DispatchQueue.main.async {
+          if granted { FtVisionPlugin.topController()?.present(vc, animated: true) }
+          else { result(FlutterError(code: "camera", message: "Camera access is off. Open iPhone Settings → Tarahum Logistics → Camera.", details: nil)) }
         }
       }
     default: // scanDocument
@@ -182,6 +239,32 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
 
   /// Smaller copy of a photo for sending to the office (the original stays on the phone).
   /// Returns nil when the photo is already small.
+  /// v0.17.55: crops the photo (drawn the right way up) to the odometer number Tarahum AI found:
+  /// box = [ymin, xmin, ymax, xmax] on 0..1, with room around the number; small crops are enlarged to 1000 px wide.
+  static func cropBox(_ path: String, _ b: [CGFloat]) -> String? {
+    guard b.count == 4, let img = UIImage(contentsOfFile: path) else { return nil }
+    let W = img.size.width, H = img.size.height
+    var x0 = b[1] * W, y0 = b[0] * H, x1 = b[3] * W, y1 = b[2] * H
+    let bw = x1 - x0, bh = y1 - y0
+    guard bw >= 8, bh >= 4 else { return nil }
+    let px = max(bw * 0.25, bh), py = bh * 0.9
+    x0 -= px; x1 += px; y0 -= py; y1 += py
+    if (x1 - x0) < (y1 - y0) * 2.2 { let add = ((y1 - y0) * 2.2 - (x1 - x0)) / 2; x0 -= add; x1 += add }
+    x0 = max(0, x0); y0 = max(0, y0); x1 = min(W, x1); y1 = min(H, y1)
+    let cw = x1 - x0, ch = y1 - y0
+    guard cw > 2, ch > 2 else { return nil }
+    let scale: CGFloat = cw < 1000 ? 1000 / cw : 1
+    let target = CGSize(width: (cw * scale).rounded(), height: (ch * scale).rounded())
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let out = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+      img.draw(in: CGRect(x: -x0 * scale, y: -y0 * scale, width: W * scale, height: H * scale))
+    }
+    guard let data = out.jpegData(compressionQuality: 0.9) else { return nil }
+    let url = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("odometer-\(UUID().uuidString).jpg")
+    do { try data.write(to: url); return url.path } catch { return nil }
+  }
+
   static func shrink(_ path: String, maxSide: CGFloat) -> String? {
     let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? 0
     guard size > 600_000, let img = UIImage(contentsOfFile: path) else { return nil }
@@ -446,6 +529,31 @@ enum OdoParse {
     crop.insetBy(dx: -crop.width * 0.06, dy: -crop.height * 0.25).intersection(e)
   }
 
+  /// v0.17.39: finds the odometer number in the photo and crops to it (with room around it), so the
+  /// saved picture shows the number big and clear instead of the whole instrument cluster.
+  static func tighten(_ cg: CGImage, value: Int?) -> CGImage {
+    let W = CGFloat(cg.width), H = CGFloat(cg.height)
+    var obs = observe(cg)
+    if obs.isEmpty, let inv = variant(CIImage(cgImage: cg), 2) { obs = observe(inv) }
+    let want = value.map { String($0) }
+    func digits(_ t: String) -> String { t.filter { $0.isNumber } }
+    var pick: CGRect? = nil
+    if let w = want { pick = obs.first { o in o.texts.contains { digits($0).contains(w) } }?.box }
+    if pick == nil {
+      // the longest run of digits (4 or more) is the odometer
+      pick = obs.filter { o in digits(o.texts.first ?? "").count >= 4 }.max { digits($0.texts.first ?? "").count < digits($1.texts.first ?? "").count }?.box
+    }
+    guard let b = pick else { return cg }
+    // Vision boxes are 0..1 with origin bottom-left; CGImage cropping is top-left
+    var r = CGRect(x: b.minX * W, y: (1 - b.maxY) * H, width: b.width * W, height: b.height * H)
+    r = r.insetBy(dx: -max(r.width * 0.35, r.height * 1.2), dy: -r.height * 1.1)
+    // never narrower than 2.2 : 1 and never tiny
+    if r.width < r.height * 2.2 { r = r.insetBy(dx: -(r.height * 2.2 - r.width) / 2, dy: 0) }
+    r = r.intersection(CGRect(x: 0, y: 0, width: W, height: H)).integral
+    guard r.width > 60, r.height > 24, r.width < W * 0.98 || r.height < H * 0.98 else { return cg }
+    return cg.cropping(to: r) ?? cg
+  }
+
   /// Done once when saving: enlarge and make the odometer photo clearer.
   static func enhance(_ cg: CGImage) -> CGImage {
     var out = CIImage(cgImage: cg)
@@ -515,13 +623,15 @@ enum OdoParse {
 
 /// Reads the box several times a second and shows what it reads. Captures by itself once the same
 /// plausible number is read twice in a row; the driver can also tap the number at any time.
-class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate, UIGestureRecognizerDelegate {
+class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampleBufferDelegate, AVCapturePhotoCaptureDelegate, UIGestureRecognizerDelegate {
   var minDigits = 4, maxDigits = 7
   var lastKm: Double?
   var expectedKm: Double?
   var titleText = "Odometer"
   var arabic = false
   var style = ""                                // DigitalSegment | DigitalTft | Mechanical
+  /// v0.17.40: one tap - the driver points and taps; the full photo goes to Tarahum AI, which finds and reads the ODO
+  var aiMode = false
   var completion: (([String: Any]?) -> Void)?
   private func L(_ en: String, _ ar: String) -> String { arabic ? ar : en }
 
@@ -530,6 +640,10 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   private var device: AVCaptureDevice?
   private var preview: AVCaptureVideoPreviewLayer?
   private let output = AVCaptureVideoDataOutput()
+  /// v0.17.39: a real full-resolution photo (multi-frame, stabilised) is taken for the odometer picture - not a video frame
+  private let photoOut = AVCapturePhotoOutput()
+  private var frameSize: CGSize = .zero
+  private var stillValue: (value: Int?, steady: Bool, readPhoto: Bool)?
   private let queue = DispatchQueue(label: "ft.odometer", qos: .userInitiated)
 
   // screen
@@ -557,6 +671,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   private var latest: CIImage?
   /// A copy of the exact camera frame the current reading came from (camera buffers are reused, so it is copied at once)
   private var readFrame: CGImage?
+  private var manual = false
   private var readValue: Int?
   /// Set when capture was pressed with no matching reading: the next camera frame is copied and used
   private var pending: (value: Int?, steady: Bool, readPhoto: Bool)?
@@ -572,6 +687,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   private var result: [String: Any]?
   private var seenTexts: [String] = []
   private var finished = false
+  private var didFinishQ = false                // queue copy of didFinish (for the status text)
   private var emptyFrames = 0                   // frames where Vision found no text at all in the box
   private var useCropPath = false               // backup reading method (copy + enlarge the box)
   private var missStreak = 0
@@ -617,6 +733,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    UIApplication.shared.isIdleTimerDisabled = true   // v0.13.34: the screen stays on while reading the odometer
     if motion.isGyroAvailable { motion.gyroUpdateInterval = 1.0 / 30; motion.startGyroUpdates() }
     queue.async { if !self.session.isRunning { self.session.startRunning() } }
   }
@@ -663,8 +780,17 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
     output.setSampleBufferDelegate(self, queue: queue)
     if session.canAddOutput(output) { session.addOutput(output) }
+    if session.canAddOutput(photoOut) {
+      session.addOutput(photoOut)
+    }
     if let c = output.connection(with: .video), c.isVideoOrientationSupported { c.videoOrientation = .portrait }
     session.commitConfiguration()
+    if session.outputs.contains(photoOut) {
+      if #available(iOS 16.0, *) {
+        if let m = d.activeFormat.supportedMaxPhotoDimensions.max(by: { $0.width * $0.height < $1.width * $1.height }) { photoOut.maxPhotoDimensions = m }
+      } else { photoOut.isHighResolutionCaptureEnabled = true }
+      photoOut.maxPhotoQualityPrioritization = .balanced
+    }
 
     try? d.lockForConfiguration()
     // main lens slightly zoomed in; the iPhone switches to macro by itself when held close
@@ -675,6 +801,9 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     if d.isAutoFocusRangeRestrictionSupported { d.autoFocusRangeRestriction = .near }
     if d.isSmoothAutoFocusSupported { d.isSmoothAutoFocusEnabled = false }
     if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
+    // v0.17.39: lit displays glow and blur at night when the camera brightens the dark dashboard - expose for the digits
+    if style != "Mechanical" { d.setExposureTargetBias(max(d.minExposureTargetBias, -0.7), completionHandler: nil) }
+    if d.isLowLightBoostSupported { d.automaticallyEnablesLowLightBoostWhenAvailable = true }
     d.unlockForConfiguration()
 
     let pv = AVCaptureVideoPreviewLayer(session: session)
@@ -729,6 +858,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     latest = img
     if cropRect.width <= 10 && boxFrame.width > 0 && viewSize.width > 0 {
       cropRect = OdometerScannerController.crop(for: boxFrame, view: viewSize, frame: img.extent.size)
+      frameSize = img.extent.size
     }
     guard cropRect.width > 10 else { return }
     busy = true
@@ -826,6 +956,7 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     }
     DispatchQueue.main.async {
       self.seeingLabel.text = seeing.isEmpty ? " " : self.L("Seeing: ", "المقروء: ") + seeing
+      if self.aiMode { return }
       if let v = v, self.current != v {
         self.current = v
         self.showValue(v, plausible: true)
@@ -834,7 +965,9 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     }
   }
 
-  private func status(_ text: String, important: Bool = false) {
+  private func status(_ text0: String, important: Bool = false) {
+    var text = text0
+    if aiMode && !didFinishQ { text = tripFrames >= 6 ? text0 : L("Point at the odometer and tap the button", "وجّه الكاميرا إلى العداد واضغط الزر") }
     let now = Date()
     guard text != statusText, important || now.timeIntervalSince(statusAt) > 2 else { return }
     statusText = text
@@ -857,6 +990,15 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   }
 
   private func buildScreen() {
+    defer {
+      if aiMode {
+        useButton.isHidden = true
+        seeingLabel.isHidden = true
+        valueLabel.text = L("Tap to take the photo", "اضغط للتصوير")
+        valueLabel.font = .systemFont(ofSize: 22, weight: .bold)
+        valueLabel.textColor = UIColor(white: 1, alpha: 0.85)
+      }
+    }
     dim.fillRule = .evenOdd
     dim.fillColor = UIColor(white: 0, alpha: 0.55).cgColor
     view.layer.addSublayer(dim)
@@ -1021,7 +1163,13 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   @objc private func onUse() { if let v = current { finish(value: v, steady: false) } }
   /// Shutter: the number on screen if there is one, otherwise one quick read of the current picture.
   @objc private func onShutter() { finish(value: current, steady: false) }
-  @objc private func onManual() { finish(value: nil, steady: false, readPhoto: false) }
+  // v0.13.27: "Type it" keeps a photo of what the camera sees now (as proof) and opens the number to type, keyboard ready
+  @objc private func onManual() { manual = true; finish(value: nil, steady: false, readPhoto: false) }
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    UIApplication.shared.isIdleTimerDisabled = false
+  }
+
   @objc private func onCancel() {
     queue.async { self.finished = true }
     motion.stopGyroUpdates()
@@ -1048,24 +1196,64 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
     didFinish = true
     UINotificationFeedbackGenerator().notificationOccurred(.success)
     corners.strokeColor = green.cgColor
-    statusLabel.text = L("Got it", "تم")
+    statusLabel.text = manual ? L("Got it", "تم") : L("Taking the photo – hold still", "جارٍ التصوير – ثبّت الهاتف")
+    queue.async { self.didFinishQ = true }
     useButton.isEnabled = false
     shutter.isEnabled = false
-    let needFrame = value == nil && readPhoto
-    queue.async {
-      if needFrame { self.pending = (value, steady, readPhoto) }          // shutter with no number: read the next frame
-      else { self.complete(full: nil, photo: self.readFrame, value: value, steady: steady, readPhoto: false) }
+    // v0.17.39: the screen stays open until the real photo is taken, so the phone is not lowered while it is shooting
+    let started = Date()
+    func shoot() {
+      // wait (up to 0.8 s) for the hand to be still, then take a full-resolution photo
+      if !self.aiMode && self.shake > self.stillEnough && Date().timeIntervalSince(started) < 0.8 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { shoot() }; return
+      }
+      guard !manual || readPhoto, self.photoOut.connection(with: .video) != nil else {
+        self.queue.async {
+          if value == nil && (readPhoto || self.manual) { self.pending = (value, steady, readPhoto) }
+          else { self.complete(full: nil, photo: self.readFrame, value: value, steady: steady, readPhoto: false) }
+        }
+        return
+      }
+      if let c = self.photoOut.connection(with: .video), c.isVideoOrientationSupported { c.videoOrientation = .portrait }
+      let st = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+      st.photoQualityPrioritization = .balanced
+      if #available(iOS 16.0, *) { st.maxPhotoDimensions = self.photoOut.maxPhotoDimensions } else { st.isHighResolutionPhotoEnabled = true }
+      st.flashMode = .off
+      self.queue.async { self.stillValue = (value, steady, readPhoto) }
+      self.photoOut.capturePhoto(with: st, delegate: self)
     }
-    // close the scanner straight away; the reading follows as soon as it is saved
-    dismiss(animated: true) { self.closed = true; self.deliver() }
-    // safety net: never wait for ever
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+    shoot()
+    // safety net: never wait for ever - use the best video frame
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
       guard let self = self else { return }
       self.queue.async {
         guard !self.finished else { return }
         self.pending = nil
         self.complete(full: nil, photo: self.readFrame, value: value, steady: steady, readPhoto: false)
       }
+    }
+  }
+
+  /// The full-resolution photo arrived: cut out the box area (mapped from the live picture) and finish with it.
+  func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+    let data = photo.fileDataRepresentation()
+    queue.async {
+      guard !self.finished, let sv = self.stillValue else { return }
+      guard let d = data, let ui = UIImage(data: d), let cg = FtVisionPlugin.upright(ui) else {
+        if sv.value == nil && sv.readPhoto { self.pending = sv } else { self.complete(full: nil, photo: self.readFrame, value: sv.value, steady: sv.steady, readPhoto: false) }
+        return
+      }
+      let full = CIImage(cgImage: cg)
+      var crop = self.cropRect
+      let fw = self.frameSize.width, fh = self.frameSize.height
+      if fw > 0 && fh > 0 && crop.width > 10 {
+        // the live picture is the centre of the photo, at the same zoom
+        let pw = full.extent.width, ph = full.extent.height
+        let k = min(pw / fw, ph / fh)
+        let ox = (pw - fw * k) / 2, oy = (ph - fh * k) / 2
+        crop = CGRect(x: ox + crop.minX * k, y: oy + crop.minY * k, width: crop.width * k, height: crop.height * k).intersection(full.extent)
+      }
+      self.complete(full: full, photo: nil, value: sv.value, steady: sv.steady, readPhoto: sv.readPhoto, crop: crop)
     }
   }
 
@@ -1078,10 +1266,10 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
   }
 
   /// Camera queue: save the photo (odometer area only), read it if no number was chosen, and hand the result back.
-  private func complete(full: CIImage?, photo: CGImage?, value: Int?, steady: Bool, readPhoto: Bool) {
+  private func complete(full: CIImage?, photo: CGImage?, value: Int?, steady: Bool, readPhoto: Bool, crop cropOverride: CGRect? = nil) {
     guard !finished else { return }
     finished = true
-    let crop = cropRect
+    let crop = cropOverride ?? cropRect
     var path: String? = nil
     var finalValue = value
     var photoTexts: [String] = []
@@ -1103,16 +1291,24 @@ class OdometerScannerController: UIViewController, AVCaptureVideoDataOutputSampl
         if OdoParse.showsMiles(obs) { milesSeen = true }
       }
     }
-    if let cg = cg { path = FtVisionPlugin.savePhoto(UIImage(cgImage: OdoParse.enhance(cg)), prefix: "odometer") }
-    var res: [String: Any] = ["texts": seenTexts + photoTexts, "steady": steady, "miles": milesSeen]
+    // v0.17.39: keep only the odometer number (plus a little around it), not the whole dashboard
+    if let c0 = cg { let tight = OdoParse.tighten(c0, value: finalValue); path = FtVisionPlugin.savePhoto(UIImage(cgImage: OdoParse.enhance(tight)), prefix: "odometer") }
+    var res: [String: Any] = ["texts": seenTexts + photoTexts, "steady": steady, "miles": milesSeen, "manual": manual]
     if let p = path { res["path"] = p }
+    // v0.17.40: the whole photo too, for Tarahum AI to find and read the ODO (the app crops it and deletes this one)
+    if aiMode, let f = full {
+      var img = f
+      let side = max(f.extent.width, f.extent.height)
+      if side > 2400 { let k = 2400 / side; img = f.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+      if let cgf = OdoParse.ci.createCGImage(img, from: img.extent) { res["full"] = FtVisionPlugin.savePhoto(UIImage(cgImage: cgf), prefix: "odofull") }
+    }
     if let v = finalValue { res["value"] = String(v) }
     session.stopRunning()
     motion.stopGyroUpdates()
     DispatchQueue.main.async {
       self.setTorch(false)
       self.result = res
-      self.deliver()
+      if self.closed { self.deliver() } else { self.dismiss(animated: true) { self.closed = true; self.deliver() } }
     }
   }
 }

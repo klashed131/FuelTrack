@@ -8,6 +8,7 @@ import '../i18n.dart';
 import '../trip_service.dart';
 import 't.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 /// Shown on Home when the person started or ended 3+ trips at the same unnamed spot: "Name this place?".
 class PlaceSuggestCard extends StatefulWidget {
@@ -74,7 +75,7 @@ class _PlaceSuggestCardState extends State<PlaceSuggestCard> {
           const Text('Give it a name once and it shows on your trips and reports.', style: TextStyle(color: Brand.ink2, fontSize: 13)),
           const SizedBox(height: 10),
           TextField(controller: _name, maxLength: 60, textCapitalization: TextCapitalization.words,
-              decoration: InputDecoration(labelText: tr('Place name'), hintText: tr('e.g. Dubai Radio'))),
+              decoration: InputDecoration(suffixIcon: MicButton(controller: _name), labelText: tr('Place name'), hintText: tr('e.g. Dubai Radio'))),
           Row(children: [
             TextButton(onPressed: _busy ? null : _skip, child: const Text('Not now')),
             const Spacer(),
@@ -118,7 +119,7 @@ class _HomeLocationTileState extends State<HomeLocationTile> {
   Future<void> _setHere() async {
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       title: const Text('Save this place as your home?'),
-      content: const Text('Do this only when you are at home. It is private: it only tells FuelTrack when a trip starts or ends at home, so you are not asked every time.'),
+      content: const Text('Do this only when you are at home. It is private: it only tells Tarahum Logistics when a trip starts or ends at home, so you are not asked every time.'),
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('I am at home: save'))],
     ));

@@ -9,6 +9,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Vehicle> Vehicles => Set<Vehicle>();
     public DbSet<FuelCard> FuelCards => Set<FuelCard>();
     public DbSet<CardTopUp> CardTopUps => Set<CardTopUp>();
+    public DbSet<FuelSettlement> FuelSettlements => Set<FuelSettlement>();
     public DbSet<Trip> Trips => Set<Trip>();
     public DbSet<TripStop> TripStops => Set<TripStop>();
     public DbSet<GpsPoint> GpsPoints => Set<GpsPoint>();
@@ -24,12 +25,43 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<DeviceSync> DeviceSyncs => Set<DeviceSync>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
+    public DbSet<PilotChange> PilotChanges => Set<PilotChange>();   // v0.17.66 pilot mode
     public DbSet<Place> Places => Set<Place>();
     public DbSet<FleetVehicle> FleetVehicles => Set<FleetVehicle>();
     public DbSet<FleetDay> FleetDays => Set<FleetDay>();
     public DbSet<FleetPoint> FleetPoints => Set<FleetPoint>();
+    public DbSet<FleetDutyPoint> FleetDutyPoints => Set<FleetDutyPoint>();
     public DbSet<FleetStop> FleetStops => Set<FleetStop>();
     public DbSet<FleetJob> FleetJobs => Set<FleetJob>();
+    public DbSet<FleetVehicleRecord> FleetVehicleRecords => Set<FleetVehicleRecord>();
+    public DbSet<FleetCall> FleetCalls => Set<FleetCall>();
+    public DbSet<FleetDonorPin> FleetDonorPins => Set<FleetDonorPin>();
+    public DbSet<VoiceNote> VoiceNotes => Set<VoiceNote>();
+    public DbSet<FleetItem> FleetItems => Set<FleetItem>();
+    public DbSet<FleetFine> FleetFines => Set<FleetFine>();
+    public DbSet<FleetHelperRating> FleetHelperRatings => Set<FleetHelperRating>();
+    public DbSet<FleetReport> FleetReports => Set<FleetReport>();
+    public DbSet<FleetFuelFill> FleetFuelFills => Set<FleetFuelFill>();
+    public DbSet<FalconDay> FalconDays => Set<FalconDay>();   // v0.17.49
+    public DbSet<FalconLive> FalconLives => Set<FalconLive>();   // v0.17.52
+    public DbSet<FalconStop> FalconStops => Set<FalconStop>();
+    public DbSet<FalconViolation> FalconViolations => Set<FalconViolation>();
+    public DbSet<FleetUnload> FleetUnloads => Set<FleetUnload>();
+    public DbSet<JobRole> JobRoles => Set<JobRole>();             // v0.17.32
+    public DbSet<JobAssignment> JobAssignments => Set<JobAssignment>();
+    public DbSet<WorkLog> WorkLogs => Set<WorkLog>();
+    public DbSet<WorkNote> WorkNotes => Set<WorkNote>();
+    public DbSet<SystemProblem> SystemProblems => Set<SystemProblem>();
+    public DbSet<RoadLimit> RoadLimits => Set<RoadLimit>();   // v0.15.7
+    public DbSet<VehicleInspection> VehicleInspections => Set<VehicleInspection>();   // v0.16.1
+    public DbSet<InspectionPhoto> InspectionPhotos => Set<InspectionPhoto>();
+    public DbSet<VehicleCheck> VehicleChecks => Set<VehicleCheck>();
+    public DbSet<SupervisorTask> SupervisorTasks => Set<SupervisorTask>();
+    public DbSet<DamageCase> DamageCases => Set<DamageCase>();   // v0.16.5
+    public DbSet<VehicleCustody> VehicleCustodies => Set<VehicleCustody>();
+    public DbSet<PushDevice> PushDevices => Set<PushDevice>();
+    public DbSet<TrackerPoint> TrackerPoints => Set<TrackerPoint>();
+    public DbSet<TrackerImport> TrackerImports => Set<TrackerImport>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -145,7 +177,59 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FleetVehicle>(e => { e.Property(x => x.PlateNo).HasMaxLength(30); e.Property(x => x.Name).HasMaxLength(120); e.Property(x => x.Type).HasMaxLength(30); });
         b.Entity<FleetDay>(e => { e.HasIndex(x => new { x.DriverId, x.StartUtc }); e.HasIndex(x => x.Status); e.Property(x => x.FuelCostAed).HasPrecision(10, 2); });
         b.Entity<FleetPoint>(e => e.HasIndex(x => new { x.DayId, x.Utc }));
+        b.Entity<FleetDutyPoint>(e => e.HasIndex(x => new { x.EmployeeId, x.Utc }));
+        b.Entity<FleetUnload>(e => { e.HasIndex(x => x.DayId); e.Property(x => x.FuelAed).HasPrecision(12, 2); });
+        b.Entity<TrackerPoint>(e => { e.HasIndex(x => new { x.Plate, x.Utc }).IsUnique(); e.Property(x => x.Plate).HasMaxLength(20); });
+        b.Entity<PushDevice>(e => { e.HasIndex(x => x.Token).IsUnique(); e.Property(x => x.Token).HasMaxLength(200); });
+        b.Entity<VehicleCustody>(e => e.HasIndex(x => new { x.VehicleId, x.TakenUtc }));
+        b.Entity<VehicleInspection>(e => { e.HasIndex(x => new { x.VehicleId, x.Date }); e.Property(x => x.Plate).HasMaxLength(40); });
+        b.Entity<InspectionPhoto>(e => e.HasIndex(x => x.InspectionId));
+        b.Entity<SupervisorTask>(e => { e.HasIndex(x => x.Key).IsUnique(); e.HasIndex(x => x.Done); e.Property(x => x.Key).HasMaxLength(200); e.Property(x => x.Kind).HasMaxLength(20); });   // v0.17.3
+        b.Entity<DamageCase>(e => { e.HasIndex(x => new { x.VehicleId, x.Status }); e.Property(x => x.Plate).HasMaxLength(40); });
+        b.Entity<VehicleCheck>(e => { e.HasIndex(x => new { x.VehicleId, x.Date }); e.Property(x => x.Plate).HasMaxLength(40); });
+        b.Entity<RoadLimit>(e => { e.HasKey(x => x.Cell); e.Property(x => x.Cell).HasMaxLength(40); });   // v0.15.7
+        b.Entity<SystemProblem>(e => { e.HasIndex(x => new { x.Key, x.ResolvedUtc }); e.Property(x => x.Key).HasMaxLength(200); e.Property(x => x.Title).HasMaxLength(300); });
+        b.Entity<FuelSettlement>(e => { e.HasIndex(x => new { x.EmployeeId, x.Utc }); e.Property(x => x.Aed).HasPrecision(12, 2); });
+        b.Entity<TopUpRequest>(e => e.Property(x => x.OwedAed).HasPrecision(12, 2));
         b.Entity<FleetStop>(e => e.HasIndex(x => x.DayId));
-        b.Entity<FleetJob>(e => { e.HasIndex(x => new { x.Date, x.DriverId }); e.Property(x => x.DonorName).HasMaxLength(200); });
+        b.Entity<FleetJob>(e => { e.HasQueryFilter(x => x.ArchivedUtc == null && x.Status != FleetJobStatus.StockIn); /* v0.17.64: stock-in entries are not donor visits */ e.HasIndex(x => new { x.Date, x.DriverId }); e.Property(x => x.DonorName).HasMaxLength(200); });
+        // Fleet collections (v0.12)
+        b.Entity<FleetJob>(e => e.Property(x => x.LegFuelAed).HasPrecision(10, 2));
+        b.Entity<FleetVehicle>(e => { e.Property(x => x.PurchasePriceAed).HasPrecision(12, 2); e.Property(x => x.MarketValueLowAed).HasPrecision(12, 2); e.Property(x => x.MarketValueHighAed).HasPrecision(12, 2); });
+        b.Entity<FleetVehicleRecord>(e => { e.HasIndex(x => new { x.VehicleId, x.Date }); e.HasIndex(x => x.ExpiryDate); e.Property(x => x.CostAed).HasPrecision(12, 2); e.Property(x => x.Title).HasMaxLength(200); });
+        b.Entity<FleetCall>(e => e.HasIndex(x => x.JobId));
+        b.Entity<FleetDonorPin>(e => { e.HasIndex(x => x.DonorKey); e.Property(x => x.DonorKey).HasMaxLength(200); });
+        b.Entity<VoiceNote>(e => { e.HasIndex(x => x.JobId); e.HasIndex(x => x.ItemId); e.Property(x => x.Id).ValueGeneratedNever(); });
+        b.Entity<FleetItem>(e => { e.HasIndex(x => x.JobId); e.HasIndex(x => x.BmsSubmissionId); e.HasIndex(x => x.StockStatus); e.HasIndex(x => x.DayId); e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.UnitValueLowAed).HasPrecision(12, 2); e.Property(x => x.UnitValueHighAed).HasPrecision(12, 2); e.Property(x => x.Category).HasMaxLength(100); });
+        b.Entity<FleetReport>(e => e.HasIndex(x => x.DayId));
+        b.Entity<FleetFine>(e => { e.HasIndex(x => x.DriverId); e.HasIndex(x => x.Status); e.HasIndex(x => x.FineNo); e.Property(x => x.AmountAed).HasPrecision(10, 2);
+            e.Property(x => x.Status).HasMaxLength(20); e.Property(x => x.FineNo).HasMaxLength(60); e.Property(x => x.PlateText).HasMaxLength(40); e.Property(x => x.Source).HasMaxLength(60); });
+        b.Entity<FleetHelperRating>(e => { e.HasIndex(x => new { x.HelperId, x.DayId }); e.HasIndex(x => new { x.HelperId, x.Month }); e.Property(x => x.Month).HasMaxLength(7); e.Property(x => x.Source).HasMaxLength(20); });
+        b.Entity<FalconLive>(e => { e.HasKey(x => x.Imei); e.Property(x => x.Imei).HasMaxLength(30); });
+        b.Entity<FalconStop>(e => { e.HasIndex(x => new { x.Imei, x.ArrivalUtc }).IsUnique(); e.HasIndex(x => x.DayId); e.Property(x => x.Imei).HasMaxLength(30); e.Property(x => x.Kind).HasMaxLength(20); });
+        b.Entity<FalconViolation>(e => { e.HasIndex(x => new { x.Plate, x.Utc, x.Kind }).IsUnique(); e.HasIndex(x => new { x.DriverId, x.Utc }); e.Property(x => x.Plate).HasMaxLength(30); e.Property(x => x.Kind).HasMaxLength(40); });
+        b.Entity<FalconDay>(e => { e.HasIndex(x => new { x.Imei, x.Date }).IsUnique(); e.HasIndex(x => new { x.VehicleId, x.Date }); e.Property(x => x.Imei).HasMaxLength(30); });
+        b.Entity<FleetFuelFill>(e => { e.HasIndex(x => x.ImportKey).IsUnique(); e.HasIndex(x => new { x.VehicleId, x.Utc }); e.Property(x => x.AmountAed).HasPrecision(10, 2); e.Property(x => x.ImportKey).HasMaxLength(200); });
+    }
+
+    // v0.17.66 (asked 30 Dec 2026): pilot mode - every change a pilot user makes is noted, so switching pilot mode off removes it
+    public override int SaveChanges(bool acceptAllChangesOnSuccess) { NotePilot(); return base.SaveChanges(acceptAllChangesOnSuccess); }
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) { NotePilot(); return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+    private void NotePilot()
+    {
+        if (!FuelTrack.Server.Services.PilotState.Active) return;
+        var notes = new List<PilotChange>();
+        foreach (var e in ChangeTracker.Entries())
+        {
+            if (e.Entity is not Entity ent || e.Entity is PilotChange) continue;
+            var kind = e.State switch { EntityState.Added => "Added", EntityState.Modified => "Modified", EntityState.Deleted => "Deleted", _ => null };
+            if (kind is null) continue;
+            string? json = null;
+            if (kind != "Added")
+                try { json = System.Text.Json.JsonSerializer.Serialize(e.OriginalValues.ToObject(), e.Entity.GetType(), FuelTrack.Server.Services.PilotState.Json); } catch { }
+            notes.Add(new PilotChange { Kind = kind, TypeName = e.Entity.GetType().FullName ?? "", EntityId = ent.Id, Json = json });
+        }
+        if (notes.Count > 0) PilotChanges.AddRange(notes);
     }
 }

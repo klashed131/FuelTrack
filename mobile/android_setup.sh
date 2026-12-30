@@ -43,13 +43,14 @@ perms = """
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 """
 m = re.sub(r'(<manifest[^>]*>)', r'\1' + perms, m, count=1)
-m = re.sub(r'android:label="[^"]*"', 'android:label="FuelTrack"', m, count=1)
+m = re.sub(r'android:label="[^"]*"', 'android:label="Tarahum Logistics"', m, count=1)
 m = m.replace('android:icon="@mipmap/ic_launcher"',
               'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"\n        android:usesCleartextTraffic="true"', 1)
 # Scheduled notifications (idle alert) survive a phone restart
@@ -105,7 +106,29 @@ android {''', 1)
     else:
         s += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'\n}\n"
 else:
-    raise SystemExit('Kotlin build script not expected with this Flutter version')
+    # v0.13.30: newer Flutter makes a Kotlin build script (build.gradle.kts)
+    s = 'import java.util.Properties\nimport java.io.FileInputStream\n' + s
+    s = s.replace('android {', '''val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) { keystoreProperties.load(FileInputStream(keystorePropertiesFile)) }
+
+android {''', 1)
+    s = re.sub(r'applicationId\s*=\s*"[^"]*"', 'applicationId = "ae.tarahum.fueltrack"', s)
+    s = re.sub(r'compileOptions\s*\{', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', s, count=1)
+    s = s.replace('    buildTypes {', '''    signingConfigs {
+        create("release") {
+            keyAlias = keystoreProperties["keyAlias"] as String?
+            keyPassword = keystoreProperties["keyPassword"] as String?
+            storeFile = (keystoreProperties["storeFile"] as String?)?.let { file(it) }
+            storePassword = keystoreProperties["storePassword"] as String?
+        }
+    }
+    buildTypes {''', 1)
+    s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")\n            isMinifyEnabled = false\n            isShrinkResources = false')
+    if re.search(r'^dependencies\s*\{', s, re.M):
+        s = re.sub(r'^dependencies\s*\{', 'dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")', s, count=1, flags=re.M)
+    else:
+        s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
 g.write_text(s)
 print(s)
 PY
@@ -113,12 +136,31 @@ PY
 # Newer Kotlin / Android Gradle plugin needed by the camera, location and ML Kit libraries
 S=android/settings.gradle
 if [ -f "$S" ]; then
+  OLD_TEMPLATE=1
   sed -i -E 's/id "org.jetbrains.kotlin.android" version "[0-9.]+"/id "org.jetbrains.kotlin.android" version "1.9.24"/' "$S"
   sed -i -E 's/id "com.android.application" version "[0-9.]+"/id "com.android.application" version "8.3.2"/' "$S"
   cat "$S"
 fi
 W=android/gradle/wrapper/gradle-wrapper.properties
-sed -i -E 's#distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.4-all.zip#' "$W"
+[ -n "${OLD_TEMPLATE:-}" ] && sed -i -E 's#distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.4-all.zip#' "$W"
+# Every plugin is compiled against Android 36 (some plugins still say 34, which newer Android libraries refuse)
+RB=android/build.gradle.kts
+if [ -f "$RB" ]; then
+  python3 - "$RB" <<'PY2'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+block = """subprojects {
+    afterEvaluate {
+        (extensions.findByName("android") as? com.android.build.gradle.BaseExtension)?.compileSdkVersion(36)
+    }
+}
+"""
+i = s.find("subprojects {")
+s = s[:i] + block + s[i:] if i >= 0 else s + "\n" + block
+p.write_text(s)
+print(s)
+PY2
+fi
 grep -q "android.useAndroidX" android/gradle.properties || echo "android.useAndroidX=true" >> android/gradle.properties
 echo "org.gradle.jvmargs=-Xmx4G -XX:+HeapDumpOnOutOfMemoryError" >> android/gradle.properties
 echo "Android project prepared."

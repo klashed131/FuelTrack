@@ -116,6 +116,10 @@ try {
     if (-not $sqlSvc) { throw 'SQL Server is not installed. Install SQL Server Express (Basic) and run this file again.' }
     if ($sqlSvc.Status -ne 'Running') { Start-Service $sqlSvc.Name; Info "Started $($sqlSvc.Name)." }
     Ok "SQL Server running ($($sqlSvc.Name))"
+    # v0.17.64 (asked 30 Dec 2026): quick system check before anything changes
+    $free = [math]::Round((Get-PSDrive -Name ($Root.Substring(0,1))).Free / 1GB, 1)
+    if ($free -lt 3) { throw "Only $free GB free on drive $($Root.Substring(0,1)): - free at least 3 GB (backup + build) and run this file again. Nothing changed." }
+    Ok "Disk space: $free GB free"
 
     $efExe = Join-Path $env:USERPROFILE '.dotnet\tools\dotnet-ef.exe'
     if (-not (Test-Path $efExe)) {
@@ -164,25 +168,40 @@ try {
     $DbName    = if ($conn -match '(?i)(?:Database|Initial Catalog)\s*=\s*([^;]+)') { $Matches[1].Trim() } else { 'FuelTrack' }
     $dbExists = [bool](Sql "SELECT CASE WHEN DB_ID(N'$DbName') IS NULL THEN 0 ELSE 1 END")
     Ok "Database: $DbName on $SqlServer $(if ($dbExists) { '(exists)' } else { '(will be created)' })"
+    if ($dbExists) {
+        # v0.17.64: the database is checked before the upgrade (a damaged database is never upgraded)
+        try { Sql "DBCC CHECKDB([$DbName]) WITH PHYSICAL_ONLY, NO_INFOMSGS" | Out-Null; Ok 'Database check: no damage found' }
+        catch { throw "The database check found a problem: $($_.Exception.Message). Nothing changed - send this to Faraz." }
+        $before = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 5 -ErrorAction SilentlyContinue
+        if ($before) { Ok "Current server running: v$($before.version)" } else { Warn 'The current server is not answering (it will be started after the upgrade).' }
+    }
 
     # ---------------------------------------------------------------
-    Step '4/9' 'Stopping the server'
-    Stop-FuelTrack
-    Ok 'Server stopped'
+    Step '4/9' 'Preparing (the server keeps running meanwhile)'
+    # v0.17.13: the server is only stopped for the last minute (install + start), not during backup and building
+    $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'; $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'; $env:DOTNET_NOLOGO = '1'
+    Ok 'Ready'
 
     # ---------------------------------------------------------------
     Step '5/9' 'Backing up'
     $bk = Join-Path $Backups $Stamp
     New-Item -ItemType Directory -Force -Path $bk | Out-Null
     if (Test-Path $Src) { Copy-Tree $Src (Join-Path $bk 'source') @('/XD', 'bin', 'obj') ; Ok 'Code backed up' }
-    if (Test-Path $App) { Copy-Tree $App (Join-Path $bk 'app') @() ; Ok 'Installed app backed up' }
+    # v0.17.13: the program only (not the photos and documents in 'data', which an upgrade never changes)
+    if (Test-Path $App) { Copy-Tree $App (Join-Path $bk 'app') @('/XD', 'data', 'logs') ; Ok 'Installed program backed up (photos and documents stay where they are)' }
     if ($dbExists) {
         $bakName = "${DbName}_$Stamp.bak"
         Sql "BACKUP DATABASE [$DbName] TO DISK = N'$bakName' WITH INIT, COPY_ONLY" | Out-Null
         $bakDir = Sql "SELECT CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS nvarchar(400))"
-        Ok "Database backed up: $bakDir\$bakName"
+        Sql "RESTORE VERIFYONLY FROM DISK = N'$bakDir\$bakName'" | Out-Null
+        Ok "Database backed up and verified: $bakDir\$bakName"
         Set-Content -Path (Join-Path $bk 'database-backup.txt') -Value "$bakDir\$bakName"
+        try { Copy-Item "$bakDir\$bakName" (Join-Path $bk 'database.bak') -Force; Ok 'Database copy kept with this backup' } catch { Warn "The database copy stays in $bakDir only: $($_.Exception.Message)" }
     }
+    $prevVer = if (Test-Path (Join-Path $Root 'version.txt')) { (Get-Content (Join-Path $Root 'version.txt') -Raw).Trim() } else { 'unknown' }
+    Set-Content -Path (Join-Path $bk 'version.txt') -Value $prevVer
+    Set-Content -Path (Join-Path $bk 'database-name.txt') -Value "$SqlServer|$DbName"
+    Ok "Full backup of v$prevVer saved: $bk"
     # keep the 10 most recent backups
     Get-ChildItem $Backups -Directory | Sort-Object Name -Descending | Select-Object -Skip 10 | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -201,22 +220,27 @@ try {
     Ok "Code updated in $Src"
 
     # ---------------------------------------------------------------
-    Step '7/9' 'Updating the database structure'
+    Step '7/9' 'Building and updating the database structure'
+    # v0.17.13: one build (Release) used by the database tool and the publish, instead of three separate builds
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $rb = Run 'dotnet' @('build', $ServerProj, '-c', 'Release', '--nologo', '-v', 'q') $Src
+    if ($rb.Code -ne 0) { throw "Building the new version failed. See log: $LogFile" }
+    Ok "New version built ($([int]$sw.Elapsed.TotalSeconds) s)"
     $migDir = Join-Path $ServerProj 'Migrations'
     if (-not (Test-Path $migDir)) {
         $tables = if ($dbExists) { Sql "SELECT COUNT(*) FROM [$DbName].sys.tables" } else { 0 }
         if ($tables -gt 0) { throw "The database '$DbName' already has tables but the database history (Migrations folder) was not found. Copy your old FuelTrack folder to the Desktop and run this again, or contact support." }
-        $r = Run $efExe @('migrations', 'add', 'Initial') $ServerProj
+        $r = Run $efExe @('migrations', 'add', 'Initial', '--no-build', '--configuration', 'Release') $ServerProj
         if ($r.Code -ne 0) { throw "Creating the database setup failed. See log: $LogFile" }
         Ok 'Database setup created'
     } else {
-        $r = Run $efExe @('migrations', 'has-pending-model-changes') $ServerProj
+        $r = Run $efExe @('migrations', 'has-pending-model-changes', '--no-build', '--configuration', 'Release') $ServerProj
         if ($r.Code -eq 0 -and $r.Out -notmatch 'Changes have been made') {
             Ok 'No database changes needed'
         } else {
             # New version changes the database (or the check is not available): prepare the update.
             $name = ("Upgrade_v" + ($Version -replace '[^0-9]', '_') + "_" + $Stamp) -replace '-', '_'
-            $r2 = Run $efExe @('migrations', 'add', $name) $ServerProj
+            $r2 = Run $efExe @('migrations', 'add', $name, '--no-build', '--configuration', 'Release') $ServerProj
             if ($r2.Code -ne 0) { throw "Preparing the database update failed (the new version may not have built). See log: $LogFile" }
             Ok "Database update prepared ($name) - it is applied when the server starts"
         }
@@ -231,9 +255,12 @@ try {
     # ---------------------------------------------------------------
     Step '8/9' 'Building and installing'
     $stage = Join-Path $Work 'publish'
-    $r = Run 'dotnet' @('publish', $ServerProj, '-c', 'Release', '-o', $stage, '--nologo') $Src
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $r = Run 'dotnet' @('publish', $ServerProj, '-c', 'Release', '-o', $stage, '--nologo', '--no-restore', '-v', 'q') $Src
+    if ($r.Code -ne 0) { $r = Run 'dotnet' @('publish', $ServerProj, '-c', 'Release', '-o', $stage, '--nologo') $Src }   # safety: full publish
     if ($r.Code -ne 0) { throw "Building the new version failed. See log: $LogFile" }
-    Ok 'New version built'
+    Ok "Ready to install ($([int]$sw.Elapsed.TotalSeconds) s)"
+    Info 'Stopping the server for the switch-over (about a minute)...'
     Stop-FuelTrack
     $appBackup = Join-Path $bk 'app'
     $rollbackPossible = Test-Path (Join-Path $appBackup 'FuelTrack.Server.exe')
@@ -265,6 +292,16 @@ try {
         throw 'The new version did not start.'
     }
     Ok "FuelTrack is running - server v$($health.version)"
+    # v0.17.64 (asked 30 Dec 2026): system check of the new version - database, files, portal and sign-in
+    $deep = $null
+    for ($i = 0; $i -lt 10 -and -not $deep; $i++) { try { $deep = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health/deep" -TimeoutSec 20 } catch { Start-Sleep -Seconds 3 } }
+    if ($deep) {
+        foreach ($c in $deep.checks) { if ($c.ok) { Ok "$($c.name): $($c.detail)" } else { Warn "$($c.name): $($c.detail)" } }
+        if (-not $deep.ok) { throw 'The system check of the new version failed (see above).' }
+    } else { throw 'The new version did not answer the system check.' }
+    try { $p = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/" -UseBasicParsing -TimeoutSec 15; if ($p.StatusCode -ne 200) { throw "status $($p.StatusCode)" }; Ok 'Portal page opens' } catch { throw "The portal page does not open: $($_.Exception.Message)" }
+    try { Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/auth/login" -Method Post -ContentType 'application/json' -Body '{"username":"system-check","password":"x"}' -UseBasicParsing -TimeoutSec 15 | Out-Null; Ok 'Sign-in answers' }
+    catch { $code = [int]$_.Exception.Response.StatusCode; if ($code -ge 400 -and $code -lt 500) { Ok 'Sign-in answers (test sign-in refused, as it should be)' } else { throw "Sign-in does not work (answer $code)." } }
     Set-Content -Path (Join-Path $Root 'version.txt') -Value $Version
     if (Test-Path $OldApp) { Remove-Item $OldApp -Recurse -Force -ErrorAction SilentlyContinue }
 
@@ -287,6 +324,15 @@ try {
         $s.Save()
         Ok 'Desktop shortcut: FuelTrack Server Control'
     } catch { Warn "Could not create the Server Control shortcut: $($_.Exception.Message)" }
+    # v0.17.64: "FuelTrack Go Back" puts back the version from before an upgrade
+    try {
+        $gb = Join-Path $Root 'FuelTrack Go Back.bat'
+        $hdr = Get-Content -Raw (Join-Path $Src 'tools\go-back-header.bat')
+        $ps  = Get-Content -Raw (Join-Path $Src 'tools\go-back.ps1')
+        [IO.File]::WriteAllText($gb, ($hdr -replace "`r?`n", "`r`n") + ($ps -replace "`r?`n", "`r`n"), (New-Object Text.UTF8Encoding($false)))
+        Copy-Item $gb (Join-Path ([Environment]::GetFolderPath('Desktop')) 'FuelTrack Go Back.bat') -Force
+        Ok 'Desktop: FuelTrack Go Back (puts back the previous version if ever needed)'
+    } catch { Warn "Could not create FuelTrack Go Back: $($_.Exception.Message)" }
     $success = $true
 }
 catch {
@@ -319,6 +365,8 @@ if ($success) {
     Write-Host "    Done!  FuelTrack v$Version is running." -ForegroundColor Green
     Write-Host "    Dashboard:  http://localhost:$Port" -ForegroundColor Green
     Write-Host "    (a 'FuelTrack Dashboard' shortcut is on your desktop)" -ForegroundColor Green
+    Write-Host "    Backup of the previous version: $bk" -ForegroundColor Green
+    Write-Host "    To go back: run 'FuelTrack Go Back' on the desktop" -ForegroundColor Green
     Write-Host "  =============================================" -ForegroundColor Green
     Start-Process "http://localhost:$Port/"
 }

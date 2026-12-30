@@ -79,7 +79,7 @@ public class ReportsController(ReportService reports, AccessService access) : Co
                 var tr = await db.Trips.AsNoTracking().Where(x => empIds.Contains(x.EmployeeId) && x.Status != TripStatus.Cancelled && x.StartUtc < t)
                     .Select(x => new { x.EmployeeId, x.VehicleId, x.StartUtc, x.Status, x.StartOdometerKm, x.EndOdometerKm, x.FinalDistanceKm, x.EstimatedCostAed, x.IsManual })
                     .ToListAsync(ct);
-                var bl = await db.FuelReceipts.AsNoTracking().Where(x => empIds.Contains(x.EmployeeId) && x.Status != ReceiptStatus.Rejected && x.ReceiptUtc < t)
+                var bl = await db.FuelReceipts.AsNoTracking().Where(x => empIds.Contains(x.EmployeeId) && x.Status != ReceiptStatus.Rejected && !x.IsPersonal && x.ReceiptUtc < t)
                     .Select(x => new { x.EmployeeId, x.VehicleId, x.ReceiptUtc, x.OdometerKm, x.TotalAed, x.Litres }).ToListAsync(ct);
                 var rows = new List<(decimal diff, object row)>();
                 foreach (var id in empIds)
@@ -181,7 +181,7 @@ public class ReportsController(ReportService reports, AccessService access) : Co
                     .GroupBy(x => x.EmployeeId)
                     .Select(g => new { g.Key, N = g.Count(), Km = g.Sum(x => x.FinalDistanceKm ?? 0), L = g.Sum(x => x.EstimatedLitres ?? 0), Aed = g.Sum(x => x.EstimatedCostAed ?? 0), MaxSpeed = g.Max(x => x.MaxSpeedKmh) })
                     .ToDictionaryAsync(x => x.Key, ct);
-                var bills = await db.FuelReceipts.AsNoTracking().Where(x => ids.Contains(x.EmployeeId) && x.ReceiptUtc >= f && x.ReceiptUtc < t && x.Status != ReceiptStatus.Rejected)
+                var bills = await db.FuelReceipts.AsNoTracking().Where(x => ids.Contains(x.EmployeeId) && x.ReceiptUtc >= f && x.ReceiptUtc < t && x.Status != ReceiptStatus.Rejected && !x.IsPersonal)
                     .GroupBy(x => x.EmployeeId).Select(g => new { g.Key, N = g.Count(), L = g.Sum(x => x.Litres), Aed = g.Sum(x => x.TotalAed) })
                     .ToDictionaryAsync(x => x.Key, ct);
                 var tops = await db.CardTopUps.AsNoTracking().Where(x => ids.Contains(x.EmployeeId) && x.TopUpUtc >= f && x.TopUpUtc < t)
@@ -451,15 +451,44 @@ public class NotificationsController(AppDbContext db) : ControllerBase
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken ct)
     {
-        var me = User.UserId();
-        var role = User.EffectiveRole();
-        var items = await db.Notifications.AsNoTracking()
-            .Where(n => n.RecipientId == me || (n.RecipientId == null && n.TargetRole == role) ||
-                        (n.RecipientId == null && role == UserRole.Developer && n.TargetRole == UserRole.Admin) ||
-                        (n.RecipientId == null && (role == UserRole.Admin || role == UserRole.Developer) && (n.TargetRole == UserRole.Finance || n.TargetRole == UserRole.Procurement || n.TargetRole == UserRole.ProcurementManager)))
+        var items = await (await MineAsync(ct)).AsNoTracking()
             .OrderByDescending(n => n.CreatedUtc).Take(100)
             .Select(n => new NotificationDto(n.Id, n.Title, n.Body, n.Link, n.IsRead, n.CreatedUtc)).ToListAsync(ct);
         return Ok(items);
+    }
+
+    /// <summary>v0.15.6: the notifications this person sees (less those they cleared).</summary>
+    private async Task<IQueryable<Notification>> MineAsync(CancellationToken ct)
+    {
+        var me = User.UserId();
+        var role = User.EffectiveRole();
+        var key = $"Notif.ClearedBefore.{me}";
+        var cleared = await db.AppSettings.AsNoTracking().Where(x => x.Key == key).Select(x => x.Value).FirstOrDefaultAsync(ct);
+        var before = DateTime.TryParse(cleared, null, System.Globalization.DateTimeStyles.RoundtripKind, out var c) ? c : DateTime.MinValue;
+        return db.Notifications.Where(n => n.CreatedUtc > before).Where(n => n.RecipientId == me || (n.RecipientId == null && n.TargetRole == role) ||
+                        (n.RecipientId == null && role == UserRole.Developer && n.TargetRole == UserRole.Admin) ||
+                        (n.RecipientId == null && (role == UserRole.Admin || role == UserRole.Developer) && (n.TargetRole == UserRole.Finance || n.TargetRole == UserRole.Procurement || n.TargetRole == UserRole.ProcurementManager)));
+    }
+
+    [HttpPost("read-all")]
+    public async Task<IActionResult> ReadAll(CancellationToken ct)
+    {
+        foreach (var n in await (await MineAsync(ct)).Where(n => !n.IsRead).ToListAsync(ct)) { n.IsRead = true; n.ReadUtc = DateTime.UtcNow; }
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Clears the list for this person only (others who get the same notices still see theirs).</summary>
+    [HttpPost("clear")]
+    public async Task<IActionResult> Clear(CancellationToken ct)
+    {
+        var key = $"Notif.ClearedBefore.{User.UserId()}";
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == key, ct);
+        var now = DateTime.UtcNow.ToString("o");
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = key, Value = now }); else row.Value = now;
+        foreach (var n in await db.Notifications.Where(n => n.RecipientId == User.UserId() && !n.IsRead).ToListAsync(ct)) n.IsRead = true;
+        await db.SaveChangesAsync(ct);
+        return NoContent();
     }
 
     [HttpPost("{id:guid}/read")]
@@ -467,6 +496,7 @@ public class NotificationsController(AppDbContext db) : ControllerBase
     {
         var n = await db.Notifications.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (n is null) return NotFound();
+        if (!n.IsRead) n.ReadUtc = DateTime.UtcNow;   // v0.16
         n.IsRead = true;
         await db.SaveChangesAsync(ct);
         return NoContent();
@@ -477,7 +507,7 @@ public class NotificationsController(AppDbContext db) : ControllerBase
 [Authorize(Policy = Policies.FinanceOrAdmin)]
 [Route("api/admin")]
 public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, SettingsService settings, PriceService prices,
-    AuditService audit, FuelPriceUpdater priceUpdater, DemoDataService demo) : ControllerBase
+    AuditService audit, FuelPriceUpdater priceUpdater, DemoDataService demo, ConsumptionService consumption, TripProcessor tripProcessor) : ControllerBase
 {
     // ----- Employees (all 50+ staff; IsDriver marks those using the app) -----
     [HttpGet("employees")]
@@ -486,7 +516,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         .OrderBy(e => e.FullName)
         .Select(e => new
         {
-            e.Id, e.EmployeeNo, e.FullName, e.Email, e.Phone, e.Department, e.JobTitle, e.Role, e.IsSuperUser, e.ManagerId, e.IsDriver, e.IsActive, e.NoCarForWork, FleetRole = e.FleetRole.ToString(),
+            e.Id, e.EmployeeNo, e.FullName, e.Email, e.Phone, e.Department, e.JobTitle, e.Role, e.IsSuperUser, e.ManagerId, e.IsDriver, e.IsActive, e.NoCarForWork, FleetRole = e.FleetRole.ToString(), e.IsVehicleInspector, licenceExpiry = e.LicenceExpiry == null ? null : e.LicenceExpiry.Value.ToString("yyyy-MM-dd"),
             Signed = db.AgreementSignatures.Any(s => s.EmployeeId == e.Id),
             LockedUntilUtc = e.LockedUntilUtc > DateTime.UtcNow ? e.LockedUntilUtc : null, e.LocationConsentUtc,
             Vehicles = e.Vehicles.Count(v => v.IsActive),
@@ -542,10 +572,58 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     }
 
     /// <summary>
-    /// Imports the HR employee list: adds new staff (first password "Tarahum@" + first name, must be changed at first login),
+    /// Imports the HR employee list: adds new staff (a random first password each, shown once to the admin, must be changed at first login),
     /// updates existing ones by employee number, links each person to their direct manager (by name) and sets
     /// approval roles: managers of anyone become Manager; the named procurement manager / procurement specialist get those roles.
     /// </summary>
+    /// <summary>A random first password, easy to read out and type (no 0/O or 1/l/I), e.g. "Tr-K7MX-4829". v0.13.2: replaces the
+    /// old "Tarahum@" + first name rule, which anyone could guess once the code is public.</summary>
+    public static string FirstPassword()
+    {
+        const string letters = "ABCDEFGHJKMNPQRSTUVWXYZ", digits = "23456789";
+        string Pick(string set, int n) => new string(Enumerable.Range(0, n).Select(_ => set[System.Security.Cryptography.RandomNumberGenerator.GetInt32(set.Length)]).ToArray());
+        return $"Tr-{Pick(letters + digits, 4)}-{Pick(digits, 4)}";
+    }
+
+    /// <summary>Staff who have not yet changed a first password made with the old rule ("Tarahum@" + first name).</summary>
+    private async Task<List<Employee>> OldFirstPasswordsAsync(CancellationToken ct)
+    {
+        var list = new List<Employee>();
+        foreach (var e in await db.Employees.Where(e => e.MustChangePassword && e.IsActive && e.EmployeeNo != "admin").ToListAsync(ct))
+        {
+            var first = e.FullName.Trim().Split(' ')[0];
+            if (first.Length == 0) continue;
+            first = char.ToUpperInvariant(first[0]) + first[1..].ToLowerInvariant();
+            if (!string.IsNullOrEmpty(e.PasswordHash) && hasher.VerifyHashedPassword(e, e.PasswordHash, "Tarahum@" + first) != PasswordVerificationResult.Failed)
+                list.Add(e);
+        }
+        return list;
+    }
+
+    [HttpGet("employees/old-first-passwords")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> CountOldFirstPasswords(CancellationToken ct) => Ok(new { count = (await OldFirstPasswordsAsync(ct)).Count });
+
+    /// <summary>Gives every person still on an old guessable first password a new random one; the list is returned once (not stored).</summary>
+    [HttpPost("employees/old-first-passwords/replace")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> ReplaceOldFirstPasswords(CancellationToken ct)
+    {
+        var list = await OldFirstPasswordsAsync(ct);
+        var result = new List<object>();
+        foreach (var e in list)
+        {
+            var pw = FirstPassword();
+            e.PasswordHash = hasher.HashPassword(e, pw);
+            e.MustChangePassword = true;
+            e.UpdatedUtc = DateTime.UtcNow;
+            result.Add(new { no = e.EmployeeNo, name = e.FullName, firstPassword = pw });
+        }
+        audit.Log(User.UserId(), "FirstPasswordsReplaced", nameof(Employee), null, $"{result.Count} staff given new random first passwords");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { count = result.Count, newPasswords = result });
+    }
+
     [HttpPost("employees/import")]
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> ImportEmployees(EmployeeImport req, CancellationToken ct)
@@ -566,9 +644,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
             var name = System.Text.RegularExpressions.Regex.Replace(r.FullName.Trim(), @"\s+", " ");
             if (!existing.TryGetValue(no.ToUpperInvariant(), out var e))
             {
-                var first = name.Split(' ')[0];
-                first = first.Length == 0 ? "Staff" : char.ToUpperInvariant(first[0]) + first[1..].ToLowerInvariant();
-                var pw = "Tarahum@" + first;
+                var pw = FirstPassword();
                 e = new Employee { EmployeeNo = no, FullName = name, Role = UserRole.Employee, IsActive = true, IsDriver = false, MustChangePassword = true };
                 e.PasswordHash = hasher.HashPassword(e, pw);
                 db.Employees.Add(e);
@@ -623,6 +699,8 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         if (r.IsSuperUser is bool su) e.IsSuperUser = su;
         if (r.NoCarForWork is bool nc) e.NoCarForWork = nc;
         if (r.FleetRole is FleetRole fr) e.FleetRole = fr;
+        if (r.IsVehicleInspector is bool vi) e.IsVehicleInspector = vi;   // v0.16.1
+        if (r.LicenceExpiry is not null) e.LicenceExpiry = DateOnly.TryParse(r.LicenceExpiry, out var le) ? le : null;   // v0.17.3
         e.UpdatedUtc = DateTime.UtcNow;
     }
 
@@ -635,7 +713,13 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         {
             v.Id, v.EmployeeId, Owner = v.Employee!.FullName, v.PlateNumber, v.Make, v.Model, v.Year, v.FuelGrade, v.TankCapacityLitres,
             v.RatedLPer100Km, v.CityFactor, v.LearnedLPer100Km, v.LastOdometerKm, v.OdometerDisplayType, v.OdometerDigitCount,
-            HasOdometerProfile = v.OdoRegionW > 0, v.IsActive
+            HasOdometerProfile = v.OdoRegionW > 0, v.IsActive, v.TrackerImei,   // v0.17.49
+            // v0.12: the figure every calculation uses, where it comes from, and the bills' check
+            FigureLPer100Km = Math.Round(v.RatedLPer100Km * v.CityFactor, 2), v.StartingFigureSource, v.FigureSourceNote, v.MeasuredLPer100Km, v.MeasuredKm,
+            // v0.15: car type, the owner on the registration card, who has a Tarahum car now
+            ownership = v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool" ? v.Ownership : "Personal", v.RegisteredOwner,
+            holder = db.VehicleCustodies.Where(c => c.VehicleId == v.Id && c.ReturnedUtc == null).OrderByDescending(c => c.TakenUtc)
+                .Select(c => db.Employees.Where(e => e.Id == c.EmployeeId).Select(e => e.FullName).FirstOrDefault()).FirstOrDefault()
         }).ToListAsync(ct));
 
     /// <summary>Add a car for an employee (the employee can also add their own car from the app).</summary>
@@ -643,10 +727,12 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> CreateVehicle(AdminVehicleUpsert req, CancellationToken ct)
     {
-        if (!await db.Employees.AnyAsync(e => e.Id == req.EmployeeId, ct)) return BadRequest(new { message = "Choose an employee." });
+        if (req.EmployeeId is Guid reqEmp && !await db.Employees.AnyAsync(e => e.Id == reqEmp, ct)) return BadRequest(new { message = "Choose an employee." });   // v0.17.55: may be empty
         if (string.IsNullOrWhiteSpace(req.PlateNumber)) return BadRequest(new { message = "Plate number is required." });
+        if (await Services.Plates.FindAsync(db, req.PlateNumber, null, ct) is { } dupP) return Conflict(new { message = Services.Plates.Message(dupP), existingId = dupP.Id });
         var v = new Vehicle();
-        ApplyVehicle(v, req);
+        if (ApplyVehicle(v, req) is string err) return BadRequest(new { message = err });
+        await consumption.RefreshAsync(v, ct);
         db.Vehicles.Add(v);
         audit.Log(User.UserId(), "VehicleAdded", nameof(Vehicle), v.Id, v.PlateNumber);
         await db.SaveChangesAsync(ct);
@@ -659,24 +745,58 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     {
         var v = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (v is null) return NotFound();
-        if (!await db.Employees.AnyAsync(e => e.Id == req.EmployeeId, ct)) return BadRequest(new { message = "Choose an employee." });
-        ApplyVehicle(v, req);
+        if (req.EmployeeId is Guid reqEmp && !await db.Employees.AnyAsync(e => e.Id == reqEmp, ct)) return BadRequest(new { message = "Choose an employee." });   // v0.17.55: may be empty
+        if (await Services.Plates.FindAsync(db, req.PlateNumber, id, ct) is { } dupP) return Conflict(new { message = Services.Plates.Message(dupP), existingId = dupP.Id });
+        var before = FuelTrack.Core.Calc.FuelCalculator.EffectiveLPer100Km(v);
+        if (ApplyVehicle(v, req) is string err) return BadRequest(new { message = err });
+        await consumption.RefreshAsync(v, ct);
         audit.Log(User.UserId(), "VehicleUpdated", nameof(Vehicle), id);
+        // v0.12 (point 35): a changed figure re-calculates the car's trips from the date given, and the change is logged
+        var after = FuelTrack.Core.Calc.FuelCalculator.EffectiveLPer100Km(v);
+        var redone = 0;
+        if (Math.Abs(after - before) > 0.005)
+        {
+            var fromLocal = DateOnly.TryParseExact(req.FigureFrom ?? "", "yyyy-MM-dd", null, System.Globalization.DateTimeStyles.None, out var fd)
+                ? fd : new DateOnly(DateTime.UtcNow.AddHours(4).Year, DateTime.UtcNow.AddHours(4).Month, 1);
+            var fromUtc = fromLocal.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc).AddHours(-4);
+            audit.Log(User.UserId(), "FuelFigureChanged", nameof(Vehicle), id,
+                $"{v.PlateNumber}: {before:0.00} → {after:0.00} L/100 km from {fromLocal:yyyy-MM-dd}. Source: {v.FigureSourceNote}");
+            await db.SaveChangesAsync(ct);
+            var ids = await db.Trips.Where(t => t.VehicleId == id && t.StartUtc >= fromUtc && t.EndUtc != null &&
+                (t.Status == TripStatus.Completed || t.Status == TripStatus.AutoEnded)).OrderBy(t => t.StartUtc).Select(t => t.Id).ToListAsync(ct);
+            foreach (var tid in ids) { await tripProcessor.ProcessAsync(await db.Trips.FirstAsync(t => t.Id == tid, ct), ct); redone++; }
+        }
         await db.SaveChangesAsync(ct);
-        return NoContent();
+        return Ok(new { recalculatedTrips = redone });
     }
 
-    private static void ApplyVehicle(Vehicle v, AdminVehicleUpsert r)
+    /// <summary>Returns an error message, or null. v0.12 (point 32): the maker's figure can be set by hand only with its source;
+    /// the UAE driving factor is the same for every car (Settings), so a per-car factor is no longer taken.</summary>
+    private string? ApplyVehicle(Vehicle v, AdminVehicleUpsert r)
     {
+        r = r with { Make = r.Make ?? "", Model = r.Model ?? "", PlateNumber = r.PlateNumber ?? "" };
+        var super = User.IsSuper();   // v0.17.55: a super user is never stopped (the change is still logged)
+        var figureChanged = Math.Abs(v.RatedLPer100Km - r.RatedLPer100Km) > 0.05;
+        var newModel = v.Make != r.Make.Trim() || v.Model != r.Model.Trim();   // a new model takes its figure from the car list
+        if (figureChanged && !newModel && !super && v.PlateNumber.Length > 0 && string.IsNullOrWhiteSpace(r.FigureSource))
+            return "Say where the maker's figure comes from (for example the maker's specification sheet), so the figure can't be questioned.";
         v.EmployeeId = r.EmployeeId;
+        if (r.Ownership is "Personal" or "TarahumAssigned" or "TarahumPool") v.Ownership = r.Ownership;   // v0.15
         v.PlateNumber = r.PlateNumber.Trim().ToUpperInvariant();
+        var modelChanged = v.Make != r.Make.Trim() || v.Model != r.Model.Trim();
         v.Make = r.Make.Trim(); v.Model = r.Model.Trim(); v.Year = r.Year; v.FuelGrade = r.FuelGrade;
         v.TankCapacityLitres = Math.Clamp(r.TankCapacityLitres, 20, 200);
-        v.RatedLPer100Km = Math.Clamp(r.RatedLPer100Km, 3, 30);
-        if (r.CityFactor is double f) v.CityFactor = Math.Clamp(f, 1.0, 1.6);
+        if (figureChanged && (!string.IsNullOrWhiteSpace(r.FigureSource) || super))
+        {
+            v.RatedLPer100Km = Math.Clamp(r.RatedLPer100Km, 3, 30);
+            v.StartingFigureSource = "manual";
+            v.FigureSourceNote = $"Maker's figure set by the office: {(string.IsNullOrWhiteSpace(r.FigureSource) ? "super user" : r.FigureSource.Trim())}";
+        }
+        else if (modelChanged && v.StartingFigureSource != "manual") v.StartingFigureSource = null;
         if (r.OdometerDigitCount is int d) v.OdometerDigitCount = Math.Clamp(d, 4, 7);
         v.IsActive = r.IsActive;
         v.UpdatedUtc = DateTime.UtcNow;
+        return null;
     }
 
     // ----- Fuel cards -----
@@ -687,7 +807,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
             c.Id, c.Provider, c.CardLast4, c.Label, c.AssignedEmployeeId, AssignedTo = c.AssignedEmployee == null ? null : c.AssignedEmployee.FullName,
             c.StandardTopUpAed, c.IsActive,
             TopUpsAed = db.CardTopUps.Where(t => t.FuelCardId == c.Id).Sum(t => (decimal?)t.AmountAed) ?? 0,
-            SpentAed = db.FuelReceipts.Where(r => r.FuelCardId == c.Id && r.Status != ReceiptStatus.Rejected).Sum(r => (decimal?)r.TotalAed) ?? 0,
+            SpentAed = db.FuelReceipts.Where(r => r.FuelCardId == c.Id && r.Status != ReceiptStatus.Rejected && !r.IsPersonal).Sum(r => (decimal?)r.TotalAed) ?? 0,
             LastTopUpUtc = db.CardTopUps.Where(t => t.FuelCardId == c.Id).Max(t => (DateTime?)t.TopUpUtc)
         }).ToListAsync(ct));
 
@@ -812,7 +932,10 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     [Authorize(Policy = Policies.DeveloperOnly)]
     public async Task<IActionResult> SetBackup(BackupSettingsRequest req, CancellationToken ct)
     {
-        var folder = req.CopyFolder?.Trim() ?? "";
+        var folder = (req.CopyFolder?.Trim() ?? "").Trim('"');
+        // v0.15.4: a OneDrive / Google Drive web link can't be written to; the folder that app syncs on the server PC is needed
+        if (folder.StartsWith("http", StringComparison.OrdinalIgnoreCase) || folder.Contains("1drv.ms") || folder.Contains("onedrive.live") || folder.Contains("sharepoint.com") || folder.Contains("drive.google"))
+            return BadRequest(new { message = "That is a web link. The backup needs the OneDrive folder on the server PC itself, for example C:\\Users\\<name>\\OneDrive\\Tarahum Backup. Pick one of the OneDrive folders listed under the box, or open File Explorer on the server PC, right-click the OneDrive folder > Copy as path, and paste it here." });
         if (folder.Length > 0)
         {
             try
@@ -832,7 +955,46 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         else s.Value = folder;
         audit.Log(User.UserId(), "BackupFolderSet", "Backup", null, folder);
         await db.SaveChangesAsync(ct);
-        return NoContent();
+        if (folder.Length == 0) return NoContent();
+        // v0.15.4: a copy goes into the folder straight away, so it can be seen working (before, only at the nightly backup)
+        var backup = HttpContext.RequestServices.GetRequiredService<BackupService>();
+        var problems = HttpContext.RequestServices.GetRequiredService<ProblemLog>();
+        var (ok, msg) = await backup.RunAsync(ct);
+        if (ok) { await problems.ResolveAsync("backup-offsite"); await problems.ResolveAsync("backup-old"); }
+        return Ok(new { ok, message = ok ? $"Saved. A backup was made now and copied to {folder}." : msg });
+    }
+
+    /// <summary>v0.15.4: OneDrive / Google Drive folders found on the server PC, to pick from instead of typing a path.</summary>
+    [HttpGet("backup/folders")]
+    [Authorize(Policy = Policies.DeveloperOnly)]
+    public IActionResult BackupFolders()
+    {
+        var found = new List<string>();
+        try
+        {
+            var usersRoot = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\", "Users");
+            if (Directory.Exists(usersRoot))
+                foreach (var u in Directory.GetDirectories(usersRoot))
+                {
+                    try
+                    {
+                        foreach (var d in Directory.GetDirectories(u))
+                        {
+                            var n = Path.GetFileName(d);
+                            if (n.StartsWith("OneDrive", StringComparison.OrdinalIgnoreCase) || n.Equals("Google Drive", StringComparison.OrdinalIgnoreCase) || n.Equals("My Drive", StringComparison.OrdinalIgnoreCase))
+                                found.Add(Path.Combine(d, "Tarahum Logistics backup"));
+                        }
+                    }
+                    catch { }
+                }
+            foreach (var drv in DriveInfo.GetDrives().Where(x => x.IsReady && x.DriveType != DriveType.CDRom))
+            {
+                try { foreach (var d in Directory.GetDirectories(drv.RootDirectory.FullName, "My Drive")) found.Add(Path.Combine(d, "Tarahum Logistics backup")); }
+                catch { }
+            }
+        }
+        catch { }
+        return Ok(found.Distinct(StringComparer.OrdinalIgnoreCase));
     }
 
     [HttpPost("backup/run")]

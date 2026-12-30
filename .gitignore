@@ -6,3 +6,6 @@ appsettings.*.local.json
 *.jks
 *.keystore
 key.properties
+mobile/packages/ft_vision/ios/Resources/
+tools/item-model/*.pt
+tools/item-model/*.mlpackage

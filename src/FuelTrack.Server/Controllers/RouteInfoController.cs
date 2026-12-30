@@ -30,6 +30,6 @@ public class RouteInfoController(SettingsService settings, RouteService routes) 
                 catch { }
             }
         }
-        return Ok(new { officeLat = s.OfficeLat, officeLng = s.OfficeLng, straightKm = straight, roadKm = road, tollFree, nearKm = 0.5 });
+        return Ok(new { officeLat = s.OfficeLat, officeLng = s.OfficeLng, straightKm = straight, roadKm = road, tollFree, nearKm = s.OfficeRadiusM / 1000 });
     }
 }

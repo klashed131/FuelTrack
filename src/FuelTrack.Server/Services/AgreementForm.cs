@@ -62,12 +62,12 @@ ul.st li { margin: 4px 0; }
 .sig img { max-height: 90px; max-width: 280px; }
 .hash { font-family: Consolas, monospace; font-size: 8pt; word-break: break-all; color: #44506a; }
 .foot { margin-top: 8px; font-size: 8pt; color: #6a7590; border-top: 1px solid #c9d2e3; padding-top: 6px; }
-.print { position: fixed; top: 10px; inset-inline-end: 10px; padding: 8px 14px; background: #0b3a78; color: #fff; border: 0; border-radius: 6px; cursor: pointer; }
+.print { position: fixed; bottom: 14px; inset-inline-start: 14px; padding: 9px 16px; background: #0b3a78; color: #fff; border: 0; border-radius: 10px; cursor: pointer; font: 600 13px/1.2 system-ui, sans-serif; box-shadow: 0 6px 16px rgba(11,58,120,.3); z-index: 5; }   /* v0.17.28: bottom corner, away from the logo */
 @media print { .print { display: none; } }
 </style></head>
 <body>
 {{(emblem.Length > 0 ? $"<img class=\"wm\" src=\"{emblem}\" alt=\"\">" : "")}}
-<button class="print" onclick="window.print()">{{L("Print / Save as PDF", "طباعة / حفظ PDF")}}</button>
+<button class="print" onclick="window.print()" id="ftPrint">{{L("Print / Save as PDF", "طباعة / حفظ PDF")}}</button><script>try{if(window.self!==window.top)document.getElementById('ftPrint').remove()}catch(e){}</script>
 <div class="head">
   {{(logo.Length > 0 ? $"<img src=\"{logo}\" alt=\"Tarahum Charity Foundation\">" : "<b>Tarahum Charity Foundation</b>")}}
   <div class="meta" dir="{{(ar ? "rtl" : "ltr")}}">{{L("Reference", "المرجع")}}: <b>{{E(sig.ReferenceNo)}}</b><br>{{L("Version", "الإصدار")}} {{sig.VersionNo}}.0 · {{L("Signed", "تاريخ التوقيع")}} {{E(signedLocal)}}</div>

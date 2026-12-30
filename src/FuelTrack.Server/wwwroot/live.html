@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b1023">
+<title>Tarahum AI · Live</title>
+<!-- v0.17.22: Tarahum AI live voice call (web and iPhone app). (c) 2026 Faraz Moula. All rights reserved. -->
+<link rel="stylesheet" href="live.css?v=1">
+</head>
+<body>
+<div class="lv">
+  <div class="lv-aurora"><i></i><i></i><i></i></div>
+  <header class="lv-top">
+    <button class="lv-ic" id="lvClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="lv-st"><span class="lv-dot" id="lvDot"></span><span id="lvState">Connecting…</span></div>
+    <img class="lv-brand" src="img/emblem.png" alt="Tarahum">
+  </header>
+  <main class="lv-mid">
+    <div class="lv-orb" id="lvOrb">
+      <div class="lv-ring r1"></div><div class="lv-ring r2"></div><div class="lv-ring r3"></div>
+      <div class="lv-core"><img src="img/emblem.png" alt=""></div>
+    </div>
+    <div class="lv-cap" id="lvCap">
+      <div class="lv-you" id="lvYou" dir="auto"></div>
+      <div class="lv-ai" id="lvAi" dir="auto"></div>
+    </div>
+  </main>
+  <div class="lv-sheet" id="lvSheet" hidden></div>
+  <footer class="lv-bot">
+    <button class="lv-btn" id="lvVoice" aria-label="Voice"><svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg><span>Voice</span></button>
+    <button class="lv-btn" id="lvMute" aria-label="Mute"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><span>Mute</span></button>
+    <button class="lv-btn" id="lvText" aria-label="Captions"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 11h4M7 15h7M14 11h3"/></svg><span>Captions</span></button>
+    <button class="lv-btn end" id="lvEnd" aria-label="End"><svg viewBox="0 0 24 24"><path d="M3 15c5-5 13-5 18 0l-2.5 2.5-3.5-2v-3a10 10 0 00-6 0v3l-3.5 2z"/></svg><span>End</span></button>
+  </footer>
+  <div class="lv-start" id="lvStart" hidden><button id="lvGo">Tap to start talking</button></div>
+</div>
+<script src="live.js?v=8"></script>
+</body>
+</html>

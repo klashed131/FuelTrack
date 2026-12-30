@@ -83,6 +83,7 @@ class FtVisionPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityA
                     call.argument<Double>("w") ?: 1.0, call.argument<Double>("h") ?: 1.0)
             }
             "shrink" -> background(result) { shrink(call.argument<String>("path")!!, call.argument<Int>("maxSide") ?: 1600) }
+            "cropBox" -> background(result) { cropBox(call.argument<String>("path")!!, (call.argument<List<Number>>("box") ?: emptyList()).map { it.toDouble() }) }
             else -> result.notImplemented()
         }
     }
@@ -132,6 +133,27 @@ class FtVisionPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityA
         return lines.mapIndexed { i, line ->
             mapOf("text" to line.text, "confidence" to 0.9, "rank" to 0, "line" to i)
         }
+    }
+
+    /** v0.17.55: crops the photo to the odometer number Tarahum AI found ([ymin, xmin, ymax, xmax], 0..1), with room around it. */
+    private fun cropBox(path: String, b: List<Double>): String? {
+        if (b.size != 4) return null
+        val bmp = loadUpright(path, 4000)
+        val w = bmp.width.toDouble(); val h = bmp.height.toDouble()
+        var x0 = b[1] * w; var y0 = b[0] * h; var x1 = b[3] * w; var y1 = b[2] * h
+        val bw = x1 - x0; val bh = y1 - y0
+        if (bw < 8 || bh < 4) return null
+        val px = maxOf(bw * 0.25, bh); val py = bh * 0.9
+        x0 -= px; x1 += px; y0 -= py; y1 += py
+        if ((x1 - x0) < (y1 - y0) * 2.2) { val add = ((y1 - y0) * 2.2 - (x1 - x0)) / 2; x0 -= add; x1 += add }
+        x0 = x0.coerceIn(0.0, w - 2); y0 = y0.coerceIn(0.0, h - 2); x1 = x1.coerceIn(x0 + 1, w); y1 = y1.coerceIn(y0 + 1, h)
+        val cx = x0.toInt(); val cy = y0.toInt()
+        val cw = (x1 - x0).toInt().coerceIn(1, bmp.width - cx); val ch = (y1 - y0).toInt().coerceIn(1, bmp.height - cy)
+        val crop = Bitmap.createBitmap(bmp, cx, cy, cw, ch)
+        val out = if (crop.width < 1000) Bitmap.createScaledBitmap(crop, 1000, maxOf(1, (crop.height * 1000.0 / crop.width).toInt()), true) else crop
+        val dest = File(File(path).parentFile, "odometer-" + System.currentTimeMillis() + ".jpg")
+        FileOutputStream(dest).use { out.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        return dest.absolutePath
     }
 
     private fun shrink(path: String, maxSide: Int): String {

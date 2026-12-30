@@ -1,0 +1,52 @@
+{
+  "version": "1.0.0",
+  "package": "ae.tarahum.bms",
+  "min_android_api": 26,
+  "target_api": 35,
+  "apk_sha256": "0348b72038924df5c1b37be8812592053af7dc057a91a2eae4ad14ff434c9971",
+  "checks": [
+    "Release build successful",
+    "Android lint: zero errors",
+    "APK signature verified with Android apksigner",
+    "Compiled APK bridge asset matches final source",
+    "Server address and same-origin rules executed as Java unit checks",
+    "Actual JavaScript scan/OCR/export bridge tests passed",
+    "Actual merged PDF binary chunk and session-change abort tests passed"
+  ],
+  "lint_warnings": [
+    {
+      "id": "ExifInterface",
+      "message": "Avoid using `android.media.ExifInterface`; use `androidx.exifinterface.media.ExifInterface` instead"
+    },
+    {
+      "id": "UnusedAttribute",
+      "message": "Attribute `enableOnBackInvokedCallback` is only used in API level 33 and higher (current min is 26)"
+    },
+    {
+      "id": "SetJavaScriptEnabled",
+      "message": "Using `setJavaScriptEnabled` can introduce XSS vulnerabilities into your application, review carefully"
+    },
+    {
+      "id": "SetTextI18n",
+      "message": "String literal in `setText` can not be translated. Use Android resources instead."
+    },
+    {
+      "id": "SetTextI18n",
+      "message": "String literal in `setText` can not be translated. Use Android resources instead."
+    },
+    {
+      "id": "SetTextI18n",
+      "message": "String literal in `setText` can not be translated. Use Android resources instead."
+    },
+    {
+      "id": "SetTextI18n",
+      "message": "String literal in `setText` can not be translated. Use Android resources instead."
+    }
+  ],
+  "limits": [
+    "No emulator or physical Android device was available",
+    "Native camera/gallery, physical signatures, file pickers and office network require pilot testing",
+    "Server connection required; automatic iOS VisionKit document-edge cropping is not implemented"
+  ],
+  "signer_certificate_sha256": "95b4cb99b54ed5b3e22fa5aeea4bd9a4019b8352deec27113fc0f72a6dbedf43"
+}

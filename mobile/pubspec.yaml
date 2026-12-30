@@ -1,7 +1,7 @@
 name: fueltrack
 description: FuelTrack — fuel card & trip tracking for Tarahum Charity Foundation. Developed by Faraz Moula. All rights reserved.
 publish_to: none
-version: 0.11.0+54
+version: 0.17.66+136
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -22,16 +22,23 @@ dependencies:
   flutter_local_notifications: ^17.2.3
   timezone: ^0.9.4
   uuid: ^4.5.1
-  intl: ^0.19.0
+  intl: ^0.20.2
+  image: ^4.2.0
   flutter_localizations:
     sdk: flutter
   url_launcher: ^6.3.0
   webview_flutter: ^4.10.0
+  wakelock_plus: ^1.2.8   # v0.17.37: the screen stays on during a Tarahum AI call
   webview_flutter_android: ^4.0.0
+  webview_flutter_wkwebview: ^3.16.0   # v0.17.22: live voice call (microphone in the call screen)
   file_picker: ^8.1.2
   image_picker: 1.1.2
   flutter_map: ^7.0.2
   latlong2: ^0.9.1
+  record: ^6.1.0
+  flutter_tts: ^4.2.3   # v0.17.16: Tarahum AI reads answers aloud (voice picker)
+  audioplayers: ^6.1.0   # v0.17.17: natural voices (Gemini) for Tarahum AI
+  share_plus: ^10.1.4   # v0.17.19: AI report PDF and Excel to Files, WhatsApp, Mail
 
 flutter:
   uses-material-design: true
@@ -40,6 +47,3 @@ flutter:
     - assets/car_catalog.json
     - assets/brand/
 
-# geolocator_android 4.6.2 needs a newer Flutter than the one used for the builds
-dependency_overrides:
-  geolocator_android: 4.6.1

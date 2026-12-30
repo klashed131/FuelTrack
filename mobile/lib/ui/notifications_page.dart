@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 't.dart';
 import '../app_state.dart';
 import 'approvals_page.dart';
+import 'portal_page.dart';
 import 'requests_page.dart';
 import 'team_page.dart';
 import 'theme.dart';
@@ -53,8 +54,23 @@ class _NotificationsPageState extends State<NotificationsPage> {
       page = ServerTripPage(tripId: link.substring(7), title: '${n['title']}');
     } else if ((link.startsWith('/findings') || link.startsWith('/driver')) && office) {
       page = const TeamPage();
+    } else if (_portalRoute(link) case final String r) {
+      // v0.17.14 (audit): to-do, vehicle-care and fleet notifications used to open nothing in the app
+      page = PortalPage(route: r, title: '${n['title']}');
     }
     if (page != null) Navigator.push(context, MaterialPageRoute(builder: (_) => page!));
+  }
+
+  /// The portal page a notification link points to (same mapping as the portal's bell).
+  static String? _portalRoute(String link) {
+    if (link == '#/todo' || link == 'todo') return 'fleet?t=todo';
+    if (link.startsWith('care:inspection:')) return 'care?ins=${link.substring(16)}';
+    if (link.startsWith('care:check:')) return 'care?check=${link.substring(11)}';
+    if (link.startsWith('care:')) return 'care';
+    if (link.startsWith('fleet:day:')) return 'fleet?t=drivers&day=${link.substring(10)}';
+    if (link.startsWith('fleet:')) return 'fleet';
+    if (link.startsWith('#/')) return link.substring(2);
+    return null;
   }
 
   @override

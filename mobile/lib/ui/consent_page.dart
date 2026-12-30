@@ -63,7 +63,7 @@ class _ConsentPageState extends State<ConsentPage> {
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
         Text('Tarahum Charity Foundation', style: const TextStyle(color: Brand.ink2, fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
-        const Text('Before your first trip, please read how FuelTrack uses your location.',
+        const Text('Before your first trip, please read how Tarahum Logistics uses your location.',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.3)),
         const SizedBox(height: 12),
         point(Icons.route, 'Your location is recorded only while a work trip is running — from when you press Start until you press Stop.'),
@@ -93,7 +93,7 @@ class _ConsentPageState extends State<ConsentPage> {
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Not now (trips can\'t be recorded)')),
         if (Platform.isAndroid) ...[
           const SizedBox(height: 8),
-          const Text('On Android, a "FuelTrack is recording your trip" notification stays visible while a trip is running.',
+          const Text('On Android, a "Tarahum Logistics is recording your trip" notification stays visible while a trip is running.',
               style: TextStyle(color: Brand.ink2, fontSize: 13)),
         ],
       ]),

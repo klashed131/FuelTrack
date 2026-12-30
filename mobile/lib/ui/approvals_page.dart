@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../api.dart';
 import '../app_state.dart';
 import 'theme.dart';
+import 'mic_button.dart';
 
 const _office = {'Manager', 'Finance', 'Admin', 'Procurement', 'ProcurementManager', 'Developer'};
 /// Office staff, or a super user (full access everywhere, whatever their job role).
@@ -166,6 +167,17 @@ class ApprovalDetailPage extends StatelessWidget {
           _title('Question from ${t['infoRequest']['by'] ?? ''}'),
           _box('${t['infoRequest']['note'] ?? ''}', const Color(0xFFFFFBEB), const Color(0xFF78350F)),
         ],
+        // v0.14.0: Tarahum AI's recommendation (the approver decides)
+        if (t['ai'] is Map) ...[
+          _title('Tarahum AI review'),
+          _box('${{'Approve': 'Recommends approve', 'Reject': 'Recommends reject', 'AskMore': 'Recommends asking for more'}[t['ai']['recommendation']] ?? t['ai']['recommendation']}'
+              ' (${t['ai']['confidence'] ?? ''})\n• ${((t['ai']['reasons'] as List?) ?? const []).join('\n• ')}'
+              '${t['ai']['askFor'] != null ? '\n${t['ai']['askFor']}' : ''}',
+              t['ai']['recommendation'] == 'Approve' ? const Color(0xFFECFDF5) : t['ai']['recommendation'] == 'Reject' ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB),
+              t['ai']['recommendation'] == 'Approve' ? const Color(0xFF065F46) : t['ai']['recommendation'] == 'Reject' ? const Color(0xFF7F1D1D) : const Color(0xFF78350F)),
+        ],
+        if (t['owed'] is Map && t['owed']['method'] == 'ReduceTopUp')
+          Padding(padding: const EdgeInsets.only(top: 8), child: _box('${tr('To be loaded on the card')}: ${aed(t['loadAed'])} AED', Brand.soft, Brand.primary)),
         _title('Employee’s explanation'),
         Text(t['justification'] ?? (t['requiresJustification'] == true ? 'Not written yet.' : 'Not needed — within limits.'),
             style: const TextStyle(height: 1.45)),
@@ -266,7 +278,7 @@ class ApprovalDetailPage extends StatelessWidget {
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         const Text('The approved amount will be paid with the employee’s next salary.', style: TextStyle(color: Brand.ink2)),
         const SizedBox(height: 10),
-        TextField(controller: note, decoration: InputDecoration(labelText: tr('Note (optional)'))),
+        TextField(controller: note, decoration: InputDecoration(suffixIcon: MicButton(controller: note), labelText: tr('Note (optional)'))),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Processed'))],
@@ -295,15 +307,30 @@ class ApprovalDetailPage extends StatelessWidget {
 
   Future<void> _act(BuildContext context, String action) async {
     final note = TextEditingController();
-    final amount = TextEditingController(text: (t['requestedAmountAed'] as num).toStringAsFixed(0));
+    // v0.17.16 (agreed 27 Dec 2026): the amount to LOAD by the rules (requested − Tarahum fuel used for personal km); only an admin or super user can approve more
+    final owed = t['owed'] is Map && t['owed']['method'] == 'ReduceTopUp' ? ((t['owed']['aed'] as num?) ?? 0) : 0;
+    final rule = ((t['loadAed'] as num?) ?? ((t['requestedAmountAed'] as num) - owed)).round();
+    final amount = TextEditingController(text: '$rule');
     final title = {'Approve': 'Approve top-up', 'Reject': 'Reject top-up', 'RequestInfo': 'Ask the employee'}[action]!;
     final hint = {'Approve': 'Note (optional)', 'Reject': 'Reason (the employee will see this)', 'RequestInfo': 'What should they explain or upload?'}[action]!;
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: Text(title),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (action == 'Approve') TextField(controller: amount, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('Amount (AED)'))),
+        if (action == 'Approve') ...[
+          Container(
+            width: double.infinity, padding: const EdgeInsets.all(10), margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(color: const Color(0xFFEEF2FF), borderRadius: BorderRadius.circular(12)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              w.Text('✦ ${tr('Amount to load by the rules')}: $rule AED', style: const TextStyle(fontWeight: FontWeight.w800)),
+              if (owed > 0) w.Text('${tr('Requested')} ${(t['requestedAmountAed'] as num).toStringAsFixed(0)} − ${owed.toStringAsFixed(2)} ${tr('Tarahum fuel used for personal km')}', style: const TextStyle(color: Brand.ink2, fontSize: 12.5)),
+              const SizedBox(height: 4),
+              Text('You can approve less, not more. Only an admin or super user can approve more than the rules allow (with a reason in the note).', style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+            ]),
+          ),
+          TextField(controller: amount, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('Amount to load (AED)'))),
+        ],
         const SizedBox(height: 10),
-        TextField(controller: note, maxLines: 3, decoration: InputDecoration(labelText: hint)),
+        TextField(controller: note, maxLines: 3, decoration: InputDecoration(suffixIcon: MicButton(controller: note), labelText: hint)),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(title.split(' ').first))],
@@ -319,7 +346,7 @@ class ApprovalDetailPage extends StatelessWidget {
   }
 
   Future<void> _process(BuildContext context) async {
-    final amount = TextEditingController(text: (t['requestedAmountAed'] as num).toStringAsFixed(0));
+    final amount = TextEditingController(text: ((t['loadAed'] as num?) ?? (t['requestedAmountAed'] as num)).toStringAsFixed(0));   // v0.17.16: the approved amount to load
     final ref = TextEditingController();
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('Mark as processed'),

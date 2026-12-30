@@ -199,7 +199,7 @@ public class DemoDataService(AppDbContext db, IPasswordHasher<Employee> hasher, 
         await db.Notifications.Where(n => (n.RecipientId != null && empIds.Contains(n.RecipientId.Value)) ||
                                           (n.Link != null && topUpLinks.Contains(n.Link))).ExecuteDeleteAsync(ct);
         await db.FuelCards.Where(c => cardIds.Contains(c.Id)).ExecuteDeleteAsync(ct);
-        await db.Vehicles.Where(v => empIds.Contains(v.EmployeeId)).ExecuteDeleteAsync(ct);
+        await db.Vehicles.Where(v => v.EmployeeId != null && empIds.Contains(v.EmployeeId.Value)).ExecuteDeleteAsync(ct);
         await db.DeviceSyncs.Where(d => empIds.Contains(d.EmployeeId)).ExecuteDeleteAsync(ct);
         await db.Employees.Where(e => empIds.Contains(e.Id) && e.ManagerId != null).ExecuteDeleteAsync(ct);
         await db.Employees.Where(e => empIds.Contains(e.Id)).ExecuteDeleteAsync(ct);

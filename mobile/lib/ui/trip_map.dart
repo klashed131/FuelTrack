@@ -4,6 +4,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../geo.dart';
 import 'theme.dart';
+import 'office_layer.dart';
 
 class MapStop {
   final double lat, lng;
@@ -43,6 +44,7 @@ class TripMap extends StatelessWidget {
           userAgentPackageName: 'ae.tarahum.fueltrack',
           maxZoom: 19,
         ),
+        const OfficeLayer(),
         if (line.length >= 2)
           PolylineLayer(polylines: [
             Polyline(points: line, strokeWidth: 7, color: Colors.white),

@@ -62,6 +62,9 @@ public static class ReceiptText
         // ---- all money-looking numbers (1.23 / 193.11 / 61.11)
         var nums = Regex.Matches(flat, @"(?<![\d.,])(\d{1,4}[.,]\d{2,3})(?!\d)")
             .Select(m => D(m.Groups[1].Value)).OfType<double>().ToList();
+        // v0.13.6: ENOC prints whole-dirham totals without decimals ("TOTAL: AED 200")
+        var whole = Regex.Matches(flat, @"(?:AED|TOTAL\s*:?)\s*(\d{1,4})(?![\d.,])", I).Select(m => D(m.Groups[1].Value)).OfType<double>().Where(x => x >= 5).ToList();
+        nums.AddRange(whole);
 
         // ---- unit price (AED per litre, VAT included on UAE receipts)
         double? price = D(G(Regex.Match(flat, @"UNIT\s*PRICE[^0-9]{0,20}(\d{1,2}[.,]\d{2,3})", I)))
@@ -73,7 +76,7 @@ public static class ReceiptText
         var row = Regex.Match(flat, @"(SPECIAL|SUPER|E[\s-]?PLUS|DIESEL|PETROL|GASOLINE)[^0-9]{0,12}(\d{1,3}[.,]\d{2,3})\s+(?:AED\s*)?(\d{1,4}[.,]\d{2})", I);
         double? rowLitres = D(G(row, 2)), rowAmount = D(G(row, 3));
 
-        var labelledTotals = Regex.Matches(flat, @"(?<!SUB\s?)TOTAL\s*(?:AMOUNT)?\s*:?[^0-9]{0,24}?(\d{1,4}[.,]\d{2})(?!\d)", I)
+        var labelledTotals = Regex.Matches(flat, @"(?<!SUB\s?)TOTAL\s*(?:AMOUNT)?\s*:?[^0-9]{0,24}?(\d{1,4}(?:[.,]\d{2})?)(?![\d.,%])", I)
             .Select(m => D(m.Groups[1].Value)).OfType<double>().ToList();
         double? vat = D(G(Regex.Match(flat, @"\bVAT(?!\s*(?:RATE|REG|NO|%|\d))\s*(?:AMOUNT)?\s*:?\s*(?:AED)?\s*(\d{1,3}[.,]\d{2})(?!\s*%)", I)));
 
@@ -120,7 +123,7 @@ public static class ReceiptText
             total = labelledTotals.GroupBy(x => x).OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key).First().Key;
         if (total is null)
         {
-            var aed = Regex.Matches(flat, @"AED\s*(\d{1,4}[.,]\d{2})", I).Select(m => D(m.Groups[1].Value)).OfType<double>().ToList();
+            var aed = Regex.Matches(flat, @"AED\s*(\d{1,4}(?:[.,]\d{2})?)(?![\d.,])", I).Select(m => D(m.Groups[1].Value)).OfType<double>().ToList();
             if (aed.Count > 0) total = aed.Max();
         }
         litres ??= rowLitres ?? D(G(Regex.Match(flat, @"(\d{1,3}[.,]\d{1,3})\s*(?:L\b|LTR|LTRS|LITRES?|LITERS?)", I)))
@@ -154,8 +157,9 @@ public static class ReceiptText
         var sale = G(Regex.Match(flat, @"SALE\s*TRANS(?:ACTION)?\s*(?:NO)?\s*:?\s*(\d{10,})", I));
         var payment = G(Regex.Match(flat, @"PAYMENT\s*TRANS(?:ACTION)?\s*(?:NO)?\s*:?\s*(\d{6,})", I));
         var vatReg = G(Regex.Match(flat, @"VAT\s*REG(?:ISTRATION)?\s*(?:NO)?\s*:?\s*(\d{15})", I));
-        var receiptNo = sale
-            ?? G(Regex.Match(flat, @"(?:RECEIPT|INVOICE|BILL|TRANS(?:ACTION)?)\s*(?:NO|NUMBER|#)\s*[:.#]?\s*([A-Z0-9-]{4,})", I))
+        // v0.13.6: the RECEIPT NO line first; a receipt number always has digits ("SALE TRANS: ONLINE" is not one)
+        var receiptNo = G(Regex.Match(flat, @"RECEIPT\s*(?:NO|NUMBER|#)\s*[:.#]?\s*([A-Z-]*\d[A-Z0-9-]{3,})", I)) ?? sale
+            ?? G(Regex.Match(flat, @"(?:INVOICE|BILL|TRANS(?:ACTION)?)\s*(?:NO|NUMBER|#)\s*[:.#]?\s*([A-Z-]*\d[A-Z0-9-]{3,})", I))
             // a long transaction-style number that is not the VAT registration or the payment transaction
             ?? Regex.Matches(flat, @"\b\d{16,22}\b").Select(m => m.Value).FirstOrDefault(v => v != vatReg && v != payment);
 

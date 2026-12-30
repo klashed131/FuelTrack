@@ -62,9 +62,8 @@ class AppState extends ChangeNotifier {
       final seen = <String>{...((saved is List) ? saved.cast<String>() : const <String>[])};
       final fresh = inbox.where((n) => n['isRead'] != true && !seen.contains(n['id'])).toList();
       if (alert && saved is List) {
-        for (final n in fresh.take(3)) {
-          await Notify.show(500 + (n['id'].hashCode & 0xffff), '${n['title']}', '${n['body']}');
-        }
+        // v0.13.35: each notice alerts once on the phone (shared with the fleet check, so never twice)
+        for (final n in fresh.take(3)) { await Notify.once(n); }
       }
       seen.addAll(inbox.map((n) => '${n['id']}'));
       await LocalDb.put('seenNotes', seen.toList().reversed.take(400).toList());
@@ -128,7 +127,7 @@ class AppState extends ChangeNotifier {
       'trips': ((row['n'] as num?) ?? 0).toDouble(), 'km': ((row['km'] as num?) ?? 0).toDouble(),
       'litres': ((row['l'] as num?) ?? 0).toDouble(), 'cost': ((row['c'] as num?) ?? 0).toDouble(),
     };
-    final b = await d.rawQuery('SELECT SUM(COALESCE(total,0)) t FROM receipts WHERE synced = 0');
+    final b = await d.rawQuery('SELECT SUM(COALESCE(total,0)) t FROM receipts WHERE synced = 0 AND COALESCE(personal,0) = 0');
     unsentBillsAed = ((b.first['t'] as num?) ?? 0).toDouble();
   }
 

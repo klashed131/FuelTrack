@@ -1,0 +1,84 @@
+sofa
+armchair
+chair
+office chair
+table
+dining table
+coffee table
+desk
+bed
+mattress
+wardrobe
+cupboard
+cabinet
+chest of drawers
+bookshelf
+shelf
+dressing table
+mirror
+television
+computer monitor
+laptop
+desktop computer
+printer
+3d printer
+microwave
+oven
+refrigerator
+washing machine
+air conditioner
+fan
+vacuum cleaner
+water dispenser
+kettle
+blender
+rice cooker
+iron
+heater
+lamp
+speaker
+game console
+mobile phone
+tablet
+camera
+clock
+handbag
+backpack
+suitcase
+shoes
+clothes
+hanging clothes
+folded clothes
+dress
+jacket
+blanket
+pillow
+carpet
+curtain
+toy
+stuffed toy
+bicycle
+stroller
+baby cot
+book
+plate
+cup
+bowl
+cooking pot
+frying pan
+bottle
+box
+basket
+plant
+picture frame
+sewing machine
+treadmill
+exercise bike
+door
+window
+wall socket
+light switch
+ceiling light
+person
+hand
+clothes hanger

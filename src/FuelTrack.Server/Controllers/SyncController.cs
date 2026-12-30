@@ -37,7 +37,9 @@ public class SyncController(
     {
         var me = User.UserId();
         var errors = new List<string>();
-        var myVehicles = await db.Vehicles.Where(v => v.EmployeeId == me).Select(v => v.Id).ToListAsync(ct);
+        // v0.15: plus the Tarahum cars this person has had (taken with Take car), so their trips and bills are accepted
+        var myVehicles = await db.Vehicles.Where(v => v.EmployeeId == me).Select(v => v.Id)
+            .Union(db.VehicleCustodies.Where(c => c.EmployeeId == me).Select(c => c.VehicleId)).Distinct().ToListAsync(ct);
         var myCards = await db.FuelCards.Where(c => c.AssignedEmployeeId == me).Select(c => c.Id).ToListAsync(ct);
 
         // 1. Odometer readings first (trips refer to them)
@@ -114,6 +116,14 @@ public class SyncController(
             }
         }
 
+        // v0.17.1: a finished trip whose GPS points (or stops) arrive in a later upload - long trips, weak signal, roaming - is
+        // calculated again now, instead of keeping the empty result it got when it arrived without them
+        var lateIds = (push.GpsPoints ?? new()).Select(p => p.TripId).Concat((push.Stops ?? new()).Select(x => x.TripId))
+            .Where(ownedTrips.Contains).Distinct().Where(id => finishedTrips.All(f => f.Id != id)).ToList();
+        if (lateIds.Count > 0)
+            finishedTrips.AddRange(await db.Trips.Where(t => lateIds.Contains(t.Id) && (t.Status == TripStatus.Completed || t.Status == TripStatus.AutoEnded)
+                && t.ReviewStatus != ReviewStatus.Reviewed).ToListAsync(ct));
+
         // 5. Receipts
         int receiptCount = 0;
         var newReceipts = new List<FuelReceipt>();
@@ -131,6 +141,9 @@ public class SyncController(
             e.FuelGrade = r.FuelGrade; e.Litres = r.Litres; e.PricePerLitre = r.PricePerLitre; e.TotalAed = r.TotalAed;
             e.IsFullTank = r.IsFullTank; e.OdometerKm = r.OdometerKm; e.UploadLat = r.UploadLat; e.UploadLng = r.UploadLng;
             e.OcrRawText = r.OcrRawText; e.WasEdited = r.WasEdited;
+            // v0.12 (point 38): paid from the employee's own pocket; not linked to the Tarahum card
+            e.IsPersonal = r.IsPersonal;
+            if (e.IsPersonal) e.FuelCardId = null;
             if (files.Exists("receipt", e.Id)) e.PhotoPath = FileStorage.RelativePath("receipt", e.Id);
             e.UpdatedUtc = DateTime.UtcNow;
             newReceipts.Add(e);
@@ -142,11 +155,28 @@ public class SyncController(
         var tripResults = new List<TripResultDto>();
         foreach (var t in finishedTrips)
         {
-            var flags = await tripProcessor.ProcessAsync(t, ct);
+            List<Flag> flags;
+            try { flags = await tripProcessor.ProcessAsync(t, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {   // v0.13.5: the trip is saved; its calculation is retried later instead of blocking the upload
+                errors.Add($"Trip {t.Id}: saved, calculation will be retried ({ex.GetBaseException().Message})");
+                db.ChangeTracker.Clear();
+                await HttpContext.RequestServices.GetRequiredService<ProblemLog>().ReportAsync($"trip-calc:{t.Id}", "Trips",
+                    $"Trip {t.StartUtc.AddHours(4):dd MMM HH:mm} could not be calculated", ProblemLog.Detail(ex), $"#/trips?id={t.Id}", "Error");   // v0.15
+                continue;
+            }
             tripResults.Add(new TripResultDto(t.Id, t.FinalDistanceKm, t.DistanceSource, t.EstimatedLitres, t.EstimatedCostAed, t.ReviewStatus,
                 flags.Select(f => new FlagDto(f.Id, f.Code, f.Severity, f.Message, f.Status, f.TripId, f.ReceiptId, f.CreatedUtc)).ToList()));
         }
-        foreach (var r in newReceipts) await receiptProcessor.ProcessAsync(r, ct);
+        foreach (var r in newReceipts)
+        {
+            try { await receiptProcessor.ProcessAsync(r, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {   // v0.13.5: the bill is saved; its checks are retried later instead of blocking the upload
+                errors.Add($"Bill {r.Id}: saved, checks will be retried ({ex.GetBaseException().Message})");
+                db.ChangeTracker.Clear();
+            }
+        }
 
         // 7. Device record
         var dev = await db.DeviceSyncs.FirstOrDefaultAsync(d => d.EmployeeId == me && d.DeviceId == push.DeviceId, ct);
@@ -193,17 +223,21 @@ public class SyncController(
         var s = await settings.GetAsync();
         var emp = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == me, ct);
 
-        var vehicles = await db.Vehicles.AsNoTracking().Where(v => v.EmployeeId == me && v.IsActive)
+        var vehicles = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.EmployeeId == me
+                || db.VehicleCustodies.Any(c => c.VehicleId == v.Id && c.EmployeeId == me && c.ReturnedUtc == null)))   // v0.15: a Tarahum car taken now
             .Select(v => new VehicleDto(v.Id, v.PlateNumber, v.Make, v.Model, v.Year, v.FuelGrade, v.TankCapacityLitres,
                 v.RatedLPer100Km, v.LearnedLPer100Km, v.LastOdometerKm, v.OdometerDisplayType, v.OdometerDigitCount,
-                v.OdoRegionX, v.OdoRegionY, v.OdoRegionW, v.OdoRegionH, v.OdometerReferencePhoto != null))
+                v.OdoRegionX, v.OdoRegionY, v.OdoRegionW, v.OdoRegionH, v.OdometerReferencePhoto != null,
+                Math.Round(v.RatedLPer100Km * v.CityFactor, 2),
+                v.FigureSourceNote ?? (v.StartingFigureSource == "catalog" ? "Maker's figure from the car list" : v.StartingFigureSource == "engine size" ? "Estimate from engine size" : null),
+                v.CityFactor, v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool" ? v.Ownership : "Personal"))
             .ToListAsync(ct);
 
         var cards = new List<CardDto>();
         foreach (var c in await db.FuelCards.AsNoTracking().Where(c => c.AssignedEmployeeId == me && c.IsActive).ToListAsync(ct))
         {
             var topUps = await db.CardTopUps.Where(t => t.FuelCardId == c.Id).SumAsync(t => (decimal?)t.AmountAed, ct) ?? 0;
-            var spent = await db.FuelReceipts.Where(r => r.FuelCardId == c.Id && r.Status != ReceiptStatus.Rejected).SumAsync(r => (decimal?)r.TotalAed, ct) ?? 0;
+            var spent = await db.FuelReceipts.Where(r => r.FuelCardId == c.Id && r.Status != ReceiptStatus.Rejected && !r.IsPersonal).SumAsync(r => (decimal?)r.TotalAed, ct) ?? 0;
             cards.Add(new CardDto(c.Id, c.Provider, c.CardLast4, c.Label, c.StandardTopUpAed, Math.Max(0, topUps - spent)));
         }
 
@@ -225,7 +259,7 @@ public class SyncController(
             .Select(n => new NotificationDto(n.Id, n.Title, n.Body, n.Link, n.IsRead, n.CreatedUtc)).ToListAsync(ct);
 
         return new SyncPull(DateTime.UtcNow,
-            new MeDto(emp.Id, emp.EmployeeNo, emp.FullName, emp.Role, emp.Department, emp.MustChangePassword, emp.IsDriver, emp.IsSuperUser || emp.Role == UserRole.Developer, emp.LocationConsentUtc, emp.FleetRole),
+            new MeDto(emp.Id, emp.EmployeeNo, emp.FullName, emp.Role, emp.Department, emp.MustChangePassword, emp.IsDriver, emp.IsSuperUser || emp.Role == UserRole.Developer, emp.LocationConsentUtc, emp.FleetRole, emp.IsVehicleInspector),
             vehicles, cards, current, new AppConfigDto(s.IdleAlertMinutes, s.OdometerGpsTolerancePct, s.ServerAddresses),
             tripDtos, notes);
     }
