@@ -65,13 +65,6 @@ warning • The URI 'package:flutter_lints/flutter.yaml' included in '/Users/run
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/app_update.dart:4:1 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/app_update.dart:136:46 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/app_update.dart:136:137 • deprecated_member_use
-  error • Two keys in a constant map literal can't be equal. Change or remove the duplicate key • lib/i18n_ar.dart:760:3 • equal_keys_in_const_map
-  error • Two keys in a constant map literal can't be equal. Change or remove the duplicate key • lib/i18n_ar.dart:761:3 • equal_keys_in_const_map
-  error • Two keys in a constant map literal can't be equal. Change or remove the duplicate key • lib/i18n_ar.dart:762:3 • equal_keys_in_const_map
-  error • Two keys in a constant map literal can't be equal. Change or remove the duplicate key • lib/i18n_ar.dart:763:3 • equal_keys_in_const_map
-  error • Two keys in a constant map literal can't be equal. Change or remove the duplicate key • lib/i18n_ar.dart:764:3 • equal_keys_in_const_map
-  error • Two keys in a constant map literal can't be equal. Change or remove the duplicate key • lib/i18n_ar.dart:765:3 • equal_keys_in_const_map
-  error • Two keys in a constant map literal can't be equal. Change or remove the duplicate key • lib/i18n_ar.dart:817:3 • equal_keys_in_const_map
    info • 'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/main.dart:4:1 • deprecated_member_use
 warning • Unused import: 'ui/home_page.dart'. Try removing the import directive • lib/main.dart:12:8 • unused_import
    info • 'GlobalMaterialLocalizations' is deprecated and shouldn't be used. Use GlobalMaterialLocalizations from package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre. Try replacing the use of the deprecated member with the replacement • lib/main.dart:46:35 • deprecated_member_use
@@ -207,6 +200,8 @@ warning • Unused import: 'package:ft_vision/ft_vision.dart'. Try removing the 
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:129:53 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:185:28 • deprecated_member_use
 
-145 issues found. (ran in 22.1s)
-!! analyzer reported errors (see above)
+138 issues found. (ran in 26.6s)
 == Build
+== Package .ipa
+-rw-r--r--  1 runner  staff  12334503 Dec 30 04:41 build/FuelTrack.ipa
+== BUILD OK
