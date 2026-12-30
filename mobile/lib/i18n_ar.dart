@@ -751,6 +751,7 @@ const arDict = <String, String>{
   "It covers your next personal driving.": "يُغطي قيادتك الشخصية القادمة.",
   "Tarahum AI is checking the odometer number…": "ذكاء تراحم الاصطناعي يتحقق من رقم العداد…",
   "Hold the phone close to the odometer numbers and press the button. Pinch to zoom, tap to focus.": "قرّب الهاتف من أرقام العداد واضغط الزر. باصبعين للتكبير، والمس للتركيز.",
+  "Odometer photo problem": "مشكلة في صورة العداد",
   "Tarahum AI is reading the odometer…": "ذكاء تراحم يقرأ العداد…",
   "Point at the odometer and tap the button": "وجّه الكاميرا إلى العداد واضغط الزر",
   "Items not checked": "أغراض لم تُراجع",

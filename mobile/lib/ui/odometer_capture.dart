@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart' hide Text;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:ft_vision/ft_vision.dart';
 import 't.dart';
@@ -9,7 +10,6 @@ import '../api.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'theme.dart';
 import 'dart:io';
-import 'dart:isolate';
 import 'package:image/image.dart' as img;
 
 /// v0.17.40: photos whose number Tarahum AI already read (no second AI check after Confirm)
@@ -21,7 +21,16 @@ Future<OdometerCapture?> captureOdometer(BuildContext context,
     {required String title, required Map<String, dynamic> vehicle, double? lastKm, double? gpsKmSinceLast}) async {
   // v0.13.7: after the scan, Tarahum AI reads the same photo; when it reads a different number the driver chooses
   while (true) {
-    final cap = await _scanOdometer(context, title: title, vehicle: vehicle, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast);
+    OdometerCapture? cap;
+    // v0.17.54: never fail silently - say what went wrong and let the driver type the number with the photo
+    try {
+      cap = await _scanOdometer(context, title: title, vehicle: vehicle, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast);
+    } catch (e) {
+      if (!context.mounted) return null;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${tr('Odometer photo problem')}: $e')));
+      cap = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) => ConfirmReadingPage(photo: null,
+          result: OdometerResult(null, OcrConfidence.none, null, 'Type the odometer reading.'), texts: const [], box: const Rect.fromLTWH(0, 0, 1, 1), typed: true)));
+    }
     if (cap == null || !context.mounted) return cap;
     if (cap.photoPath == null) return cap;   // typed without a picture: nothing for Tarahum AI to check
     if (_aiRead.remove(cap.photoPath)) { if (await _sane(context, cap, lastKm, gpsKmSinceLast)) return cap; if (!context.mounted) return null; continue; }
@@ -139,7 +148,8 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
     }
     // v0.17.40: one tap - Tarahum AI finds the ODO in the whole photo, reads it, and the photo is cropped to it
     if (sc.fullPath != null) {
-      final got = await _aiOneTap(context, sc, expected, digits);
+      Object? got;
+      try { got = await _aiOneTap(context, sc, expected, digits); } catch (_) { got = null; }
       if (got == 'cancel' || !context.mounted) return null;
       if (got is OdometerCapture) return got;
       if (got == 'retake') continue;
@@ -174,7 +184,8 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
     final dest = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => CameraPage(
         mode: CameraMode.odometerAi, title: title, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style)));
     if (dest == null || !context.mounted) return null;
-    final got = await _aiOneTap(context, OdometerScan(null, null, false, const [], fullPath: dest), expected, digits);
+    Object? got;
+    try { got = await _aiOneTap(context, OdometerScan(null, null, false, const [], fullPath: dest), expected, digits); } catch (_) { got = null; }
     if (got == 'cancel' || !context.mounted) return null;
     if (got is OdometerCapture) return got;
     if (got == 'retake') continue;
@@ -197,7 +208,10 @@ Future<Object?> _aiOneTap(BuildContext context, OdometerScan sc, double? expecte
   // Android photos can be turned by an EXIF tag: make the picture upright (and not over 2400 px) so Tarahum AI's box fits it
   // v0.17.53: the photo is made upright, and a small copy (1600 px) is sent to Tarahum AI so the answer comes fast;
   // the crop is cut from the full-size photo so the number stays sharp
-  final small = await Isolate.run(() => _upright(full));
+  // v0.17.54: compute() with a top-level function - a closure here carried the page's Navigator into the
+  // background isolate, which failed and silently sent the driver back to the vehicle page
+  String? small;
+  try { small = await compute(_upright, full); } catch (_) {}
   if (!context.mounted) return 'cancel';
   final nav = Navigator.of(context);
   var skipped = false;
@@ -237,7 +251,8 @@ Future<Object?> _aiOneTap(BuildContext context, OdometerScan sc, double? expecte
   // crop the whole photo to the odometer number (with room around it); without a box the phone's crop is used
   String photo = sc.photoPath ?? full;
   if (box != null && box.length == 4) {
-    final out = await Isolate.run(() => _cropTo(full, box));
+    String? out;
+    try { out = await compute(_cropJob, <Object>[full, box]); } catch (_) {}
     if (out != null) { photo = out; if (sc.photoPath != null) _del(sc.photoPath!); }
   }
   if (photo != full) _del(full);
@@ -255,6 +270,8 @@ Future<Object?> _aiOneTap(BuildContext context, OdometerScan sc, double? expecte
 }
 
 void _del(String p) { try { File(p).deleteSync(); } catch (_) {} }
+
+String? _cropJob(List<Object> a) => _cropTo(a[0] as String, (a[1] as List).map((e) => (e as num).toDouble()).toList());
 
 /// Crops [path] to [b] = [ymin, xmin, ymax, xmax] (0..1) with room around the number; enlarges small crops.
 String? _cropTo(String path, List<double> b) {
