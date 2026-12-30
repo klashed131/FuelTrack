@@ -744,6 +744,12 @@ public class FleetItem : Entity
     public string? StockOutTo { get; set; }
     public string? StockOutNote { get; set; }
     public Guid? StockOutById { get; set; }
+    // v0.17.64 (agreed with Faraz Moula, 30 Dec 2026): handed out through Tarahum BMS - which distribution and which household
+    public int? BmsSubmissionId { get; set; }
+    public string? BmsHouseholdNo { get; set; }
+    public string? BmsHouseholdName { get; set; }
+    /// <summary>When part of a piece's count was given out, the given part became its own item; this is the item it came from.</summary>
+    public Guid? SplitFromId { get; set; }
 
     public Guid JobId { get; set; }
     public Guid? DayId { get; set; }

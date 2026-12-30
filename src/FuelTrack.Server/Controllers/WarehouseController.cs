@@ -16,7 +16,7 @@ namespace FuelTrack.Server.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/warehouse")]
-public class WarehouseController(AppDbContext db, Services.AuditService audit) : ControllerBase
+public class WarehouseController(AppDbContext db, Services.AuditService audit, Services.FileStorage files, Services.AiService ai) : ControllerBase
 {
     private async Task<bool> OfficeAsync(CancellationToken ct)
     {
@@ -29,7 +29,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit) :
         i.Id, i.JobId, i.PhotoId, i.CropBox, hasPhoto = i.PhotoPath != null, i.Category, i.CategoryAr, i.Description, i.DescriptionAr, i.Count,
         condition = i.Condition.ToString(), valueLowAed = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed),
         i.ReceiveStatus, i.ReceivedCount, i.ReceivedUtc, i.ReceiveNote, i.StockStatus, i.StockLocation, i.StockOutUtc, i.StockOutTo, i.StockOutNote,
-        donor = j.DonorName, donorPhone = j.DonorPhone, date = j.Date.ToString("yyyy-MM-dd"), driver, i.IsElectrical, i.WorkingStatus,
+        donor = j.DonorName, donorPhone = j.DonorPhone, stockIn = j.Status == FleetJobStatus.StockIn, i.BmsSubmissionId, i.BmsHouseholdNo, i.BmsHouseholdName, date = j.Date.ToString("yyyy-MM-dd"), driver, i.IsElectrical, i.WorkingStatus,
     };
 
     /// <summary>Collected items of one date (by working day and donor), with what the warehouse has checked in.</summary>
@@ -115,7 +115,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit) :
         var items = await db.FleetItems.Where(i => r.ItemIds.Contains(i.Id)).ToListAsync(ct);
         if (items.Any(i => i.ReceiveStatus is "Received" or "Damaged")) return BadRequest(new { message = "Received items are in stock: give them out or dispose of them from Stock instead." });
         var jobIds = items.Select(i => i.JobId).Distinct().ToList();
-        var jobs = await db.FleetJobs.AsNoTracking().Where(j => jobIds.Contains(j.Id)).ToDictionaryAsync(j => j.Id, ct);
+        var jobs = await db.FleetJobs.IgnoreQueryFilters().AsNoTracking().Where(j => jobIds.Contains(j.Id) && (j.ArchivedUtc == null || j.Status == FleetJobStatus.StockIn)).ToDictionaryAsync(j => j.Id, ct);
         var copy = System.Text.Json.JsonSerializer.Serialize(new { byId = meId, utc = DateTime.UtcNow, reason = r.Reason.Trim(), items = items.Select(i => new
         {
             item = i, donor = jobs.GetValueOrDefault(i.JobId)?.DonorName, date = jobs.GetValueOrDefault(i.JobId)?.Date.ToString("yyyy-MM-dd"),
@@ -140,7 +140,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit) :
         var items = await db.FleetItems.AsNoTracking().Where(i => st == "All" ? i.StockStatus != null : i.StockStatus == st)
             .OrderByDescending(i => i.ReceivedUtc).Take(3000).ToListAsync(ct);
         var jobIds = items.Select(i => i.JobId).Distinct().ToList();
-        var jobs = await db.FleetJobs.AsNoTracking().Where(j => jobIds.Contains(j.Id)).ToDictionaryAsync(j => j.Id, ct);
+        var jobs = await db.FleetJobs.IgnoreQueryFilters().AsNoTracking().Where(j => jobIds.Contains(j.Id) && (j.ArchivedUtc == null || j.Status == FleetJobStatus.StockIn)).ToDictionaryAsync(j => j.Id, ct);
         var names = await db.Employees.AsNoTracking().ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
         var rows = items.Where(i => jobs.ContainsKey(i.JobId)).Select(i => (i, j: jobs[i.JobId]))
             .Where(x => string.IsNullOrWhiteSpace(category) || x.i.Category == category)
@@ -181,7 +181,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit) :
         var st = string.IsNullOrWhiteSpace(status) ? "All" : status;
         var items = await db.FleetItems.AsNoTracking().Where(i => st == "All" ? i.StockStatus != null : i.StockStatus == st).OrderBy(i => i.ReceivedUtc).ToListAsync(ct);
         var jobIds = items.Select(i => i.JobId).Distinct().ToList();
-        var jobs = await db.FleetJobs.AsNoTracking().Where(j => jobIds.Contains(j.Id)).ToDictionaryAsync(j => j.Id, ct);
+        var jobs = await db.FleetJobs.IgnoreQueryFilters().AsNoTracking().Where(j => jobIds.Contains(j.Id) && (j.ArchivedUtc == null || j.Status == FleetJobStatus.StockIn)).ToDictionaryAsync(j => j.Id, ct);
         static string C(object? v) { var s = v?.ToString() ?? ""; return s.Contains(',') || s.Contains('"') || s.Contains('\n') ? $"\"{s.Replace("\"", "\"\"")}\"" : s; }
         var sb = new StringBuilder("Item id,Received (Dubai),Category,Description,Count,Condition,Value AED,Donor,Donor phone,Collected on,Location,Status,Given to / note,Out date\n");
         foreach (var i in items)
@@ -192,5 +192,101 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit) :
                 C(i.StockLocation), C(i.StockStatus), C(string.Join(" - ", new[] { i.StockOutTo, i.StockOutNote }.Where(x => !string.IsNullOrWhiteSpace(x)))), C(i.StockOutUtc?.AddHours(4).ToString("yyyy-MM-dd"))));
         }
         return File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"Tarahum donated stock {DateTime.UtcNow.AddHours(4):yyyy-MM-dd}.csv");
+    }
+
+    // ---------------- v0.17.64 (agreed 30 Dec 2026): stock that did not come through the vans, and received vs donated ----------------
+
+    /// <summary>Tarahum AI suggests what the photo shows (category, description, count) for the stock-in form.</summary>
+    [HttpPost("stock/in/read")]
+    [RequestSizeLimit(20_000_000)]
+    public async Task<IActionResult> StockInRead(IFormFile photo, CancellationToken ct)
+    {
+        if (!await OfficeAsync(ct)) return Forbid();
+        using var ms = new MemoryStream(); await photo.CopyToAsync(ms, ct);
+        var g = (await ai.IdentifyItemsAsync(ms.ToArray(), ct))?.FirstOrDefault();
+        return g is null ? Ok(new { ok = false }) : Ok(new { ok = true, g.Category, g.Description, g.Count });
+    }
+
+    /// <summary>Adds stock from another source (bought, a bulk donation such as the CDA televisions, food boxes, gift cards).
+    /// A photo is required: Tarahum BMS matches handed-out pieces by photo.</summary>
+    [HttpPost("stock/in")]
+    [RequestSizeLimit(20_000_000)]
+    public async Task<IActionResult> StockIn([FromForm] string source, [FromForm] string category, [FromForm] string? description, [FromForm] int count,
+        [FromForm] string? condition, [FromForm] string? place, [FromForm] string? note, [FromForm] int? pieces, IFormFile? photo, CancellationToken ct)
+    {
+        if (!await OfficeAsync(ct)) return Forbid();
+        if (string.IsNullOrWhiteSpace(source)) return BadRequest(new { message = "Say where the stock came from (supplier, donor or programme)." });
+        if (string.IsNullOrWhiteSpace(category)) return BadRequest(new { message = "Say what the item is." });
+        if (count < 1 || count > 100000) return BadRequest(new { message = "Enter how many (1 or more)." });
+        if (photo is null || photo.Length < 1000) return BadRequest(new { message = "Add a photo of the item: Tarahum BMS uses it to recognise the item at handover." });
+        var cond = Enum.TryParse<ItemCondition>(condition, true, out var c) && c != ItemCondition.Rejected ? c : ItemCondition.New;
+        var me = User.UserId(); var now = DateTime.UtcNow;
+        var job = new FleetJob { Date = DateOnly.FromDateTime(now.AddHours(4)), DonorName = source.Trim(), Status = FleetJobStatus.StockIn, Notes = note?.Trim(), CreatedById = me, Items = $"{count} × {category.Trim()}" };
+        db.FleetJobs.Add(job);
+        string rel; await using (var st = photo.OpenReadStream()) rel = (await files.SaveAsync("fleet", Guid.NewGuid(), st)).path;
+        // "separate pieces": e.g. 10 televisions entered one by one so each can be traced; otherwise one line with a count (20 plates)
+        var n = Math.Clamp(pieces ?? 1, 1, Math.Min(count, 200));
+        var per = count / n; var extra = count % n;
+        var photoId = Guid.NewGuid();
+        for (var k = 0; k < n; k++)
+        {
+            var cnt = per + (k < extra ? 1 : 0);
+            db.FleetItems.Add(new FleetItem
+            {
+                JobId = job.Id, PhotoPath = rel, PhotoId = photoId, Category = category.Trim(), Description = description?.Trim(), Count = cnt, Condition = cond,
+                Confirmed = true, ByEmployeeId = me, ReceiveStatus = "Received", ReceivedCount = cnt, ReceivedUtc = now, ReceivedById = me,
+                StockStatus = "InStock", StockLocation = place?.Trim(), ReceiveNote = "Stock in: " + source.Trim(),
+            });
+        }
+        audit.Log(me, "WarehouseStockIn", nameof(FleetItem), null, $"{count} × {category.Trim()} from {source.Trim()}");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { ok = true, added = n });
+    }
+
+    /// <summary>Received vs donated for a period: by item type, by donor / source, and what is still in stock.</summary>
+    [HttpGet("flow")]
+    public async Task<IActionResult> Flow([FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
+    {
+        if (!await OfficeAsync(ct)) return Forbid();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+        var f = DateOnly.TryParse(from, out var a) ? a : new DateOnly(today.Year, today.Month, 1);
+        var t = DateOnly.TryParse(to, out var b) ? b : today;
+        var fu = f.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = t.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
+        var all = await db.FleetItems.AsNoTracking().Where(i => i.StockStatus != null).ToListAsync(ct);
+        var jids = all.Select(i => i.JobId).Distinct().ToList();
+        var jobs = await db.FleetJobs.IgnoreQueryFilters().AsNoTracking().Where(j => jids.Contains(j.Id)).ToDictionaryAsync(j => j.Id, ct);
+        int N(FleetItem i) => i.ReceivedCount ?? i.Count;
+        bool In(DateTime? u) => u >= fu && u < tu;
+        var received = all.Where(i => In(i.ReceivedUtc)).ToList();
+        var given = all.Where(i => i.StockStatus == "Distributed" && In(i.StockOutUtc)).ToList();
+        var disposed = all.Where(i => i.StockStatus == "Disposed" && In(i.StockOutUtc)).ToList();
+        var stock = all.Where(i => i.StockStatus == "InStock").ToList();
+        var byType = all.Select(i => i.Category).Distinct().Select(cat => new
+        {
+            category = cat,
+            received = received.Where(i => i.Category == cat).Sum(N),
+            donated = given.Where(i => i.Category == cat).Sum(N),
+            viaBms = given.Where(i => i.Category == cat && i.BmsSubmissionId != null).Sum(N),
+            disposed = disposed.Where(i => i.Category == cat).Sum(N),
+            inStock = stock.Where(i => i.Category == cat).Sum(N),
+            avgDays = given.Where(i => i.Category == cat && i.ReceivedUtc != null).Select(i => (i.StockOutUtc!.Value - i.ReceivedUtc!.Value).TotalDays).DefaultIfEmpty().Average(),
+        }).Where(x => x.received + x.donated + x.disposed + x.inStock > 0).OrderByDescending(x => x.received + x.donated).ToList();
+        var bySource = received.Concat(given).GroupBy(i => jobs.GetValueOrDefault(i.JobId)?.DonorName ?? "—").Select(g => new
+        {
+            source = g.Key, stockIn = g.Any(i => jobs.GetValueOrDefault(i.JobId)?.Status == FleetJobStatus.StockIn),
+            received = g.Where(i => In(i.ReceivedUtc)).Distinct().Sum(N), donated = g.Where(i => i.StockStatus == "Distributed" && In(i.StockOutUtc)).Distinct().Sum(N),
+        }).OrderByDescending(x => x.received).Take(40).ToList();
+        var oldest = stock.Where(i => i.ReceivedUtc != null).OrderBy(i => i.ReceivedUtc).Take(15).Select(i => new
+        {
+            i.Id, i.Category, i.Description, count = N(i), days = (int)(DateTime.UtcNow - i.ReceivedUtc!.Value).TotalDays, donor = jobs.GetValueOrDefault(i.JobId)?.DonorName, place = i.StockLocation,
+        }).ToList();
+        return Ok(new
+        {
+            from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"),
+            received = received.Sum(N), donated = given.Sum(N), viaBms = given.Where(i => i.BmsSubmissionId != null).Sum(N), disposed = disposed.Sum(N), inStock = stock.Sum(N),
+            families = given.Where(i => i.BmsHouseholdNo != null).Select(i => i.BmsHouseholdNo).Distinct().Count(),
+            valueDonatedAed = given.Sum(i => FleetCalc.ReportValue(i.Condition, N(i), i.UnitValueLowAed)),
+            byType, bySource, oldest,
+        });
     }
 }

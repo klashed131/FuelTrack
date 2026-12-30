@@ -191,7 +191,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FuelSettlement>(e => { e.HasIndex(x => new { x.EmployeeId, x.Utc }); e.Property(x => x.Aed).HasPrecision(12, 2); });
         b.Entity<TopUpRequest>(e => e.Property(x => x.OwedAed).HasPrecision(12, 2));
         b.Entity<FleetStop>(e => e.HasIndex(x => x.DayId));
-        b.Entity<FleetJob>(e => { e.HasQueryFilter(x => x.ArchivedUtc == null); e.HasIndex(x => new { x.Date, x.DriverId }); e.Property(x => x.DonorName).HasMaxLength(200); });
+        b.Entity<FleetJob>(e => { e.HasQueryFilter(x => x.ArchivedUtc == null && x.Status != FleetJobStatus.StockIn); /* v0.17.64: stock-in entries are not donor visits */ e.HasIndex(x => new { x.Date, x.DriverId }); e.Property(x => x.DonorName).HasMaxLength(200); });
         // Fleet collections (v0.12)
         b.Entity<FleetJob>(e => e.Property(x => x.LegFuelAed).HasPrecision(10, 2));
         b.Entity<FleetVehicle>(e => { e.Property(x => x.PurchasePriceAed).HasPrecision(12, 2); e.Property(x => x.MarketValueLowAed).HasPrecision(12, 2); e.Property(x => x.MarketValueHighAed).HasPrecision(12, 2); });
@@ -199,7 +199,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FleetCall>(e => e.HasIndex(x => x.JobId));
         b.Entity<FleetDonorPin>(e => { e.HasIndex(x => x.DonorKey); e.Property(x => x.DonorKey).HasMaxLength(200); });
         b.Entity<VoiceNote>(e => { e.HasIndex(x => x.JobId); e.HasIndex(x => x.ItemId); e.Property(x => x.Id).ValueGeneratedNever(); });
-        b.Entity<FleetItem>(e => { e.HasIndex(x => x.JobId); e.HasIndex(x => x.DayId); e.Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<FleetItem>(e => { e.HasIndex(x => x.JobId); e.HasIndex(x => x.BmsSubmissionId); e.HasIndex(x => x.StockStatus); e.HasIndex(x => x.DayId); e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.UnitValueLowAed).HasPrecision(12, 2); e.Property(x => x.UnitValueHighAed).HasPrecision(12, 2); e.Property(x => x.Category).HasMaxLength(100); });
         b.Entity<FleetReport>(e => e.HasIndex(x => x.DayId));
         b.Entity<FleetFine>(e => { e.HasIndex(x => x.DriverId); e.HasIndex(x => x.Status); e.HasIndex(x => x.FineNo); e.Property(x => x.AmountAed).HasPrecision(10, 2);

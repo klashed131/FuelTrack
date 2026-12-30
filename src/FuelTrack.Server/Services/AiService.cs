@@ -1461,6 +1461,56 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             Str(j, "nationality"), Str(j, "sex"), box, rot is 90 or 180 or 270 ? rot : 0, B("readable"), Str(j, "note"));
     }
 
+    // v0.17.64 (agreed 30 Dec 2026): Tarahum BMS handover photos are matched to the exact pieces in the donated stock
+    public record HandoverItem(string Category, string? Description, int Count);
+    public async Task<List<HandoverItem>?> SeeHandoverAsync(IReadOnlyList<byte[]> photos, IReadOnlyCollection<string> stockCategories, CancellationToken ct = default)
+    {
+        geminiFirst = true;
+        try
+        {
+            var schema = Schema("""
+                {"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object","required":["category","description","count"],
+                  "properties":{"category":{"type":"string"},"description":{"type":"string"},"count":{"type":"integer"}}}}}}
+                """);
+            var json = await AskAsync($"""
+                These {photos.Count} photo(s) were taken at a charity's handover desk: the donated items a family is receiving now.
+                List every separate item being handed over (ignore people, walls, the desk, bags that only carry things).
+                category: use one of these names from the charity's stock when it fits: {string.Join(", ", stockCategories.Take(150))}. Otherwise a short English name.
+                description: a few words (type, colour, size, brand if visible). count: how many of that item are visible (count each piece once even if it is on two photos).
+                Return only the JSON.
+                """, schema, false, ct, photos.Select(b => (b, "image/jpeg")).ToArray(), true, photos.Select(b => Image(b, "image/jpeg")).ToArray());
+            if (json is not JsonElement j || !j.TryGetProperty("items", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+            return arr.EnumerateArray().Select(x => new HandoverItem(Str(x, "category") ?? "Item", Str(x, "description"),
+                Math.Clamp(x.TryGetProperty("count", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt32() : 1, 1, 500))).ToList();
+        }
+        finally { geminiFirst = false; }
+    }
+
+    /// <summary>Which of the numbered stock photos (taken when each piece was collected) show the same piece as the handover photos.</summary>
+    public async Task<HashSet<int>?> MatchPiecesAsync(IReadOnlyList<byte[]> handover, IReadOnlyList<(byte[] Photo, string Text)> candidates, CancellationToken ct = default)
+    {
+        if (candidates.Count == 0) return new();
+        geminiFirst = true;
+        try
+        {
+            var schema = Schema("""
+                {"type":"object","required":["same"],"properties":{"same":{"type":"array","items":{"type":"integer"}}}}
+                """);
+            var list = string.Join("\n", candidates.Select((c, i) => $"{i}: {c.Text}"));
+            var json = await AskAsync($"""
+                The first {handover.Count} photo(s) show donated items being handed to a family now. The next {candidates.Count} photos are numbered 0 to {candidates.Count - 1}
+                in order; each was taken when one piece was collected from a donor:
+                {list}
+                same: the numbers of the collection photos that show THE SAME physical piece as one being handed over (same type, shape, colour, pattern, details,
+                damage marks). A similar but different piece is not the same. Return only the JSON.
+                """, schema, false, ct, handover.Select(b => (b, "image/jpeg")).Concat(candidates.Select(c => (c.Photo, "image/jpeg"))).ToArray(), true,
+                handover.Concat(candidates.Select(c => c.Photo)).Select(b => Image(b, "image/jpeg")).ToArray());
+            if (json is not JsonElement j || !j.TryGetProperty("same", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+            return arr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).Where(i => i >= 0 && i < candidates.Count).ToHashSet();
+        }
+        finally { geminiFirst = false; }
+    }
+
     /// <summary>A short summary of a collection day for its report, in English and Arabic (from the day's figures, no photos).</summary>
     public async Task<(string En, string Ar)?> DaySummaryAsync(string facts, CancellationToken ct = default)
     {

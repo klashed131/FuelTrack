@@ -88,7 +88,7 @@ public enum FleetRole { None = 0, Driver = 1, Helper = 2, Supervisor = 3 }
 public enum FleetFuel { Petrol = 0, Diesel = 1 }
 public enum FleetDayStatus { Active = 0, Completed = 1 }
 /// <summary>Donor collection state. v0.12: Arrived = at the door, waiting for the donor; Loading = the team is loading.</summary>
-public enum FleetJobStatus { Pending = 0, Arrived = 1, Collected = 2, NotAvailable = 3, Rescheduled = 4, Cancelled = 5, Rejected = 6, Loading = 7 }
+public enum FleetJobStatus { Pending = 0, Arrived = 1, Collected = 2, NotAvailable = 3, Rescheduled = 4, Cancelled = 5, Rejected = 6, Loading = 7, StockIn = 8 }
 
 // ---------- Fleet collections (v0.12) ----------
 /// <summary>Condition of a collected item. Only New, Excellent and Good are collected (Tarahum rule: nothing below 65%).</summary>

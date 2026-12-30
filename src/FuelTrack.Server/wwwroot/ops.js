@@ -54,11 +54,13 @@ setInterval(() => { if (S && S.access) refreshProblemBadge(); }, 120000);
 async function fleetWarehouse(box, q) {
   const view = q.get('v') || 'receive';
   const date = q.get('date') || '';   // v0.17.31: no date = everything still waiting, oldest first
-  box.innerHTML = `<div class="fx-tabs sub" style="margin-bottom:12px">${[['receive', 'Receiving'], ['stock', 'Stock'], ['out', 'Given out']].map(([k, l]) =>
+  box.innerHTML = `<div class="fx-tabs sub" style="margin-bottom:12px">${[['receive', 'Receiving'], ['stock', 'Stock'], ['in', 'Stock in'], ['out', 'Given out'], ['flow', 'Received vs donated']].map(([k, l]) =>
     `<button class="${k === view ? 'on' : ''}" data-wv="${k}">${tr(l)}</button>`).join('')}</div><div id="whBody"><div class="loading"><span class="spin"></span></div></div>`;
   $$('[data-wv]', box).forEach((b) => b.onclick = () => (location.hash = `#/fleet?t=warehouse&v=${b.dataset.wv}`));
   const body = $('#whBody', box);
   if (view === 'receive') return whReceive(body, date);
+  if (view === 'in') return whStockIn(body);
+  if (view === 'flow') return whFlow(body, q);
   return whStock(body, view === 'out' ? 'Distributed' : 'InStock', q);
 }
 
@@ -127,7 +129,7 @@ async function whStock(body, status, q) {
       <td style="width:84px">${i.hasPhoto ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}" data-cap="${esc(itemCap(i))}" alt="">` : ''}</td>
       <td><b>${n0(i.receivedCount ?? i.count)} × ${esc(i.category)}</b><div class="small muted">${esc((i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
       <td>${tr(i.condition)} · ${n0(i.valueLowAed)} AED</td><td>${esc(i.donor)}<div class="small muted">${esc(i.date)}</div></td><td class="small">${fmtDT(i.receivedUtc)}</td>
-      <td class="small">${status === 'InStock' ? esc(i.stockLocation || '—') : `${esc(i.stockOutTo || '')} ${i.stockStatus === 'Disposed' ? `<span class="chip">${tr('Disposed')}</span>` : ''}<div class="muted">${i.stockOutUtc ? fmtDate(i.stockOutUtc) : ''} ${esc(i.stockOutNote || '')}</div>`}</td></tr>`).join('')
+      <td class="small">${status === 'InStock' ? esc(i.stockLocation || '—') + (i.stockIn ? ` <span class="chip">${tr('Stock in')}</span>` : '') : `${i.bmsSubmissionId ? `<span class="chip ok">BMS #${i.bmsSubmissionId}</span> ` : ''}${esc(i.stockOutTo || '')} ${i.stockStatus === 'Disposed' ? `<span class="chip">${tr('Disposed')}</span>` : ''}<div class="muted">${i.stockOutUtc ? fmtDate(i.stockOutUtc) : ''} ${esc(i.stockOutNote || '')}</div>`}</td></tr>`).join('')
       || `<tr><td colspan="7" class="empty">${tr('Nothing here yet. Items appear once the warehouse receives them.')}</td></tr>`;
     loadPhotos(rowsEl); wireGallery(rowsEl);
     $$('[data-pk]', rowsEl).forEach((c) => c.onchange = () => { c.checked ? pick.add(c.dataset.pk) : pick.delete(c.dataset.pk); const b = $('#whOut', body); if (b) { b.disabled = !pick.size; b.textContent = `${tr('Give out / dispose')}${pick.size ? ` (${pick.size})` : ''}`; } });
@@ -146,6 +148,60 @@ async function whStock(body, status, q) {
       const r2 = await api('/api/warehouse/stock/out', { method: 'POST', body: { itemIds: [...pick], status: f.status, to: f.to, note: f.note } });
       close(); toast(`${r2.changed} ${tr('items updated')}`, 'ok'); route();
     } }]);
+}
+
+// v0.17.64 (agreed 30 Dec 2026): stock that did not come through the vans (bought, bulk donations, food boxes, gift cards)
+async function whStockIn(body) {
+  body.innerHTML = `<div class="card"><h3 style="margin-top:0">${tr('Add stock from another source')}</h3>
+    <p class="muted small">${tr('For items that did not come through the vans: bought items, bulk donations (for example the CDA televisions), food boxes, gift cards. A photo is required: Tarahum BMS recognises the item by it at handover.')}</p>
+    <div class="form" id="siForm">
+      ${field(tr('Photo of the item'), '<input type="file" name="photo" accept="image/*" capture="environment"> <button type="button" id="siAi" class="ghost">✦ ' + esc(tr('Fill in with Tarahum AI')) + '</button>', 'full')}
+      ${field(tr('Where it came from (supplier, donor or programme)'), '<input name="source" required>', 'full')}
+      ${field(tr('What it is (item type)'), '<input name="category" required placeholder="TV, Sofa, Food box, Gift card…">')}
+      ${field(tr('Description'), '<input name="description" placeholder="55 inch Samsung, AED 200 card…">')}
+      ${field(tr('How many'), '<input name="count" type="number" min="1" value="1">')}
+      ${field(tr('Enter as separate pieces'), `<select name="pieces"><option value="1">${tr('No – one line with a count (plates, food boxes)')}</option><option value="each">${tr('Yes – each piece on its own (televisions, fridges)')}</option></select>`)}
+      ${field(tr('Condition'), `<select name="condition"><option value="New">${tr('New')}</option><option value="Excellent">${tr('Excellent')}</option><option value="Good">${tr('Good')}</option></select>`)}
+      ${field(tr('Place in the warehouse'), '<input name="place" data-type="nullable">')}
+      ${field(tr('Note'), '<input name="note" data-type="nullable">', 'full')}
+    </div><div style="margin-top:12px"><button class="primary" id="siSave">${tr('Add to stock')}</button></div></div>`;
+  const f = $('#siForm', body), el = (n) => f.querySelector(`[name="${n}"]`);
+  $('#siAi', body).onclick = (e) => runBusy(e.currentTarget, async () => {
+    const file = el('photo').files[0]; if (!file) return toast(tr('Add the photo first.'), 'bad');
+    const fd = new FormData(); fd.append('photo', file);
+    const r = await api('/api/warehouse/stock/in/read', { method: 'POST', form: fd });
+    if (!r.ok) return toast(tr('Tarahum AI could not recognise the item. Fill it in by hand.'), 'bad');
+    if (!el('category').value) el('category').value = r.category || ''; if (!el('description').value) el('description').value = r.description || ''; if (r.count > 1) el('count').value = r.count;
+  });
+  $('#siSave', body).onclick = (e) => runBusy(e.currentTarget, async () => {
+    const file = el('photo').files[0]; if (!file) return toast(tr('Add a photo of the item.'), 'bad');
+    const n = Number(el('count').value) || 0;
+    const fd = new FormData();
+    fd.append('photo', file);
+    for (const k of ['source', 'category', 'description', 'condition', 'place', 'note']) fd.append(k, el(k).value || '');
+    fd.append('count', String(n)); fd.append('pieces', el('pieces').value === 'each' ? String(Math.min(n, 200)) : '1');
+    const r = await api('/api/warehouse/stock/in', { method: 'POST', form: fd });
+    toast(`${tr('Added to stock')}: ${n} × ${el('category').value}`, 'ok');
+    location.hash = '#/fleet?t=warehouse&v=stock';
+  });
+}
+
+// v0.17.64: received vs donated (with Tarahum BMS handovers)
+async function whFlow(body, q) {
+  const t = dubaiToday(), f0 = q.get('from') || t.slice(0, 8) + '01', t0 = q.get('to') || t;
+  const r = await api(`/api/warehouse/flow?from=${f0}&to=${t0}`);
+  const tile = (l, v, sub) => `<div class="tile"><div class="label">${tr(l)}</div><div class="value">${v}</div><div class="sub">${sub || ''}</div></div>`;
+  body.innerHTML = `<div class="card"><div class="filters" style="margin:0;align-items:center"><label class="small muted">${tr('From')} <input type="date" id="flF" value="${r.from}"></label>
+      <label class="small muted">${tr('To')} <input type="date" id="flT" value="${r.to}"></label><button id="flGo">${tr('Show')}</button></div></div>
+    <div class="tiles">${tile('Received', n0(r.received), tr('items'))}${tile('Donated', n0(r.donated), `${n0(r.viaBms)} ${tr('through BMS')}`)}${tile('Families served', n0(r.families), 'BMS')}
+      ${tile('Disposed', n0(r.disposed), tr('items'))}${tile('In stock now', n0(r.inStock), tr('items'))}${tile('Value donated (low)', n0(r.valueDonatedAed), 'AED')}</div>
+    <div class="card"><h3 style="margin-top:0">${tr('By item type')}</h3><div class="table-wrap"><table><thead><tr><th>${tr('Item')}</th><th>${tr('Received')}</th><th>${tr('Donated')}</th><th>${tr('Through BMS')}</th><th>${tr('Disposed')}</th><th>${tr('In stock now')}</th><th>${tr('Days in stock (average)')}</th></tr></thead>
+      <tbody>${r.byType.map((x) => `<tr><td><b>${esc(x.category)}</b></td><td>${n0(x.received)}</td><td>${n0(x.donated)}</td><td>${n0(x.viaBms)}</td><td>${n0(x.disposed)}</td><td>${n0(x.inStock)}</td><td>${x.avgDays ? n0(x.avgDays) : '—'}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">${tr('Nothing in this period.')}</td></tr>`}</tbody></table></div></div>
+    <div class="card"><h3 style="margin-top:0">${tr('By donor / source')}</h3><div class="table-wrap"><table><thead><tr><th>${tr('Donor / source')}</th><th>${tr('Received')}</th><th>${tr('Donated')}</th></tr></thead>
+      <tbody>${r.bySource.map((x) => `<tr><td>${esc(x.source)} ${x.stockIn ? `<span class="chip">${tr('Stock in')}</span>` : ''}</td><td>${n0(x.received)}</td><td>${n0(x.donated)}</td></tr>`).join('') || `<tr><td colspan="3" class="empty">—</td></tr>`}</tbody></table></div></div>
+    <div class="card"><h3 style="margin-top:0">${tr('Longest in stock')}</h3><div class="table-wrap"><table><thead><tr><th>${tr('Item')}</th><th>${tr('Days')}</th><th>${tr('Donor / source')}</th><th>${tr('Place')}</th></tr></thead>
+      <tbody>${r.oldest.map((x) => `<tr><td>${n0(x.count)} × ${esc(x.category)}<div class="small muted">${esc(x.description || '')}</div></td><td>${n0(x.days)}</td><td>${esc(x.donor || '')}</td><td>${esc(x.place || '—')}</td></tr>`).join('') || `<tr><td colspan="4" class="empty">—</td></tr>`}</tbody></table></div></div>`;
+  $('#flGo', body).onclick = () => (location.hash = `#/fleet?t=warehouse&v=flow&from=${$('#flF', body).value}&to=${$('#flT', body).value}`);
 }
 
 // =====================================================================
