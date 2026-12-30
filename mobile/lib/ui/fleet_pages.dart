@@ -264,7 +264,11 @@ class _FleetStartPageState extends State<FleetStartPage> {
         decoration: InputDecoration(labelText: tr(label), border: const OutlineInputBorder()),
         items: [
           DropdownMenuItem<String?>(value: null, child: Text('— none —')),
-          ...crew.map((c) => DropdownMenuItem<String?>(value: c['id'] as String, child: Text('${c['fullName']}'))),
+          // v0.17.55: a helper already out with another driver cannot be chosen, and says with whom
+          ...crew.map((c) => c['outWith'] == null
+              ? DropdownMenuItem<String?>(value: c['id'] as String, child: Text('${c['fullName']}'))
+              : DropdownMenuItem<String?>(value: c['id'] as String, enabled: false,
+                  child: Text('${c['fullName']} – ${tr('out with')} ${c['outWith']}', style: const TextStyle(color: Brand.ink2)))),
         ],
         onChanged: onChanged,
       );

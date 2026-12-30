@@ -460,7 +460,7 @@ public class FleetVehicleService(AppDbContext db, SettingsService settings, Audi
             }).Concat(carCosts.Select(x => new
             {
                 x.V.Id, PlateNo = x.V.PlateNumber, Name = $"{x.V.Make} {x.V.Model}".Trim(), Type = "Car", status = x.V.IsActive ? "" : "Inactive", x.C.Fuel, x.C.Litres, x.C.Maintenance, x.C.Renewals, x.C.Other, total = x.C.Total,
-                x.C.Km, perKm = x.C.PerKm, x.C.Collections, marketValueLowAed = (decimal?)null, kind = x.V.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private", owner = carOwners.GetValueOrDefault(x.V.EmployeeId),
+                x.C.Km, perKm = x.C.PerKm, x.C.Collections, marketValueLowAed = (decimal?)null, kind = x.V.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private", owner = (x.V.EmployeeId is Guid xo ? carOwners.GetValueOrDefault(xo) : null),
             })).OrderByDescending(x => x.total),
             fuelByMonth = fuelByMonth.Select(x => new { x.vehicleId, x.PlateNo, months = x.months.Select(m => new { m.month, m.costAed }) })
                 .Concat(carMonths.Select(x => new { x.vehicleId, x.PlateNo, months = x.months.Select(m => new { m.month, m.costAed }) })),

@@ -129,10 +129,10 @@ public class FleetFinesController(AppDbContext db, FileStorage files, AiService 
                     (h.ReturnedUtc is DateTime rt ? $", returned {rt.AddHours(4):HH:mm})" : ", not returned yet)") + (hasTime ? $"; the fine was at {f.OccurredUtc!.Value.AddHours(4):HH:mm}." : "; the fine shows no time.");
             }
             else if (held.Count > 1) f.SuggestionNote = $"Several people had this Tarahum car on {date:d MMM}: " + string.Join(", ", held.Select(c => who.GetValueOrDefault(c.EmployeeId))) + ". Choose the driver.";
-            else if (car.Ownership == "TarahumAssigned" && who.ContainsKey(car.EmployeeId))
+            else if (car.Ownership == "TarahumAssigned" && car.EmployeeId is Guid mainId && who.ContainsKey(mainId))
             {
                 f.SuggestedDriverId = car.EmployeeId;
-                f.SuggestionNote = $"This Tarahum car is assigned to {who[car.EmployeeId]}. Nobody else took it in the app that day.";
+                f.SuggestionNote = $"This Tarahum car is assigned to {who[car.EmployeeId!.Value]}. Nobody else took it in the app that day.";
             }
             else f.SuggestionNote = $"Nobody took this Tarahum car in the app on {date:d MMM}. Choose the driver.";
             return;

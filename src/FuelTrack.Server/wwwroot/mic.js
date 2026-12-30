@@ -1,4 +1,4 @@
-// v0.17.26 (agreed with Faraz Moula, 28 Dec 2026): a mic on every text box - speak any language; Tarahum AI writes it in English or
+// v0.17.26 (agreed with Faraz Moula, 28 Dec 2026), v0.17.55: a mic on boxes for longer writing - speak any language; Tarahum AI writes it in English or
 // Arabic, whichever language the screen is set to. Added to text boxes by itself as pages open. (c) 2026 Faraz Moula. All rights reserved.
 'use strict';
 (() => {
@@ -11,8 +11,11 @@
     if (el.dataset.mic === 'no' || el.dataset.micDone || el.readOnly || el.disabled || el.hidden || el.type === 'hidden') return false;
     if (el.matches(SKIP) || el.hasAttribute('list')) return false;   // pick-lists (department, job) have no mic
     if (el.closest('.tai-in, .tai-panel, .lv, #login, .login, [data-nomic]')) return false;
-    if (/pass|otp|code|pin|employeeNo|username|fullName|^name$|plate|chassis|engine|vin|phone|mobile|email|url|link|lat|lng|km|amount|price|aed/i.test(el.name || el.id || '')) return false;
-    return true;
+    // v0.17.55 (asked 30 Dec 2026): the mic only where people write longer text - comments, notes, reasons, suggestions,
+    // descriptions - not on short boxes (make, model, emirate, insurer, policy number, colour…)
+    if (el.dataset.mic === 'yes') return true;
+    if (el.tagName === 'TEXTAREA') return true;
+    return /note|comment|reason|remark|suggest|descr|message|feedback|explain|story|summary|instruction|question|prompt|details/i.test(el.name || el.id || '');
   }
 
   function add(el) {

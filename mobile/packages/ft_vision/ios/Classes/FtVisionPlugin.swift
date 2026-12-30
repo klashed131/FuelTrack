@@ -65,6 +65,13 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
         let out = FtVisionPlugin.shrink(path, maxSide: maxSide) ?? path
         DispatchQueue.main.async { result(out) }
       }
+    case "cropBox":
+      let path = args["path"] as? String ?? ""
+      let box = (args["box"] as? [NSNumber] ?? []).map { CGFloat(truncating: $0) }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let out = FtVisionPlugin.cropBox(path, box)
+        DispatchQueue.main.async { result(out) }
+      }
     case "appInfo":
       result(FtVisionPlugin.appInfo())
     case "scannerSupported", "scanOdometer", "scanDocument", "scanItems":
@@ -232,6 +239,32 @@ public class FtVisionPlugin: NSObject, FlutterPlugin {
 
   /// Smaller copy of a photo for sending to the office (the original stays on the phone).
   /// Returns nil when the photo is already small.
+  /// v0.17.55: crops the photo (drawn the right way up) to the odometer number Tarahum AI found:
+  /// box = [ymin, xmin, ymax, xmax] on 0..1, with room around the number; small crops are enlarged to 1000 px wide.
+  static func cropBox(_ path: String, _ b: [CGFloat]) -> String? {
+    guard b.count == 4, let img = UIImage(contentsOfFile: path) else { return nil }
+    let W = img.size.width, H = img.size.height
+    var x0 = b[1] * W, y0 = b[0] * H, x1 = b[3] * W, y1 = b[2] * H
+    let bw = x1 - x0, bh = y1 - y0
+    guard bw >= 8, bh >= 4 else { return nil }
+    let px = max(bw * 0.25, bh), py = bh * 0.9
+    x0 -= px; x1 += px; y0 -= py; y1 += py
+    if (x1 - x0) < (y1 - y0) * 2.2 { let add = ((y1 - y0) * 2.2 - (x1 - x0)) / 2; x0 -= add; x1 += add }
+    x0 = max(0, x0); y0 = max(0, y0); x1 = min(W, x1); y1 = min(H, y1)
+    let cw = x1 - x0, ch = y1 - y0
+    guard cw > 2, ch > 2 else { return nil }
+    let scale: CGFloat = cw < 1000 ? 1000 / cw : 1
+    let target = CGSize(width: (cw * scale).rounded(), height: (ch * scale).rounded())
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let out = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+      img.draw(in: CGRect(x: -x0 * scale, y: -y0 * scale, width: W * scale, height: H * scale))
+    }
+    guard let data = out.jpegData(compressionQuality: 0.9) else { return nil }
+    let url = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("odometer-\(UUID().uuidString).jpg")
+    do { try data.write(to: url); return url.path } catch { return nil }
+  }
+
   static func shrink(_ path: String, maxSide: CGFloat) -> String? {
     let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? 0
     guard size > 600_000, let img = UIImage(contentsOfFile: path) else { return nil }

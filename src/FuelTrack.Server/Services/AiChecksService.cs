@@ -213,10 +213,10 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             if (res is null) return;
             static string Norm(string? p) => new string((p ?? "").Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
             var plateOk = res.PlateNo is null || Norm(res.PlateNo).EndsWith(new string(Norm(car.PlateNumber).Where(char.IsDigit).ToArray()), StringComparison.Ordinal);
-            if (!plateOk)
+            if (!plateOk && car.EmployeeId is Guid e1)
                 db.Flags.Add(new Flag
                 {
-                    EmployeeId = car.EmployeeId, Code = FlagCode.AiRegistrationDiffers, Severity = FlagSeverity.Warning,
+                    EmployeeId = e1, Code = FlagCode.AiRegistrationDiffers, Severity = FlagSeverity.Warning,
                     Message = $"Tarahum AI reads plate {res.PlateNo} ({res.Make} {res.Model} {res.Year}) on the registration card; the car is saved as {car.PlateNumber}.",
                 });
             if (car.Year is null && res.Year is int y && y > 1980 && y <= DateTime.UtcNow.Year + 1) car.Year = y;
@@ -225,10 +225,10 @@ public class AiChecksService(IServiceScopeFactory scopes, ILogger<AiChecksServic
             {
                 car.RegisteredOwner = ownT ? "Tarahum" : "Other";
                 var saysT = CarCustodyService.IsTarahum(car);
-                if (ownT != saysT)
+                if (ownT != saysT && car.EmployeeId is Guid e2)
                     db.Flags.Add(new Flag
                     {
-                        EmployeeId = car.EmployeeId, Code = FlagCode.AiRegistrationDiffers, Severity = FlagSeverity.Warning,
+                        EmployeeId = e2, Code = FlagCode.AiRegistrationDiffers, Severity = FlagSeverity.Warning,
                         Message = ownT ? $"Tarahum AI: the registration card of {car.PlateNumber} shows Tarahum as the owner, but the car is saved as a personal car."
                                        : $"Tarahum AI: {car.PlateNumber} is saved as a Tarahum car, but the registration card shows another owner.",
                     });

@@ -546,6 +546,7 @@ const NAV = [
   { id: 'prices', label: 'Fuel prices', roles: SETUP },
   { id: 'settings', label: 'Settings', roles: ['Developer'] },
   { id: 'cleanup', label: 'Clean data', roles: ['Developer'] },
+  { id: 'records', label: 'All records', show: () => isDev() },   // v0.17.55: super user - find, change or delete any record
   { id: 'problems', label: 'Problems', roles: ['Admin', 'Developer'] },
 ];
 
@@ -554,7 +555,7 @@ const NAV = [
 // =====================================================================
 const ROUTES = {
   me: pageMe, work: (el) => pageWork(el), overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
-  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings, cleanup: pageCleanup, problems: pageProblems,
+  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings, cleanup: pageCleanup, problems: pageProblems, records: (el) => pageRecords(el),
 };
 
 function parseHash() {
@@ -1778,7 +1779,7 @@ async function pageCars(el) {
     const isNew = !c;
     c = c || { fuelGrade: 'Special95', tankCapacityLitres: 60, ratedLPer100Km: 8, cityFactor: 1.15, odometerDigitCount: 6, isActive: true };
     modal(isNew ? 'Add car' : 'Edit ' + c.plateNumber, `<div class="form">
-      ${field('Owner / driver', `<select name="employeeId"><option value="">— choose —</option>${emps.filter((e) => e.isActive).map((e) => opt(e.id, e.fullName + ' (' + e.employeeNo + ')', c.employeeId)).join('')}</select>`, 'full')}
+      ${field('Owner / driver', `<select name="employeeId" data-type="nullable"><option value="">${tr('— no one —')}</option>${emps.filter((e) => e.isActive).map((e) => opt(e.id, e.fullName + ' (' + e.employeeNo + ')', c.employeeId)).join('')}</select>`, 'full')}
       ${field(tr('Car type'), `<select name="ownership">${[['Personal', tr('Personal (the employee’s own car)')], ['TarahumAssigned', tr('Tarahum car with a main user (also shared)')], ['TarahumPool', tr('Tarahum pool car (anyone takes it)')]].map(([k, l]) => opt(k, l, c.ownership || 'Personal')).join('')}</select>`, 'full')}
       ${c.registeredOwner ? `<div class="full small ${(c.registeredOwner === 'Tarahum') !== ['TarahumAssigned', 'TarahumPool'].includes(c.ownership) ? 'bad' : 'muted'}">${tr('Registration card owner (Tarahum AI)')}: ${tr(c.registeredOwner === 'Tarahum' ? 'Tarahum' : 'not Tarahum')}</div>` : ''}
       ${!isNew && ['TarahumAssigned', 'TarahumPool'].includes(c.ownership) ? `<div class="full"><button type="button" class="sm" id="carRep">${tr('Who drove it: custody and fuel check')}</button></div>` : ''}
@@ -1802,9 +1803,9 @@ async function pageCars(el) {
       const imeiNew = f.trackerImei; delete f.trackerImei;
       if (!isNew && imeiNew !== undefined && imeiNew !== (c.trackerImei || '')) await api('/api/falcon/imei', { method: 'PUT', body: { vehicleId: c.id, imei: imeiNew } });   // v0.17.49
       if (!f.plateNumber) throw new Error(tr('Plate number is needed.'));
-      if (!f.employeeId) throw new Error('Choose the owner / driver.');
-      if (!f.make || !f.model) throw new Error('Choose the make and model.');
-      if (!isNew && f.make === c.make && f.model === c.model && Math.abs(f.ratedLPer100Km - c.ratedLPer100Km) > 0.05 && !f.figureSource) throw new Error(tr('Say where the new maker’s figure comes from.'));
+      // v0.17.55: the owner / driver may be left empty; a super user is not stopped by the other checks
+      if (!isDev() && (!f.make || !f.model)) throw new Error('Choose the make and model.');
+      if (!isDev() && !isNew && f.make === c.make && f.model === c.model && Math.abs(f.ratedLPer100Km - c.ratedLPer100Km) > 0.05 && !f.figureSource) throw new Error(tr('Say where the new maker’s figure comes from.'));
       let r;
       if (isNew) r = await api('/api/admin/vehicles', { method: 'POST', body: f });
       else r = await api('/api/admin/vehicles/' + c.id, { method: 'PUT', body: f });
@@ -2615,3 +2616,69 @@ document.addEventListener('click', (e) => {
   const c = document.getElementById('tripPhotos');
   if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600); }
 });
+
+
+// ---------------------------------------------------------------- v0.17.55 (asked 30 Dec 2026): super user - every record
+async function pageRecords(el) {
+  if (!isDev()) { el.innerHTML = `<div class="notice warn">${tr('Only a super user can open this page.')}</div>`; return; }
+  const tables = await api('/api/super/data/tables');
+  const st = { table: sessionStorage.getItem('recTable') || 'FleetItem', q: '', skip: 0 };
+  el.innerHTML = `<div class="page-head"><div><h1>${tr('All records')}</h1><div class="sub">${tr('Super user: find, change or delete any record. Every change and delete is in the audit log; a deleted record is also kept as a copy on the server.')}</div></div></div>
+    <div class="card"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+      <select id="recT" style="max-width:280px">${tables.map((t) => `<option value="${esc(t.name)}" ${t.name === st.table ? 'selected' : ''}>${esc(t.name)} (${n0(t.count)})</option>`).join('')}</select>
+      <input id="recQ" placeholder="${esc(tr('Search any text, or paste an Id'))}" style="max-width:320px" data-nomic>
+      <button class="primary" id="recGo">${tr('Search')}</button><span class="small muted" id="recN"></span></div>
+      <div id="recBody" style="margin-top:12px"></div></div>`;
+  const load = async () => {
+    const b = $('#recBody', el); b.innerHTML = '<div class="muted">…</div>';
+    let r; try { r = await api(`/api/super/data/${encodeURIComponent(st.table)}?q=${encodeURIComponent(st.q)}&skip=${st.skip}`); } catch (e) { b.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; return; }
+    $('#recN', el).textContent = `${n0(r.total)} ${tr('records')}`;
+    const cols = r.columns.filter((c) => !['UpdatedUtc'].includes(c)).slice(0, 9);
+    const cell = (v) => { const s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); return esc(s.length > 60 ? s.slice(0, 60) + '…' : s); };
+    b.innerHTML = `<div class="table-wrap"><table><thead><tr><th></th>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>
+      ${r.rows.map((x) => `<tr><td style="white-space:nowrap"><button class="sm" data-rec-ed="${x.Id}">${tr('Edit')}</button> <button class="sm ghost" style="color:var(--bad)" data-rec-del="${x.Id}">🗑</button></td>${cols.map((c) => `<td class="small">${cell(x[c])}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="empty">${tr('Nothing found.')}</td></tr>`}</tbody></table></div>
+      <div class="row" style="gap:8px;margin-top:8px">${st.skip > 0 ? `<button class="sm" id="recPrev">← ${tr('Newer')}</button>` : ''}${st.skip + 50 < r.total ? `<button class="sm" id="recNext">${tr('Older')} →</button>` : ''}</div>`;
+    if ($('#recPrev', el)) $('#recPrev', el).onclick = () => { st.skip = Math.max(0, st.skip - 50); load(); };
+    if ($('#recNext', el)) $('#recNext', el).onclick = () => { st.skip += 50; load(); };
+    $$('[data-rec-ed]', el).forEach((btn) => btn.onclick = () => recEdit(st.table, btn.dataset.recEd, load));
+    $$('[data-rec-del]', el).forEach((btn) => btn.onclick = () => recDelete(st.table, btn.dataset.recDel, load));
+  };
+  $('#recT', el).onchange = (e) => { st.table = e.target.value; st.skip = 0; sessionStorage.setItem('recTable', st.table); load(); };
+  $('#recGo', el).onclick = () => { st.q = $('#recQ', el).value.trim(); st.skip = 0; load(); };
+  $('#recQ', el).onkeydown = (e) => { if (e.key === 'Enter') $('#recGo', el).click(); };
+  load();
+}
+
+async function recEdit(table, id, done) {
+  let r; try { r = await api(`/api/super/data/${encodeURIComponent(table)}/${id}`); } catch (e) { fail(e); return; }
+  const v = r.values;
+  const input = (f) => {
+    const val = v[f.name]; const dis = f.editable ? '' : 'disabled';
+    if (f.type === 'enum') return `<select data-rf="${f.name}" ${dis}>${f.nullable ? '<option value="">—</option>' : ''}${f.options.map((o) => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    if (f.type === 'Boolean') return `<select data-rf="${f.name}" data-bool ${dis}>${f.nullable ? '<option value="">—</option>' : ''}<option value="true" ${val === true ? 'selected' : ''}>${tr('Yes')}</option><option value="false" ${val === false ? 'selected' : ''}>${tr('No')}</option></select>`;
+    const s = val == null ? '' : String(val);
+    return s.length > 80 ? `<textarea data-rf="${f.name}" rows="3" ${dis} data-nomic>${esc(s)}</textarea>` : `<input data-rf="${f.name}" value="${esc(s)}" ${dis} data-nomic>`;
+  };
+  modal(`${tr('Edit')} ${table}`, `<div class="small muted" style="margin-bottom:8px">${tr('Leave a box empty to clear it. Saved without checks – you decide.')}</div><div class="form">${r.fields.map((f) => field(`${esc(f.name)} <span class="small muted">${esc(f.type)}${f.nullable ? '' : ' *'}</span>`, input(f))).join('')}</div>`,
+    [{ label: tr('Cancel') }, { label: tr('Save'), cls: 'primary', onClick: async (m, close) => {
+      const out = {};
+      $$('[data-rf]', m).forEach((i) => {
+        if (i.disabled) return;
+        const f = r.fields.find((x) => x.name === i.dataset.rf);
+        const was = v[f.name] == null ? '' : String(v[f.name]);
+        if (i.value === was) return;
+        out[f.name] = i.value === '' ? null : i.hasAttribute('data-bool') ? i.value === 'true' : i.value;
+      });
+      if (!Object.keys(out).length) { close(); return; }
+      const x = await api(`/api/super/data/${encodeURIComponent(table)}/${id}`, { method: 'PUT', body: out });
+      close(); toast(`${tr('Saved')} · ${x.changed}`, 'ok'); done();
+    } }], { wide: true });
+}
+
+function recDelete(table, id, done) {
+  modal(tr('Delete record'), `<p>${esc(table)} <code>${esc(id)}</code></p><p>${tr('The record is deleted. A copy is kept on the server and the delete is in the audit log.')}</p>${field(tr('Type DELETE to confirm'), '<input name="confirm" autocomplete="off" data-nomic>', 'full')}`,
+    [{ label: tr('Cancel') }, { label: tr('Delete'), cls: 'danger', onClick: async (m, close) => {
+      await api(`/api/super/data/${encodeURIComponent(table)}/${id}/delete`, { method: 'POST', body: { confirm: readForm(m).confirm } });
+      close(); toast(tr('Deleted'), 'ok'); done();
+    } }]);
+}

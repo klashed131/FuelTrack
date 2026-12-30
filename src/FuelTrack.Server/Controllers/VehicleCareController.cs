@@ -53,7 +53,7 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         var owners = await db.Employees.AsNoTracking().Where(e => cars.Select(c => c.EmployeeId).Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
         return fleet.Select(v => new Ref(v.Id, "fleet", v.PlateNo, string.IsNullOrWhiteSpace(v.Name) ? v.Type : v.Name, v.Make, v.Model, v.Year, v.LastOdometerKm, v.MarketValueLowAed, v.AcquiredDate))
             .Concat(cars.Select(c => new Ref(c.Id, c.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private", c.PlateNumber,
-                $"{c.Make} {c.Model}".Trim() + (c.Ownership is "TarahumAssigned" or "TarahumPool" ? "" : $" · {owners.GetValueOrDefault(c.EmployeeId)}"), c.Make, c.Model, c.Year, c.LastOdometerKm, null, null)))
+                $"{c.Make} {c.Model}".Trim() + (c.Ownership is "TarahumAssigned" or "TarahumPool" ? "" : $" · {(c.EmployeeId is Guid oe ? owners.GetValueOrDefault(oe) : null)}"), c.Make, c.Model, c.Year, c.LastOdometerKm, null, null)))
             .OrderBy(v => v.Plate).ToList();
     }
 
@@ -144,7 +144,7 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         Add(await db.FuelReceipts.AsNoTracking().Select(t => t.VehicleId).ToListAsync(ct));
         Add(await db.VehicleInspections.AsNoTracking().Select(t => t.VehicleId).ToListAsync(ct));
         return fleet.Select(f => new VRow(f.Id, "fleet", f.PlateNo, string.IsNullOrWhiteSpace(f.Name) ? f.Type : f.Name, null, f.IsActive, h.GetValueOrDefault(f.Id)))
-            .Concat(cars.Select(c => new VRow(c.Id, c.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private", c.PlateNumber, $"{c.Make} {c.Model} {c.Year}".Trim(), names.GetValueOrDefault(c.EmployeeId), c.IsActive, h.GetValueOrDefault(c.Id))))
+            .Concat(cars.Select(c => new VRow(c.Id, c.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private", c.PlateNumber, $"{c.Make} {c.Model} {c.Year}".Trim(), (c.EmployeeId is Guid ce ? names.GetValueOrDefault(ce) : null), c.IsActive, h.GetValueOrDefault(c.Id))))
             .ToList();
     }
 
@@ -252,7 +252,7 @@ public partial class VehicleCareController(AppDbContext db, AiService ai, FileSt
         return Ok(cars.OrderBy(c => c.PlateNumber).Select(c => new
         {
             c.Id, plateNo = c.PlateNumber, name = $"{c.Make} {c.Model}".Trim(), c.Year, kind = c.Ownership is "TarahumAssigned" or "TarahumPool" ? "car" : "private",
-            c.Ownership, owner = names.GetValueOrDefault(c.EmployeeId), fuel = c.FuelGrade.ToString(), lastOdometerKm = c.LastOdometerKm, c.IsActive,
+            c.Ownership, owner = (c.EmployeeId is Guid ce ? names.GetValueOrDefault(ce) : null), fuel = c.FuelGrade.ToString(), lastOdometerKm = c.LastOdometerKm, c.IsActive,
             inUseBy = onTrip.FirstOrDefault(t => t.VehicleId == c.Id) is { } t ? names.GetValueOrDefault(t.EmployeeId) ?? "" : null,
         }));
     }

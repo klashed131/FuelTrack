@@ -207,11 +207,33 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
 
     /// <summary>Staff marked as fleet helpers (or drivers) for the helper dropdowns.</summary>
     [HttpGet("crew")]
-    public async Task<IActionResult> Crew(CancellationToken ct) =>
-        Ok(await db.Employees.AsNoTracking()
+    public async Task<IActionResult> Crew(CancellationToken ct)
+    {
+        // v0.17.55: helpers already out today with another driver say so (and cannot be chosen again)
+        var busy = await HelpersOutAsync(null, ct);
+        var list = await db.Employees.AsNoTracking()
             .Where(e => e.IsActive && (e.FleetRole == FleetRole.Helper || e.FleetRole == FleetRole.Driver))
             .OrderBy(e => e.FleetRole).ThenBy(e => e.FullName)
-            .Select(e => new { e.Id, e.FullName, e.EmployeeNo, e.Phone, fleetRole = e.FleetRole.ToString() }).ToListAsync(ct));
+            .Select(e => new { e.Id, e.FullName, e.EmployeeNo, e.Phone, fleetRole = e.FleetRole.ToString() }).ToListAsync(ct);
+        return Ok(list.Select(e => new { e.Id, e.FullName, e.EmployeeNo, e.Phone, e.fleetRole, outWith = busy.GetValueOrDefault(e.Id) }));
+    }
+
+    /// <summary>Helpers on a working day that is still open → the driver they are out with. [except] = that driver's own open day is ignored.</summary>
+    async Task<Dictionary<Guid, string>> HelpersOutAsync(Guid? exceptDriver, CancellationToken ct)
+    {
+        var days = await db.FleetDays.AsNoTracking().Where(d => d.Status == FleetDayStatus.Active && (exceptDriver == null || d.DriverId != exceptDriver))
+            .Select(d => new { d.DriverId, d.Helper1Id, d.Helper2Id }).ToListAsync(ct);
+        var ids = days.Select(d => d.DriverId).Distinct().ToList();
+        var names = await db.Employees.AsNoTracking().Where(e => ids.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+        var map = new Dictionary<Guid, string>();
+        foreach (var d in days)
+        {
+            var n = names.GetValueOrDefault(d.DriverId) ?? "another driver";
+            if (d.Helper1Id is Guid h1) map[h1] = n;
+            if (d.Helper2Id is Guid h2) map[h2] = n;
+        }
+        return map;
+    }
 
     // ------------------------------------------------------------------ the working day
     public record StartDayRequest(Guid VehicleId, Guid? Helper1Id, Guid? Helper2Id, double OdometerKm, double? Lat, double? Lng);
@@ -230,6 +252,10 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         var other = await db.FleetDays.AsNoTracking().AnyAsync(d => d.VehicleId == v.Id && d.Status == FleetDayStatus.Active, ct);
         if (other) return BadRequest(new { message = "This vehicle is already out with another driver today." });
         if (r.Helper1Id is not null && r.Helper1Id == r.Helper2Id) return BadRequest(new { message = "Choose two different helpers." });
+        var busyHelpers = await HelpersOutAsync(me.Id, ct);
+        foreach (var h in new[] { r.Helper1Id, r.Helper2Id })
+            if (h is Guid hid && busyHelpers.TryGetValue(hid, out var with))
+                return BadRequest(new { message = $"This helper is already out working with {with}. Choose another helper." });
 
         var day = new FleetDay
         {

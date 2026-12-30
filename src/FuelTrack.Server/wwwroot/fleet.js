@@ -1154,7 +1154,7 @@ async function pageFleetDay(el, id) {
     const job = d.jobs.find((j) => j.id === i.jobId);
     const cat = LANG === 'ar' && i.categoryAr ? i.categoryAr : i.category;
     return `<tr><td>${i.hasPhoto ? `<img data-src="/api/fleet/photo/item/${i.id}?thumb=1" class="thumb" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}">` : ''}</td><td>${i.category === 'Item' && i.aiScore == null ? `<b>${n0(i.count)} ×</b> <span class="chip ${i.aiGaveUp ? 'bad' : 'warn'}">${i.aiGaveUp ? tr('Could not be recognised') : `✦ ${tr('Waiting for Tarahum AI')}${i.aiTries ? ` (${i.aiTries}/3)` : ''}`}</span>` : `<b>${n0(i.count)} × ${esc(cat)}</b> ${i.byAi ? `<span class="ai-chip" title="${esc(tr('Recognised by Tarahum AI'))}${i.aiModel ? ' · ' + esc(i.aiModel) : ''}">✦ Tarahum AI</span>` : ''}`}${i.size ? `<div class="small muted">${esc(i.size)}</div>` : ''}${i.aiCount != null && i.aiCount !== i.count ? `<div class="small muted">AI counted ${n0(i.aiCount)}</div>` : ''}<div class="small muted">${esc(i.description || '')}${i.brand && i.brand !== 'Unknown' ? ' · ' + esc(i.brand) : ''}</div></td>
-      <td>${esc(job?.donorName || '')}</td>
+      <td>${esc(job?.donorName || '')}${canDelItems() ? `<div><button class="sm ghost" style="color:var(--bad)" data-delitem="${i.id}" title="${esc(tr('Delete this item'))}">🗑 ${tr('Delete')}</button></div>` : ''}</td>
       <td>${i.condition === 'Rejected' ? `<span class="chip bad">Rejected</span><div class="small">${esc(REJECT[i.rejectReason] || '')}${i.rejectNote ? ' – ' + esc(LANG === 'ar' && i.rejectNoteAr ? i.rejectNoteAr : i.rejectNote) : ''}</div>` : `<span class="chip ok">${esc(i.condition)}</span>`}${i.aiScore != null ? `<div class="small muted">score ${i.aiScore}/100</div>` : ''}${workCell(i, d.status !== 'Active')}</td>
       <td class="num">${i.condition === 'Rejected' ? '—' : aed(i.valueLowAed)}<div class="small muted">${i.unitValueLowAed != null && i.condition !== 'Rejected' ? `${aed(i.unitValueLowAed)}–${aed(i.unitValueHighAed)} each` : ''}</div>${i.newPriceAed ? `<div class="small muted">${tr('New price')} ~${aed(i.newPriceAed)}</div>` : ''}${i.priceChecked ? `<div><span class="ai-chip" title="${esc(i.priceNote || '')}">✦ ${tr('Price checked online')}</span></div>` : ''}</td></tr>`;
   };
@@ -1220,6 +1220,15 @@ async function pageFleetDay(el, id) {
     } catch (e) { fail(e); pair.forEach((x) => { x.disabled = false; }); b.textContent = txt; }
   });
   wireWork(el);
+  // v0.17.55: the office / super user deletes an item captured by mistake (typed confirmation; the delete is in the audit log)
+  $$('[data-delitem]', el).forEach((b) => b.onclick = () => {
+    const it = items.find((x) => x.id === b.dataset.delitem);
+    modal(tr('Delete this item'), `<p><b>${esc(it ? `${n0(it.count)} × ${it.name || it.category || ''}` : '')}</b></p><p>${tr('The item is removed from this collection, its value is no longer counted, and the delete is kept in the audit log.')}</p>${field(tr('Type DELETE to confirm'), '<input name="confirm" autocomplete="off">', 'full')}`,
+      [{ label: tr('Cancel') }, { label: tr('Delete'), cls: 'danger', onClick: async (m, close) => {
+        if (String(readForm(m).confirm || '').trim().toUpperCase() !== 'DELETE') throw new Error(tr('Type DELETE to confirm'));
+        await api(`/api/fleet/items/${b.dataset.delitem}`, { method: 'DELETE' }); close(); toast(tr('Deleted'), 'ok'); route();
+      } }]);
+  });
   if ($('#recogAll')) $('#recogAll').onclick = async () => {
     const b = $('#recogAll'); b.disabled = true; b.innerHTML = '<span class="spin"></span> ' + tr('Reading the photos…');
     try { const r = await api(`/api/fleet/days/${id}/items/recognise?all=true`, { method: 'POST' }); toast(r.message, r.done ? 'ok' : 'info'); route(); }
@@ -2322,11 +2331,11 @@ function plateFields(plate) {
   const p = plateSplit(plate);
   return `${field(tr('Plate code'), `<input name="plateCode" value="${esc(p.code)}" maxlength="3" placeholder="K" style="text-transform:uppercase" data-nomic>`)}
     ${field(tr('Plate number'), `<input name="plateNum" value="${esc(p.num)}" inputmode="numeric" maxlength="6" placeholder="68005" data-nomic>`)}
-    <input type="hidden" name="plateEmirate" value="${esc(p.emirate)}">`;
+    ${field(tr('Emirate / prefix (optional)'), `<input name="plateEmirate" value="${esc(p.emirate)}" maxlength="12" placeholder="DXB" style="text-transform:uppercase" data-nomic>`)}`;   // v0.17.55: can be changed or cleared
 }
 function plateJoin(f) {
   const code = String(f.plateCode || '').toUpperCase().replace(/[^A-Z]/g, ''), num = String(f.plateNum || '').replace(/[^0-9]/g, '');
-  delete f.plateCode; delete f.plateNum; const em = f.plateEmirate; delete f.plateEmirate;
+  delete f.plateCode; delete f.plateNum; const em = String(f.plateEmirate || '').trim().toUpperCase(); delete f.plateEmirate;
   if (!num) return '';
   return (em ? em + ' ' + (code ? code + ' ' : '') : (code ? code + '-' : '')) + num;
 }
@@ -2373,3 +2382,7 @@ function trackerStopsCard(d) {
       <td><span class="chip ${c}">${tr(l)}</span>${s.jobName ? ` <b>${esc(s.jobName)}</b>` : ''}</td><td class="small">${esc((s.place || '').split(',').slice(0, 3).join(','))}${s.lat ? ` · <a href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">${tr('map')}</a>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
     <div class="small muted">${tr('Arrival at a donor is taken from the tracker when the van parked within 300 m of the donor\'s pin.')}</div></div>`;
 }
+
+
+/** v0.17.55: who may delete collected items in the portal (office roles and super users). */
+function canDelItems() { return !!(S.me && (S.me.isSuperUser || ['Admin', 'Manager', 'Developer'].includes(S.me.role) || S.me.fleetRole === 'Supervisor')); }

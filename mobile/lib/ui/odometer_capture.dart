@@ -178,28 +178,174 @@ Future<OdometerCapture?> _scanOdometer(BuildContext context,
     }
   }
   if (!context.mounted) return null;
-  // v0.17.41 (asked 29 Dec 2026): Android works exactly like the iPhone - one tap, Tarahum AI reads the ODO and the photo is cropped to it
+  // v0.17.55 (30 Dec 2026, iPhone and Android the same): the driver takes the photo; the confirm screen opens at once,
+  // Tarahum AI reads in the background, the number fills in and the photo is cropped to it on the phone (native, fast).
   final expected = (lastKm != null && gpsKmSinceLast != null) ? lastKm + gpsKmSinceLast : null;
   while (true) {
     final dest = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => CameraPage(
         mode: CameraMode.odometerAi, title: title, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style)));
     if (dest == null || !context.mounted) return null;
-    Object? got;
-    try { got = await _aiOneTap(context, OdometerScan(null, null, false, const [], fullPath: dest), expected, digits); } catch (_) { got = null; }
-    if (got == 'cancel' || !context.mounted) return null;
-    if (got is OdometerCapture) return got;
-    if (got == 'retake') continue;
-    // Tarahum AI not reachable: the phone reads the photo itself, the driver checks it
-    List<VisionText> texts = const [];
-    try { texts = await FtVision.recognize(dest); } catch (_) {}
-    final r = OdometerReader.read(texts, digits: digits, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style);
+    final got = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) =>
+        OdometerAiPage(photo: dest, digits: digits, expected: expected, lastKm: lastKm, gpsKmSinceLast: gpsKmSinceLast, style: style)));
     if (!context.mounted) return null;
-    final c = await Navigator.push<OdometerCapture>(context, MaterialPageRoute(builder: (_) =>
-        ConfirmReadingPage(photo: dest, result: r, texts: texts, box: const Rect.fromLTWH(0, 0, 1, 1), typed: r.value == null)));
-    if (c != null || !context.mounted) return c;
+    if (got != null) return got;
+    // back / "Retake photo": straight back to the camera
   }
 }
 
+/// v0.17.55: confirm screen that opens the moment the photo is taken. Tarahum AI reads in the background;
+/// the driver can type meanwhile. When the answer comes the number fills in and the photo is cropped to the odometer.
+class OdometerAiPage extends StatefulWidget {
+  final String photo;
+  final int digits;
+  final double? expected, lastKm, gpsKmSinceLast;
+  final String style;
+  const OdometerAiPage({super.key, required this.photo, required this.digits, this.expected, this.lastKm, this.gpsKmSinceLast, this.style = ''});
+  @override
+  State<OdometerAiPage> createState() => _OdometerAiPageState();
+}
+
+class _OdometerAiPageState extends State<OdometerAiPage> {
+  final _ctl = TextEditingController();
+  late String _shown = widget.photo;
+  String? _cropped;
+  bool _reading = true, _noOdo = false, _typed = false;
+  double? _aiValue;
+  OcrConfidence _conf = OcrConfidence.none;
+  String _note = 'Tarahum AI is reading the odometer…';
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _fill(double v, OcrConfidence c, String note) {
+    _aiValue = v;
+    _conf = c;
+    _note = note;
+    if (!_typed) _ctl.text = v.toStringAsFixed(0);
+  }
+
+  Future<void> _read() async {
+    Map<String, dynamic>? r;
+    String small = widget.photo;
+    try {
+      small = await FtVision.shrink(widget.photo, maxSide: 1600);
+      r = Map<String, dynamic>.from(await Api.multipart('/api/ai/read-odometer', {'digits': widget.digits.toString()}, small, field: 'photo')
+          .timeout(const Duration(seconds: 20)) as Map);
+    } catch (_) {}
+    if (small != widget.photo) _del(small);
+    if (!mounted) return;
+    if (r == null || r['status'] == null) {
+      // Tarahum AI not reachable: the phone reads the photo itself
+      try {
+        final texts = await FtVision.recognize(widget.photo);
+        final res = OdometerReader.read(texts, digits: widget.digits, lastKm: widget.lastKm, gpsKmSinceLast: widget.gpsKmSinceLast, style: widget.style);
+        if (!mounted) return;
+        if (res.value != null) {
+          _fill(res.value!, OcrConfidence.low, 'Read by the phone (Tarahum AI not reachable). Check every digit against the photo.');
+        } else {
+          _note = 'Could not read the number. Type it from the photo.';
+        }
+      } catch (_) {
+        _note = 'Could not read the number. Type it from the photo.';
+      }
+      if (mounted) setState(() => _reading = false);
+      return;
+    }
+    if (r['showsOdometer'] == false) {
+      setState(() { _reading = false; _noOdo = true; _note = 'Tarahum AI cannot see the odometer in this photo. Retake it, or type the number (the office will check).'; });
+      return;
+    }
+    final km = (r['km'] as num?)?.toDouble();
+    final guess = km ?? (r['guess'] as num?)?.toDouble();
+    if (guess != null) {
+      _fill(guess, km != null ? OcrConfidence.high : OcrConfidence.low,
+          km != null ? 'Read by Tarahum AI. Please confirm.' : 'Not fully clear – check every digit against the photo.');
+    } else {
+      _note = 'Tarahum AI could not read the number. Type it from the photo.';
+    }
+    setState(() => _reading = false);
+    final box = (r['box'] as List?)?.map((e) => (e as num).toDouble()).toList();
+    if (box != null && box.length == 4) {
+      final out = await FtVision.cropBox(widget.photo, box);
+      if (out != null && mounted) setState(() { _cropped = out; _shown = out; });
+    }
+  }
+
+  void _confirm() {
+    final v = double.tryParse(_ctl.text);
+    if (v == null || v <= 0) { snack(context, 'Type the odometer number first.', error: true); return; }
+    final photo = _cropped ?? widget.photo;
+    if (_cropped != null) _del(widget.photo);
+    _aiRead.add(photo);   // already read here - no second check
+    Navigator.pop(context, OdometerCapture(photo, _aiValue, _conf, widget.expected, v, const [], const Rect.fromLTWH(0, 0, 1, 1)));
+  }
+
+  void _retake() {
+    if (_cropped != null) _del(_cropped!);
+    _del(widget.photo);
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (color, label) = _reading
+        ? (Brand.primary, 'Reading…')
+        : _noOdo
+            ? (Brand.bad, 'No odometer')
+            : switch (_conf) {
+                OcrConfidence.high => (Brand.ok, 'Read clearly'),
+                OcrConfidence.medium => (Brand.warn, 'Please check'),
+                OcrConfidence.low => (Brand.warn, 'Please check'),
+                _ => (Brand.bad, 'Could not read'),
+              };
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) { if (!didPop) _retake(); },
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Confirm odometer')),
+        body: ListView(padding: const EdgeInsets.all(20), children: [
+          ClipRRect(borderRadius: BorderRadius.circular(14), child: Container(color: Colors.black, height: 210, alignment: Alignment.center,
+              child: Image.file(File(_shown), key: ValueKey(_shown), fit: BoxFit.contain, cacheWidth: 1400, gaplessPlayback: true))),
+          const SizedBox(height: 14),
+          Row(children: [
+            Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: color.withOpacity(.12), borderRadius: BorderRadius.circular(99)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (_reading) ...[SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: color)), const SizedBox(width: 6)],
+                  Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+                ])),
+            const SizedBox(width: 10),
+            Expanded(child: Text(_note, style: const TextStyle(color: Brand.ink2))),
+          ]),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _ctl,
+            onChanged: (_) => _typed = true,
+            keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w700, letterSpacing: 2, fontFeatures: [FontFeature.tabularFigures()]),
+            textAlign: TextAlign.center,
+            decoration: InputDecoration(suffixText: 'km', hintText: _reading ? '······' : null, border: const OutlineInputBorder()),
+          ),
+          if (widget.expected != null) Padding(padding: const EdgeInsets.only(top: 8),
+              child: Text('${tr('Expected about')} ${widget.expected!.toStringAsFixed(0)} ${tr('km')}', textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2))),
+          const SizedBox(height: 22),
+          FilledButton(style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)), onPressed: _confirm,
+              child: const Text('Confirm reading', style: TextStyle(fontSize: 17))),
+          TextButton(onPressed: _retake, child: const Text('Retake photo')),
+        ]),
+      ),
+    );
+  }
+}
 
 /// v0.17.40: Tarahum AI reads the whole photo, picks the ODO (not trip, speed or clock), and the saved photo is cropped to it.
 /// Returns an OdometerCapture, 'retake' (→ the caller retakes by returning to the camera), 'cancel', or null (AI not reachable).

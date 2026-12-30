@@ -23,14 +23,14 @@ public class CarCustodyService(AppDbContext db, FileStorage files, AuditService 
             .OrderBy(v => v.PlateNumber).ToListAsync(ct);
         var ids = cars.Select(c => c.Id).ToList();
         var open = await db.VehicleCustodies.AsNoTracking().Where(c => ids.Contains(c.VehicleId) && c.ReturnedUtc == null).ToListAsync(ct);
-        var people = open.Select(o => o.EmployeeId).Concat(cars.Select(c => c.EmployeeId)).Distinct().ToList();
+        var people = open.Select(o => o.EmployeeId).Concat(cars.Where(c => c.EmployeeId != null).Select(c => c.EmployeeId!.Value)).Distinct().ToList();
         var names = await db.Employees.AsNoTracking().Where(e => people.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
         return cars.Select(c =>
         {
             var o = open.Where(x => x.VehicleId == c.Id).OrderByDescending(x => x.TakenUtc).FirstOrDefault();
             return (object)new
             {
-                c.Id, plate = c.PlateNumber, c.Make, c.Model, ownership = c.Ownership, mainUserId = c.EmployeeId, mainUser = names.GetValueOrDefault(c.EmployeeId),
+                c.Id, plate = c.PlateNumber, c.Make, c.Model, ownership = c.Ownership, mainUserId = c.EmployeeId, mainUser = c.EmployeeId is Guid cm ? names.GetValueOrDefault(cm) : null,
                 holderId = o?.EmployeeId, holder = o is null ? null : names.GetValueOrDefault(o.EmployeeId), takenUtc = o?.TakenUtc, takenKm = o?.TakenKm,
                 mine = o?.EmployeeId == me, lastKm = c.LastOdometerKm, c.OdometerDigitCount, odometerDisplayType = c.OdometerDisplayType.ToString(),
             };
@@ -124,7 +124,7 @@ public class CarCustodyService(AppDbContext db, FileStorage files, AuditService 
         {
             var ka = KmAt(a); var kb = reads.Where(r => r.utc <= b).Select(r => (double?)r.km).LastOrDefault();
             var km = ka is double x && kb is double y ? Math.Max(0, y - x) : 0;
-            if (car.Ownership == "TarahumAssigned") periods.Add(new Period(car.EmployeeId, a, b == DateTime.UtcNow ? null : b, ka, b == DateTime.UtcNow ? null : kb, true));
+            if (car.Ownership == "TarahumAssigned" && car.EmployeeId is Guid mu) periods.Add(new Period(mu, a, b == DateTime.UtcNow ? null : b, ka, b == DateTime.UtcNow ? null : kb, true));
             else if (km > 0.5) gaps.Add((a, b, km));
         }
     }
@@ -224,7 +224,7 @@ public class CarCustodyService(AppDbContext db, FileStorage files, AuditService 
         var unexplained = Math.Max(0, cardL + ownL - needed - car.TankCapacityLitres);
         return new
         {
-            car = new { car.Id, plate = car.PlateNumber, car.Make, car.Model, ownership = car.Ownership, mainUser = names.GetValueOrDefault(car.EmployeeId), car.RegisteredOwner },
+            car = new { car.Id, plate = car.PlateNumber, car.Make, car.Model, ownership = car.Ownership, mainUser = car.EmployeeId is Guid mid ? names.GetValueOrDefault(mid) : null, car.RegisteredOwner },
             fromUtc = start, periods = rows,
             unassigned = gaps.Select(g => new { fromUtc = g.from, toUtc = g.to, km = Math.Round(g.km, 1) }), unassignedKm = Math.Round(gapKm, 1),
             totalKm = Math.Round(total, 1), lPer100Km = Math.Round(l100, 2), neededLitres = Math.Round(needed, 1), cardLitres = Math.Round(cardL, 1),

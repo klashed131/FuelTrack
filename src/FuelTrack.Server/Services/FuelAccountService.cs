@@ -15,8 +15,8 @@ public class FuelAccountService(AppDbContext db, SettingsService settings)
     {
         var to = toUtc ?? DateTime.UtcNow.AddMinutes(5);
         var s = await settings.GetAsync();
-        var cars = (await db.Vehicles.AsNoTracking().Where(v => employeeIds.Contains(v.EmployeeId) && v.IsActive).ToListAsync(ct))
-            .GroupBy(v => v.EmployeeId).ToDictionary(g => g.Key, g => g.OrderByDescending(v => v.UpdatedUtc).First());
+        var cars = (await db.Vehicles.AsNoTracking().Where(v => v.EmployeeId != null && employeeIds.Contains(v.EmployeeId.Value) && v.IsActive).ToListAsync(ct))
+            .GroupBy(v => v.EmployeeId!.Value).ToDictionary(g => g.Key, g => g.OrderByDescending(v => v.UpdatedUtc).First());
         var carIds = cars.Values.Select(c => c.Id).ToList();
         var fills = await db.FuelReceipts.AsNoTracking()
             .Where(r => carIds.Contains(r.VehicleId) && r.Status != ReceiptStatus.Rejected && r.ReceiptUtc < to)

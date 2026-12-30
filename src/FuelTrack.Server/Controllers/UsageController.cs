@@ -39,7 +39,7 @@ public class UsageController(AppDbContext db, AccessService access, PriceService
         if (employeeId is Guid one) empQ = empQ.Where(e => e.Id == one);
         var emps = await empQ.Select(e => new { e.Id, e.FullName, e.EmployeeNo }).ToListAsync(ct);
         var ids = emps.Select(e => e.Id).ToList();
-        var vehicles = await db.Vehicles.AsNoTracking().Where(v => ids.Contains(v.EmployeeId)).ToListAsync(ct);
+        var vehicles = await db.Vehicles.AsNoTracking().Where(v => v.EmployeeId != null && ids.Contains(v.EmployeeId.Value)).ToListAsync(ct);
         var months = await ComputeAsync(ids, vehicles, fromUtc, toUtc, ct);
 
         // v0.13.6 (agreed 20 Dec 2026): fuel paid from the employee's own pocket covers their personal use. What is left over

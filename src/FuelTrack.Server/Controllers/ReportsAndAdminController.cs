@@ -727,7 +727,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> CreateVehicle(AdminVehicleUpsert req, CancellationToken ct)
     {
-        if (!await db.Employees.AnyAsync(e => e.Id == req.EmployeeId, ct)) return BadRequest(new { message = "Choose an employee." });
+        if (req.EmployeeId is Guid reqEmp && !await db.Employees.AnyAsync(e => e.Id == reqEmp, ct)) return BadRequest(new { message = "Choose an employee." });   // v0.17.55: may be empty
         if (string.IsNullOrWhiteSpace(req.PlateNumber)) return BadRequest(new { message = "Plate number is required." });
         if (await Services.Plates.FindAsync(db, req.PlateNumber, null, ct) is { } dupP) return Conflict(new { message = Services.Plates.Message(dupP), existingId = dupP.Id });
         var v = new Vehicle();
@@ -745,7 +745,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     {
         var v = await db.Vehicles.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (v is null) return NotFound();
-        if (!await db.Employees.AnyAsync(e => e.Id == req.EmployeeId, ct)) return BadRequest(new { message = "Choose an employee." });
+        if (req.EmployeeId is Guid reqEmp && !await db.Employees.AnyAsync(e => e.Id == reqEmp, ct)) return BadRequest(new { message = "Choose an employee." });   // v0.17.55: may be empty
         if (await Services.Plates.FindAsync(db, req.PlateNumber, id, ct) is { } dupP) return Conflict(new { message = Services.Plates.Message(dupP), existingId = dupP.Id });
         var before = FuelTrack.Core.Calc.FuelCalculator.EffectiveLPer100Km(v);
         if (ApplyVehicle(v, req) is string err) return BadRequest(new { message = err });
@@ -772,11 +772,13 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
 
     /// <summary>Returns an error message, or null. v0.12 (point 32): the maker's figure can be set by hand only with its source;
     /// the UAE driving factor is the same for every car (Settings), so a per-car factor is no longer taken.</summary>
-    private static string? ApplyVehicle(Vehicle v, AdminVehicleUpsert r)
+    private string? ApplyVehicle(Vehicle v, AdminVehicleUpsert r)
     {
+        r = r with { Make = r.Make ?? "", Model = r.Model ?? "", PlateNumber = r.PlateNumber ?? "" };
+        var super = User.IsSuper();   // v0.17.55: a super user is never stopped (the change is still logged)
         var figureChanged = Math.Abs(v.RatedLPer100Km - r.RatedLPer100Km) > 0.05;
         var newModel = v.Make != r.Make.Trim() || v.Model != r.Model.Trim();   // a new model takes its figure from the car list
-        if (figureChanged && !newModel && v.PlateNumber.Length > 0 && string.IsNullOrWhiteSpace(r.FigureSource))
+        if (figureChanged && !newModel && !super && v.PlateNumber.Length > 0 && string.IsNullOrWhiteSpace(r.FigureSource))
             return "Say where the maker's figure comes from (for example the maker's specification sheet), so the figure can't be questioned.";
         v.EmployeeId = r.EmployeeId;
         if (r.Ownership is "Personal" or "TarahumAssigned" or "TarahumPool") v.Ownership = r.Ownership;   // v0.15
@@ -784,11 +786,11 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         var modelChanged = v.Make != r.Make.Trim() || v.Model != r.Model.Trim();
         v.Make = r.Make.Trim(); v.Model = r.Model.Trim(); v.Year = r.Year; v.FuelGrade = r.FuelGrade;
         v.TankCapacityLitres = Math.Clamp(r.TankCapacityLitres, 20, 200);
-        if (figureChanged && !string.IsNullOrWhiteSpace(r.FigureSource))
+        if (figureChanged && (!string.IsNullOrWhiteSpace(r.FigureSource) || super))
         {
             v.RatedLPer100Km = Math.Clamp(r.RatedLPer100Km, 3, 30);
             v.StartingFigureSource = "manual";
-            v.FigureSourceNote = $"Maker's figure set by the office: {r.FigureSource.Trim()}";
+            v.FigureSourceNote = $"Maker's figure set by the office: {(string.IsNullOrWhiteSpace(r.FigureSource) ? "super user" : r.FigureSource.Trim())}";
         }
         else if (modelChanged && v.StartingFigureSource != "manual") v.StartingFigureSource = null;
         if (r.OdometerDigitCount is int d) v.OdometerDigitCount = Math.Clamp(d, 4, 7);

@@ -122,6 +122,15 @@ class FtVision {
     }
   }
 
+  /// v0.17.55: crops a photo to [box] = [ymin, xmin, ymax, xmax] (0..1) on the phone itself (fast, little memory). Null when it cannot.
+  static Future<String?> cropBox(String path, List<double> box) async {
+    try {
+      return await _channel.invokeMethod<String>('cropBox', {'path': path, 'box': box});
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// The app's own version, build and (iPhone apps installed with AltStore) the date it must be renewed by.
   static Future<Map<String, dynamic>> appInfo() async {
     try {

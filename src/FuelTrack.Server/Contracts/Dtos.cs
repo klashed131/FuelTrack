@@ -107,6 +107,6 @@ public record ManualTopUp(decimal AmountAed, DateTime? TopUpUtc, string? Notes);
 
 public record PriceSet(int Year, int Month, FuelGrade Grade, decimal PriceAed);
 
-public record AdminVehicleUpsert(Guid EmployeeId, string PlateNumber, string Make, string Model, int? Year, FuelGrade FuelGrade,
+public record AdminVehicleUpsert(Guid? EmployeeId, string PlateNumber, string Make, string Model, int? Year, FuelGrade FuelGrade,
     double TankCapacityLitres, double RatedLPer100Km, double? CityFactor, int? OdometerDigitCount, bool IsActive,
     string? FigureSource = null, string? FigureFrom = null, string? Ownership = null);

@@ -72,7 +72,7 @@ class _CameraPageState extends State<CameraPage> {
     try {
       final cams = await availableCameras();
       final back = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
-      final c = CameraController(back, widget.mode == CameraMode.odometerAi ? ResolutionPreset.max : ResolutionPreset.veryHigh, enableAudio: false, imageFormatGroup: ImageFormatGroup.jpeg);
+      final c = CameraController(back, widget.mode == CameraMode.odometerAi ? ResolutionPreset.ultraHigh : ResolutionPreset.veryHigh, enableAudio: false, imageFormatGroup: ImageFormatGroup.jpeg);
       await c.initialize();
       await c.setFocusMode(FocusMode.auto);
       try { _maxZoom = await c.getMaxZoomLevel(); _minZoom = await c.getMinZoomLevel(); } catch (_) {}

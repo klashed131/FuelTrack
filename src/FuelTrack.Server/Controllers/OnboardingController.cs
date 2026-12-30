@@ -271,10 +271,10 @@ public class VehicleDocumentsController(AppDbContext db, FileStorage files, Audi
         await System.IO.File.WriteAllBytesAsync(path, bytes, ct);
         v.RegistrationCardPath = path; v.RegistrationCardUtc = DateTime.UtcNow; v.UpdatedUtc = DateTime.UtcNow;
         audit.Log(User.UserId(), "RegistrationCardUploaded", nameof(Vehicle), v.Id, plateMatch ? "plate found on card" : "plate NOT found on card");
-        if (!plateMatch)
+        if (!plateMatch && v.EmployeeId is Guid vEmp)
             db.Flags.Add(new Flag
             {
-                EmployeeId = v.EmployeeId, Code = FlagCode.ReceiptVehicleMismatch, Severity = FlagSeverity.Warning, Status = FlagStatus.Open,
+                EmployeeId = vEmp, Code = FlagCode.ReceiptVehicleMismatch, Severity = FlagSeverity.Warning, Status = FlagStatus.Open,
                 Message = $"The plate {v.PlateNumber} could not be found on the uploaded registration card. Please check the card photo."
             });
         await db.SaveChangesAsync(ct);
@@ -286,7 +286,7 @@ public class VehicleDocumentsController(AppDbContext db, FileStorage files, Audi
     {
         var v = await db.Vehicles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (v?.RegistrationCardPath is null || !System.IO.File.Exists(v.RegistrationCardPath)) return NotFound();
-        if (v.EmployeeId != User.UserId() && !await access.CanViewAsync(User, v.EmployeeId)) return NotFound();
+        if (v.EmployeeId != User.UserId() && !(v.EmployeeId is Guid ve ? await access.CanViewAsync(User, ve) : User.IsInRole("Admin") || User.IsInRole("SuperAdmin"))) return NotFound();
         return PhysicalFile(v.RegistrationCardPath, "image/jpeg");
     }
 }

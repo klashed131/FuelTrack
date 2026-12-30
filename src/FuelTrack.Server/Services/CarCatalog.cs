@@ -14,6 +14,8 @@ public static class CarCatalog
 
     private static string N(string? s) => (s ?? "").Trim().ToLowerInvariant().Replace("mercedes-benz", "mercedes").Replace("landcruiser", "land cruiser").Replace("-", " ");
 
+    static double Num(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
+
     public static List<Model> All(string webRoot)
     {
         lock (Gate)
@@ -26,7 +28,7 @@ public static class CarCatalog
                 using var doc = JsonDocument.Parse(File.ReadAllText(path));
                 foreach (var make in doc.RootElement.EnumerateObject())
                     foreach (var m in make.Value.EnumerateArray())
-                        list.Add(new Model(make.Name, m.GetProperty("model").GetString() ?? "", m.GetProperty("l100").GetDouble(), m.GetProperty("tank").GetDouble()));
+                        list.Add(new Model(make.Name, m.GetProperty("model").GetString() ?? "", Num(m, "l100"), Num(m, "tank")));   // v0.17.55: electric cars have no figure (null) - this broke every car save
             }
             return _list = list;
         }

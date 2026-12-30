@@ -84,7 +84,7 @@ public class Vehicle : Entity, IServicedVehicle
     public double? TrackerOffsetKm { get; set; }
     /// <summary>v0.15: what Tarahum AI read on the registration card: "Tarahum" (owned by Tarahum), "Other" or null (not read yet).</summary>
     public string? RegisteredOwner { get; set; }
-    public Guid EmployeeId { get; set; }
+    public Guid? EmployeeId { get; set; }   // v0.17.55: may be empty (no main user)
     public Employee? Employee { get; set; }
     public string PlateNumber { get; set; } = "";
     public string Make { get; set; } = "";
