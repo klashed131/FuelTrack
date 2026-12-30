@@ -193,6 +193,36 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ScanState> Scans = new();
     static readonly SemaphoreSlim AiGate = new(8);
 
+    // v0.17.70 (instant handover): BMS keeps its own copy of the stock list and the piece photos, so it can show
+    // "in stock / not in stock" without asking Logistics for every photo. Logistics stays the main record:
+    // every handover is still sent here (out) and checked here before it is saved.
+    [HttpGet("index")]
+    public async Task<IActionResult> Index([FromQuery] string? since, CancellationToken ct)
+    {
+        if (!await KeyOk(ct)) return NoKey();
+        var list = await InStock().ToListAsync(ct);
+        var jobs = await JobsAsync(list.Select(i => i.JobId), ct);
+        var items = list.Select(i => { var j = jobs.GetValueOrDefault(i.JobId); return new
+        {
+            id = i.Id, i.Category, i.CategoryAr, i.Description, count = Avail(i), condition = i.Condition.ToString(), place = i.StockLocation, unit = i.Unit,
+            low = i.UnitValueLowAed, value1 = FuelTrack.Core.Calc.FleetCalc.ReportValue(i.Condition, 1, i.UnitValueLowAed),
+            donor = j?.DonorName, date = j?.Date.ToString("yyyy-MM-dd"), received = i.ReceivedUtc,
+            reservedFor = i.ReservedUntil > DateTime.UtcNow ? i.ReservedFor : null,
+            photo = i.PhotoPath is null ? null : Hash(i.PhotoPath + "|" + i.CropBox)[..12],
+        }; }).ToList();
+        return Ok(new { at = DateTime.UtcNow, items });
+    }
+
+    [HttpGet("pic/{id:guid}")]
+    public async Task<IActionResult> Pic(Guid id, CancellationToken ct)
+    {
+        if (!await KeyOk(ct)) return NoKey();
+        var i = await db.FleetItems.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (i is null) return NotFound();
+        var b = await Pic512(i);
+        return b is null ? NotFound() : File(b, "image/jpeg");
+    }
+
     [HttpPost("scan")]
     [RequestSizeLimit(40_000_000)]
     public async Task<IActionResult> Scan([FromBody] ScanIn r, CancellationToken ct)
