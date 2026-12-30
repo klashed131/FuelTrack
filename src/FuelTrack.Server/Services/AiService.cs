@@ -1439,7 +1439,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             - nameEn: the English name as printed; nameAr: the Arabic name as printed.
             - dob, issue, expiry: dates exactly as printed, dd/MM/yyyy (the card prints day/month/year). The EXPIRY date is the one labelled
               Expiry Date / تاريخ الانتهاء - never the issuing date or the birth date.
-            - nationality (English), sex (M or F).
+            - nationality (English). sex: M or F - from the card's Sex field; when it is not printed or not readable, decide from the
+              person's photo and name (a woman in a headscarf, a female name such as Fatima, Aisha, Maryam = F). Always give M or F for a front side.
             - cardBox: where the whole card is in the photo, [ymin, xmin, ymax, xmax] on a 0-1000 scale, tight around the card's edges.
             - rotate: degrees to turn the photo CLOCKWISE so the card text reads upright (0, 90, 180 or 270).
             - readable: true when the number, name and expiry are all clearly readable. note: one short English line (what is unclear, if anything).
