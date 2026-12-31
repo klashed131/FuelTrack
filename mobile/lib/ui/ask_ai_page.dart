@@ -163,7 +163,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     if (!mounted) return;
     setState(() { _msgs.add(ans); _busy = false; });
     // v0.17.22: the first part of the answer is made in the background, so 🔊 starts at once
-    if (!voice && !_device && ans.text.isNotEmpty) { final c = _chunks(ans.text); if (c.isNotEmpty) Api.postBytes('/api/assistant/speak', {'text': c.first, 'voice': _gvoice}).catchError((_) => <int>[]); }
+    // v0.17.74 (agreed 31 Dec 2026): no speech made in the background - only when 🔊 is pressed or the question was asked by voice
     _down();
     if (voice) _speak(ans.text, intro: intro, lang: lang);
   }
@@ -192,11 +192,11 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
     final parts = t.replaceAll(RegExp(r'[*#]'), '').replaceAll(RegExp(r'^[-•] ', multiLine: true), '').split(RegExp(r'(?<=[.!?؟\n])\s+')).map((x) => x.trim()).where((x) => x.isNotEmpty);
     final out = <String>[]; var cur = '';
     for (final p in parts) {
-      final lim = out.isEmpty ? 90 : 380;
+      final lim = out.isEmpty ? 260 : 900;   // v0.17.74: bigger parts, fewer voice requests
       if (cur.isNotEmpty && ('$cur $p').length > lim) { out.add(cur); cur = p; } else { cur = cur.isEmpty ? p : '$cur $p'; }
     }
     if (cur.isNotEmpty) out.add(cur);
-    return out.take(12).toList();
+    return out.take(6).toList();
   }
 
   int _seq = 0;

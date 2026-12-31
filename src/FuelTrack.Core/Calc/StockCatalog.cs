@@ -14,7 +14,7 @@ public static class StockCatalog
     {
         "cloth", "shirt", "t-shirt", "tshirt", "blouse", "dress", "abaya", "kandura", "kandoora", "thobe", "jalabiya", "jacket", "coat", "hoodie", "sweater", "cardigan",
         "jumper", "trouser", "pant", "jeans", "skirt", "shorts", "legging", "pyjama", "pajama", "nightwear", "uniform", "suit", "blazer", "vest", "romper", "bodysuit",
-        "onesie", "sock", "underwear", "scarf", "shawl", "hijab", "sheila", "cap", "hat", "glove", "shoe", "sneaker", "sandal", "slipper", "boot", "heel", "footwear",
+        "onesie", "sock", "underwear", "flat", "pump", "loafer", "trainer", "slide", "clog", "moccasin", "espadrille", "mule", "flip flop", "flip-flop", "crocs", "oxford", "brogue", "wedge", "stiletto", "scarf", "shawl", "hijab", "sheila", "cap", "hat", "glove", "shoe", "sneaker", "sandal", "slipper", "boot", "heel", "footwear",
         "bag", "handbag", "backpack", "school bag", "wallet", "purse", "belt", "accessor", "accessories", "jewel", "jewellery", "jewelry", "necklace", "bracelet", "ring", "earring", "watch", "sunglass",
         "perfume", "cosmetic", "textile", "fabric", "towel", "bedding", "bed sheet", "bedsheet", "sheet set", "duvet", "blanket", "quilt", "pillow", "cushion cover",
         "linen", "curtain", "stationer", "notebook", "pen", "pencil", "book", "school", "toy", "doll", "game", "puzzle", "lego", "teddy", "plush", "fidget", "ball",
@@ -26,7 +26,7 @@ public static class StockCatalog
         "bean", "chickpea", "salt", "spice", "biscuit", "cereal", "grocery", "groceries", "ration", "meat", "chicken", "fish", "egg", "bread", "honey", "jam", "ghee", "food box",
     };
     // words that look like clothing words but are furniture/home items
-    static readonly string[] FurnitureFirst = { "coffee table", "tea table", "coffee machine", "rice cooker", "water dispenser", "oil heater", "wardrobe", "shoe rack", "shoe cabinet", "bag rack", "book shelf", "bookshelf", "bookcase", "toy box", "game table", "baby cot", "crib", "bassinet", "cradle", "stroller", "pram", "high chair", "car seat", "mattress", "bed frame", "bunk" };
+    static readonly string[] FurnitureFirst = { "clothes rack", "clothing rack", "garment rack", "coat rack", "coat stand", "clothes stand", "clothes hanger stand", "flat pack", "flat-pack", "water pump", "air pump", "breast pump", "flat screen", "coffee table", "tea table", "coffee machine", "rice cooker", "water dispenser", "oil heater", "wardrobe", "shoe rack", "shoe cabinet", "bag rack", "book shelf", "bookshelf", "bookcase", "toy box", "game table", "baby cot", "crib", "bassinet", "cradle", "stroller", "pram", "high chair", "car seat", "mattress", "bed frame", "bunk" };
 
     static readonly string[] FurnitureWords =
     {
@@ -167,7 +167,7 @@ public static class StockCatalog
         (new[] { "jacket", "coat", "blazer", "suit" }, 20, 40),
         (new[] { "dress" }, 15, 35),
         (new[] { "baby" }, 5, 12),
-        (new[] { "shoe", "sneaker", "sandal", "slipper", "boot", "heel", "footwear" }, 15, 35),
+        (new[] { "shoe", "sneaker", "sandal", "slipper", "boot", "heel", "footwear", "flat", "pump", "loafer", "trainer", "slide", "clog", "moccasin", "espadrille", "mule", "flip flop", "crocs", "wedge" }, 15, 35),
         (new[] { "handbag", "school bag", "backpack", "bag" }, 15, 35),
         (new[] { "shirt", "t-shirt", "blouse", "trouser", "pant", "jeans", "skirt", "sweater", "hoodie", "cardigan", "jumper", "shorts", "legging", "pyjama", "uniform", "scarf", "shawl", "hijab", "cap", "hat" }, 8, 20),
         (new[] { "clothes", "clothing", "garment", "textile", "wear" }, 8, 20),

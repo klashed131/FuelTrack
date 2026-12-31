@@ -371,7 +371,9 @@ async function sendAi(text, viaVoice = false, voiceLang = null) {
   else aiPrewarm(m.text);
 }
 // v0.17.22: the first part of each answer is made in the background, so the 🔊 button starts at once
+// v0.17.74 (agreed 31 Dec 2026): no speech is made in the background any more - only when someone presses 🔊 or asks by voice
 function aiPrewarm(text) {
+  return;
   if (AI_PREF.engine === 'device' || !text) return;
   const c = aiChunks(text)[0];
   if (c) api('/api/assistant/speak', { method: 'POST', raw: true, body: { text: c, voice: AI_PREF.gvoice || 'Kore' } }).catch(() => { });
@@ -414,11 +416,11 @@ function aiChunks(t) {
   const parts = String(t).replace(/\*\*|\*|#+/g, '').replace(/^[-•] /gm, '').split(/(?<=[.!?؟。\n])\s+|(?<=^[^.!?؟]{60,}?[,،])\s+/).map((x) => x.trim()).filter(Boolean);
   const out = []; let cur = '';
   for (const p of parts) {
-    const lim = out.length ? 380 : 90;
+    const lim = out.length ? 900 : 260;   // v0.17.74: bigger parts - a normal answer is 2-3 voice requests instead of up to 12
     if (cur && (cur + ' ' + p).length > lim) { out.push(cur); cur = p; } else cur = cur ? cur + ' ' + p : p;
   }
   if (cur) out.push(cur);
-  return out.slice(0, 12);
+  return out.slice(0, 6);
 }
 async function aiSpeakNatural(text, intro, lang) {
   if (AI_PREF.engine === 'device') return false;

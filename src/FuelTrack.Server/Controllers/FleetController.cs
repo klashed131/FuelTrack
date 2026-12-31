@@ -919,7 +919,8 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         else if (kind == "item")
         {
             var i = await db.FleetItems.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
-            var j = i is null ? null : await db.FleetJobs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == i.JobId, ct);
+            // v0.17.74: stock-in entries (warehouse, handover, bought) are hidden from the donor-visit lists - their item photos still show
+            var j = i is null ? null : await db.FleetJobs.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(x => x.Id == i.JobId, ct);
             if (j is not null && (IsOffice(me) || j.DriverId == me.Id || await HelperOfAsync(me.Id, j, ct))) { path = i!.PhotoPath; crop = i.CropBox; }
         }
         if (path is null) return NotFound();

@@ -1675,6 +1675,16 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         ("Orus", "Orus – firm (male)", "أوروس – واثق (ذكر)"), ("Iapetus", "Iapetus – clear (male)", "يابيتوس – واضح (ذكر)"),
     };
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> SpeechCache = new();
+    static readonly string SpeechDir = Path.Combine(Path.GetTempPath(), "tarahum-speech");
+    static void TrimSpeechDir()
+    {
+        try
+        {
+            var files = new DirectoryInfo(SpeechDir).GetFiles("*.wav").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+            foreach (var f in files.Skip(2000)) f.Delete();   // the newest 2000 read-aloud parts are kept
+        }
+        catch { }
+    }
     static volatile string? lastTtsModel;
     static readonly string[] TtsModels = { "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts" };
 
@@ -1687,6 +1697,9 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         // v0.17.20: the same sentence in the same voice (voice tests, the hello, "read it again") plays at once from memory
         var key = v + "|" + text;
         if (SpeechCache.TryGetValue(key, out var hit)) return hit;
+        // v0.17.74 (agreed 31 Dec 2026): read-aloud answers are also kept on disk, so reading the same answer again costs nothing, even after a restart
+        var diskFile = Path.Combine(SpeechDir, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..32] + ".wav");
+        try { if (File.Exists(diskFile)) { var b = await File.ReadAllBytesAsync(diskFile, ct); SpeechCache[key] = b; return b; } } catch { }
         var prompt = "Read this aloud in a natural, warm, friendly voice, at a relaxed conversational pace, in the language it is written in. " +
             "\"Tarahum\" is an Arabic name said ta-RAA-hum (تراحم); \"AI\" is said as the two letters A. I.\n\n" + (text.Length > 1800 ? text[..1800] : text);
         var body = JsonSerializer.Serialize(new
@@ -1717,6 +1730,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 lastTtsModel = model;
                 if (SpeechCache.Count > 300) SpeechCache.Clear();
                 SpeechCache[key] = wav;
+                try { Directory.CreateDirectory(SpeechDir); await File.WriteAllBytesAsync(diskFile, wav, ct); TrimSpeechDir(); } catch { }
                 return wav;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogWarning(ex, "Gemini voice {Model}", model); }
