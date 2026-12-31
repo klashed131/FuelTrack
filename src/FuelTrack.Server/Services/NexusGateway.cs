@@ -183,7 +183,7 @@ public static class NexusGateway
             text = Prefix(text);
             if (type == "text/html")
             {
-                var inject = "<script>window.TARAHUM_NEXUS={prefix:'/bms',home:'/nexus'};</script><script src=\"/nexus-bar.js\"></script>";
+                var inject = "<script>window.TARAHUM_NEXUS={prefix:'/bms',home:'/nexus'};</script><script src=\"/nexus-bar.js?v=17-90\"></script>";
                 var i = text.IndexOf("<head>", StringComparison.OrdinalIgnoreCase);
                 text = i >= 0 ? text.Insert(i + 6, inject) : inject + text;
             }
