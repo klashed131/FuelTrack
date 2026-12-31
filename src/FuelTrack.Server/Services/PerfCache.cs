@@ -68,7 +68,7 @@ public class PerfWarmer(IServiceScopeFactory scopes, ILogger<PerfWarmer> log) : 
                 var periods = new List<(DateOnly, DateOnly)> { (m0, today), (m0, m0.AddMonths(1).AddDays(-1)), (m0.AddMonths(-1), m0.AddDays(-1)) };
                 foreach (var (f, t) in periods)
                 {
-                    foreach (var kind in new[] { "drivers", "helpers", "supervisors" }) PerfCache.KeepReady(kind, f, t);
+                    foreach (var kind in new[] { "drivers", "helpers", "supervisors", "department" }) PerfCache.KeepReady(kind, f, t);
                     using var scope = scopes.CreateScope();
                     var sp = scope.ServiceProvider;
                     var ins = ActivatorUtilities.CreateInstance<FleetInsightsController>(sp);

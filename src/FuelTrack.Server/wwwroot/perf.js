@@ -10,7 +10,7 @@ const monthName = (m) => new Date(m + '-15T00:00:00Z').toLocaleDateString(LANG =
 
 /** One person's performance (any role), from /api/me/performance or /api/performance/person/{id}. */
 function myPerfHtml(p, withName = false) {
-  const ROLE = { Driver: tr('Driver'), Helper: tr('Helper'), Supervisor: tr('Supervisor'), Staff: tr('Staff') };
+  const ROLE = { Driver: tr('Driver'), Helper: tr('Helper'), Supervisor: tr('Supervisor'), Staff: tr('Staff'), Manager: tr('Manager') };
   const sc = p.score;
   const head = `<div class="pf-h">${withName ? `<span class="pf-av lg">${esc((p.name || '?').split(/\s+/).slice(0, 2).map((x) => x[0]).join(''))}</span>` : ''}
     <div style="flex:1"><h3>${esc(withName ? p.name : tr('My performance'))}</h3><div class="small muted">${esc(ROLE[p.role] || p.role)} · ${fmtDate(p.from + 'T08:00:00Z')} – ${fmtDate(p.to + 'T08:00:00Z')}${p.rank ? ` · <b>${tr('Rank')} ${p.rank} ${tr('of')} ${p.of}</b>` : ''}</div></div>
@@ -25,7 +25,14 @@ function myPerfHtml(p, withName = false) {
       <td class="num"><b>${esc(x.value)}</b>${x.team ? `<div class="small muted">${esc(x.team)}</div>` : ''}</td><td style="width:20px"><span class="mp-dot" style="background:${PERF_TONE[x.tone] || PERF_TONE.info}"></span></td></tr>`).join('')}</tbody></table></div></div>` : '';
   const trend = p.trend?.length ? `<div class="pf-sec"><h4>${tr('Score, last 6 months')}</h4><div class="ap-bars">${p.trend.map((t) => `<div class="ap-bar"><div class="ap-l"><b>${esc(monthName(t.month))}</b></div>
       <div class="ap-t"><i style="width:${t.score || 0}%;background:${PERF_TONE[toneOf(t.score)]}"></i></div><div class="ap-v"><b>${t.score ?? '—'}</b></div><div class="ap-c"></div></div>`).join('')}</div></div>` : '';
-  return `<div class="card pf-det">${head}${tips}${parts}${ind}${sum}${trend}</div>`;
+  // v0.17.86 (agreed 31 Dec 2026): KPI card - what was reached against the target
+  const kpi = p.kpis?.length ? `<div class="pf-sec"><h4>${tr('KPIs')}</h4>${kpiTable(p.kpis)}</div>` : '';
+  return `<div class="card pf-det">${head}${kpi}${tips}${parts}${ind}${sum}${trend}</div>`;
+}
+function kpiTable(kpis) {
+  return `<div class="table-wrap"><table><thead><tr><th>${tr('KPI')}</th><th class="num">${tr('Reached')}</th><th class="num">${tr('Target')}</th><th style="width:150px"></th></tr></thead><tbody>${kpis.map((k) => `<tr>
+    <td><b>${esc(tr(k.label))}</b>${k.note ? `<div class="small muted">${esc(tr(k.note))}</div>` : ''}</td><td class="num"><b>${esc(k.actual)}</b></td><td class="num">${esc(tr(k.target))}</td>
+    <td><div class="ap-t"><i style="width:${k.points ?? 0}%;background:${PERF_TONE[k.tone] || PERF_TONE.info}"></i></div><span class="small" style="color:${PERF_TONE[k.tone] || PERF_TONE.info}">${k.points == null ? tr('no target yet') : k.points >= 85 ? tr('On target') : k.points >= 60 ? tr('Close') : tr('Below target')}</span></td></tr>`).join('')}</tbody></table></div>`;
 }
 function wireMyPerf(root) {
   $$('[data-askai]', root).forEach((b) => b.onclick = () => openTarahumAi(b.dataset.askai));
@@ -54,7 +61,7 @@ async function pagePerformance(el, id, q) {
   const from = month + '-01', to = (() => { const d = new Date(month + '-15T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 1, 0); return d.toISOString().slice(0, 10); })();
   el.innerHTML = `<div class="page-head"><div><h1>${tr('My performance')}</h1><div class="muted">${tr('Your score, what it is made of, and how to do better')}</div></div><div class="spacer"></div>
       <select id="mpM">${[new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 7), ...months.slice(1)].filter((v, i, a) => a.indexOf(v) === i).map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select></div>
-    <div class="tabs" style="margin-bottom:12px"><button data-t="me" class="${tab === 'me' ? 'active' : ''}">${tr('Me')}</button><button data-t="top" class="${tab === 'top' ? 'active' : ''}">${tr('Top of the month')}</button></div>
+    <div class="tabs" style="margin-bottom:12px"><button data-t="me" class="${tab === 'me' ? 'active' : ''}">${tr('Me')}</button><button data-t="top" class="${tab === 'top' ? 'active' : ''}">${tr('Top of the month')}</button>${isAdmin() || isRole('Manager', 'ProcurementManager') ? `<button data-t="kpi" class="${tab === 'kpi' ? 'active' : ''}">${tr('Department KPIs')}</button>` : ''}</div>
     <div id="mpBox"><div class="fx-loading"><span class="spin"></span></div></div>`;
   const go = (patch) => { const p = new URLSearchParams({ t: tab, m: month, ...patch }); location.hash = '#/performance?' + p.toString(); };
   $$('[data-t]', el).forEach((b) => b.onclick = () => go({ t: b.dataset.t }));
@@ -64,6 +71,16 @@ async function pagePerformance(el, id, q) {
     const p = await api(`/api/me/performance?from=${from}&to=${to}`);
     box.innerHTML = myPerfHtml(p);
     wireMyPerf(box);
+    return;
+  }
+  if (tab === 'kpi') {   // v0.17.86: the department KPI dashboard
+    let d; try { d = await api(`/api/performance/department?from=${from}&to=${to}`); } catch (e) { box.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+    const on = d.kpis.filter((k) => k.points >= 85).length, withT = d.kpis.filter((k) => k.points != null).length;
+    box.innerHTML = `<div class="grid-tiles" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px">
+        <div class="card" style="margin:0"><div class="small muted">${tr("Team's average score")}</div><b style="font-size:26px;color:${PERF_TONE[toneOf(d.team.avg)]}">${d.team.avg != null ? Math.round(d.team.avg) : '—'}</b><div class="small muted">${d.team.scored} ${tr('people with a score')}</div></div>
+        <div class="card" style="margin:0"><div class="small muted">${tr('KPIs on target')}</div><b style="font-size:26px">${on} / ${withT}</b><div class="small muted">${tr('Targets: the last 3 months, same number of days')}</div></div>
+        ${d.team.groups.map((g) => `<div class="card" style="margin:0"><div class="small muted">${esc(tr(g.name))}</div><b style="font-size:22px;color:${PERF_TONE[toneOf(g.avg)]}">${g.avg != null ? Math.round(g.avg) : '—'}</b><div class="small muted">${g.count} ${tr('people')}</div></div>`).join('')}</div>
+      <div class="card"><h3 style="margin-top:0">${tr('Department KPIs')} <span class="small muted">${fmtDate(d.from + 'T08:00:00Z')} – ${fmtDate(d.to + 'T08:00:00Z')}</span></h3>${kpiTable(d.kpis)}</div>`;
     return;
   }
   const r = await api(`/api/performance/leaderboard?month=${month}`);

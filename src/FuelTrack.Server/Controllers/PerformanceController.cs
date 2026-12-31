@@ -1,6 +1,7 @@
 // v0.16 (agreed with Faraz Moula, 25 Dec 2026): "My performance" for every role (driver, helper, supervisor, staff with a
 // car), the supervisors' own score, a monthly leaderboard, the About Tarahum page, and what Tarahum AI's chat knows about
 // the person asking. Staff see their own; supervisors their team; admins everyone. (c) 2026 Faraz Moula. All rights reserved.
+using FuelTrack.Core.Calc;
 using FuelTrack.Core.Domain;
 using FuelTrack.Server.Auth;
 using FuelTrack.Server.Data;
@@ -20,7 +21,9 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
     public record Part(string Key, string Label, int Weight, int? Points, string Meaning);
     public record Indicator(string Label, string Value, string? Team, string Tone, string? Note);
     public record MyPerf(Guid Id, string Name, string Role, string From, string To, int? Score, string Rating, int? Rank, int? Of,
-        List<Part> Parts, List<Indicator> Indicators, List<string> Summary, List<string> Tips, List<object> Trend);
+        List<Part> Parts, List<Indicator> Indicators, List<string> Summary, List<string> Tips, List<object> Trend, List<Kpi>? Kpis = null);
+    /// <summary>v0.17.86 (agreed 31 Dec 2026): a KPI - what was reached against the target.</summary>
+    public record Kpi(string Key, string Label, string Actual, string Target, int? Points, string Tone, string? Note);
 
     private FleetInsightsController Insights() => ActivatorUtilities.CreateInstance<FleetInsightsController>(sp);
     private static string RatingOf(int? s) => s is null ? "No score yet" : s >= 85 ? "Excellent" : s >= 75 ? "Good" : s >= 60 ? "Fair – can improve" : "Needs improvement";
@@ -86,6 +89,14 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
 
     internal async Task<MyPerf> ForAsync(Employee e, string? from, string? to, CancellationToken ct)
     {
+        var r = await ForCoreAsync(e, from, to, ct);
+        // v0.17.86: every page has a KPI card - each part of the score against the "Good" mark (85)
+        return r.Kpis is not null ? r : r with { Kpis = r.Parts.Where(x => x.Points != null).Select(x => new Kpi(x.Key, x.Label, $"{x.Points} / 100", "85", x.Points, Tone(x.Points), x.Meaning)).ToList() };
+    }
+
+    private async Task<MyPerf> ForCoreAsync(Employee e, string? from, string? to, CancellationToken ct)
+    {
+        if (await IsManagerAsync(e, ct)) { var (mf, mt) = FleetInsightsController.Period(from, to); return await ManagerAsync(e, mf, mt, ct); }
         var (f, t) = FleetInsightsController.Period(from, to);
         var fs = f.ToString("yyyy-MM-dd"); var ts = t.ToString("yyyy-MM-dd");
         switch (e.FleetRole)
@@ -532,6 +543,143 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         var all = await SupervisorsAsync(f, t, ct);
         if (!await SeesSupervisorsAsync(me)) all = all.Where(x => x.Id == me.Id).ToList();
         return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), supervisors = all.OrderByDescending(x => x.Score ?? -1).Select(x => new { x.Id, x.Name, x.Score }) });
+    }
+
+    // ------------------------------------------------------------------ v0.17.86 manager score and department KPIs
+    // Agreed 31 Dec 2026: the manager (Faraz Moula: Support Services, In-Kind Donation, warehouse) is scored on his team's average
+    // score (50%) and the department KPIs (50%). Targets are the department's own last 3 months, for the same number of days.
+    public const string ManagersKey = "Perf.Managers";
+    private async Task<bool> IsManagerAsync(Employee e, CancellationToken ct)
+    {
+        var v = (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == ManagersKey, ct))?.Value;
+        if (!string.IsNullOrWhiteSpace(v)) return v.Split(',', ';').Any(x => Guid.TryParse(x.Trim(), out var g) && g == e.Id);
+        return (e.FullName ?? "").Contains("Faraz", StringComparison.OrdinalIgnoreCase);   // asked 31 Dec 2026: the only manager is Faraz Moula
+    }
+
+    private async Task<MyPerf> ManagerAsync(Employee e, DateOnly f, DateOnly t, CancellationToken ct)
+    {
+        var (kpis, team) = await DepartmentAsync(f, t, ct);
+        var parts = new List<Part> { new("team", "Team's average score", 50, team.Avg is double a ? (int)Math.Round(a) : null, $"Drivers, helpers, supervisors, warehouse and section staff ({team.Scored} people with a score)") };
+        var withPts = kpis.Where(k => k.Points != null).ToList();
+        foreach (var k in withPts) parts.Add(new($"kpi:{k.Key}", k.Label, Math.Max(1, (int)Math.Round(50.0 / withPts.Count)), k.Points, $"Target {k.Target}, reached {k.Actual}"));
+        var ws = parts.Where(x => x.Points != null).Sum(x => x.Weight);
+        int? score = ws > 0 ? (int)Math.Round(parts.Where(x => x.Points != null).Sum(x => x.Points!.Value * x.Weight) / (double)ws) : null;
+        var ind = team.Groups.Select(g => new Indicator(g.Name, g.Avg is double ga ? $"{ga:0} / 100" : "—", $"{g.Count} people", Tone(g.Avg is double gb ? (int)gb : null), "Average score")).ToList();
+        var sum = new List<string> { $"Team average {(team.Avg is double ta ? ta.ToString("0") : "—")} / 100 over {team.Scored} people; {withPts.Count(k => k.Points >= 85)} of {withPts.Count} department KPIs on target." };
+        var weak = withPts.OrderBy(k => k.Points).Take(2).Where(k => k.Points < 85).ToList();
+        if (weak.Count > 0) sum.Add("Below target: " + string.Join(", ", weak.Select(k => $"{k.Label} ({k.Actual} of {k.Target})")) + ".");
+        var tips = weak.Select(k => $"Work on '{k.Label}': {k.Note ?? "see the department KPIs"}").ToList();
+        if (tips.Count == 0) tips.Add("Keep it up: the team and the department KPIs are on target.");
+        var trend = new List<object>();
+        for (var k = 5; k >= 1; k--)
+        {
+            var m0 = new DateOnly(t.Year, t.Month, 1).AddMonths(-k); var m1 = m0.AddMonths(1).AddDays(-1);
+            trend.Add(new { month = m0.ToString("yyyy-MM"), score = (int?)null });
+        }
+        trend.Add(new { month = new DateOnly(t.Year, t.Month, 1).ToString("yyyy-MM"), score });
+        return new MyPerf(e.Id, e.FullName, "Manager", f.ToString("yyyy-MM-dd"), t.ToString("yyyy-MM-dd"), score, RatingOf(score), null, null, parts, ind, sum, tips, trend, kpis);
+    }
+
+    public record TeamGroup(string Name, int Count, double? Avg);
+    public record Team(double? Avg, int Scored, List<TeamGroup> Groups);
+
+    private async Task<(List<Kpi> Kpis, Team Team)> DepartmentAsync(DateOnly f, DateOnly t, CancellationToken ct)
+    {
+        var ins = Insights();
+        var drivers = await ins.AllAsync(f, t, ct); var helpers = await ins.HelpersAsync(f, t, ct); var sups = await SupervisorsAsync(f, t, ct);
+        // warehouse and section staff: their job-role scores
+        var rules = await new SettingsService(db).GetAsync();
+        var roleIds = await db.JobAssignments.AsNoTracking().Where(a => (a.From == null || a.From <= t) && (a.To == null || a.To >= f)).Select(a => a.EmployeeId).Distinct().ToListAsync(ct);
+        var staffScores = new List<int>();
+        foreach (var id in roleIds)
+        {
+            var rs = await new WorkService(db).ScoreAsync(id, f, t, rules, ct);
+            var sc = rs.Where(r => r.Score != null).ToList();
+            if (sc.Count > 0) staffScores.Add((int)Math.Round(sc.Sum(r => r.Score!.Value * r.SharePct) / (double)Math.Max(1, sc.Sum(r => r.SharePct))));
+        }
+        double? Avg(IEnumerable<int?> x) { var l = x.OfType<int>().ToList(); return l.Count > 0 ? l.Average() : null; }
+        var groups = new List<TeamGroup>
+        {
+            new("Drivers", drivers.Count(x => x.Score != null), Avg(drivers.Select(x => x.Score))),
+            new("Helpers", helpers.Count(x => x.Score != null), Avg(helpers.Select(x => x.Score))),
+            new("Supervisors", sups.Count(x => x.Score != null), Avg(sups.Select(x => x.Score))),
+            new("Warehouse and section staff", staffScores.Count, staffScores.Count > 0 ? staffScores.Average() : null),
+        };
+        var all = drivers.Select(x => x.Score).Concat(helpers.Select(x => x.Score)).Concat(sups.Select(x => x.Score)).Concat(staffScores.Select(x => (int?)x)).OfType<int>().ToList();
+        var team = new Team(all.Count > 0 ? all.Average() : null, all.Count, groups);
+
+        // KPIs: this period against the last 3 months (same number of days)
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+        var end = t < today ? t : today;
+        var days = Math.Max(1, end.DayNumber - f.DayNumber + 1);
+        var cur = await StatsAsync(f, end, ct);
+        var pf = f.AddDays(-90); var prev = await StatsAsync(pf, f.AddDays(-1), ct);
+        double Target(string k) => prev.TryGetValue(k, out var v) ? v / 90.0 * days : 0;
+        var tTot = drivers.Sum(x => x.Timed); double? onTime = tTot > 0 ? 100.0 * drivers.Sum(x => x.OnTime) / tTot : null;
+        var list = new List<Kpi>();
+        void Count(string key, string label, string unit, string? note, bool lowerBetter = false)
+        {
+            var a = cur.GetValueOrDefault(key); var tg = Target(key);
+            int? pts = tg <= 0 ? null : lowerBetter ? (a <= 0 ? null : (int)Math.Round(Math.Min(100, tg / a * 100))) : (int)Math.Round(Math.Min(100, a / tg * 100));
+            list.Add(new Kpi(key, label, $"{a:N0}{unit}", tg > 0 ? $"{tg:N0}{unit}" : "no history yet", pts, Tone(pts), note));
+        }
+        void Pct(string key, string label, double? a, double target, string? note)
+        {
+            int? pts = a is double v ? (int)Math.Round(Math.Min(100, v / target * 100)) : null;
+            list.Add(new Kpi(key, label, a is double v2 ? $"{v2:0}%" : "—", $"{target:0}%", pts, Tone(pts), note));
+        }
+        Count("donors", "Donors collected", "", "Plan more donors a day and call them the day before");
+        Pct("collectRate", "Donors collected out of those visited", cur.TryGetValue("outcome", out var oc) && oc > 0 ? 100 * cur.GetValueOrDefault("donors") / oc : null, 85, "Call donors the day before so fewer visits end with nothing");
+        Pct("onTime", "Donors reached on time", onTime, 85, "Give the vans their donors the day before and use Best order");
+        Count("items", "Items collected", "", "More donors and full vans");
+        Count("value", "Value of donations collected", " AED", "Accept good items; reject below 65%");
+        Pct("sameDay", "Van items received in stock the same day", cur.TryGetValue("received", out var rc) && rc > 0 ? 100 * cur.GetValueOrDefault("receivedSameDay") / rc : null, 90, "Receive the vans' items at the warehouse the day they come in");
+        Count("stockIn", "Pieces checked and added in Warehouse stock-in", "", "Warehouse staff check every piece in BMS");
+        Count("beneficiaries", "Beneficiaries served (section staff)", "", "Staff log the beneficiaries they served each day");
+        Count("fuelPerKm", "Fleet fuel cost per km", " AED", "Less idling and smooth driving", lowerBetter: true);
+        return (list, team);
+    }
+
+    private async Task<Dictionary<string, double>> StatsAsync(DateOnly f, DateOnly t, CancellationToken ct)
+    {
+        var fu = f.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = t.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
+        var jobs = await db.FleetJobs.AsNoTracking().Where(j => j.Date >= f && j.Date <= t && j.Status != FleetJobStatus.StockIn).Select(j => new { j.Id, j.Status, j.Date }).ToListAsync(ct);
+        var col = jobs.Where(j => j.Status == FleetJobStatus.Collected).Select(j => j.Id).ToList();
+        var items = new List<(int Count, decimal? Low, ItemCondition Cond)>();
+        foreach (var part in col.Chunk(1500)) { var pl = part.ToList(); items.AddRange((await db.FleetItems.AsNoTracking().Where(i => pl.Contains(i.JobId) && i.Condition != ItemCondition.Rejected && i.SplitFromId == null).Select(i => new { i.Count, i.UnitValueLowAed, i.Condition }).ToListAsync(ct)).Select(i => (i.Count, i.UnitValueLowAed, i.Condition))); }
+        var rec = await db.FleetItems.AsNoTracking().Where(i => i.ReceivedUtc >= fu && i.ReceivedUtc < tu && (i.AddedSource == null || i.AddedSource == "Collection")).Select(i => new { i.ReceivedUtc, i.JobId }).ToListAsync(ct);
+        var recJobs = rec.Select(r => r.JobId).Distinct().ToList();
+        var jd = new Dictionary<Guid, DateOnly>();
+        foreach (var part in recJobs.Chunk(1500)) { var pl = part.ToList(); foreach (var x in await db.FleetJobs.AsNoTracking().Where(j => pl.Contains(j.Id)).Select(j => new { j.Id, j.Date }).ToListAsync(ct)) jd[x.Id] = x.Date; }
+        var tallies = await db.WarehouseTallies.AsNoTracking().Where(x => x.Date >= f && x.Date <= t).ToListAsync(ct);
+        var ben = await db.WorkLogs.AsNoTracking().Where(l => l.Key == "beneficiaries" && l.Date >= f && l.Date <= t).Select(l => l.Value).ToListAsync(ct);
+        var fdays = await db.FleetDays.AsNoTracking().Where(d => d.StartUtc >= fu && d.StartUtc < tu).ToListAsync(ct);
+        var km = fdays.Sum(d => FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km);
+        var fuel = (double)fdays.Sum(d => d.FuelCostAed ?? 0);
+        var outv = new Dictionary<string, double>
+        {
+            ["donors"] = col.Count,
+            ["outcome"] = jobs.Count(j => j.Status is FleetJobStatus.Collected or FleetJobStatus.Rejected or FleetJobStatus.NotAvailable),
+            ["items"] = items.Sum(i => i.Count),
+            ["value"] = (double)items.Sum(i => FleetCalc.ReportValue(i.Cond, i.Count, i.Low)),
+            ["received"] = rec.Count,
+            ["receivedSameDay"] = rec.Count(r => jd.TryGetValue(r.JobId, out var d) && DateOnly.FromDateTime(r.ReceivedUtc!.Value.AddHours(4)) <= d),
+            ["stockIn"] = tallies.Sum(x => x.CheckedPieces + x.AddedPieces),
+            ["beneficiaries"] = (double)ben.Sum(),
+        };
+        if (km > 20 && fuel > 0) outv["fuelPerKm"] = Math.Round(fuel / km, 2);
+        return outv;
+    }
+
+    /// <summary>v0.17.86: the department KPI dashboard (managers and admins).</summary>
+    [HttpGet("performance/department")]
+    public async Task<IActionResult> Department([FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!(User.IsAdmin() || User.Role() == UserRole.Manager || User.Role() == UserRole.ProcurementManager || User.SeesEveryone() || await IsManagerAsync(me, ct))) return Forbid();
+        var (f, t) = FleetInsightsController.Period(from, to);
+        var (kpis, team) = await PerfCache.GetAsync("department", f, t, () => DepartmentAsync(f, t, CancellationToken.None));
+        return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), kpis, team });
     }
 
     // ------------------------------------------------------------------ monthly leaderboard (everyone sees it)
