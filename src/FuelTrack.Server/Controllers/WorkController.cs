@@ -208,7 +208,7 @@ public class WorkController(AppDbContext db, SettingsService settings, AuditServ
         if (!Office(me)) return Forbid();
         var today = WorkService.Today(); var m0 = new DateOnly(today.Year, today.Month, 1);
         var rows = await db.WorkLogs.AsNoTracking().Where(l => l.EmployeeId == id && l.Key == "rating" && l.Date >= m0).OrderBy(l => l.UpdatedUtc).ToListAsync(ct);
-        return Ok(new { ratings = rows.GroupBy(l => l.JobRoleId).Select(g => new { jobRoleId = g.Key, stars = (int)g.Last().Value }) });
+        return Ok(new { ratings = rows.GroupBy(l => l.JobRoleId).Select(g => new { jobRoleId = g.Key, stars = (int)g.Last().Value, note = g.Last().Note }) });
     }
 
     /// <summary>My reminders and notes (made with Tarahum AI).</summary>

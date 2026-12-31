@@ -105,43 +105,87 @@ async function workRolesCard(box) {
 }
 
 // ---------------------------------------------------------------- Section staff (Fleet > Drivers > Section staff): rating and today's help
-// v0.17.86 (asked 31 Dec 2026): a clearer bar - stars save at once (no note box), the month's rating is shown; on everyone's page
+// v0.17.86 (asked 31 Dec 2026): a clearer bar on everyone's page - each star shows what it does to the score, an optional
+// reason (up to 20 lines), and the rating is saved with "Save rating"
 function workStaffTools(id) {
   return `<div class="card wk-tools" id="wkT">
     <div class="wk-blk"><div class="wk-h">⭐ ${tr('Rate this month')}</div>
       <div class="wk-row"><select id="wkRole" class="wk-sel"></select>
         <span class="wk-stars" id="wkStars">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star" data-st="${n}" aria-label="${n}">★</button>`).join('')}</span>
-        <span class="wk-lbl" id="wkLbl"></span></div></div>
+        <span class="wk-lbl" id="wkLbl"></span></div>
+      <div class="wk-hint" id="wkHint"></div>
+      <textarea id="wkNote" rows="4" maxlength="2000" placeholder="${esc(tr('Why this rating? (optional, up to 20 lines)'))}"></textarea>
+      <div class="wk-row" style="margin-top:6px"><button class="primary sm" id="wkSave" disabled>${tr('Save rating')}</button><span class="small muted" id="wkSaved"></span></div></div>
     <div class="wk-blk"><div class="wk-h">🤝 ${tr("Today's help")}</div>
-      <div class="wk-row"><select id="wkHelp" class="wk-sel"><option value="">${tr('Choose the section…')}</option></select><button class="primary sm" id="wkHelpGo">${tr('Give')}</button></div></div>
+      <div class="wk-row"><select id="wkHelp" class="wk-sel"><option value="">${tr('Choose the section…')}</option></select><button class="primary sm" id="wkHelpGo">${tr('Give')}</button></div>
+      <div class="small muted" style="margin-top:6px">${tr('He helps that section today; its KPIs count for him on this day.')}</div></div>
   </div>`;
 }
 async function wireWorkStaffTools(d, id, reload) {
-  const [r, cur] = await Promise.all([api('/api/work/roles').catch(() => null), api(`/api/work/rating/${id}`).catch(() => ({ ratings: [] }))]);
+  const m0 = dubaiToday().slice(0, 8) + '01';
+  const [r, cur, perf] = await Promise.all([api('/api/work/roles').catch(() => null), api(`/api/work/rating/${id}`).catch(() => ({ ratings: [] })),
+    api(`/api/performance/person/${id}?from=${m0}&to=${dubaiToday()}`).catch(() => null)]);
   if (!r) { $('#wkT', d)?.remove(); return; }
   const WORD = ['', tr('Poor'), tr('Below expectations'), tr('Meets expectations'), tr('Very good'), tr('Excellent')];
   const mine = r.assignments.filter((a) => a.employeeId === id).map((a) => a.jobRoleId);
   const person = (r.people || []).find((x) => x.id === id);
-  const fleetOpt = person && person.fleetRole && person.fleetRole !== 'None' ? `<option value="">${tr('Fleet work')}</option>` : '';
-  const roleOpts = r.roles.filter((x) => mine.includes(x.id)).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  const fleetRole = person && person.fleetRole && person.fleetRole !== 'None' ? person.fleetRole : null;
+  const roles = r.roles.filter((x) => mine.includes(x.id));
   const sel = $('#wkRole', d);
-  sel.innerHTML = fleetOpt + roleOpts || `<option value="">${tr('Overall work')}</option>`;
+  sel.innerHTML = (fleetRole ? `<option value="">${tr('Fleet work')}</option>` : '') + roles.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('') || `<option value="">${tr('Overall work')}</option>`;
   sel.style.display = sel.options.length > 1 ? '' : 'none';
   $('#wkHelp', d).innerHTML += r.roles.filter((x) => x.isActive && !x.name.toLowerCase().includes('assist')).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
-  const stars = $$('[data-st]', d), lbl = $('#wkLbl', d);
-  const now = () => (cur.ratings || []).find((x) => (x.jobRoleId || '') === (sel.value || ''))?.stars || 0;
-  const paint = (n, hover = false) => { stars.forEach((b) => b.classList.toggle('on', +b.dataset.st <= n)); lbl.textContent = n ? `${n}/5 · ${WORD[n]}${hover ? '' : ' ✓'}` : tr('Not rated this month'); lbl.classList.toggle('muted', !n); };
-  paint(now());
-  sel.onchange = () => paint(now());
+  const stars = $$('[data-st]', d), lbl = $('#wkLbl', d), hint = $('#wkHint', d), note = $('#wkNote', d), save = $('#wkSave', d);
+  const saved = () => (cur.ratings || []).find((x) => (x.jobRoleId || '') === (sel.value || ''));
+  let chosen = 0;
+  // the rating part of his score for the chosen role, and what each star would make it
+  const ratingPart = () => {
+    const parts = perf?.parts || [];
+    if (!sel.value) return fleetRole === 'Helper' ? parts.find((x) => x.key === 'rating') : null;
+    const name = sel.selectedOptions[0]?.textContent || '';
+    const rp = parts.filter((x) => x.key === 'job:rating');
+    return rp.find((x) => x.label.startsWith(name)) || (rp.length === 1 ? rp[0] : null);
+  };
+  const pts = (n) => (!sel.value && fleetRole === 'Helper' ? [0, 25, 25, 65, 100, 100][n] : n * 20);
+  const estimate = (n) => {
+    const parts = (perf?.parts || []).filter((x) => x.weight > 0); const rp = ratingPart();
+    if (!rp) return null;
+    let S = 0, W = 0; parts.forEach((x) => { if (x.points != null) { S += x.points * x.weight; W += x.weight; } });
+    if (rp.points != null) S -= rp.points * rp.weight; else W += rp.weight;
+    S += pts(n) * rp.weight;
+    return W > 0 ? Math.round(S / W) : null;
+  };
+  const hintFor = (n) => {
+    if (!n) return tr('Choose the stars - each one shows what it does to his score.');
+    const rp = ratingPart(), est = estimate(n);
+    if (!rp) return `${'★'.repeat(n)} ${WORD[n]} · ${tr('kept on his record; it is not part of this score yet.')}`;
+    return `${'★'.repeat(n)} ${WORD[n]} · ${tr('rating part')} ${pts(n)}/100 (${rp.weight}% ${tr('of his score')}) → ${tr('his score about')} <b>${est ?? '—'}</b>${perf?.score != null ? ` (${tr('now')} ${perf.score})` : ''}`;
+  };
+  const paint = (n, hover = false) => {
+    stars.forEach((b) => b.classList.toggle('on', +b.dataset.st <= n));
+    const sv = saved();
+    lbl.textContent = n ? `${n}/5 · ${WORD[n]}` : sv ? '' : tr('Not rated this month'); lbl.classList.toggle('muted', !n);
+    hint.innerHTML = hintFor(n);
+    if (!hover) $('#wkSaved', d).textContent = sv ? `${tr('Saved this month')}: ${sv.stars}/5` : '';
+  };
+  const load = () => { const sv = saved(); chosen = sv?.stars || 0; note.value = sv?.note || ''; save.disabled = true; paint(chosen); };
+  load();
+  sel.onchange = load;
+  note.oninput = () => { save.disabled = !chosen; };
   stars.forEach((b) => {
     b.onmouseenter = () => paint(+b.dataset.st, true);
-    b.onmouseleave = () => paint(now());
-    b.onclick = async () => {
-      const n = +b.dataset.st;
-      await api('/api/work/rate', { method: 'POST', body: { employeeId: id, jobRoleId: sel.value || null, stars: n, note: null } });
-      cur.ratings = (cur.ratings || []).filter((x) => (x.jobRoleId || '') !== (sel.value || '')).concat([{ jobRoleId: sel.value || null, stars: n }]);
-      paint(n); toast(`${tr('Rating saved')}: ${n}/5`, 'ok');
-    };
+    b.onmouseleave = () => paint(chosen);
+    b.onclick = () => { chosen = +b.dataset.st; save.disabled = false; paint(chosen); note.focus(); };
+  });
+  save.onclick = (e) => runBusy(e.currentTarget, async () => {
+    if (!chosen) throw new Error(tr('Choose the stars first.'));
+    const lines = note.value.split('\n'); if (lines.length > 20) note.value = lines.slice(0, 20).join('\n');
+    await api('/api/work/rate', { method: 'POST', body: { employeeId: id, jobRoleId: sel.value || null, stars: chosen, note: note.value.trim() || null } });
+    cur.ratings = (cur.ratings || []).filter((x) => (x.jobRoleId || '') !== (sel.value || '')).concat([{ jobRoleId: sel.value || null, stars: chosen, note: note.value.trim() || null }]);
+    const est = estimate(chosen);
+    toast(`${tr('Rating saved')}: ${chosen}/5${est != null ? ` · ${tr('his score about')} ${est}` : ''}`, 'ok');
+    save.disabled = true; paint(chosen);
+    setTimeout(reload, 600);   // his page shows the new score
   });
   $('#wkHelpGo', d).onclick = (e) => runBusy(e.currentTarget, async () => {
     const roleId = $('#wkHelp', d).value; if (!roleId) throw new Error(tr('Choose the section.'));
