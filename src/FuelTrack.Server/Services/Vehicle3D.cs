@@ -77,12 +77,22 @@ public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http
 
     async Task<HttpResponseMessage> SendAsync(Func<string, HttpRequestMessage> make, CancellationToken ct)
     {
+        // v0.17.74: a key is made for ONE Tripo3D site (international .ai or China .com). If one site does not accept the key
+        // (401/403) the other is tried too, and the server only stays with a site that accepted the key - before, one missed
+        // answer from the international site left every later request on the China site, which refused the key.
         var c = http.CreateClient("ai");
+        HttpResponseMessage? refused = null;
         foreach (var b in baseUrl is null ? Bases : new[] { baseUrl }.Concat(Bases.Where(x => x != baseUrl)))
         {
-            try { var r = await c.SendAsync(make(b), ct); baseUrl = b; return r; }
+            try
+            {
+                var r = await c.SendAsync(make(b), ct);
+                if ((int)r.StatusCode is 401 or 403) { refused?.Dispose(); refused = r; if (baseUrl == b) baseUrl = null; continue; }
+                refused?.Dispose(); baseUrl = b; return r;
+            }
             catch (HttpRequestException) { }
         }
+        if (refused is not null) return refused;
         throw new HttpRequestException("Tripo3D can't be reached from the server (internet or firewall).");
     }
 
@@ -99,6 +109,17 @@ public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http
         var fleet = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => v.Id).ToListAsync(ct);
         var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).Select(v => v.Id).ToListAsync(ct);
         var started = 0;
+        var keyMark = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key + "|v0.17.74")))[..16];
+        var mark = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == "Veh3D.KeyMark", ct);
+        if (mark?.Value != keyMark)
+        {
+            // a new key (or this fix): vehicles that failed only because the key was refused are tried again by themselves
+            foreach (var vid in fleet.Concat(cars))
+                if (await Vehicle3D.GetAsync(db, vid, ct) is { State: "failed" } f && (f.Message ?? "").StartsWith("The Tripo3D key was not accepted"))
+                    await Vehicle3D.SetAsync(db, vid, new Model3DState("queued", null, f.InspectionId, "Being tried again with the Tripo3D key"), ct);
+            if (mark is null) db.AppSettings.Add(new AppSetting { Key = "Veh3D.KeyMark", Value = keyMark }); else mark.Value = keyMark;
+            await db.SaveChangesAsync(ct);
+        }
         // v0.17.25: models made from a catalogue photo are made again once, from the vehicle's own photos
         if (!await db.AppSettings.AnyAsync(x => x.Key == "Veh3D.OwnPhotos.v1", ct))
         {
