@@ -2254,7 +2254,7 @@ function helperAppraisal(r) {
   const PLACE = { 'villa / open area': tr('Villa / open area'), building: tr('Building'), corridor: tr('Long corridor'), 'basement / storage': tr('Basement / storage'), stairs: tr('Stairs'), 'cluttered room': tr('Cluttered room') };
   sections.push({ heading: tr('Donor visits'), empty: tr('No donors collected in this period.'),
     columns: [{ h: tr('Date') }, { h: tr('Donor') }, { h: tr('Place') }, { h: tr('Items'), fmt: 'int' }, { h: 'kg', fmt: 'int' }, { h: tr('Taken apart'), fmt: 'int' }, { h: tr('Expected') }, { h: tr('Took') }, { h: tr('Waited') }],
-    rows: (r.visits || []).map((v) => ({ cells: [v.date ? fmtDate(v.date) : '', v.donorName || '', v.siteKind ? PLACE[v.siteKind] || v.siteKind : '…', v.items, v.kg, v.takenApart,
+    rows: (r.visits || []).map((v) => ({ cells: [v.date ? fmtDate(v.date) : '', v.donorName || '', v.placeNote ? tr(v.placeNote) : v.siteKind ? PLACE[v.siteKind] || v.siteKind : '…', v.items, v.kg, v.takenApart,
       v.expectedMin != null ? `${n0(v.expectedMin)} min` : '…', v.actualMin != null ? `${n0(v.actualMin)} min` : '—', v.waitMin ? `${n0(v.waitMin)} min` : '—'] })) });
   sections.push({ heading: tr('Score, last 6 months'), bars: r.trend.map((t) => ({ label: new Date(t.month + '-15T00:00:00Z').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'long', year: 'numeric' }),
     value: t.score != null ? `${t.score}` : '—', avg: t.days ? pl(t.days, 'day', 'days') : tr('not working'), pct: t.score || 0, tone: t.score == null ? 'info' : t.score >= 85 ? 'good' : t.score >= 60 ? 'ok' : 'bad' })) });

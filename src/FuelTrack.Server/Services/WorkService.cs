@@ -56,6 +56,29 @@ public class WorkService(AppDbContext db)
         }
         db.AppSettings.Add(new AppSetting { Key = key, Value = DateTime.UtcNow.ToString("o") });
         await db.SaveChangesAsync(ct);
+        await SeedWarehouseAsync(ct);
+    }
+
+    /// <summary>v0.17.85 (agreed 31 Dec 2026): the warehouse stock-in role. Whoever is made warehouse staff in Tarahum BMS (or is given
+    /// this role here) is counted automatically: pieces checked and added in BMS Warehouse stock-in plus items received from the vans.</summary>
+    public const string WarehouseRole = "Warehouse stock-in";
+    public async Task<JobRole> SeedWarehouseAsync(CancellationToken ct = default)
+    {
+        var r = await db.JobRoles.FirstOrDefaultAsync(x => x.Name == WarehouseRole, ct);
+        if (r is not null) return r;
+        var rate = new Kpi("rating", "Supervisor rating", "تقييم المشرف", "rating", 5, 25, "The supervisor's 1-5 rating each month");
+        r = new JobRole { SortOrder = 6, Name = WarehouseRole, NameAr = "إدخال المخزون في المستودع",
+            Description = "Checks donated items in Tarahum BMS → Warehouse stock-in (already in stock or added), and receives the items the vans bring, the same day.",
+            KpisJson = Json(new List<Kpi>
+            {
+                new("stock_pieces", "Pieces checked and added to the stock", "القطع التي تم فحصها وإضافتها إلى المخزون", "auto", 60, 35, "BMS Warehouse stock-in (checked + added) and items received from the vans"),
+                new("stock_same_day", "Van items received the same day (%)", "استلام أغراض الشاحنات في نفس اليوم (%)", "auto", 100, 20, "Items from the vans received in stock on the day they were collected"),
+                new("stock_days", "Stock-in work done", "تم العمل على إدخال المخزون", "check", 1, 20, "A day with stock-in work"),
+                rate,
+            }) };
+        db.JobRoles.Add(r);
+        await db.SaveChangesAsync(ct);
+        return r;
     }
 
     static bool Active(JobAssignment a, DateOnly d) => (a.From is null || a.From <= d) && (a.To is null || a.To >= d);
@@ -71,6 +94,21 @@ public class WorkService(AppDbContext db)
         foreach (var g in (await db.FleetItems.AsNoTracking().Where(i => i.ReceivedById == emp && i.ReceivedUtc >= fu && i.ReceivedUtc < tu).Select(i => i.ReceivedUtc!.Value).ToListAsync(ct))
                  .GroupBy(u => DateOnly.FromDateTime(u.AddHours(4))))
             outp[(g.Key, "items_received")] = g.Count();
+        // v0.17.85: warehouse stock-in - BMS checks and adds (sent by BMS) and van items received here
+        var fd = f; var td = t;
+        foreach (var x in await db.WarehouseTallies.AsNoTracking().Where(x => x.EmployeeId == emp && x.Date >= fd && x.Date <= td).ToListAsync(ct))
+            outp[(x.Date, "stock_pieces")] = outp.GetValueOrDefault((x.Date, "stock_pieces")) + x.CheckedPieces + x.AddedPieces;
+        var rec = await db.FleetItems.AsNoTracking().Where(i => i.ReceivedById == emp && i.ReceivedUtc >= fu && i.ReceivedUtc < tu && (i.AddedSource == null || i.AddedSource == "Collection"))
+            .Select(i => new { i.ReceivedUtc, Count = i.ReceivedCount ?? i.Count, i.JobId }).ToListAsync(ct);
+        var jobIds = rec.Select(x => x.JobId).Distinct().ToList();
+        var jobDate = jobIds.Count == 0 ? new() : await db.FleetJobs.AsNoTracking().Where(j => jobIds.Contains(j.Id)).ToDictionaryAsync(j => j.Id, j => j.Date, ct);
+        foreach (var g in rec.GroupBy(x => DateOnly.FromDateTime(x.ReceivedUtc!.Value.AddHours(4))))
+        {
+            outp[(g.Key, "stock_pieces")] = outp.GetValueOrDefault((g.Key, "stock_pieces")) + g.Sum(x => x.Count);
+            var same = g.Count(x => jobDate.TryGetValue(x.JobId, out var jd) && jd >= g.Key);
+            outp[(g.Key, "stock_same_day")] = Math.Round(100m * same / g.Count());
+        }
+        foreach (var k in outp.Keys.Where(k => k.Item2 == "stock_pieces").ToList()) if (outp[k] > 0) outp[(k.Item1, "stock_days")] = 1;
         return outp;
     }
 
@@ -122,6 +160,11 @@ public class WorkService(AppDbContext db)
                         var done = days.Count(d => ValueOf(k.Key, d, logs, auto) is > 0);
                         pts = days.Count > 0 ? (int)Math.Round(done * 100.0 / days.Count) : null;
                         val = $"{done} of {days.Count} days";
+                        break;
+                    case "auto" when k.Key == "stock_same_day":   // v0.17.85: only days when van items were received
+                        var sv = days.Select(d => ValueOf(k.Key, d, logs, auto)).OfType<decimal>().ToList();
+                        pts = sv.Count > 0 ? (int)Math.Round(sv.Average(v => Math.Min(1m, v / 100m)) * 100) : null;
+                        val = sv.Count > 0 ? $"{sv.Average():0}% on {sv.Count} day(s)" : "no van items received";
                         break;
                     default:   // count / auto
                         var vals = days.Select(d => ValueOf(k.Key, d, logs, auto) ?? 0).ToList();

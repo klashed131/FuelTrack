@@ -1002,6 +1002,17 @@ public class FleetJob : Entity
     public string? SiteKind { get; set; }           // villa / open area | building | corridor | basement / storage | stairs | cluttered
     public double? SiteExtraMin { get; set; }       // extra minutes for the place (stairs, long corridors, clearing space)
     public string? SiteNote { get; set; }
+    /// <summary>v0.17.85 (agreed 31 Dec 2026): the place seen from the map and the team's phones - villa, townhouse, building
+    /// (floor, lift), warehouse; how far the team walked from the parked van; the minutes this adds to the visit.</summary>
+    public string? PlaceKind { get; set; }
+    public int? PlaceFloor { get; set; }
+    public int? PlaceLevels { get; set; }
+    public bool? PlaceLift { get; set; }
+    public double? PlaceWalkM { get; set; }
+    public double? PlaceExtraMin { get; set; }
+    public string? PlaceSource { get; set; }
+    public string? PlaceNote { get; set; }
+    public int PlaceTries { get; set; }
     public double? ExpectedLoadMin { get; set; }    // the whole visit: items + taking apart + the place
     public int EffortTries { get; set; }
     /// <summary>v0.17.32: who added the donor (a call taken and accepted counts for him).</summary>
@@ -1376,4 +1387,21 @@ public class PilotChange : Entity
     public string TypeName { get; set; } = "";    // the entity's full .NET type name
     public Guid EntityId { get; set; }
     public string? Json { get; set; }             // the values before the change (Modified / Deleted)
+}
+
+
+/// <summary>v0.17.85 (agreed 31 Dec 2026): what a warehouse staff member checked and added in Tarahum BMS → Warehouse stock-in
+/// on one day (sent by BMS), so whoever is made warehouse staff is counted in performance.</summary>
+public class WarehouseTally
+{
+    public long Id { get; set; }
+    public string StaffName { get; set; } = "";
+    public string? StaffUser { get; set; }
+    public Guid? EmployeeId { get; set; }
+    public DateOnly Date { get; set; }
+    public int CheckedLines { get; set; }
+    public int CheckedPieces { get; set; }
+    public int AddedLines { get; set; }
+    public int AddedPieces { get; set; }
+    public DateTime UpdatedUtc { get; set; }
 }

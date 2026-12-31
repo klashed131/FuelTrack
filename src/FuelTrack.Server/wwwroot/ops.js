@@ -140,11 +140,20 @@ async function whStock(body, status, q) {
   $('#whCat', body).onchange = (e) => (location.hash = `#/fleet?t=warehouse&v=${status === 'InStock' ? 'stock' : 'out'}${e.target.value ? '&cat=' + encodeURIComponent(e.target.value) : ''}${q.get('sec') ? '&sec=' + q.get('sec') : ''}`);
   $('#whSec', body).onchange = (e) => (location.hash = `#/fleet?t=warehouse&v=${status === 'InStock' ? 'stock' : 'out'}${e.target.value ? '&sec=' + e.target.value : ''}`);
   // v0.17.71: warehouse stock-in by staff (Tarahum BMS → Warehouse stock-in) - counts in their performance
-  if (status === 'InStock') api('/api/warehouse/stock/warehouse-staff').then((w) => {
-    if (!w.rows || !w.rows.length) return;
+  if (status === 'InStock') Promise.all([api('/api/warehouse/stock/warehouse-staff'), api('/api/warehouse/stock/warehouse-links').catch(() => ({ staff: [], employees: [] }))]).then(([w, l]) => {
+    if ((!w.rows || !w.rows.length) && !(l.staff || []).length) return;
     const c = document.createElement('div'); c.className = 'card';
-    c.innerHTML = `<h3 style="margin-top:0">${tr('Warehouse stock-in by staff')} <span class="small muted">${esc(w.from)} – ${esc(w.to)}</span></h3><div class="table-wrap"><table><thead><tr><th>${tr('Staff')}</th><th>${tr('Lines added')}</th><th>${tr('Pieces')}</th><th>${tr('Value')} (AED)</th><th>${tr('Days')}</th><th>${tr('Last')}</th></tr></thead><tbody>${w.rows.map((x) => `<tr><td><b>${esc(x.staff)}</b></td><td>${n0(x.lines)}</td><td>${n0(x.pieces)}</td><td>${n0(x.valueAed)}</td><td>${n0(x.days)}</td><td class="small">${fmtDT(x.last)}</td></tr>`).join('')}</tbody></table></div>`;
+    // v0.17.85: whoever is warehouse staff in Tarahum BMS is counted in performance (role "Warehouse stock-in")
+    const opts = (sel) => `<option value="">${tr('— choose the employee —')}</option>${(l.employees || []).map((e) => `<option value="${e.id}"${e.id === sel ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}`;
+    c.innerHTML = `<h3 style="margin-top:0">${tr('Warehouse stock-in by staff')} <span class="small muted">${esc(w.from)} – ${esc(w.to)}</span></h3>
+      <p class="small muted">${tr('Whoever is chosen as warehouse staff in Tarahum BMS is counted automatically in performance (pieces checked and added, van items received the same day, days worked, supervisor rating).')}</p>
+      <div class="table-wrap"><table><thead><tr><th>${tr('Staff')}</th><th>${tr('Employee')}</th><th>${tr('Checked (already in stock)')}</th><th>${tr('Added')}</th><th>${tr('Value')} (AED)</th><th>${tr('Days')}</th><th>${tr('Last')}</th></tr></thead><tbody>${(w.rows || []).map((x) => `<tr><td><b>${esc(x.staff)}</b></td><td>${x.employee ? esc(x.employee) : `<span class="muted">${tr('not linked')}</span>`}</td><td>${n0(x.checkedPieces)}</td><td>${n0(x.addedPieces)}</td><td>${n0(x.valueAed)}</td><td>${n0(x.days)}</td><td class="small">${x.last ? fmtDT(x.last) : ''}</td></tr>`).join('')}</tbody></table></div>
+      ${(l.staff || []).length ? `<h4>${tr('Warehouse staff in Tarahum BMS')}</h4><div class="table-wrap"><table><tbody>${l.staff.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td><select data-whlink="${esc(x.name)}">${opts(x.employeeId)}</select></td><td class="small ${x.employeeId ? 'ok' : 'muted'}">${x.employeeId ? tr('counted in performance') : tr('choose the employee to count him')}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
     body.append(c);
+    $$('[data-whlink]', c).forEach((sel) => sel.onchange = async () => {
+      await api('/api/warehouse/stock/warehouse-links', { method: 'POST', body: { name: sel.dataset.whlink, employeeId: sel.value || null } });
+      toast(tr('Saved'), 'ok');
+    });
   }).catch(() => {});
   $('#whCsv', body).onclick = (e) => runBusy(e.currentTarget, async () => download(`/api/warehouse/stock/export?status=${status === 'InStock' ? 'InStock' : 'All'}`, `Tarahum donated stock ${dubaiToday()}.csv`));
   // v0.17.66 (asked 30 Dec 2026): a give-out made here by mistake is reverted (BMS handovers are reverted from BMS)

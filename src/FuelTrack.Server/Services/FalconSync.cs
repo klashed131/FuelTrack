@@ -346,6 +346,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         var problems = new List<string>();
         async Task Try(string what, Func<Task> work) { try { await work(); } catch (LaterException) { } catch (Exception ex) when (!ct.IsCancellationRequested) { problems.Add($"{what}: {ex.Message}"); db.ChangeTracker.Clear(); } }
         await Try("Live", () => LiveAsync(db, audit, byImei, ct));
+        await Try("Vans", () => VansFromTrackerAsync(db, audit, scope.ServiceProvider.GetRequiredService<FleetCollectionService>(), ct));   // v0.17.85
         var rs = await scope.ServiceProvider.GetRequiredService<SettingsService>().GetAsync();
         await Try("Stops", () => StopsAsync(db, fleet, (rs.OfficeLat, rs.OfficeLng), ct));
         await Try("Eco driving", () => EcoAsync(db, ct));
@@ -449,6 +450,57 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         await Put(db, "Falcon.LiveOkUtc", DateTime.UtcNow.ToString("O"), ct);
         await Put(db, "Falcon.LiveCount", rows.Count.ToString(), ct);
         await Put(db, "Falcon.LiveError", "", ct);
+    }
+
+    // ------------------------------------------------------------------ v0.17.85 the tracker instead of the phone for fleet vans
+    /// <summary>Agreed 31 Dec 2026: a fleet van with a working Falcon tracker is followed by the tracker, not the driver's phone.
+    /// "Working" = the tracker sent a position in the last 15 minutes (otherwise the phone is used, so nothing is lost).
+    /// Private cars and vehicles without a Falcon tracker keep using the phone.</summary>
+    public static async Task<bool> LiveTrackedAsync(AppDbContext db, Guid fleetVehicleId, CancellationToken ct)
+    {
+        var imei = await db.FleetVehicles.AsNoTracking().Where(v => v.Id == fleetVehicleId).Select(v => v.TrackerImei).FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(imei)) return false;
+        var since = DateTime.UtcNow.AddMinutes(-15);
+        return await db.FalconLives.AsNoTracking().AnyAsync(x => x.Imei == imei && x.LastDataUtc >= since && x.Lat != null, ct);
+    }
+
+    /// <summary>A day of a van followed by its tracker (its km and stops came from Falcon).</summary>
+    public static async Task<bool> DayTrackedAsync(AppDbContext db, FleetDay d, CancellationToken ct) =>
+        d.TrackerKm is > 0 || await db.FalconStops.AsNoTracking().AnyAsync(x => x.DayId == d.Id, ct);
+
+    static readonly Guid LiveImport = new("f41c0a00-0000-4000-8000-000000000085");
+
+    /// <summary>Each working van with a tracker: its position, "Nearby" at the donor, arrival at the office to unload and the
+    /// over-120 km/h alert now come from the tracker; the route is kept for the day's playback.</summary>
+    async Task VansFromTrackerAsync(AppDbContext db, AuditService audit, FleetCollectionService fleet, CancellationToken ct)
+    {
+        var since = DateTime.UtcNow.AddMinutes(-15);
+        var lives = await db.FalconLives.AsNoTracking().Where(x => x.Lat != null && x.Lng != null && x.LastDataUtc >= since).ToListAsync(ct);
+        if (lives.Count == 0) return;
+        var vans = await db.FleetVehicles.AsNoTracking().Where(v => v.TrackerImei != null && v.TrackerImei != "").ToListAsync(ct);
+        var days = await db.FleetDays.Where(d => d.Status == FleetDayStatus.Active).ToListAsync(ct);
+        foreach (var d in days)
+        {
+            var v = vans.FirstOrDefault(x => x.Id == d.VehicleId); if (v is null) continue;
+            var t = lives.FirstOrDefault(x => x.Imei == Clean(v.TrackerImei)); if (t?.LastDataUtc is not DateTime at) continue;
+            var lat = t.Lat!.Value; var lng = t.Lng!.Value;
+            { d.LastLat = lat; d.LastLng = lng; d.LastSpeedKmh = t.SpeedKmh; d.LastSeenUtc = at; }
+            var plate = new string((v.PlateNo ?? "").Where(char.IsDigit).ToArray());
+            if (plate.Length > 0 && !await db.TrackerPoints.AnyAsync(p => p.Plate == plate && p.Utc == at, ct))
+                db.TrackerPoints.Add(new TrackerPoint { Plate = plate, Utc = at, Lat = lat, Lng = lng, SpeedKmh = t.SpeedKmh, ImportId = LiveImport });
+            await fleet.CheckNearbyAsync(d, lat, lng, ct);
+            await fleet.CheckUnloadArrivedAsync(d, new[] { (at, lat, lng) }, ct);
+            if (d.SpeedAlertUtc is null && t.SpeedKmh > 120)
+            {
+                d.SpeedAlertUtc = DateTime.UtcNow;
+                var who = await db.Employees.AsNoTracking().Where(e => e.Id == d.DriverId).Select(e => e.FullName).FirstOrDefaultAsync(ct);
+                var body = $"{who} ({v.PlateNo}) drove at {t.SpeedKmh:0} km/h at {at.AddHours(4):HH:mm} (Falcon tracker). https://www.google.com/maps?q={lat.ToString(CultureInfo.InvariantCulture)},{lng.ToString(CultureInfo.InvariantCulture)}";
+                foreach (var sid in await db.Employees.AsNoTracking().Where(e => e.IsActive && e.FleetRole == FleetRole.Supervisor).Select(e => e.Id).ToListAsync(ct))
+                    audit.Notify(sid, null, "Van over 120 km/h", body, $"fleet:day:{d.Id}");
+                audit.Notify(null, UserRole.Admin, "Van over 120 km/h", body, $"fleet:day:{d.Id}");
+            }
+        }
+        await db.SaveChangesAsync(ct);
     }
 
     // ------------------------------------------------------------------ v0.17.52 stops: real arrival at donors, unplanned stops

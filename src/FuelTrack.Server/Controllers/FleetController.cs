@@ -290,6 +290,10 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         foreach (var p in points.Where(p => !have.Contains(p.Utc)).DistinctBy(p => p.Utc))
             db.FleetPoints.Add(new FleetPoint { DayId = id, Utc = DateTime.SpecifyKind(p.Utc, DateTimeKind.Utc), Lat = p.Lat, Lng = p.Lng, SpeedKmh = p.SpeedKmh, AccuracyM = p.AccuracyM });
         var last = points.MaxBy(p => p.Utc)!;
+        // v0.17.85 (agreed 31 Dec 2026): a fleet van with a working Falcon tracker is followed by the tracker - the phone's points are
+        // only kept to see where the team walked while loading (building or villa); position, Nearby, unloading and speed come from Falcon
+        var tracked = await FalconSync.LiveTrackedAsync(db, day.VehicleId, ct);
+        if (tracked) { await db.SaveChangesAsync(ct); await SummariseAsync(day, ct); await db.SaveChangesAsync(ct); return NoContent(); }
         if (day.LastSeenUtc is null || last.Utc > day.LastSeenUtc)
         { day.LastLat = last.Lat; day.LastLng = last.Lng; day.LastSpeedKmh = last.SpeedKmh; day.LastSeenUtc = DateTime.SpecifyKind(last.Utc, DateTimeKind.Utc); }
         if (day.Status == FleetDayStatus.Active)
@@ -407,6 +411,15 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
                     Lat = pts[start].Lat, Lng = pts[start].Lng, Minutes = Math.Round(mins, 1) });
             start = i;
         }
+        // v0.17.85: a van followed by its Falcon tracker - its stops are the tracker's (the phone's points are not used)
+        var tracked = await FalconSync.DayTrackedAsync(db, day, ct);
+        if (tracked)
+        {
+            var fs = await db.FalconStops.AsNoTracking().Where(x => x.DayId == day.Id && x.Lat != null && x.Lng != null).OrderBy(x => x.ArrivalUtc).ToListAsync(ct);
+            stops = fs.Where(x => x.ParkMin >= StopMinutes || ((x.DepartUtc ?? DateTime.UtcNow) - x.ArrivalUtc).TotalMinutes >= StopMinutes)
+                .Select(x => new FleetStop { DayId = day.Id, FromUtc = x.ArrivalUtc, ToUtc = x.DepartUtc ?? (day.Status == FleetDayStatus.Active ? DateTime.UtcNow : day.EndUtc ?? x.ArrivalUtc.AddMinutes(x.ParkMin)),
+                    Lat = x.Lat!.Value, Lng = x.Lng!.Value, Minutes = Math.Round(x.ParkMin > 0 ? x.ParkMin : ((x.DepartUtc ?? DateTime.UtcNow) - x.ArrivalUtc).TotalMinutes, 1) }).ToList();
+        }
         var jobs = await db.FleetJobs.Where(j => j.DayId == day.Id).ToListAsync(ct);
         // v0.13.49: "Arrived" tapped too early (still at the last donor or on the way): when the stop is finished, the place the van
         // really stood during the visit is found; if it is far from where "Arrived" was tapped, the arrival time becomes the
@@ -445,7 +458,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             if (GeoMath.HaversineKm(s.Lat, s.Lng, rs.OfficeLat, rs.OfficeLng) * 1000 <= rs.OfficeRadiusM) continue;   // at the base
             if (places.Any(p => GeoMath.HaversineKm(s.Lat, s.Lng, p.Lat, p.Lng) * 1000 <= Math.Max(p.RadiusM, 150))) continue;
             if (jobs.Any(j => j.Lat is double la && j.Lng is double lo && GeoMath.HaversineKm(s.Lat, s.Lng, la, lo) * 1000 < ArrivedNearM)) continue;
-            var inside = pts.Where(p => p.Utc >= s.FromUtc && p.Utc <= s.ToUtc).ToList();
+            var inside = tracked ? new() : pts.Where(p => p.Utc >= s.FromUtc && p.Utc <= s.ToUtc).ToList();   // the tracker says it was parked
             if (inside.Count >= 2)
             {
                 var mLat = inside.Select(p => p.Lat).OrderBy(x => x).ElementAt(inside.Count / 2);
@@ -827,7 +840,9 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             .Select(p => new { p.Utc, p.Lat, p.Lng, p.SpeedKmh, AccuracyM = (double?)p.AccuracyM }).ToListAsync(ct);
         // v0.15: the phone recorded (almost) nothing - use the van's GPS tracker (Falcon import) for that time, when there is one
         var source = "phone";
-        if (pts.Count < 10)
+        // v0.17.85: a van followed by its Falcon tracker plays back the tracker's route
+        var trackedDay = await FalconSync.DayTrackedAsync(db, d, ct);
+        if (pts.Count < 10 || trackedDay)
         {
             var vanPlate = TrackerController.Digits(await db.FleetVehicles.AsNoTracking().Where(v => v.Id == d.VehicleId).Select(v => v.PlateNo).FirstOrDefaultAsync(ct));
             var end = d.EndUtc ?? DateTime.UtcNow;
@@ -835,7 +850,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             {
                 var tp = await db.TrackerPoints.AsNoTracking().Where(p => p.Plate == vanPlate && p.Utc >= d.StartUtc.AddMinutes(-5) && p.Utc <= end.AddMinutes(5)).OrderBy(p => p.Utc)
                     .Select(p => new { p.Utc, p.Lat, p.Lng, p.SpeedKmh, AccuracyM = (double?)null }).ToListAsync(ct);
-                if (tp.Count > pts.Count) { pts = tp; source = "tracker"; }
+                if (tp.Count > pts.Count || (trackedDay && tp.Count >= 10)) { pts = tp; source = "tracker"; }
             }
         }
         // v0.14.2: drop poor fixes (over 80 m accuracy) and points that jump faster than a van can drive
@@ -1326,7 +1341,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
         }
         // v0.17.52: the van's GPS tracker - where it is now (when newer than the phone) and its stops this day
         var trk = v?.TrackerImei is string ti ? await db.FalconLives.AsNoTracking().FirstOrDefaultAsync(x => x.Imei == ti, ct) : null;
-        var useTracker = running && trk?.LastDataUtc is DateTime lt && trk.Lat is not null && (d.LastSeenUtc is null || lt > d.LastSeenUtc.Value.AddMinutes(1));
+        var useTracker = running && trk?.LastDataUtc is DateTime lt && trk.Lat is not null && (lt > DateTime.UtcNow.AddMinutes(-15) || d.LastSeenUtc is null || lt > d.LastSeenUtc.Value.AddMinutes(1));   // v0.17.85: the tracker first
         var trackerStops = detail ? (await db.FalconStops.AsNoTracking().Where(x => x.DayId == d.Id).OrderBy(x => x.ArrivalUtc).ToListAsync(ct))
             .Select(x => new { x.ArrivalUtc, x.DepartUtc, x.Lat, x.Lng, x.Place, minutes = Math.Round(x.ParkMin), x.IdleMin, x.Kind, x.JobName }).ToList() : null;
         var unloads = await db.FleetUnloads.AsNoTracking().Where(u => u.DayId == d.Id && u.CancelledUtc == null).OrderBy(u => u.StartUtc).ToListAsync(ct);

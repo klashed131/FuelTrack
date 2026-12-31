@@ -113,6 +113,21 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         var rules = await new SettingsService(db).GetAsync();
         var rs = await new WorkService(db).ScoreAsync(e.Id, f, t, rules, ct);
         if (rs.Count == 0) return p;
+        // v0.17.85 (agreed 31 Dec 2026): warehouse staff who also go out on the vans - each part counts by the days spent on it
+        var wi = rs.FindIndex(r => r.Role == WorkService.WarehouseRole);
+        var whMain = false;
+        if (wi >= 0 && baseCounts)
+        {
+            var fu = f.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = t.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-4);
+            var van = (await db.FleetDays.AsNoTracking().Where(d => (d.DriverId == e.Id || d.Helper1Id == e.Id || d.Helper2Id == e.Id) && d.StartUtc >= fu && d.StartUtc < tu)
+                .Select(d => d.StartUtc).ToListAsync(ct)).Select(u => DateOnly.FromDateTime(u.AddHours(4))).Distinct().Count();
+            var stock = (await db.WarehouseTallies.AsNoTracking().Where(x => x.EmployeeId == e.Id && x.Date >= f && x.Date <= t && x.CheckedPieces + x.AddedPieces > 0).Select(x => x.Date).ToListAsync(ct))
+                .Concat((await db.FleetItems.AsNoTracking().Where(i => i.ReceivedById == e.Id && i.ReceivedUtc >= fu && i.ReceivedUtc < tu).Select(i => i.ReceivedUtc!.Value).ToListAsync(ct)).Select(u => DateOnly.FromDateTime(u.AddHours(4))))
+                .Distinct().Count();
+            var share = van + stock == 0 ? 100 : (int)Math.Round(100.0 * stock / (van + stock));
+            rs[wi] = rs[wi] with { SharePct = Math.Clamp(share, 1, 100) };
+            whMain = share >= 50;
+        }
         var b = Blend(p.Score, p.Parts, p.Indicators, p.Summary, rs, baseCounts);
         var trend = new List<object>();
         for (var k = 5; k >= 0; k--)
@@ -121,7 +136,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             var r2 = await new WorkService(db).ScoreAsync(e.Id, m0, m1, rules, ct);
             trend.Add(new { month = m0.ToString("yyyy-MM"), score = r2.Count == 0 ? null : Blend(null, new(), new(), new(), r2, false).Score });
         }
-        return p with { Role = baseCounts ? p.Role : string.Join(" · ", rs.Select(r => r.Role)), Score = b.Score, Rating = RatingOf(b.Score), Rank = baseCounts ? p.Rank : null, Of = baseCounts ? p.Of : null,
+        return p with { Role = whMain ? $"{WorkService.WarehouseRole} · {p.Role}" : baseCounts ? p.Role : string.Join(" · ", rs.Select(r => r.Role)), Score = b.Score, Rating = RatingOf(b.Score), Rank = baseCounts ? p.Rank : null, Of = baseCounts ? p.Of : null,
             Parts = b.Parts, Indicators = b.Ind, Summary = b.Sum, Tips = Tips(b.Parts), Trend = baseCounts ? p.Trend : trend };
     }
 
@@ -146,6 +161,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
                 "fines" => "A fine costs points for the whole period: follow speed limits and parking rules.",
                 "loading" => "Agree the loading order with your partner before starting; take big items apart early so the van is filled in one go.",
                 "effort" => "Offer to take on the big items and help the other team when your van is done.",
+                "workload" => "Take the visits you are given and help with the loading; buildings, stairs and big items count as more work.",
                 "attendance" => "Every day on the van counts: tell the supervisor early when you can't come.",
                 "rating" => "Ask your driver and supervisor what you could do better; their ratings are a quarter of the score.",
                 "team" => "Help the drivers plan: donors with a map pin and a phone call the day before are reached and collected more often.",
@@ -189,9 +205,10 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         if (p is null) return Empty(e, "Driver", f, t, trend);
         var parts = new List<Part>
         {
-            new("onTime", "Reaching donors on time", 25, p.Parts.GetValueOrDefault("onTime"), $"Donors reached by {FleetClock.LateAt:HH\\:mm}"),
-            new("collected", "Collecting from donors", 25, p.Parts.GetValueOrDefault("collected"), "Donors collected out of those with a result"),
-            new("driving", "Safe driving", 25, p.Parts.GetValueOrDefault("driving"), "Speeding, harsh braking, sudden starts, engine left running"),
+            new("onTime", "Reaching donors on time", 20, p.Parts.GetValueOrDefault("onTime"), "Reached by the time the donor could really be reached (office's order, drive, work and waiting at the donors before)"),
+            new("collected", "Collecting from donors", 20, p.Parts.GetValueOrDefault("collected"), "Donors collected out of those with a result"),
+            new("driving", "Safe driving", 20, p.Parts.GetValueOrDefault("driving"), "Falcon tracker for vans with one (speeding, harsh driving, idling); the phone only without a tracker"),
+            new("workload", "Work done at the donors", 15, p.Parts.GetValueOrDefault("workload"), "Items, taking apart, floors, lifts, stairs and walking - against the fleet's average day"),
             new("fuel", "Fuel use", 10, p.Parts.GetValueOrDefault("fuel"), "Km per litre against the fleet"),
             new("fines", "No road fines", 5, p.Parts.GetValueOrDefault("fines"), "Fines and black points"),
             new("care", "Vehicle care", 10, p.Parts.GetValueOrDefault("care"), "No damage found to be his fault at inspections"),
@@ -199,10 +216,11 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         string Every(double per100) => per100 > 0 ? $"1 every {100 / per100:0} km" : "None";
         var ind = new List<Indicator>
         {
-            new("On time", p.Timed > 0 ? $"{p.OnTime} of {p.Timed}" : "—", p.OnTimePct is null ? null : $"{p.OnTimePct}%", Tone(p.Parts.GetValueOrDefault("onTime")), "Reached by 11:30"),
+            new("On time", p.Timed > 0 ? $"{p.OnTime} of {p.Timed}" : "—", p.OnTimePct is null ? null : $"{p.OnTimePct}%", Tone(p.Parts.GetValueOrDefault("onTime")), p.NotCounted > 0 ? $"{p.NotCounted} donor(s) not ready, moved or cancelled - not counted" : "Against the time each donor could be reached"),
+            new("Work done per day", p.EffortPerDay > 0 ? $"{p.EffortPerDay:0} min" : "being estimated", w.Count > 0 && all.Any(x => x.EffortPerDay > 0) ? $"team: {all.Where(x => x.EffortPerDay > 0).Average(x => x.EffortPerDay):0} min" : null, Tone(p.Parts.GetValueOrDefault("workload")), p.HardVisits > 0 ? $"{p.HardVisits} visit(s) in buildings, upstairs or hard places" : null),
             new("Collected", $"{p.Collected} of {p.Assigned}", null, Tone(p.Parts.GetValueOrDefault("collected")), p.NotCollected > 0 ? $"{p.NotCollected} not collected, {p.Open} not finished" : null),
             new("Km driven", $"{p.Km:0} km", null, "info", p.TopKmh is double tk ? $"top speed {tk:0} km/h" : null),
-            new("Speeding", p.OverLimitMin == 0 ? "Never" : p.OverLimitMin < 1 ? "Under 1 min" : $"{p.OverLimitMin:0} min", null, p.OverLimitMin * 100 / Math.Max(1, p.Km) > Math.Max(0.5, Avg(x => x.OverLimitMin * 100 / Math.Max(1, x.Km)) * 1.5) ? "bad" : "good", "Above the road speed limit"),
+            new("Speeding", p.OverLimitMin == 0 ? "Never" : p.OverLimitMin < 1 ? "Under 1 min" : $"{p.OverLimitMin:0} min", null, p.OverLimitMin * 100 / Math.Max(1, p.Km) > Math.Max(0.5, Avg(x => x.OverLimitMin * 100 / Math.Max(1, x.Km)) * 1.5) ? "bad" : "good", "Above the road speed limit (phone - only days without a Falcon tracker)"),
             new("Harsh braking", Every(p.BrakesPer100), $"team: {Every(Avg(x => x.BrakesPer100))}", p.BrakesPer100 > Math.Max(0.5, Avg(x => x.BrakesPer100) * 1.5) ? "bad" : "good", null),
             new("Sudden starts", Every(p.AccelsPer100), $"team: {Every(Avg(x => x.AccelsPer100))}", p.AccelsPer100 > Math.Max(0.5, Avg(x => x.AccelsPer100) * 1.5) ? "bad" : "good", null),
             new("Engine running while parked", $"{p.IdlePct:0}%", $"team: {Avg(x => x.IdlePct):0}%", p.IdlePct > Math.Max(15, Avg(x => x.IdlePct) * 1.3) ? "bad" : "good", null),
@@ -212,6 +230,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             new("Fuel use", p.KmPerL is double kl ? $"{kl} km/L" : "—", null, Tone(p.Parts.GetValueOrDefault("fuel")), null),
             new("Road fines", p.Fines == 0 ? "None" : $"{p.Fines} (AED {p.FinesAed:N0})", null, p.Fines == 0 ? "good" : "bad", null),
         };
+        if (p.FewVisits) ind.Insert(0, new("Too few visits to judge", $"{Math.Max(p.Timed, p.WithOutcome)} donors", $"under {FleetInsightsController.FewVisits}", "info", "The score is pulled towards the fleet average until there are more visits"));
         var rank = Rank(all.Select(x => (x.Id, x.Score)), e.Id);
         return new MyPerf(e.Id, e.FullName, "Driver", f.ToString("yyyy-MM-dd"), t.ToString("yyyy-MM-dd"), p.Score, RatingOf(p.Score), rank.pos, rank.of,
             parts, ind, FleetInsightsController.Summary(p, all, trend.Select(x => (int?)((dynamic)x).score).ToList()), Tips(parts), trend);
@@ -246,10 +265,11 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             new("Weight loaded", $"{p.Kg:N0} kg", null, "info", $"{p.Items} items"),
             new("Heavy or two-person items", $"{p.HeavyPieces}", null, "info", null),
             new("Items taken apart", $"{p.TakenApart}", null, "info", null),
-            new("Visits in hard places", $"{p.HardPlaces}", null, "info", "Basement, stairs, corridors, cluttered storage"),
+            new("Visits in hard places", $"{p.HardPlaces}", null, "info", "Buildings (floor, lift or stairs), townhouses upstairs, long walks from the van, basements, cluttered storage"),
             new("Driver's rating", p.DriverRating is double d ? (d >= 85 ? "Good" : d >= 55 ? "OK" : "Poor") : "no rating yet", null, Tone(p.DriverRating is double d2 ? (int)d2 : null), null),
             new("Supervisor's rating", p.SupervisorRating is double s ? (s >= 85 ? "Good" : s >= 55 ? "OK" : "Poor") : "no rating yet", null, Tone(p.SupervisorRating is double s2 ? (int)s2 : null), null),
         };
+        if (p.VisitsMeasured < 5 && p.Days > 0) ind.Insert(0, new("Too few visits to judge", $"{p.VisitsMeasured} measured", "under 5", "info", "Loading speed is pulled towards the team average until there are more visits"));
         var summary = new List<string> { $"Worked {p.Days} of {p.WorkingDays} fleet working days; the team collected from {p.Collected} donors ({p.Items} items, about {p.Kg:N0} kg)." };
         if (p.SpeedPct is double sp) summary.Add(sp >= 95 ? "Loading is on time for the work or faster." : $"Loading took {p.ActualMin:0} min for work expected to take {p.ExpectedMin:0} min.");
         var rank = Rank(all.Select(x => (x.Id, x.Score)), e.Id);

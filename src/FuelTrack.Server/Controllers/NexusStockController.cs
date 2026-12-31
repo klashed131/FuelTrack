@@ -609,6 +609,86 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
             value = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed), section = i.Section, @ref = i.ReceiveNote }) });
     }
 
+    // ------------------------------------------------------------------ v0.17.85 warehouse staff counted in performance
+    public record WhStaff(string Name, string? User);
+    public record WhTally(string Name, string? User, DateOnly Date, int CheckedLines, int CheckedPieces, int AddedLines, int AddedPieces);
+    public record WhSyncIn(List<WhStaff>? Staff, List<WhTally>? Tallies);
+
+    static string Norm(string? s) => System.Text.RegularExpressions.Regex.Replace((s ?? "").ToLowerInvariant(), "[^a-z0-9\u0600-\u06ff]+", " ").Trim();
+
+    /// <summary>The Logistics employee a BMS staff member is: linked by the office, else the same name (all name words found).</summary>
+    public static async Task<Guid?> EmployeeOfAsync(AppDbContext db, string name, string? user, List<Employee>? emps, CancellationToken ct)
+    {
+        var links = await LinksAsync(db, ct);
+        if (links.TryGetValue(Norm(name), out var id)) return id;
+        emps ??= await db.Employees.AsNoTracking().Where(e => e.IsActive).ToListAsync(ct);
+        var n = Norm(name);
+        var exact = emps.Where(e => Norm(e.FullName) == n).ToList();
+        if (exact.Count == 1) return exact[0].Id;
+        var words = n.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w.Length > 1).ToList();
+        if (words.Count == 0) return null;
+        var hit = emps.Where(e => { var ew = Norm(e.FullName).Split(' ').ToHashSet(); return words.All(ew.Contains); }).ToList();
+        if (hit.Count == 1) return hit[0].Id;
+        if (!string.IsNullOrWhiteSpace(user))
+        {
+            var u = Norm(user);
+            var byUser = emps.Where(e => Norm(e.Email?.Split('@')[0]) == u || Norm(e.EmployeeNo) == u).ToList();
+            if (byUser.Count == 1) return byUser[0].Id;
+        }
+        return null;
+    }
+
+    public const string LinksKey = "Warehouse.Links", StaffKey = "Warehouse.BmsStaff";
+    public static async Task<Dictionary<string, Guid>> LinksAsync(AppDbContext db, CancellationToken ct)
+    {
+        var v = (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == LinksKey, ct))?.Value;
+        try { return string.IsNullOrEmpty(v) ? new() : System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Guid>>(v) ?? new(); } catch { return new(); }
+    }
+
+    /// <summary>BMS sends its warehouse staff and what each checked and added per day. Each staff member gets the
+    /// "Warehouse stock-in" job role automatically (and loses it when taken off in BMS), so whoever is chosen is counted.</summary>
+    [HttpPost("warehouse-sync")]
+    public async Task<IActionResult> WarehouseSync([FromBody] WhSyncIn r, CancellationToken ct)
+    {
+        if (!await KeyOk(ct)) return NoKey();
+        var emps = await db.Employees.AsNoTracking().Where(e => e.IsActive).ToListAsync(ct);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+        var unlinked = new List<string>();
+        foreach (var t in (r.Tallies ?? new()).Where(x => !string.IsNullOrWhiteSpace(x.Name)).Take(2000))
+        {
+            var name = t.Name.Trim(); if (name.Length > 100) name = name[..100];
+            var row = await db.WarehouseTallies.FirstOrDefaultAsync(x => x.StaffName == name && x.Date == t.Date, ct);
+            if (row is null) db.WarehouseTallies.Add(row = new WarehouseTally { StaffName = name, Date = t.Date });
+            row.StaffUser = t.User; row.CheckedLines = Math.Max(0, t.CheckedLines); row.CheckedPieces = Math.Max(0, t.CheckedPieces);
+            row.AddedLines = Math.Max(0, t.AddedLines); row.AddedPieces = Math.Max(0, t.AddedPieces); row.UpdatedUtc = DateTime.UtcNow;
+            row.EmployeeId = await EmployeeOfAsync(db, name, t.User, emps, ct);
+        }
+        if (r.Staff is not null)
+        {
+            var role = await new WorkService(db).SeedWarehouseAsync(ct);
+            var json = System.Text.Json.JsonSerializer.Serialize(r.Staff.Select(x => new { name = x.Name, user = x.User }));
+            var srow = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == StaffKey, ct);
+            if (srow is null) db.AppSettings.Add(new AppSetting { Key = StaffKey, Value = json }); else srow.Value = json;
+            var want = new HashSet<Guid>();
+            foreach (var st in r.Staff) { if (await EmployeeOfAsync(db, st.Name, st.User, emps, ct) is Guid id) want.Add(id); else unlinked.Add(st.Name); }
+            var auto = await db.JobAssignments.Where(a => a.JobRoleId == role.Id && a.Note == AutoNote && (a.To == null || a.To >= today)).ToListAsync(ct);
+            foreach (var a in auto.Where(a => !want.Contains(a.EmployeeId)))
+            { if (a.From == today) db.JobAssignments.Remove(a); else a.To = today.AddDays(-1); }
+            var any = await db.JobAssignments.Where(a => a.JobRoleId == role.Id && (a.To == null || a.To >= today)).Select(a => a.EmployeeId).ToListAsync(ct);
+            await db.SaveChangesAsync(ct);   // the tallies above are linked first
+            foreach (var id in want.Where(id => !any.Contains(id)))
+            {
+                // counted from his first stock-in work (December onwards), or from today for someone new
+                var first = (await db.WarehouseTallies.Where(x => x.EmployeeId == id && x.CheckedPieces + x.AddedPieces > 0).Select(x => x.Date).ToListAsync(ct)).Select(x => (DateOnly?)x).DefaultIfEmpty().Min();
+                db.JobAssignments.Add(new JobAssignment { EmployeeId = id, JobRoleId = role.Id, SharePct = 100, From = first is DateOnly fd && fd < today ? fd : today, Note = AutoNote });
+            }
+        }
+        await db.SaveChangesAsync(ct);
+        PerfCache.Clear();
+        return Ok(new { ok = true, unlinked });
+    }
+    public const string AutoNote = "Warehouse staff in Tarahum BMS";
+
     public record UndoIn(List<Guid> Ids);
     /// <summary>v0.17.72: the handover photo was deleted in BMS - pieces it added to the stock today (and not given out) are taken off again.</summary>
     [HttpPost("warehouse-undo")]
@@ -635,11 +715,24 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         var f = (from ?? DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4)).AddDays(-30)).ToDateTime(TimeOnly.MinValue).AddHours(-4);
         var t = (to ?? DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4))).ToDateTime(TimeOnly.MaxValue).AddHours(-4);
         var items = await db.FleetItems.AsNoTracking().Where(i => i.AddedSource == "Warehouse" && i.ReceivedUtc >= f && i.ReceivedUtc <= t && i.SplitFromId == null).ToListAsync(ct);
-        var rows = items.GroupBy(i => i.AddedBy ?? "—").Select(g => new
+        // v0.17.85: with what BMS reports each staff member checked (already in stock) and the Logistics employee they are
+        var fd = DateOnly.FromDateTime(f.AddHours(4)); var tdd = DateOnly.FromDateTime(t.AddHours(4));
+        var tallies = await db.WarehouseTallies.AsNoTracking().Where(x => x.Date >= fd && x.Date <= tdd).ToListAsync(ct);
+        var names = await db.Employees.AsNoTracking().Select(e => new { e.Id, e.FullName }).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+        var staff = items.Select(i => i.AddedBy ?? "—").Concat(tallies.Select(x => x.StaffName)).Distinct().ToList();
+        var rows = staff.Select(n =>
         {
-            staff = g.Key, lines = g.Count(), pieces = g.Sum(i => i.Count), valueAed = g.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
-            days = g.Select(i => i.ReceivedUtc!.Value.AddHours(4).Date).Distinct().Count(), last = g.Max(i => i.ReceivedUtc),
-        }).OrderByDescending(x => x.pieces).ToList();
+            var g = items.Where(i => (i.AddedBy ?? "—") == n).ToList(); var tl = tallies.Where(x => x.StaffName == n).ToList();
+            var emp = tl.Select(x => x.EmployeeId).FirstOrDefault(x => x != null);
+            return new
+            {
+                staff = n, employee = emp is Guid eid ? names.GetValueOrDefault(eid) : null, lines = g.Count, pieces = g.Sum(i => i.Count),
+                checkedPieces = tl.Sum(x => x.CheckedPieces), addedPieces = Math.Max(tl.Sum(x => x.AddedPieces), g.Sum(i => i.Count)),
+                valueAed = g.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
+                days = g.Select(i => DateOnly.FromDateTime(i.ReceivedUtc!.Value.AddHours(4))).Concat(tl.Where(x => x.CheckedPieces + x.AddedPieces > 0).Select(x => x.Date)).Distinct().Count(),
+                last = g.Count > 0 ? g.Max(i => i.ReceivedUtc) : tl.Max(x => (DateTime?)x.UpdatedUtc),
+            };
+        }).OrderByDescending(x => x.checkedPieces + x.addedPieces).ToList();
         return new { from = f.AddHours(4).ToString("yyyy-MM-dd"), to = t.AddHours(4).ToString("yyyy-MM-dd"), rows };
     }
 

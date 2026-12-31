@@ -46,6 +46,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<FalconDay> FalconDays => Set<FalconDay>();   // v0.17.49
     public DbSet<FalconLive> FalconLives => Set<FalconLive>();   // v0.17.52
     public DbSet<FalconStop> FalconStops => Set<FalconStop>();
+    public DbSet<WarehouseTally> WarehouseTallies => Set<WarehouseTally>();
     public DbSet<FalconViolation> FalconViolations => Set<FalconViolation>();
     public DbSet<FleetUnload> FleetUnloads => Set<FleetUnload>();
     public DbSet<JobRole> JobRoles => Set<JobRole>();             // v0.17.32
@@ -208,6 +209,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Status).HasMaxLength(20); e.Property(x => x.FineNo).HasMaxLength(60); e.Property(x => x.PlateText).HasMaxLength(40); e.Property(x => x.Source).HasMaxLength(60); });
         b.Entity<FleetHelperRating>(e => { e.HasIndex(x => new { x.HelperId, x.DayId }); e.HasIndex(x => new { x.HelperId, x.Month }); e.Property(x => x.Month).HasMaxLength(7); e.Property(x => x.Source).HasMaxLength(20); });
         b.Entity<FalconLive>(e => { e.HasKey(x => x.Imei); e.Property(x => x.Imei).HasMaxLength(30); });
+        b.Entity<WarehouseTally>(e => { e.HasIndex(x => new { x.StaffName, x.Date }).IsUnique(); e.HasIndex(x => x.EmployeeId); e.Property(x => x.StaffName).HasMaxLength(100); e.Property(x => x.StaffUser).HasMaxLength(100); });
         b.Entity<FalconStop>(e => { e.HasIndex(x => new { x.Imei, x.ArrivalUtc }).IsUnique(); e.HasIndex(x => x.DayId); e.Property(x => x.Imei).HasMaxLength(30); e.Property(x => x.Kind).HasMaxLength(20); });
         b.Entity<FalconViolation>(e => { e.HasIndex(x => new { x.Plate, x.Utc, x.Kind }).IsUnique(); e.HasIndex(x => new { x.DriverId, x.Utc }); e.Property(x => x.Plate).HasMaxLength(30); e.Property(x => x.Kind).HasMaxLength(40); });
         b.Entity<FalconDay>(e => { e.HasIndex(x => new { x.Imei, x.Date }).IsUnique(); e.HasIndex(x => new { x.VehicleId, x.Date }); e.Property(x => x.Imei).HasMaxLength(30); });

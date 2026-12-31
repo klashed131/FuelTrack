@@ -218,13 +218,22 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
     // ================================================================== drivers' performance (Drivers tab)
     public const double VanSpeedLimitKmh = 100;
     private record DayFacts(Guid DayId, DateOnly Date, double Km, double? Litres, decimal? FuelAed, double DrivingMin, double IdleMin,
-        double OverSpeedMin, int HarshBrakes, int HarshAccels, double NightMin, DaySpeed? Speed = null);
+        double OverSpeedMin, int HarshBrakes, int HarshAccels, double NightMin, DaySpeed? Speed = null, bool Tracked = false);
     /// <summary>Finished days do not change: their driving facts are worked out once per server run.</summary>
     private static readonly ConcurrentDictionary<Guid, DayFacts> DayCache = new();
 
     private async Task<DayFacts> FactsAsync(FleetDay d, CancellationToken ct)
     {
         if (d.Status != FleetDayStatus.Active && DayCache.TryGetValue(d.Id, out var c)) return c;
+        // v0.17.85 (agreed 31 Dec 2026): a van followed by its Falcon tracker - the driving is judged by the tracker only, not the phone
+        if (d.TrackerKm is > 0)
+        {
+            var tf = new DayFacts(d.Id, DateOnly.FromDateTime(d.StartUtc.AddHours(4)),
+                FleetCalc.DayKm(d.StartOdometerKm, d.EndOdometerKm, d.AiStartKm, d.AiEndKm, d.GpsKm, d.StartUtc, d.EndUtc, d.TrackerKm).Km, d.Litres, d.FuelCostAed,
+                d.TrackerRunMin ?? d.DrivingMinutes, d.TrackerIdleMin ?? 0, 0, 0, 0, 0, null, true);
+            if (d.Status != FleetDayStatus.Active) DayCache[d.Id] = tf;
+            return tf;
+        }
         var pts = await db.FleetPoints.AsNoTracking().Where(p => p.DayId == d.Id).OrderBy(p => p.Utc)
             .Select(p => new { p.Utc, p.SpeedKmh, p.AccuracyM, p.Lat, p.Lng }).ToListAsync(ct);
         var seq = pts.Select(p => (p.Utc, p.SpeedKmh, p.AccuracyM)).ToList();
@@ -267,7 +276,8 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         // v0.15.7: speed and a clear donor count
         double? TopKmh = null, DateTime? TopUtc = null, double? TopLat = null, double? TopLng = null, double[]? Bands = null,
         double OverLimitMin = 0, bool RoadLimits = false, bool LimitsPending = false, int Assigned = 0, int NotCollected = 0, int Open = 0, int Timed = 0,
-        double? TrackerKm = null, int TrackerSpeeding = 0, double? TrackerTopKmh = null, double? TrackerIdlePct = null, int Violations = 0, int ViolationPoints = 0);
+        double? TrackerKm = null, int TrackerSpeeding = 0, double? TrackerTopKmh = null, double? TrackerIdlePct = null, int Violations = 0, int ViolationPoints = 0,
+        double EffortPerDay = 0, int HardVisits = 0, bool FewVisits = false, int NotCounted = 0);
 
     private async Task<Dictionary<Guid, (List<FleetDay> days, List<DayFacts> facts, List<FleetJob> jobs, List<FleetItem> items, List<FleetFine> fines)>> LoadAsync(
         List<Guid> drivers, DateOnly from, DateOnly to, CancellationToken ct)
@@ -298,35 +308,47 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         var outcome = jobs.Where(j => j.Status is FleetJobStatus.Collected or FleetJobStatus.Rejected or FleetJobStatus.NotAvailable or FleetJobStatus.Rescheduled).ToList();
         var collected = jobs.Count(j => j.Status == FleetJobStatus.Collected);
         // v0.17.52: the van's GPS tracker arrival at the donor when there is one (the real time), otherwise the driver's tap
-        bool OnTime(FleetJob j) => (j.TrackerArrivedUtc ?? j.ArrivedUtc) is DateTime a && TimeOnly.FromDateTime(a.AddHours(4)) <= LateAt && DateOnly.FromDateTime(a.AddHours(4)) <= j.Date;
-        var timed = jobs.Where(j => j.ArrivedUtc != null || j.Status == FleetJobStatus.Pending).ToList();
+        // v0.17.85 (agreed 31 Dec 2026): on time = reached by the time the donor could really be reached - the office's order, the
+        // drive, the work at the donors before (and their waiting), a donor added later by the office from then on - never before
+        // the fleet's late time. A donor not ready, moved or cancelled without a visit is not counted.
+        var due = DueTimes(days, jobs, items);
+        bool OnTime(FleetJob j) => (j.TrackerArrivedUtc ?? j.ArrivedUtc) is DateTime a && due.TryGetValue(j.Id, out var dd) && a <= dd;
+        var timed = jobs.Where(j => j.ArrivedUtc != null || j.TrackerArrivedUtc != null
+            || (j.Status == FleetJobStatus.Pending && due.TryGetValue(j.Id, out var dd2) && DateTime.UtcNow > dd2)).ToList();
+        var notCounted = jobs.Count(j => j.ArrivedUtc == null && j.TrackerArrivedUtc == null && j.Status is FleetJobStatus.NotAvailable or FleetJobStatus.Rescheduled or FleetJobStatus.Cancelled);
         var onTime = timed.Count(OnTime);
         var mins = jobs.Where(j => j.ArrivedUtc != null && j.DoneUtc != null).Select(j => (j.DoneUtc!.Value - j.ArrivedUtc!.Value).TotalMinutes).Where(m => m is > 0 and < 600).ToList();
         var good = items.Where(i => i.Condition != ItemCondition.Rejected).ToList();
         var km = facts.Sum(f => f.Km); var litres = facts.Sum(f => f.Litres ?? 0); var fuel = facts.Sum(f => f.FuelAed ?? 0);
         var kmL = litres > 1 ? km / litres : (double?)null;
-        var per100 = km > 5 ? 100 / km : 0;
-        var drive = facts.Sum(f => f.DrivingMin); var idle = facts.Sum(f => f.IdleMin);
-        var os = facts.Sum(f => f.OverSpeedMin) * per100; var hb = facts.Sum(f => f.HarshBrakes) * per100; var ha = facts.Sum(f => f.HarshAccels) * per100;
+        // v0.17.85: phone driving behaviour only from days without a working tracker
+        var pf = facts.Where(f => !f.Tracked).ToList(); var pKm = pf.Sum(f => f.Km);
+        var per100 = pKm > 5 ? 100 / pKm : 0;
+        var drive = pf.Sum(f => f.DrivingMin); var idle = pf.Sum(f => f.IdleMin);
+        var os = pf.Sum(f => f.OverSpeedMin) * per100; var hb = pf.Sum(f => f.HarshBrakes) * per100; var ha = pf.Sum(f => f.HarshAccels) * per100;
         var topDay = facts.Where(x => x.Speed?.TopKmh != null).MaxBy(x => x.Speed!.TopKmh);
         var idlePct = drive + idle > 0 ? 100 * idle / (drive + idle) : 0; var nightPct = drive > 0 ? 100 * facts.Sum(f => f.NightMin) / drive : 0;
         double? colPct = outcome.Count > 0 ? 100.0 * collected / outcome.Count : null;
         double? onPct = timed.Count > 0 ? 100.0 * onTime / timed.Count : null;
         // score (agreed 23 Dec 2026): on time 30%, collected 25%, driving behaviour 25%, fuel use 15%, road fines 5%
         // (a part with no data is left out and the rest re-weighted). Fines: 100 with none, minus 20 a fine and 5 a black point.
-        double? driving = km > 5 ? Math.Clamp(100 - (os * 2 + (hb + ha) * 10 + idlePct * 0.5), 0, 100) : null;
+        double? driving = pKm > 5 ? Math.Clamp(100 - (os * 2 + (hb + ha) * 10 + idlePct * 0.5), 0, 100) : null;
         // v0.17.49 (agreed 29 Dec 2026): the van's GPS tracker (Falcon) - speeding alerts per 100 km and engine idling - is half of the driving part
         var tDays = days.Where(d => d.TrackerKm is > 0).ToList();
         var tKm = tDays.Sum(d => d.TrackerKm ?? 0); var tSpeed = tDays.Sum(d => d.TrackerSpeeding ?? 0);
         var tIdle = tDays.Sum(d => d.TrackerIdleMin ?? 0); var tRun = tDays.Sum(d => d.TrackerRunMin ?? 0);
         double? trackerDriving = tKm > 5 ? Math.Clamp(100 - tSpeed * 100 / tKm * 5 - (tRun + tIdle > 0 ? 100 * tIdle / (tRun + tIdle) : 0) * 0.5
             - vioPoints * 100.0 / Math.Max(tKm, km) * 0.5, 0, 100) : null;   // v0.17.52: Falcon violation points per 100 km
-        if (trackerDriving is double td) driving = driving is double dv ? (dv + td) / 2 : td;
+        if (trackerDriving is double td) driving = driving is double dv ? (dv * pKm + td * tKm) / Math.Max(1, pKm + tKm) : td;   // v0.17.85: by km driven
         double? fuelPart = kmL is double k && fleetKmPerL is double fl && fl > 0 ? Math.Clamp((k / fl - 0.6) / 0.4 * 100, 0, 100) : null;
         double? finesPart = days.Count > 0 ? Math.Clamp(100 - fines.Count * 20 - fines.Sum(f => f.BlackPoints) * 5, 0, 100) : null;
-        // v0.16.5 (agreed 25 Dec 2026): on time 25, collected 25, driving 25, fuel 10, fines 5, vehicle care 10
         double? carePart = days.Count > 0 ? care ?? 100 : null;
-        var parts = new (double? v, double w, string k)[] { (onPct, .25, "onTime"), (colPct, .25, "collected"), (driving, .25, "driving"), (fuelPart, .10, "fuel"), (finesPart, .05, "fines"), (carePart, .10, "care") };
+        // v0.17.85: the work done at the donors (items, taking apart, the place) - compared with the fleet afterwards (Fair)
+        var colJobs = jobs.Where(j => j.Status == FleetJobStatus.Collected).ToList();
+        var effortDay = days.Count > 0 ? colJobs.Sum(j => LoadingEffort.Expected(j, items) ?? 0) / days.Count : 0;
+        var hardVisits = colJobs.Count(j => LoadingEffort.HardPlace(j.PlaceKind ?? j.SiteKind));
+        var parts = new (double? v, double w, string k)[] { (onPct, W["onTime"], "onTime"), (colPct, W["collected"], "collected"), (driving, W["driving"], "driving"), (null, W["workload"], "workload"),
+            (fuelPart, W["fuel"], "fuel"), (finesPart, W["fines"], "fines"), (carePart, W["care"], "care") };
         var wsum = parts.Where(p => p.v != null).Sum(p => p.w);
         int? score = wsum > 0 ? (int)Math.Round(parts.Where(p => p.v != null).Sum(p => p.v!.Value * p.w) / wsum) : null;
         return new Perf(id, name, days.Count, visited.Count, collected, onTime, outcome.Count, timed.Count - onTime, mins.Count > 0 ? Math.Round(mins.Average()) : null,
@@ -342,7 +364,65 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
             TrackerIdlePct = tRun + tIdle > 0 ? Math.Round(100 * tIdle / (tRun + tIdle)) : null, Violations = vioCount, ViolationPoints = vioPoints,
             LimitsPending = facts.Any(x => (x.Speed?.LimitsMissing ?? 0) > 0),
             Assigned = jobs.Count, NotCollected = outcome.Count - collected, Open = jobs.Count - outcome.Count, Timed = timed.Count,
+            EffortPerDay = Math.Round(effortDay), HardVisits = hardVisits, NotCounted = notCounted,
         };
+    }
+
+    /// <summary>v0.17.85 (agreed 31 Dec 2026): on time 20, collected 20, safe driving 20, work done 15, fuel 10, fines 5, vehicle care 10.</summary>
+    public static readonly Dictionary<string, double> W = new() { ["onTime"] = .20, ["collected"] = .20, ["driving"] = .20, ["workload"] = .15, ["fuel"] = .10, ["fines"] = .05, ["care"] = .10 };
+    /// <summary>Under this many donors the score is pulled towards the fleet average and marked "too few visits to judge".</summary>
+    public const int FewVisits = 10;
+    /// <summary>How strongly a small number of visits is pulled towards the average (as if this many average visits were added).</summary>
+    public const double Shrink = 5;
+    public static double? Shrunk(double? v, int n, double? avg) => v is double x && avg is double a ? (x * n + a * Shrink) / (n + Shrink) : v;
+
+    /// <summary>The fleet comparison (v0.17.85): work done against the fleet's average day, small numbers pulled towards the
+    /// fleet's average, and the score worked out again.</summary>
+    internal static List<Perf> Fair(List<Perf> all)
+    {
+        var effAvg = all.Where(x => x.EffortPerDay > 0).Select(x => x.EffortPerDay).DefaultIfEmpty().Average();
+        var tTot = all.Sum(x => x.Timed); double? onAvg = tTot > 0 ? 100.0 * all.Sum(x => x.OnTime) / tTot : null;
+        var oTot = all.Sum(x => x.WithOutcome); double? colAvg = oTot > 0 ? 100.0 * all.Sum(x => x.Collected) / oTot : null;
+        return all.Select(p =>
+        {
+            if (p.Days == 0) return p;
+            var parts = new Dictionary<string, double?>(p.Parts.ToDictionary(k => k.Key, k => (double?)k.Value));
+            parts["onTime"] = Shrunk(p.OnTimePct, p.Timed, onAvg);
+            parts["collected"] = Shrunk(p.CollectedPct, p.WithOutcome, colAvg);
+            parts["workload"] = p.EffortPerDay > 0 && effAvg > 0 ? Math.Clamp(p.EffortPerDay / effAvg * 75, 0, 100) : null;
+            var ws = parts.Where(x => x.Value != null && W.ContainsKey(x.Key)).Sum(x => W[x.Key]);
+            int? score = ws > 0 ? (int)Math.Round(parts.Where(x => x.Value != null && W.ContainsKey(x.Key)).Sum(x => x.Value!.Value * W[x.Key]) / ws) : null;
+            return p with { Score = score, Parts = parts.ToDictionary(x => x.Key, x => x.Value is null ? (int?)null : (int)Math.Round(x.Value.Value)), FewVisits = Math.Max(p.Timed, p.WithOutcome) < FewVisits };
+        }).ToList();
+    }
+
+    /// <summary>v0.17.85: by when each donor of a day could really be reached (UTC).</summary>
+    internal static Dictionary<Guid, DateTime> DueTimes(List<FleetDay> days, List<FleetJob> jobs, List<FleetItem> items)
+    {
+        var due = new Dictionary<Guid, DateTime>();
+        foreach (var d in days)
+        {
+            var t = d.StartUtc; (double Lat, double Lng)? at = null;
+            foreach (var j in jobs.Where(j => j.DayId == d.Id).OrderBy(j => j.Sequence).ThenBy(j => j.CreatedUtc))
+            {
+                var start = j.AssignedUtc is DateTime au && au > t ? au : t;      // given to the van later by the office
+                var drive = j.LegPlannedMinutes is double lp && lp > 0 ? lp
+                    : at is not null && j.Lat is double la && j.Lng is double lo ? GeoMath.HaversineKm(at.Value.Lat, at.Value.Lng, la, lo) * 1.35 / 32 * 60 + 3 : 20;
+                var reach = start.AddMinutes(Math.Min(drive, 120));
+                var late = j.Date.ToDateTime(LateAt).AddHours(-4);
+                due[j.Id] = reach.AddMinutes(30) > late ? reach.AddMinutes(30) : late;
+                var visited = j.ArrivedUtc != null || j.TrackerArrivedUtc != null;
+                if (visited)
+                {
+                    var work = j.ExpectedLoadMin ?? LoadingEffort.Expected(j, items) ?? 25;
+                    var wait = j.ArrivedUtc is DateTime ar && j.LoadingUtc is DateTime lu && lu > ar ? Math.Min(120, (lu - ar).TotalMinutes) : 0;
+                    t = reach.AddMinutes(Math.Min(240, work) + wait);
+                }
+                else t = reach;
+                if (j.Lat is double la2 && j.Lng is double lo2) at = (la2, lo2);
+            }
+        }
+        return due;
     }
 
     internal static (DateOnly from, DateOnly to) Period(string? from, string? to)
@@ -366,7 +446,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         var fu = f.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = t.ToDateTime(TimeOnly.MinValue).AddDays(1).AddHours(-4);
         var vio = (await db.FalconViolations.AsNoTracking().Where(v => v.DriverId != null && v.Utc >= fu && v.Utc < tu).Select(v => new { v.DriverId, v.Points, v.Kind }).ToListAsync(ct))
             .GroupBy(v => v.DriverId!.Value).ToDictionary(g => g.Key, g => (Count: g.Count(), Points: g.Sum(x => x.Points)));
-        return drivers.Select(d => { var x = data[d.Id]; var vv = vio.GetValueOrDefault(d.Id); return Compute(d.Id, d.FullName, x.days, x.facts, x.jobs, x.items, x.fines, fleetKmL, care.TryGetValue(d.Id, out var c) ? c.Points : null, vv.Count, vv.Points); }).ToList();
+        return Fair(drivers.Select(d => { var x = data[d.Id]; var vv = vio.GetValueOrDefault(d.Id); return Compute(d.Id, d.FullName, x.days, x.facts, x.jobs, x.items, x.fines, fleetKmL, care.TryGetValue(d.Id, out var c) ? c.Points : null, vv.Count, vv.Points); }).ToList());
     }
 
     internal static object FleetAverage(List<Perf> all)
@@ -470,6 +550,10 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         var jobIds = jobs.Select(j => j.Id).ToList();
         var items = await db.FleetItems.AsNoTracking().Where(i => jobIds.Contains(i.JobId) && i.Condition != ItemCondition.Rejected).ToListAsync(ct);
         var hIds = helpers.Select(h => h.Id).ToList();
+        // v0.17.85: warehouse staff are not judged on van attendance (their warehouse days count in their own score)
+        var whRole = await db.JobRoles.AsNoTracking().Where(r => r.Name == WorkService.WarehouseRole).Select(r => (Guid?)r.Id).FirstOrDefaultAsync(ct);
+        var whStaff = whRole is null ? new HashSet<Guid>() : (await db.JobAssignments.AsNoTracking().Where(a => a.JobRoleId == whRole && (a.From == null || a.From <= to) && (a.To == null || a.To >= from))
+            .Select(a => a.EmployeeId).ToListAsync(ct)).ToHashSet();
         var months = Enumerable.Range(0, 1 + (to.Year - from.Year) * 12 + to.Month - from.Month).Select(k => new DateOnly(from.Year, from.Month, 1).AddMonths(k).ToString("yyyy-MM")).ToList();
         var ratings = await db.FleetHelperRatings.AsNoTracking().Where(r => hIds.Contains(r.HelperId) && ((r.DayId != null && dayIds.Contains(r.DayId.Value)) || (r.Month != null && months.Contains(r.Month)))).ToListAsync(ct);
         var raw = helpers.Select(h =>
@@ -491,9 +575,12 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
             var effort = collectedJobs.Sum(j => LoadingEffort.Expected(j, items) ?? 0);
             var wait = collectedJobs.Where(j => j.ArrivedUtc != null && j.LoadingUtc != null && j.LoadingUtc > j.ArrivedUtc).Sum(j => Math.Min(120, (j.LoadingUtc!.Value - j.ArrivedUtc!.Value).TotalMinutes));
             return (h, hd, hj, exp, act, measured, waiting, effortPerDay: hd.Count > 0 ? effort / hd.Count : 0, mine, wait,
-                places: collectedJobs.Where(j => j.SiteKind != null).GroupBy(j => j.SiteKind!).ToDictionary(g => g.Key, g => g.Count()));
+                places: collectedJobs.Where(j => (j.PlaceKind ?? j.SiteKind) != null).GroupBy(j => j.PlaceKind ?? j.SiteKind!).ToDictionary(g => g.Key, g => g.Count()));
         }).ToList();
         var effAvg = raw.Where(x => x.effortPerDay > 0).Select(x => x.effortPerDay).DefaultIfEmpty().Average();
+        // v0.17.85: a helper with few measured visits is pulled towards the team's loading speed
+        var eTot = raw.Sum(x => x.exp); var aTot = raw.Sum(x => x.act);
+        double? loadAvg = aTot > 0 ? Math.Clamp(eTot / aTot * 100, 0, 100) : null;
         var care = await VehicleCareController.CareAsync(db, from, to, ct);
         return raw.Select(x =>
         {
@@ -501,9 +588,9 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
             var col = x.hj.Count(j => j.Status == FleetJobStatus.Collected);
             double? colPct = outcome.Count > 0 ? 100.0 * col / outcome.Count : null;
             var dates = x.hd.Count;
-            double? att = workDates > 0 ? Math.Min(100, 100.0 * dates / workDates) : null;
+            double? att = workDates > 0 && !whStaff.Contains(x.h.Id) ? Math.Min(100, 100.0 * dates / workDates) : null;
             double? speedPct = x.measured > 0 && x.act > 0 ? x.exp / x.act * 100 : null;
-            double? load = speedPct is double sp ? Math.Clamp(sp, 0, 100) : null;
+            double? load = speedPct is double sp ? Shrunk(Math.Clamp(sp, 0, 100), x.measured, loadAvg) : null;
             double? eff = x.effortPerDay > 0 && effAvg > 0 ? Math.Clamp(x.effortPerDay / effAvg * 75, 0, 100) : null;
             var dr = ratings.Where(r => r.HelperId == x.h.Id && r.Source == "Driver").Select(r => RateScore(r.Rating)).ToList();
             var sr = ratings.Where(r => r.HelperId == x.h.Id && r.Source == "Supervisor").Select(r => RateScore(r.Rating)).ToList();
@@ -524,7 +611,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
                 SpeedPct = speedPct is null ? null : Math.Round(speedPct.Value), ExpectedMin = Math.Round(x.exp), ActualMin = Math.Round(x.act), VisitsMeasured = x.measured,
                 VisitsWaiting = x.waiting, EffortPerDay = Math.Round(x.effortPerDay), Kg = Math.Round(x.mine.Sum(i => (i.WeightKg ?? 0) * i.Count)),
                 HeavyPieces = x.mine.Where(i => i.WeightKg >= 40 || i.Carriers >= 2).Sum(i => i.Count), TakenApart = x.mine.Where(i => i.Dismantle == "yes").Sum(i => i.Count),
-                HardPlaces = x.hj.Count(j => j.Status == FleetJobStatus.Collected && LoadingEffort.HardPlace(j.SiteKind)), WaitMin = Math.Round(x.wait), Places = x.places,
+                HardPlaces = x.hj.Count(j => j.Status == FleetJobStatus.Collected && LoadingEffort.HardPlace(j.PlaceKind ?? j.SiteKind)), WaitMin = Math.Round(x.wait), Places = x.places,
             };
         }).ToList();
     }
@@ -590,7 +677,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         // the visits behind the loading measure (for the appraisal: what was loaded, where, expected and actual time)
         var visits = jobs.Where(j => j.Status == FleetJobStatus.Collected).OrderByDescending(j => j.DoneUtc).Select(j => new
         {
-            j.Id, j.DonorName, date = j.DoneUtc, j.SiteKind, j.SiteNote, expectedMin = LoadingEffort.Expected(j, its), actualMin = LoadingEffort.Actual(j),
+            j.Id, j.DonorName, date = j.DoneUtc, j.SiteKind, j.SiteNote, j.PlaceKind, j.PlaceNote, j.PlaceFloor, j.PlaceLift, j.PlaceWalkM, expectedMin = LoadingEffort.Expected(j, its), actualMin = LoadingEffort.Actual(j),
             waitMin = j.ArrivedUtc != null && j.LoadingUtc != null && j.LoadingUtc > j.ArrivedUtc ? Math.Round((j.LoadingUtc.Value - j.ArrivedUtc.Value).TotalMinutes) : (double?)null,
             items = its.Where(i => i.JobId == j.Id).Sum(i => i.Count), kg = Math.Round(its.Where(i => i.JobId == j.Id).Sum(i => (i.WeightKg ?? 0) * i.Count)),
             takenApart = its.Where(i => i.JobId == j.Id && i.Dismantle == "yes").Sum(i => i.Count),

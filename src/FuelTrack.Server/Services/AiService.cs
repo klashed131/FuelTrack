@@ -278,6 +278,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             - dismantleMin: minutes to take ONE piece apart when needed (0 when dismantle is no)
             - loadMin: minutes to carry ONE piece from where it stands to the van at the door and load it, without the place
               difficulty (e.g. a bag of clothes 0.3, a chair 0.7, a TV 2, a fridge 6, a 3-seater sofa 5, a wardrobe in parts 10)
+            - a box, bag, carton or sack of clothes, toys, books, shoes or small things is carried by ONE person: carriers 1,
+              sizeClass small or medium, dismantle no, loadMin 0.3-0.5 (a heavy box of books or kitchen items up to 1)
+            - think about each kind of item: does it go out whole (chairs, TVs, mattresses, bags) or must it be taken apart
+              (big wardrobes, bed frames, office desks with returns, fixed shelving, sectional sofas, big office tables)
             Then look at the BACKGROUND of the photos to judge the place:
             - siteKind: villa / open area (easy access, ground floor, garden, majlis), building (apartment, lift), corridor (long
               corridors), basement / storage (basement or storeroom), stairs (stairs with no lift seen), cluttered room (things must

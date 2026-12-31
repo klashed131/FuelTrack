@@ -163,6 +163,50 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
         return Ok(await NexusStockController.WarehousePerfAsync(db, from, to, ct));
     }
 
+    /// <summary>v0.17.85: the warehouse staff chosen in Tarahum BMS and the Logistics employee each one is (linked by name, or here).</summary>
+    [HttpGet("stock/warehouse-links")]
+    public async Task<IActionResult> WarehouseLinks(CancellationToken ct)
+    {
+        if (!await OfficeAsync(ct)) return Forbid();
+        var v = (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == NexusStockController.StaffKey, ct))?.Value;
+        var staff = new List<(string Name, string? User)>();
+        try { if (!string.IsNullOrEmpty(v)) foreach (var e in System.Text.Json.JsonDocument.Parse(v).RootElement.EnumerateArray()) staff.Add((e.GetProperty("name").GetString() ?? "", e.TryGetProperty("user", out var u) ? u.GetString() : null)); } catch { }
+        var emps = await db.Employees.AsNoTracking().Where(e => e.IsActive).OrderBy(e => e.FullName).ToListAsync(ct);
+        var rows = new List<object>();
+        foreach (var x in staff)
+        {
+            var id = await NexusStockController.EmployeeOfAsync(db, x.Name, x.User, emps, ct);
+            rows.Add(new { name = x.Name, user = x.User, employeeId = id, employee = id is Guid g ? emps.FirstOrDefault(e => e.Id == g)?.FullName : null });
+        }
+        return Ok(new { staff = rows, employees = emps.Select(e => new { e.Id, name = e.FullName }) });
+    }
+
+    public record LinkIn(string Name, Guid? EmployeeId);
+    [HttpPost("stock/warehouse-links")]
+    public async Task<IActionResult> SaveWarehouseLink([FromBody] LinkIn r, CancellationToken ct)
+    {
+        if (!await OfficeAsync(ct)) return Forbid();
+        var links = await NexusStockController.LinksAsync(db, ct);
+        var key = System.Text.RegularExpressions.Regex.Replace((r.Name ?? "").ToLowerInvariant(), "[^a-z0-9\u0600-\u06ff]+", " ").Trim();
+        if (key.Length == 0) return BadRequest();
+        if (r.EmployeeId is Guid id) links[key] = id; else links.Remove(key);
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == NexusStockController.LinksKey, ct);
+        var json = System.Text.Json.JsonSerializer.Serialize(links);
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = NexusStockController.LinksKey, Value = json }); else row.Value = json;
+        foreach (var t in await db.WarehouseTallies.Where(x => x.StaffName == r.Name).ToListAsync(ct)) t.EmployeeId = r.EmployeeId;
+        if (r.EmployeeId is Guid eid)
+        {
+            var role = await new Services.WorkService(db).SeedWarehouseAsync(ct);
+            var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+            if (!await db.JobAssignments.AnyAsync(a => a.EmployeeId == eid && a.JobRoleId == role.Id && (a.To == null || a.To >= today), ct))
+                db.JobAssignments.Add(new JobAssignment { EmployeeId = eid, JobRoleId = role.Id, SharePct = 100, From = new DateOnly(2026, 12, 1), Note = NexusStockController.AutoNote });
+        }
+        await db.SaveChangesAsync(ct);
+        Services.PerfCache.Clear();
+        audit.Log(User.UserId(), "WarehouseStaffLink", nameof(Employee), r.EmployeeId, $"BMS warehouse staff '{r.Name}' linked");
+        return Ok(new { ok = true });
+    }
+
     public record OutRequest(List<Guid> ItemIds, string Status, string? To, string? Note);
 
     /// <summary>Items leave the stock: given to a beneficiary / programme (Distributed) or thrown away (Disposed).</summary>
