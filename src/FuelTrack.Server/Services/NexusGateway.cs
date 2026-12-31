@@ -1,0 +1,198 @@
+// v0.17.88 (agreed with Faraz Moula, 31 Dec 2026): Tarahum Nexus - one address (tarahum-nexus.ae) with the Nexus home,
+// Tarahum Logistics under /logistics and Tarahum BMS under /bms, one sign-in, and the access rights of both apps set in Nexus.
+// The Logistics server is the front door: it serves the home, the Logistics pages, and passes /bms to the BMS server on this
+// computer (http://127.0.0.1:8765), signing who the person is so BMS opens without a second sign-in.
+// (c) 2026 Faraz Moula. All rights reserved.
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using FuelTrack.Core.Domain;
+using FuelTrack.Server.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace FuelTrack.Server.Services;
+
+public static class NexusAccess
+{
+    public const string Key = "Nexus.Access", CookieKeySetting = "Nexus.CookieKey", SsoKeySetting = "Nexus.SsoKey", BmsUrlSetting = "Nexus.BmsUrl";
+    public static readonly string[] BmsRoles = { "none", "staff", "admin", "super" };
+
+    public class Group { public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8]; public string Name { get; set; } = ""; public bool Logistics { get; set; } = true; public string Bms { get; set; } = "none"; }
+    public class Person { public List<string> Groups { get; set; } = new(); public bool? Logistics { get; set; } public string? Bms { get; set; } }
+    public class Model { public List<Group> Groups { get; set; } = new(); public Dictionary<string, Person> People { get; set; } = new(); }
+
+    static readonly JsonSerializerOptions J = new(JsonSerializerDefaults.Web);
+    public static async Task<Model> LoadAsync(AppDbContext db, CancellationToken ct)
+    {
+        var v = (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == Key, ct))?.Value;
+        try { return string.IsNullOrEmpty(v) ? new() : JsonSerializer.Deserialize<Model>(v, J) ?? new(); } catch { return new(); }
+    }
+    public static async Task SaveAsync(AppDbContext db, Model m, CancellationToken ct)
+    {
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == Key, ct);
+        var json = JsonSerializer.Serialize(m, J);
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = Key, Value = json }); else row.Value = json;
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>What a person may open: Logistics (yes/no) and BMS (none/staff/admin/super). Super users and developers: everything.
+    /// Otherwise the person's own setting, else the best of their groups, else Logistics yes and BMS none.</summary>
+    public static (bool Logistics, string Bms) Of(Model m, Employee e)
+    {
+        if (!e.IsActive) return (false, "none");
+        if (e.IsSuperUser || e.Role == UserRole.Developer) return (true, "super");
+        m.People.TryGetValue(e.Id.ToString(), out var p);
+        var groups = m.Groups.Where(g => p?.Groups.Contains(g.Id) == true).ToList();
+        var log = p?.Logistics ?? (groups.Count > 0 ? groups.Any(g => g.Logistics) : true);
+        var bms = p?.Bms is string pb && BmsRoles.Contains(pb) ? pb : groups.Select(g => g.Bms).OrderByDescending(r => Array.IndexOf(BmsRoles, r)).FirstOrDefault() ?? "none";
+        return (log, bms);
+    }
+
+    public static async Task<string> SecretAsync(AppDbContext db, string key, CancellationToken ct)
+    {
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == key, ct);
+        if (row is not null && row.Value.Length >= 32) return row.Value;
+        var v = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = key, Value = v }); else row.Value = v;
+        await db.SaveChangesAsync(ct);
+        return v;
+    }
+    public static string Hmac(string secret, string text) => Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+
+    // the Nexus sign-in cookie: employee id and expiry, signed
+    public const string Cookie = "tarahum_nexus";
+    public static string MakeCookie(string secret, Guid emp, DateTime untilUtc)
+    {
+        var body = $"{emp:N}.{new DateTimeOffset(untilUtc).ToUnixTimeSeconds()}";
+        return body + "." + Hmac(secret, body);
+    }
+    public static Guid? ReadCookie(string secret, string? value)
+    {
+        var p = (value ?? "").Split('.'); if (p.Length != 3) return null;
+        var body = p[0] + "." + p[1];
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Hmac(secret, body)), Encoding.ASCII.GetBytes(p[2]))) return null;
+        if (!long.TryParse(p[1], out var exp) || DateTimeOffset.FromUnixTimeSeconds(exp) < DateTimeOffset.UtcNow) return null;
+        return Guid.TryParseExact(p[0], "N", out var g) ? g : null;
+    }
+}
+
+public static class NexusGateway
+{
+    static readonly HttpClient Http = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = System.Net.DecompressionMethods.None }) { Timeout = TimeSpan.FromMinutes(5) };
+    static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase) { "Host", "Connection", "Transfer-Encoding", "Keep-Alive", "Upgrade", "Accept-Encoding", "Content-Length", "Content-Type",
+        "X-Nexus-User", "X-Nexus-Name", "X-Nexus-Role", "X-Nexus-Ts", "X-Nexus-Sig" };
+
+    public static bool IsNexusHost(HttpContext ctx) => (ctx.Request.Host.Host ?? "").Contains("tarahum-nexus", StringComparison.OrdinalIgnoreCase);
+
+    public static void Use(WebApplication app, Func<string> webVersion)
+    {
+        app.Use(async (ctx, next) =>
+        {
+            var path = ctx.Request.Path.Value ?? "/";
+            var get = HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method);
+            // the Nexus home: the root of tarahum-nexus.ae, and /nexus on any address
+            if (get && ((path == "/" && IsNexusHost(ctx)) || path.Equals("/nexus", StringComparison.OrdinalIgnoreCase) || path.Equals("/nexus/", StringComparison.OrdinalIgnoreCase)))
+            { await HtmlAsync(ctx, Path.Combine(app.Environment.WebRootPath, "nexus.html"), webVersion()); return; }
+            // Tarahum Logistics under /logistics (its files are the same as at the root)
+            if (path.Equals("/logistics", StringComparison.OrdinalIgnoreCase)) { ctx.Response.Redirect("/logistics/" + ctx.Request.QueryString); return; }
+            if (path.StartsWith("/logistics/", StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = path["/logistics".Length..];
+                if (get && (rest == "/" || rest.Equals("/index.html", StringComparison.OrdinalIgnoreCase))) { await HtmlAsync(ctx, Path.Combine(app.Environment.WebRootPath, "index.html"), webVersion()); return; }
+                ctx.Request.Path = rest;
+            }
+            // Tarahum BMS under /bms
+            if (path.Equals("/bms", StringComparison.OrdinalIgnoreCase)) { ctx.Response.Redirect("/bms/" + ctx.Request.QueryString); return; }
+            if (path.StartsWith("/bms/", StringComparison.OrdinalIgnoreCase)) { await BmsAsync(ctx, path["/bms".Length..]); return; }
+            await next();
+        });
+    }
+
+    static async Task HtmlAsync(HttpContext ctx, string file, string ver)
+    {
+        var html = Regex.Replace(await File.ReadAllTextAsync(file), @"\?v=[\w.\-]+", "?v=" + ver);
+        ctx.Response.ContentType = "text/html; charset=utf-8";
+        ctx.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        await ctx.Response.WriteAsync(html);
+    }
+
+    static async Task BmsAsync(HttpContext ctx, string rest)
+    {
+        var db = ctx.RequestServices.GetRequiredService<AppDbContext>();
+        var ct = ctx.RequestAborted;
+        var secret = await NexusAccess.SecretAsync(db, NexusAccess.CookieKeySetting, ct);
+        var emp = NexusAccess.ReadCookie(secret, ctx.Request.Cookies[NexusAccess.Cookie]) is Guid id ? await db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct) : null;
+        var rights = emp is null ? (false, "none") : NexusAccess.Of(await NexusAccess.LoadAsync(db, ct), emp);
+        var isPage = HttpMethods.IsGet(ctx.Request.Method) && (rest == "/" || rest == "/mobile");
+        if (emp is null || rights.Item2 == "none")
+        {
+            if (isPage) { ctx.Response.Redirect(emp is null ? "/nexus?next=/bms/" : "/nexus?denied=bms"); return; }
+            ctx.Response.StatusCode = 401; await ctx.Response.WriteAsJsonAsync(new { error = emp is null ? "Sign in to Tarahum Nexus first." : "You do not have access to Tarahum BMS. Ask the administrator (Nexus → Access rights)." }, ct); return;
+        }
+        var baseUrl = ((await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == NexusAccess.BmsUrlSetting, ct))?.Value ?? "http://127.0.0.1:8765").TrimEnd('/');
+        var req = new HttpRequestMessage(new HttpMethod(ctx.Request.Method), baseUrl + rest + ctx.Request.QueryString);
+        if (ctx.Request.ContentLength > 0 || ctx.Request.Headers.TransferEncoding.Count > 0)
+        {
+            req.Content = new StreamContent(ctx.Request.Body);
+            if (ctx.Request.ContentType is string cty) req.Content.Headers.TryAddWithoutValidation("Content-Type", cty);
+            if (ctx.Request.ContentLength is long cl) req.Content.Headers.ContentLength = cl;
+        }
+        foreach (var h in ctx.Request.Headers)
+            if (!Skip.Contains(h.Key) && !h.Key.StartsWith(":")) req.Headers.TryAddWithoutValidation(h.Key, h.Value.ToArray());
+        req.Headers.TryAddWithoutValidation("X-Forwarded-For", ctx.Connection.RemoteIpAddress?.ToString());
+        req.Headers.TryAddWithoutValidation("X-Forwarded-Prefix", "/bms");
+        // who the person is, signed with the key BMS fetched from Logistics (the BMS link)
+        var sso = await NexusAccess.SecretAsync(db, NexusAccess.SsoKeySetting, ct);
+        var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        var name = Convert.ToBase64String(Encoding.UTF8.GetBytes(emp.FullName ?? ""));
+        req.Headers.TryAddWithoutValidation("X-Nexus-User", emp.Id.ToString("N"));
+        req.Headers.TryAddWithoutValidation("X-Nexus-Name", name);
+        req.Headers.TryAddWithoutValidation("X-Nexus-Role", rights.Item2);
+        req.Headers.TryAddWithoutValidation("X-Nexus-Ts", ts);
+        req.Headers.TryAddWithoutValidation("X-Nexus-Sig", NexusAccess.Hmac(sso, $"{emp.Id:N}|{name}|{rights.Item2}|{ts}"));
+        HttpResponseMessage resp;
+        try { resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct); }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            ctx.Response.StatusCode = 502; ctx.Response.ContentType = "text/html; charset=utf-8";
+            await ctx.Response.WriteAsync("<h2 style=\"font-family:sans-serif\">Tarahum BMS is not answering</h2><p style=\"font-family:sans-serif\">It may be restarting after an upgrade. Wait a minute and try again. <a href=\"/nexus\">Back to Tarahum Nexus</a></p>", ct);
+            return;
+        }
+        using (resp)
+        {
+            ctx.Response.StatusCode = (int)resp.StatusCode;
+            var type = resp.Content.Headers.ContentType?.MediaType ?? "";
+            var rewrite = type is "text/html" or "application/javascript" or "text/javascript" or "text/css" or "application/json";
+            foreach (var h in resp.Headers.Concat(resp.Content.Headers))
+            {
+                if (h.Key.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase) || (rewrite && h.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))) continue;
+                if (h.Key.Equals("Location", StringComparison.OrdinalIgnoreCase)) { ctx.Response.Headers[h.Key] = h.Value.Select(v => v.StartsWith("/") && !v.StartsWith("/bms") ? "/bms" + v : v).ToArray(); continue; }
+                ctx.Response.Headers[h.Key] = h.Value.ToArray();
+            }
+            if (!rewrite)
+            {
+                // live answers (Tarahum AI reading photos) are passed on as they come
+                await using var src = await resp.Content.ReadAsStreamAsync(ct);
+                var buf = new byte[16384]; int n;
+                while ((n = await src.ReadAsync(buf, ct)) > 0) { await ctx.Response.Body.WriteAsync(buf.AsMemory(0, n), ct); if (type == "text/event-stream" || type.Contains("ndjson")) await ctx.Response.Body.FlushAsync(ct); }
+                return;
+            }
+            var text = await resp.Content.ReadAsStringAsync(ct);
+            text = Prefix(text);
+            if (type == "text/html")
+            {
+                var inject = "<script>window.TARAHUM_NEXUS={prefix:'/bms',home:'/nexus'};</script><script src=\"/nexus-bar.js\"></script>";
+                var i = text.IndexOf("<head>", StringComparison.OrdinalIgnoreCase);
+                text = i >= 0 ? text.Insert(i + 6, inject) : inject + text;
+            }
+            var bytes = Encoding.UTF8.GetBytes(text);
+            ctx.Response.ContentLength = bytes.Length;
+            await ctx.Response.Body.WriteAsync(bytes, ct);
+        }
+    }
+
+    /// <summary>BMS's own addresses (/api/..., /assets/..., /mobile) are moved under /bms.</summary>
+    public static string Prefix(string s) =>
+        Regex.Replace(s, @"(?<=[""'`(=])/(api/|assets/|mobile\b|health\b)", "/bms/$1");
+}

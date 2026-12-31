@@ -609,6 +609,11 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
             value = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed), section = i.Section, @ref = i.ReceiveNote }) });
     }
 
+    /// <summary>v0.17.88: the key BMS uses to check that a person came through Tarahum Nexus (asked with the BMS link key).</summary>
+    [HttpGet("sso-key")]
+    public async Task<IActionResult> SsoKey(CancellationToken ct) =>
+        await KeyOk(ct) ? Ok(new { key = await NexusAccess.SecretAsync(db, NexusAccess.SsoKeySetting, ct) }) : NoKey();
+
     // ------------------------------------------------------------------ v0.17.85 warehouse staff counted in performance
     public record WhStaff(string Name, string? User);
     public record WhTally(string Name, string? User, DateOnly Date, int CheckedLines, int CheckedPieces, int AddedLines, int AddedPieces);

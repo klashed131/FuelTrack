@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tarahum Nexus</title>
+<link rel="icon" href="/img/favicon.png?v=1">
+<!-- v0.17.88 (agreed with Faraz Moula, 31 Dec 2026): Tarahum Nexus - one sign-in, all Tarahum apps. (c) 2026 Faraz Moula. All rights reserved. -->
+<style>
+:root { --navy:#0f172a; --ink:#1e293b; --mut:#64748b; --line:#e2e8f0; --bg:#f1f5f9; --blue:#2563eb; }
+* { box-sizing:border-box; } body { margin:0; font-family:Inter,"IBM Plex Sans Arabic",system-ui,-apple-system,Segoe UI,sans-serif; background:radial-gradient(1200px 600px at 80% -10%,#dbeafe 0,transparent 60%),radial-gradient(900px 500px at -10% 110%,#dcfce7 0,transparent 55%),var(--bg); color:var(--ink); min-height:100vh; }
+header { display:flex; align-items:center; gap:14px; padding:14px 28px; background:rgba(255,255,255,.75); backdrop-filter:blur(10px); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+header .t { font-weight:800; font-size:18px; letter-spacing:.2px; } header .t span { color:var(--blue); }
+header .sp { flex:1; } header img { height:40px; }
+button, .btn { font:inherit; border:1px solid var(--line); background:#fff; border-radius:10px; padding:8px 14px; cursor:pointer; font-weight:600; color:var(--ink); text-decoration:none; }
+button.primary { background:var(--navy); color:#fff; border-color:var(--navy); } button:disabled { opacity:.5; cursor:default; }
+main { max-width:1150px; margin:0 auto; padding:34px 22px 60px; }
+h1 { font-size:30px; margin:0 0 6px; } .mut { color:var(--mut); } .small { font-size:13px; }
+.login { max-width:420px; margin:60px auto; background:#fff; border:1px solid var(--line); border-radius:20px; padding:30px; box-shadow:0 20px 60px -30px rgba(15,23,42,.35); }
+.login label { display:block; font-size:13px; font-weight:600; margin:14px 0 6px; } .login input[type=text], .login input[type=password] { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; }
+.login .err { color:#dc2626; font-size:13px; min-height:18px; margin-top:10px; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:18px; margin-top:26px; }
+.tile { position:relative; display:flex; flex-direction:column; gap:10px; background:#fff; border:1px solid var(--line); border-radius:20px; padding:22px; text-decoration:none; color:inherit; transition:transform .15s, box-shadow .15s; min-height:170px; }
+.tile:hover { transform:translateY(-3px); box-shadow:0 18px 40px -22px rgba(15,23,42,.45); }
+.tile .ic { width:54px; height:54px; border-radius:16px; display:grid; place-items:center; color:#fff; font-size:26px; font-weight:800; }
+.tile b { font-size:17px; } .tile.off { opacity:.55; pointer-events:none; } .tile .tag { position:absolute; top:16px; inset-inline-end:16px; font-size:11px; background:#f1f5f9; border-radius:999px; padding:3px 9px; color:var(--mut); }
+.notice { background:#fef3c7; border:1px solid #fde68a; color:#92400e; padding:10px 14px; border-radius:12px; margin-top:16px; }
+.card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:18px; margin-top:16px; }
+table { width:100%; border-collapse:collapse; font-size:13.5px; } th, td { text-align:start; padding:8px 8px; border-bottom:1px solid var(--line); vertical-align:middle; } th { font-size:12px; color:var(--mut); font-weight:600; position:sticky; top:68px; background:#fff; }
+select, input.s { font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+.chip { display:inline-flex; align-items:center; gap:4px; font-size:12px; background:#f1f5f9; border-radius:999px; padding:3px 9px; margin:2px; cursor:pointer; user-select:none; } .chip.on { background:#dbeafe; color:#1e3a8a; }
+.eff { font-size:12px; } .eff .y { color:#059669; font-weight:700; } .eff .n { color:#94a3b8; }
+.bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.foot { text-align:center; color:var(--mut); font-size:12px; margin-top:40px; }
+[dir=rtl] th, [dir=rtl] td { text-align:right; }
+</style>
+</head>
+<body>
+<header><div class="t">Tarahum <span>Nexus</span></div><div class="sp"></div><span id="who" class="small mut"></span><button id="lang">العربية</button><button id="out" hidden>Sign out</button><img src="/img/logo.png" alt="Tarahum Charity Foundation"></header>
+<main id="m"></main>
+<div class="foot">© 2026 Faraz Moula. All rights reserved. · Tarahum Nexus, developed by Faraz Moula</div>
+<script>
+'use strict';
+const LANG = localStorage.getItem('ft_lang') === 'ar' ? 'ar' : 'en';
+document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr'; document.documentElement.lang = LANG;
+const AR = { 'Sign in': 'تسجيل الدخول', 'Employee number': 'الرقم الوظيفي', 'Password': 'كلمة المرور', 'Remember me': 'تذكرني', 'Sign out': 'تسجيل الخروج',
+  'One sign-in for all Tarahum apps': 'تسجيل دخول واحد لجميع تطبيقات تراحم', 'Good day': 'أهلاً', 'Your apps': 'تطبيقاتك', 'Access rights': 'صلاحيات الوصول',
+  'Who may open which app, by person and by group': 'من يمكنه فتح أي تطبيق، حسب الشخص والمجموعة', 'Coming soon': 'قريباً', 'You do not have access to Tarahum BMS. Ask the administrator.': 'ليس لديك صلاحية لنظام تراحم BMS. اطلب من المسؤول.',
+  'Groups': 'المجموعات', 'Add group': 'إضافة مجموعة', 'People': 'الأشخاص', 'Save': 'حفظ', 'Saved': 'تم الحفظ', 'Developer mode': 'وضع المطور', 'Search': 'بحث', 'Back': 'رجوع',
+  'From groups': 'من المجموعات', 'Yes': 'نعم', 'No': 'لا', 'Group name': 'اسم المجموعة', 'Remove': 'حذف', 'Logistics': 'اللوجستيات', 'BMS': 'BMS', 'Person': 'الشخص', 'Opens': 'يفتح',
+  'none': 'لا', 'staff': 'موظف', 'admin': 'مسؤول', 'super': 'مستخدم خارق', 'Super user - everything': 'مستخدم خارق - كل شيء',
+  'Each person gets the best of his groups; his own setting wins over the groups. Super users always open everything.': 'يحصل كل شخص على أفضل صلاحية من مجموعاته؛ وإعداده الخاص يتقدم على المجموعات. المستخدم الخارق يفتح كل شيء دائماً.' };
+const tr = (t) => (LANG === 'ar' && AR[t]) || t;
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
+const store = () => (localStorage.getItem('ft_remember') === '0' ? sessionStorage : localStorage);
+const q = new URLSearchParams(location.search);
+$('#lang').textContent = LANG === 'ar' ? 'English' : 'العربية';
+$('#lang').onclick = () => { localStorage.setItem('ft_lang', LANG === 'ar' ? 'en' : 'ar'); location.reload(); };
+$('#out').textContent = tr('Sign out');
+
+async function api(path, opt = {}) {
+  const go = () => fetch(path, { method: opt.method || 'GET', headers: { 'Content-Type': 'application/json', 'X-Lang': LANG, ...(store().getItem('ft_access') ? { Authorization: 'Bearer ' + store().getItem('ft_access') } : {}) }, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  let r = await go();
+  if (r.status === 401 && store().getItem('ft_refresh') && !path.startsWith('/api/auth/')) {
+    const rr = await fetch('/api/auth/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: store().getItem('ft_refresh') }) });
+    if (rr.ok) { const t = await rr.json(); store().setItem('ft_access', t.accessToken); store().setItem('ft_refresh', t.refreshToken); r = await go(); }
+  }
+  if (r.status === 401) { signOut(false); throw new Error('Signed out'); }
+  const j = r.status === 204 ? null : await r.json().catch(() => null);
+  if (!r.ok) throw new Error(j?.message || j?.error || `Error ${r.status}`);
+  return j;
+}
+function signOut(callServer = true) {
+  ['ft_access', 'ft_refresh', 'ft_me'].forEach((k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); });
+  if (callServer) fetch('/api/nexus-home/session', { method: 'DELETE' }).catch(() => {});
+  login();
+}
+$('#out').onclick = () => signOut();
+
+function login() {
+  $('#out').hidden = true; $('#who').textContent = '';
+  $('#m').innerHTML = `<div class="login"><h1 style="font-size:24px">${tr('Sign in')}</h1><div class="mut small">${tr('One sign-in for all Tarahum apps')}</div>
+    <form id="lf"><label>${tr('Employee number')}</label><input type="text" name="no" autocomplete="username" required>
+    <label>${tr('Password')}</label><input type="password" name="pw" autocomplete="current-password" required>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="rem" ${localStorage.getItem('ft_remember') === '0' ? '' : 'checked'}> ${tr('Remember me')}</label>
+    <div class="err" id="err"></div><button class="primary" style="width:100%;margin-top:6px;padding:11px">${tr('Sign in')}</button></form></div>`;
+  $('#lf').onsubmit = async (e) => {
+    e.preventDefault(); $('#err').textContent = ''; const b = $('button', e.target); b.disabled = true;
+    localStorage.setItem('ft_remember', $('#rem').checked ? '1' : '0');
+    try {
+      const t = await api('/api/auth/login', { method: 'POST', body: { employeeNo: e.target.no.value.trim(), password: e.target.pw.value } });
+      store().setItem('ft_access', t.accessToken); store().setItem('ft_refresh', t.refreshToken);
+      const me = await api('/api/auth/me'); store().setItem('ft_me', JSON.stringify(me));
+      await home();
+    } catch (x) { $('#err').textContent = x.message; b.disabled = false; }
+  };
+}
+
+async function home() {
+  await api(`/api/nexus-home/session?remember=${localStorage.getItem('ft_remember') !== '0'}`, { method: 'POST' });
+  if (q.get('next') && q.get('next').startsWith('/') && !q.get('next').startsWith('//')) { location.href = q.get('next'); return; }
+  const r = await api('/api/nexus-home/apps');
+  $('#out').hidden = false; $('#who').textContent = r.name;
+  const icon = { logistics: '🚚', bms: '🤝', studio: '📺' };
+  $('#m').innerHTML = `<h1>${tr('Good day')}, ${esc(r.name.split(' ')[0])}</h1><div class="mut">${tr('Your apps')}</div>
+    ${q.get('denied') === 'bms' ? `<div class="notice">${tr('You do not have access to Tarahum BMS. Ask the administrator.')}</div>` : ''}
+    <div class="tiles">${r.apps.map((a) => `<a class="tile ${a.url ? '' : 'off'}" ${a.url ? `href="${a.url}"` : ''}><span class="ic" style="background:${a.color}">${icon[a.key] || '•'}</span><b>${esc(LANG === 'ar' ? a.nameAr : a.name)}</b><span class="mut small">${esc(a.url ? a.note : tr('Coming soon'))}</span>${a.url ? '' : `<span class="tag">${tr('Coming soon')}</span>`}</a>`).join('')}
+      ${r.admin ? `<a class="tile" href="#access"><span class="ic" style="background:#0f172a">🔐</span><b>${tr('Access rights')}</b><span class="mut small">${tr('Who may open which app, by person and by group')}</span></a>` : ''}</div>`;
+  if (location.hash === '#access' && r.admin) access();
+}
+window.addEventListener('hashchange', () => { if (location.hash === '#access') access(); else home(); });
+
+async function access() {
+  const d = await api('/api/nexus-home/access');
+  let dev = sessionStorage.getItem('nx-dev') === '1';
+  const people = {}; d.people.forEach((p) => { people[p.id] = { groups: [...p.groups], logistics: p.logistics, bms: p.bms }; });
+  const groups = d.groups.map((g) => ({ ...g }));
+  const roleSel = (v, inherit, attr) => `<select ${attr}>${inherit ? `<option value="">${tr('From groups')}</option>` : ''}${d.bmsRoles.map((r) => `<option value="${r}" ${v === r ? 'selected' : ''}>${tr(r)}</option>`).join('')}</select>`;
+  const draw = () => {
+    const s = ($('#nxQ')?.value || '').toLowerCase();
+    $('#m').innerHTML = `<div class="bar"><a class="btn" href="#">← ${tr('Back')}</a><h1 style="margin:0">${tr('Access rights')}</h1><span class="sp" style="flex:1"></span>
+        <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="dev" ${dev ? 'checked' : ''}> ${tr('Developer mode')}</label><button class="primary" id="save">${tr('Save')}</button></div>
+      <div class="mut small" style="margin-top:6px">${tr('Each person gets the best of his groups; his own setting wins over the groups. Super users always open everything.')}</div>
+      <div class="card"><div class="bar"><b>${tr('Groups')}</b><span style="flex:1"></span><button id="addG">+ ${tr('Add group')}</button></div>
+        <table><thead><tr><th>${tr('Group name')}</th><th>${tr('Logistics')}</th><th>${tr('BMS')}</th><th></th></tr></thead><tbody>${groups.map((g, i) => `<tr>
+          <td><input class="s" data-gn="${i}" value="${esc(g.name)}" style="width:100%"></td><td><input type="checkbox" data-gl="${i}" ${g.logistics ? 'checked' : ''}></td>
+          <td>${roleSel(g.bms, false, `data-gb="${i}"`)}</td><td><button data-gx="${i}">${tr('Remove')}</button></td></tr>`).join('') || `<tr><td colspan="4" class="mut">—</td></tr>`}</tbody></table></div>
+      <div class="card"><div class="bar"><b>${tr('People')}</b><span style="flex:1"></span><input class="s" id="nxQ" placeholder="${tr('Search')}" value="${esc(s)}"></div>
+        <table><thead><tr><th>${tr('Person')}</th><th>${tr('Groups')}</th><th>${tr('Logistics')}</th><th>${tr('BMS')}</th><th>${tr('Opens')}</th></tr></thead><tbody>
+        ${d.people.filter((p) => !s || p.name.toLowerCase().includes(s) || String(p.no).includes(s)).map((p) => {
+          const x = people[p.id];
+          if (p.super) return `<tr><td><b>${esc(p.name)}</b><div class="mut small">${esc(p.no)} · ${esc(p.role)}</div></td><td colspan="4" class="eff"><span class="y">${tr('Super user - everything')}</span></td></tr>`;
+          const eff = effective(x);
+          const logCell = dev ? `<input type="checkbox" data-pl="${p.id}" ${eff.log ? 'checked' : ''}>` : `<select data-pls="${p.id}"><option value="">${tr('From groups')}</option><option value="1" ${x.logistics === true ? 'selected' : ''}>${tr('Yes')}</option><option value="0" ${x.logistics === false ? 'selected' : ''}>${tr('No')}</option></select>`;
+          const bmsCell = dev ? d.bmsRoles.slice(1).map((r) => `<label class="small" style="margin-inline-end:8px"><input type="checkbox" data-pb="${p.id}" data-r="${r}" ${eff.bms === r ? 'checked' : ''}> ${tr(r)}</label>`).join('') : roleSel(x.bms, true, `data-pbs="${p.id}"`);
+          return `<tr><td><b>${esc(p.name)}</b><div class="mut small">${esc(p.no)} · ${esc(p.fleetRole !== 'None' ? p.fleetRole : p.role)}</div></td>
+            <td>${groups.map((g) => `<span class="chip ${x.groups.includes(g.id) ? 'on' : ''}" data-pg="${p.id}" data-g="${g.id}">${x.groups.includes(g.id) ? '✓ ' : ''}${esc(g.name)}</span>`).join('') || '<span class="mut small">—</span>'}</td>
+            <td>${logCell}</td><td>${bmsCell}</td><td class="eff">${tr('Logistics')}: <span class="${eff.log ? 'y' : 'n'}">${eff.log ? '✓' : '✗'}</span> · BMS: <span class="${eff.bms !== 'none' ? 'y' : 'n'}">${tr(eff.bms)}</span></td></tr>`;
+        }).join('')}</tbody></table></div>`;
+    wire();
+  };
+  const effective = (x) => {
+    const gs = groups.filter((g) => x.groups.includes(g.id));
+    const log = x.logistics ?? (gs.length ? gs.some((g) => g.logistics) : true);
+    const bms = x.bms || gs.map((g) => g.bms).sort((a, b) => d.bmsRoles.indexOf(b) - d.bmsRoles.indexOf(a))[0] || 'none';
+    return { log, bms };
+  };
+  const wire = () => {
+    $('#dev').onchange = (e) => { dev = e.target.checked; sessionStorage.setItem('nx-dev', dev ? '1' : '0'); draw(); };
+    $('#nxQ').oninput = () => { const pos = $('#nxQ').selectionStart; draw(); $('#nxQ').focus(); $('#nxQ').setSelectionRange(pos, pos); };
+    $('#addG').onclick = () => { groups.push({ id: Math.random().toString(36).slice(2, 10), name: LANG === 'ar' ? 'مجموعة جديدة' : 'New group', logistics: true, bms: 'none' }); draw(); };
+    $$('[data-gn]').forEach((i) => i.onchange = () => { groups[+i.dataset.gn].name = i.value; draw(); });
+    $$('[data-gl]').forEach((i) => i.onchange = () => { groups[+i.dataset.gl].logistics = i.checked; draw(); });
+    $$('[data-gb]').forEach((i) => i.onchange = () => { groups[+i.dataset.gb].bms = i.value; draw(); });
+    $$('[data-gx]').forEach((b) => b.onclick = () => { const g = groups.splice(+b.dataset.gx, 1)[0]; Object.values(people).forEach((x) => { x.groups = x.groups.filter((id) => id !== g.id); }); draw(); });
+    $$('[data-pg]').forEach((c) => c.onclick = () => { const x = people[c.dataset.pg]; x.groups = x.groups.includes(c.dataset.g) ? x.groups.filter((g) => g !== c.dataset.g) : [...x.groups, c.dataset.g]; draw(); });
+    $$('[data-pls]').forEach((i) => i.onchange = () => { people[i.dataset.pls].logistics = i.value === '' ? null : i.value === '1'; draw(); });
+    $$('[data-pbs]').forEach((i) => i.onchange = () => { people[i.dataset.pbs].bms = i.value || null; draw(); });
+    $$('[data-pl]').forEach((i) => i.onchange = () => { people[i.dataset.pl].logistics = i.checked; draw(); });
+    $$('[data-pb]').forEach((i) => i.onchange = () => { people[i.dataset.pb].bms = i.checked ? i.dataset.r : 'none'; draw(); });
+    $('#save').onclick = async (e) => {
+      e.target.disabled = true;
+      const out = {}; Object.entries(people).forEach(([id, x]) => { if (x.groups.length || x.logistics != null || x.bms) out[id] = x; });
+      try { await api('/api/nexus-home/access', { method: 'PUT', body: { groups, people: out } }); e.target.textContent = '✓ ' + tr('Saved'); setTimeout(() => { e.target.textContent = tr('Save'); e.target.disabled = false; }, 1500); }
+      catch (x) { alert(x.message); e.target.disabled = false; }
+    };
+  };
+  draw();
+}
+
+(async () => { if (store().getItem('ft_access')) { try { await home(); } catch { login(); } } else login(); })();
+</script>
+</body>
+</html>

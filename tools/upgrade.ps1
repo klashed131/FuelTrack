@@ -311,6 +311,33 @@ try {
         Set-Content -Path $lnk -Value "[InternetShortcut]`r`nURL=http://localhost:$Port/`r`n" -Encoding ASCII
     } catch { }
 
+    # v0.17.88 (agreed 31 Dec 2026): Tarahum Nexus - tarahum-nexus.com (and www) on the same Cloudflare tunnel as tarahumdrive.com
+    try {
+        $cfg = Join-Path $Root 'cloudflared\config.yml'
+        if (Test-Path $cfg) {
+            $y = Get-Content -Raw $cfg
+            $tid = ([regex]::Match($y, '(?m)^tunnel:\s*(\S+)')).Groups[1].Value
+            if ($y -notmatch 'tarahum-nexus\.com') {
+                $add = "  - hostname: tarahum-nexus.com`r`n    service: http://127.0.0.1:$Port`r`n  - hostname: www.tarahum-nexus.com`r`n    service: http://127.0.0.1:$Port`r`n"
+                $y = $y -replace '(?m)^(\s*-\s*service:\s*http_status:404)', ($add + '$1')
+                [IO.File]::WriteAllText($cfg, $y, (New-Object Text.UTF8Encoding($false)))
+                if (Get-Service -Name 'FuelTrackRemoteAccess' -ErrorAction SilentlyContinue) { Restart-Service -Name 'FuelTrackRemoteAccess' -Force -ErrorAction SilentlyContinue }
+                Ok 'Tarahum Nexus address added to the tunnel: tarahum-nexus.com'
+            } else { Ok 'Tarahum Nexus address is on the tunnel' }
+            if ($tid) {
+                $note = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Tarahum Nexus - one Cloudflare step.txt'
+                $txt = "Tarahum Nexus - the last step (once), after buying tarahum-nexus.com in Cloudflare:`r`n`r`n" +
+                       "1. Cloudflare -> tarahum-nexus.com -> DNS -> Records -> Add record`r`n" +
+                       "2. Type: CNAME   Name: @   Target: $tid.cfargotunnel.com   Proxy: ON (orange cloud) -> Save`r`n" +
+                       "3. Add record again: Type: CNAME   Name: www   Target: $tid.cfargotunnel.com   Proxy: ON -> Save`r`n`r`n" +
+                       "Then open https://tarahum-nexus.com  (Logistics: /logistics   BMS: /bms)`r`n" +
+                       "Until then Nexus also opens at https://tarahumdrive.com/nexus`r`n"
+                [IO.File]::WriteAllText($note, $txt, (New-Object Text.UTF8Encoding($false)))
+                Info "Cloudflare step for tarahum-nexus.com saved on the Desktop: 'Tarahum Nexus - one Cloudflare step.txt'"
+            }
+        } else { Info 'Tarahum Nexus: the permanent address (Server Control) is not set up on this computer - skipped' }
+    } catch { Warn "Tarahum Nexus address: $($_.Exception.Message)" }
+
     # Server Control window (start / stop / restart / remote access) + desktop shortcut
     try {
         $ctl = Join-Path $Root 'FuelTrack Server Control.bat'

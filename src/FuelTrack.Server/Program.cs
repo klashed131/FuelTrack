@@ -213,6 +213,7 @@ var webVersion = (System.Reflection.Assembly.GetExecutingAssembly()
     .Split('+')[0] + "-" + new[] { "app.js", "i18n.js", "styles.css" }
         .Select(f => Path.Combine(app.Environment.WebRootPath, f)).Where(System.IO.File.Exists)
         .Select(f => System.IO.File.GetLastWriteTimeUtc(f).Ticks).DefaultIfEmpty(0).Max().ToString("x");
+NexusGateway.Use(app, () => webVersion);   // v0.17.88: Tarahum Nexus home, /logistics and /bms
 app.Use(async (ctx, next) =>
 {
     var path = ctx.Request.Path.Value ?? "/";

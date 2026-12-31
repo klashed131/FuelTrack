@@ -448,6 +448,10 @@ $btnPerm.Add_Click({
             "    service: http://127.0.0.1:$Port",
             "  - hostname: $PermHostWww",
             "    service: http://127.0.0.1:$Port",
+            "  - hostname: tarahum-nexus.com",
+            "    service: http://127.0.0.1:$Port",
+            "  - hostname: www.tarahum-nexus.com",
+            "    service: http://127.0.0.1:$Port",
             '  - service: http_status:404'
         ) -join "`r`n"
         [IO.File]::WriteAllText($cfg, $yaml, (New-Object Text.UTF8Encoding($false)))
