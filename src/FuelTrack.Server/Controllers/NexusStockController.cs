@@ -355,7 +355,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
             }
         // a new item: the fair price list (AI only chooses type and condition; the value is capped); electrical items count 0 until tested
         var unit = StockCatalog.FairUnit(it.Category, it.Description, cond, it.LowAed);
-        var newValue = need > 0 && !it.Electrical ? FuelTrack.Core.Calc.FleetCalc.ReportValue(cond, need, unit) : 0m;
+        var newValue = need > 0 ? FuelTrack.Core.Calc.FleetCalc.ReportValue(cond, need, unit) : 0m;   // v0.17.72: electrical items have their fair value too (marked not tested)
         return new
         {
             it.Index, check = n, it.Category, it.CategoryAr, it.Description, it.Brand, it.Size, it.Count, it.Set, it.Electrical, it.Box, condition = cond.ToString(), score = it.Score,
@@ -557,7 +557,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
     // source Warehouse with the staff name and time. It counts in the staff member's performance.
     public record WhItem(string Category, string? CategoryAr, string? Description, string? Brand, string? Size, int Count, string? Condition, int? Score,
         decimal? UnitLowAed, bool Electrical = false, string? Photo = null, string? Set = null, string? Ref = null);
-    public record WhAddIn(string Staff, string? StaffUser, List<WhItem> Items, string? Place = null);
+    public record WhAddIn(string Staff, string? StaffUser, List<WhItem> Items, string? Place = null, string? Source = null);
 
     [HttpPost("warehouse-add")]
     [RequestSizeLimit(60_000_000)]
@@ -570,10 +570,13 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         if (list.Count == 0) return BadRequest(new { message = "Nothing to add." });
         // the same item sent twice (tablet retried): not added again
         var refs = list.Select(x => x.Ref).OfType<string>().ToList();
-        var done = refs.Count == 0 ? new HashSet<string>() : (await db.FleetItems.AsNoTracking().Where(i => i.AddedSource == "Warehouse" && i.ReceiveNote != null && refs.Contains(i.ReceiveNote)).Select(i => i.ReceiveNote!).ToListAsync(ct)).ToHashSet();
+        var done = refs.Count == 0 ? new HashSet<string>() : (await db.FleetItems.AsNoTracking().Where(i => (i.AddedSource == "Warehouse" || i.AddedSource == "Handover") && i.ReceiveNote != null && refs.Contains(i.ReceiveNote)).Select(i => i.ReceiveNote!).ToListAsync(ct)).ToHashSet();
         var now = DateTime.UtcNow;
-        var job = new FleetJob { Date = DateOnly.FromDateTime(now.AddHours(4)), DonorName = $"Warehouse stock-in – {staff}", Status = FleetJobStatus.StockIn,
-            Notes = "Added in Tarahum BMS → Warehouse stock-in", Items = string.Join(", ", list.Select(x => $"{x.Count} × {x.Category}")) };
+        // v0.17.72 (asked 31 Dec 2026): a piece seen at a BMS handover that is not in the stock is added to the stock at once
+        // (source Handover) - it stays in the stock even when it is not given to that family
+        var handover = r.Source == "Handover";
+        var job = new FleetJob { Date = DateOnly.FromDateTime(now.AddHours(4)), DonorName = handover ? $"Found at handover – {staff}" : $"Warehouse stock-in – {staff}", Status = FleetJobStatus.StockIn,
+            Notes = handover ? "Seen at a Tarahum BMS handover, not in the stock before" : "Added in Tarahum BMS → Warehouse stock-in", Items = string.Join(", ", list.Select(x => $"{x.Count} × {x.Category}")) };
         var added = new List<FleetItem>();
         foreach (var x in list)
         {
@@ -588,7 +591,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
                 Brand = x.Brand, Size = x.Size, Count = n, Condition = cond, AiScore = x.Score, IsElectrical = x.Electrical, WorkingStatus = x.Electrical ? "NotTested" : null,
                 UnitValueLowAed = StockCatalog.FairUnit(x.Category, x.Description, cond, x.UnitLowAed), Confirmed = true,
                 ReceiveStatus = "Received", ReceivedCount = n, ReceivedUtc = now, ReceiveNote = x.Ref, StockStatus = "InStock", StockLocation = r.Place,
-                AddedSource = "Warehouse", AddedBy = staff,
+                AddedSource = handover ? "Handover" : "Warehouse", AddedBy = staff,
             };
             if (i.UnitValueLowAed is decimal lo) i.UnitValueHighAed = Math.Round(lo * 1.5m);
             added.Add(i);
@@ -600,6 +603,20 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         PerfCache.Clear();
         return Ok(new { ok = true, added = added.Select(i => new { id = i.Id, code = i.Code, i.Category, i.CategoryAr, count = i.Count, condition = i.Condition.ToString(),
             value = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed), section = i.Section, @ref = i.ReceiveNote }) });
+    }
+
+    public record UndoIn(List<Guid> Ids);
+    /// <summary>v0.17.72: the handover photo was deleted in BMS - pieces it added to the stock today (and not given out) are taken off again.</summary>
+    [HttpPost("warehouse-undo")]
+    public async Task<IActionResult> WarehouseUndo([FromBody] UndoIn r, CancellationToken ct)
+    {
+        if (!await KeyOk(ct)) return NoKey();
+        var ids = (r.Ids ?? new()).Take(60).ToList(); var since = DateTime.UtcNow.AddHours(-24);
+        var items = await db.FleetItems.Where(i => ids.Contains(i.Id) && i.AddedSource == "Handover" && i.StockStatus == "InStock" && i.CreatedUtc >= since && i.BmsSubmissionId == null).ToListAsync(ct);
+        db.FleetItems.RemoveRange(items);
+        if (items.Count > 0) audit.Log(null, "HandoverStockUndo", nameof(FleetItem), null, $"{items.Count} piece(s) taken off: their BMS handover photo was deleted");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { ok = true, removed = items.Count });
     }
 
     /// <summary>Warehouse stock-in by staff (items added, pieces, value) for a period - BMS Reports and the Logistics stock page.</summary>
