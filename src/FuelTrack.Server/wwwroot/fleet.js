@@ -2055,13 +2055,13 @@ async function fleetPerformance(box, q) {
   let per = q.get('p') || 'month';
   let from = q.get('from') || PERIODS[per]?.[0] || mStart, to = q.get('to') || PERIODS[per]?.[1] || today;
   let pick = q.get('id');
-  let role = ['helpers', 'supervisors', 'staff'].includes(q.get('r')) ? q.get('r') : 'drivers';
+  let role = ['helpers', 'supervisors', 'staff', 'managers', 'top'].includes(q.get('r')) ? q.get('r') : 'drivers';
   box.innerHTML = `${driversSwitch('perf')}
     <div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">
       <select id="pPer">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === per ? 'selected' : ''}>${esc(tr(v[2]))}</option>`).join('')}<option value="custom" ${per === 'custom' ? 'selected' : ''}>${tr('Choose dates…')}</option></select>
       <label class="small muted">${tr('From')} <input type="date" id="pFrom" value="${from}"></label><label class="small muted">${tr('To')} <input type="date" id="pTo" value="${to}"></label>
       <div class="spacer"></div><span class="small muted">${tr('Driving: Falcon tracker for vans with one')} · ${tr('late: not reached by the time the donor could be reached (never before')} ${LATE_AT})</span></div></div>
-    <div class="pf"><div class="card pf-list"><div class="seg pf-role"><button data-r="drivers">${tr('Drivers')}</button><button data-r="helpers">${tr('Helpers')}</button><button data-r="supervisors">${tr('Supervisors')}</button><button data-r="staff">${tr('Section staff')}</button></div><input id="pQ" type="search" placeholder="${esc(tr('Search'))}"><div id="pRows"></div></div><div class="card pf-det" id="pDet"></div></div>`;
+    <div class="pf"><div class="card pf-list"><div class="seg pf-role"><button data-r="drivers">${tr('Drivers')}</button><button data-r="helpers">${tr('Helpers')}</button><button data-r="supervisors">${tr('Supervisors')}</button><button data-r="staff">${tr('Section staff')}</button><button data-r="managers">${tr('Manager')}</button><button data-r="top">🏆 ${tr('Top performers')}</button></div><input id="pQ" type="search" placeholder="${esc(tr('Search'))}"><div id="pRows"></div></div><div class="card pf-det" id="pDet"></div></div>`;
   const keep = () => history.replaceState(null, '', `#/fleet?t=drivers&v=perf&r=${role}&p=${per}&from=${from}&to=${to}${pick ? '&id=' + pick : ''}`);
   const scoreCol = (s) => s == null ? '#94a3b8' : s >= 85 ? '#16a34a' : s >= 75 ? '#d97706' : '#dc2626';
   const ini = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
@@ -2070,6 +2070,14 @@ async function fleetPerformance(box, q) {
     $('#pRows', box).innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     $$('[data-r]', box).forEach((b) => b.classList.toggle('on', b.dataset.r === role));
     let r;
+    // v0.17.86 (asked 31 Dec 2026): the best of every section, and the manager's score
+    if (role === 'top') { list = []; $('#pRows', box).innerHTML = `<div class="small muted" style="padding:10px">${tr('The best scores of every section in this period.')}</div>`; detail(); return; }
+    if (role === 'managers') {
+      try { r = await api(`/api/performance/managers?from=${from}&to=${to}`); } catch (e) { $('#pRows', box).innerHTML = `<div class="notice warn small">${esc(e.message)}</div>`; $('#pDet', box).innerHTML = ''; return; }
+      list = r.managers.map((x) => ({ days: 0, collected: 0, ...x }));
+      if (!pick || !list.some((d) => d.id === pick)) pick = list[0]?.id || null;
+      drawList(); detail(); return;
+    }
     try { r = await api(role === 'helpers' ? `/api/fleet/helpers-performance?from=${from}&to=${to}` : role === 'supervisors' ? `/api/fleet/supervisors-performance?from=${from}&to=${to}` : role === 'staff' ? `/api/performance/section-staff?from=${from}&to=${to}` : `/api/fleet/performance?from=${from}&to=${to}`); }
     catch (e) { $('#pRows', box).innerHTML = `<div class="notice warn small">${esc(e.message)}</div>`; $('#pDet', box).innerHTML = ''; return; }   // v0.17.32: one failing list no longer blanks the page
     list = (role === 'helpers' ? r.helpers : role === 'supervisors' ? r.supervisors : role === 'staff' ? r.staff : r.drivers).map((x) => ({ days: 0, collected: 0, ...x }));
@@ -2079,7 +2087,7 @@ async function fleetPerformance(box, q) {
   const drawList = () => {
     const s = ($('#pQ', box).value || '').toLowerCase();
     $('#pRows', box).innerHTML = list.filter((d) => d.name.toLowerCase().includes(s)).map((d) => `<div class="pf-row ${d.id === pick ? 'on' : ''}" data-id="${d.id}" role="button" tabindex="0">
-        <span class="pf-av">${esc(ini(d.name))}</span><span class="pf-nm"><b>${esc(d.name)}</b><span class="small muted">${role === 'staff' ? esc(d.role || '') : `${d.days} ${tr('days')} · ${d.collected} ${tr('collected')}`}${d.fines ? ` · <span class="bad">${d.fines} ${tr('fines')}</span>` : ''}</span></span>
+        <span class="pf-av">${esc(ini(d.name))}</span><span class="pf-nm"><b>${esc(d.name)}</b><span class="small muted">${role === 'staff' || role === 'managers' ? esc(tr(d.role || '')) : `${d.days} ${tr('days')} · ${d.collected} ${tr('collected')}`}${d.fines ? ` · <span class="bad">${d.fines} ${tr('fines')}</span>` : ''}</span></span>
         <b class="pf-sc" style="color:${scoreCol(d.score)}">${d.score ?? '—'}</b></div>`).join('') || `<div class="empty">${tr(role === 'staff' ? 'No section staff yet. Put people in a job role in Settings → Job roles and KPIs.' : role === 'helpers' ? 'No helpers' : role === 'supervisors' ? 'No supervisors' : 'No drivers')}</div>`;
     $$('.pf-row', box).forEach((r) => { const o = () => { pick = r.dataset.id; drawList(); detail(); }; r.onclick = o; r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o(); } }; });
   };
@@ -2088,6 +2096,18 @@ async function fleetPerformance(box, q) {
     const d = $('#pDet', box);
     if (!pick) { d.innerHTML = `<div class="empty">${tr(role === 'staff' ? 'No section staff yet. Put people in a job role in Settings → Job roles and KPIs.' : 'Nobody to show for this period.')}</div>`; return; }
     // v0.17.86 (asked 31 Dec 2026): the monthly rating and today's help bar on everyone's page (drivers, helpers, supervisors, staff)
+    if (role === 'top') {
+      d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
+      const t = await api(`/api/performance/leaderboard?from=${from}&to=${to}`);
+      const medal = (i) => ['🥇', '🥈', '🥉'][i] || `${i + 1}.`;
+      const col = (title, rows, count, r2) => `<div class="card lb" style="margin:0"><h3>${tr(title)}${count ? ` <span class="small muted">${count}</span>` : ''}</h3>${rows?.length ? `<ol class="lb-l">${rows.map((x, i) => `<li data-goto="${r2}:${x.id}" style="cursor:pointer"><span class="lb-m">${medal(i)}</span><b>${esc(x.name)}</b>${x.role ? `<span class="small muted" style="margin-inline-start:6px">${esc(x.role)}</span>` : ''}<span class="lb-s" style="color:${scoreCol(x.score)}">${x.score}</span></li>`).join('')}</ol>` : `<div class="empty">${tr('No scores yet.')}</div>`}</div>`;
+      d.innerHTML = `<h3 style="margin-top:0">🏆 ${tr('Top performers')} <span class="small muted">${fmtDate(from + 'T08:00:00Z')} – ${fmtDate(to + 'T08:00:00Z')}</span></h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">${col('Top drivers', t.drivers, t.driversCount, 'drivers')}${col('Top helpers', t.helpers, t.helpersCount, 'helpers')}${col('Top supervisors', t.supervisors, t.supervisorsCount, 'supervisors')}${col('Top warehouse and section staff', t.staff, t.staffCount, 'staff')}${t.managers?.length ? col('Manager', t.managers, 0, 'managers') : ''}</div>
+        <div class="small muted" style="margin-top:8px">${tr('A score needs at least 5 donors; fewer visits are not ranked.')}</div>`;
+      $$('[data-goto]', d).forEach((li) => li.onclick = () => { const [r3, id] = li.dataset.goto.split(':'); role = r3; pick = id; loadList(); });
+      return;
+    }
+    if (role === 'managers') { d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>'; const pp = await api(`/api/performance/person/${pick}?from=${from}&to=${to}`); d.innerHTML = myPerfHtml(pp, true); wireMyPerf(d, pp); return; }
     const withTools = () => { if (role === 'staff' || $('#wkT', d)) return; d.insertAdjacentHTML('afterbegin', workStaffTools(pick)); wireWorkStaffTools(d, pick, () => detail()); };
     if (role === 'helpers') { await helperDetail(d, pick, from, to, scoreCol, ini); withTools(); return; }
     if (role === 'supervisors') { d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>'; const pp = await api(`/api/performance/person/${pick}?from=${from}&to=${to}`); d.innerHTML = myPerfHtml(pp, true); wireMyPerf(d, pp); withTools(); return; }

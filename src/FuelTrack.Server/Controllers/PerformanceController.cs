@@ -684,16 +684,23 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
 
     // ------------------------------------------------------------------ monthly leaderboard (everyone sees it)
     [HttpGet("performance/leaderboard")]
-    public async Task<IActionResult> Leaderboard([FromQuery] string? month, CancellationToken ct)
+    public async Task<IActionResult> Leaderboard([FromQuery] string? month, [FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
     {
         var m = DateOnly.TryParse((month ?? "") + "-01", out var md) ? md : new DateOnly(DateTime.UtcNow.AddHours(4).Year, DateTime.UtcNow.AddHours(4).Month, 1);
         var f = new DateOnly(m.Year, m.Month, 1); var t = f.AddMonths(1).AddDays(-1);
+        if (DateOnly.TryParse(from, out var ff) && DateOnly.TryParse(to, out var tt)) { f = ff; t = tt; }   // v0.17.86: any period (Drivers page)
         var ins = Insights();
         var d = (await ins.AllAsync(f, t, ct)).Where(x => x.Score != null).OrderByDescending(x => x.Score).Select(x => new { x.Id, x.Name, x.Score, x.Days }).ToList();
         var h = (await ins.HelpersAsync(f, t, ct)).Where(x => x.Score != null).OrderByDescending(x => x.Score).Select(x => new { x.Id, x.Name, x.Score, x.Days }).ToList();
         var meE = await MeAsync(ct);
         var sAll = await SeesSupervisorsAsync(meE) ? await SupervisorsAsync(f, t, ct) : new List<SupPerf>();
         var s = sAll.Where(x => x.Score != null).OrderByDescending(x => x.Score).Select(x => new { x.Id, x.Name, x.Score, Days = 0 }).ToList();
+        // v0.17.86 (asked 31 Dec 2026): top performers of every section - also warehouse and section staff, and the manager
+        var st = await PerfCache.GetAsync("topstaff", f, t, () => StaffTopAsync(f, t, CancellationToken.None));
+        var mg = new List<(Guid Id, string Name, int? Score)>();
+        var seesMgr = User.IsAdmin() || User.Role() == UserRole.Manager || User.SeesEveryone();   // the manager's score is not shown to all staff
+        if (seesMgr) foreach (var e in await db.Employees.AsNoTracking().Where(e => e.IsActive).ToListAsync(ct))
+            if (await IsManagerAsync(e, ct)) { var (kp, tm) = await PerfCache.GetAsync("department", f, t, () => DepartmentAsync(f, t, CancellationToken.None)); mg.Add((e.Id, e.FullName, ManagerScore(kp, tm))); }
         var me = User.UserId();
         int? Pos<T>(List<T> l, Func<T, Guid> id) { var i = l.FindIndex(x => id(x) == me); return i < 0 ? null : i + 1; }
         return Ok(new
@@ -702,7 +709,48 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             drivers = d.Take(5), driversCount = d.Count, myDriverRank = Pos(d, x => x.Id),
             helpers = h.Take(5), helpersCount = h.Count, myHelperRank = Pos(h, x => x.Id),
             supervisors = s.Take(5), supervisorsCount = s.Count, mySupervisorRank = Pos(s, x => x.Id),
+            staff = st.Take(5).Select(x => new { x.Id, x.Name, x.Score, x.Role }), staffCount = st.Count, myStaffRank = Pos(st, x => x.Id),
+            managers = mg.Where(x => x.Score != null).Select(x => new { x.Id, x.Name, x.Score }),
         });
+    }
+
+    public record StaffTop(Guid Id, string Name, int Score, string Role);
+    /// <summary>Warehouse and section staff with a job-role score, best first.</summary>
+    private async Task<List<StaffTop>> StaffTopAsync(DateOnly f, DateOnly t, CancellationToken ct)
+    {
+        var rules = await new SettingsService(db).GetAsync();
+        var ids = await db.JobAssignments.AsNoTracking().Where(a => (a.From == null || a.From <= t) && (a.To == null || a.To >= f)).Select(a => a.EmployeeId).Distinct().ToListAsync(ct);
+        var names = await db.Employees.AsNoTracking().Where(e => ids.Contains(e.Id) && e.IsActive).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+        var outp = new List<StaffTop>();
+        foreach (var id in names.Keys)
+        {
+            var rs = (await new WorkService(db).ScoreAsync(id, f, t, rules, ct)).Where(r => r.Score != null).ToList();
+            if (rs.Count == 0) continue;
+            outp.Add(new StaffTop(id, names[id], (int)Math.Round(rs.Sum(r => r.Score!.Value * r.SharePct) / (double)Math.Max(1, rs.Sum(r => r.SharePct))), string.Join(" · ", rs.Select(r => r.Role))));
+        }
+        return outp.OrderByDescending(x => x.Score).ToList();
+    }
+
+    private static int? ManagerScore(List<Kpi> kpis, Team team)
+    {
+        var withPts = kpis.Where(k => k.Points != null).ToList();
+        double w = 0, sum = 0;
+        if (team.Avg is double a) { w += 50; sum += a * 50; }
+        foreach (var k in withPts) { var kw = 50.0 / withPts.Count; w += kw; sum += k.Points!.Value * kw; }
+        return w > 0 ? (int)Math.Round(sum / w) : null;
+    }
+
+    /// <summary>v0.17.86: the manager's score in the performance list (Drivers page → Manager).</summary>
+    [HttpGet("performance/managers")]
+    public async Task<IActionResult> Managers([FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!(User.IsAdmin() || User.Role() == UserRole.Manager || User.Role() == UserRole.ProcurementManager || User.SeesEveryone() || await IsManagerAsync(me, ct))) return Forbid();
+        var (f, t) = FleetInsightsController.Period(from, to);
+        var rows = new List<object>();
+        foreach (var e in await db.Employees.AsNoTracking().Where(e => e.IsActive).OrderBy(e => e.FullName).ToListAsync(ct))
+            if (await IsManagerAsync(e, ct)) { var (kp, tm) = await PerfCache.GetAsync("department", f, t, () => DepartmentAsync(f, t, CancellationToken.None)); rows.Add(new { e.Id, name = e.FullName, score = ManagerScore(kp, tm), role = "Manager" }); }
+        return Ok(new { from = f.ToString("yyyy-MM-dd"), to = t.ToString("yyyy-MM-dd"), managers = rows });
     }
 
     // ------------------------------------------------------------------ About Tarahum (written by the admin; Tarahum AI answers from it)

@@ -87,7 +87,7 @@ async function pagePerformance(el, id, q) {
   const medal = (i) => ['🥇', '🥈', '🥉'][i] || `${i + 1}.`;
   const list = (title, rows, count, mine) => `<div class="card lb"><h3>${tr(title)}</h3>${rows.length ? `<ol class="lb-l">${rows.map((x, i) => `<li><span class="lb-m">${medal(i)}</span><b>${esc(x.name)}</b><span class="lb-s" style="color:${PERF_TONE[toneOf(x.score)]}">${x.score}</span></li>`).join('')}</ol>` : `<div class="empty">${tr('No scores yet this month.')}</div>`}
       ${mine ? `<div class="lb-me">${tr('You are')} <b>${mine}</b> ${tr('of')} ${count}</div>` : ''}</div>`;
-  box.innerHTML = `<div class="lb-grid">${list('Top drivers', r.drivers, r.driversCount, r.myDriverRank)}${list('Top helpers', r.helpers, r.helpersCount, r.myHelperRank)}${r.supervisorsCount ? list('Top supervisors', r.supervisors, r.supervisorsCount, r.mySupervisorRank) : ''}</div>
+  box.innerHTML = `<div class="lb-grid">${list('Top drivers', r.drivers, r.driversCount, r.myDriverRank)}${list('Top helpers', r.helpers, r.helpersCount, r.myHelperRank)}${r.supervisorsCount ? list('Top supervisors', r.supervisors, r.supervisorsCount, r.mySupervisorRank) : ''}${r.staffCount ? list('Top warehouse and section staff', r.staff, r.staffCount, r.myStaffRank) : ''}${r.managers?.length ? list('Manager', r.managers, 0, null) : ''}</div>
     <div class="small muted" style="margin-top:8px">${tr('Scores are worked out from the system each month. Ask Tarahum AI what yours is made of and how to improve it.')}</div>`;
 }
 
