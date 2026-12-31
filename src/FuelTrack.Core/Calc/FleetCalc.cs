@@ -105,6 +105,7 @@ public static class FleetCalc
         ItemCondition.New => (0.90, 1.00),
         ItemCondition.Excellent => (0.75, 0.90),
         ItemCondition.Good => (0.60, 0.75),
+        ItemCondition.Fair => (0.40, 0.60),   // v0.17.71
         _ => (0, 0),
     };
 

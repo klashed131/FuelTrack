@@ -28,7 +28,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
     private static object Item(FleetItem i, FleetJob j, string? driver) => new
     {
         pilot = PilotIds.Contains(i.Id),
-        i.Id, i.JobId, i.PhotoId, i.CropBox, hasPhoto = i.PhotoPath != null, i.Category, i.CategoryAr, i.Description, i.DescriptionAr, i.Count,
+        i.Id, i.Code, i.Section, i.AddedBy, i.AddedSource, i.JobId, i.PhotoId, i.CropBox, hasPhoto = i.PhotoPath != null, i.Category, i.CategoryAr, i.Description, i.DescriptionAr, i.Count,
         condition = i.Condition.ToString(), valueLowAed = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed),
         i.ReceiveStatus, i.ReceivedCount, i.ReceivedUtc, i.ReceiveNote, i.StockStatus, i.StockLocation, i.StockOutUtc, i.StockOutTo, i.StockOutNote,
         donor = j.DonorName, donorPhone = j.DonorPhone, stockIn = j.Status == FleetJobStatus.StockIn, foundAtHandover = i.ReceiveNote == NexusStockController.FoundAtHandover, i.BmsSubmissionId, i.BmsHouseholdNo, i.BmsHouseholdName, date = j.Date.ToString("yyyy-MM-dd"), driver, i.IsElectrical, i.WorkingStatus,
@@ -135,7 +135,7 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
 
     /// <summary>The donated stock (received and not given out), or everything with a status.</summary>
     [HttpGet("stock")]
-    public async Task<IActionResult> Stock([FromQuery] string? status, [FromQuery] string? q, [FromQuery] string? category, CancellationToken ct)
+    public async Task<IActionResult> Stock([FromQuery] string? status, [FromQuery] string? q, [FromQuery] string? category, [FromQuery] string? section, CancellationToken ct)
     {
         if (!await OfficeAsync(ct)) return Forbid();
         var st = string.IsNullOrWhiteSpace(status) ? "InStock" : status;
@@ -147,11 +147,20 @@ public class WarehouseController(AppDbContext db, Services.AuditService audit, S
         var names = await db.Employees.AsNoTracking().ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
         var rows = items.Where(i => jobs.ContainsKey(i.JobId)).Select(i => (i, j: jobs[i.JobId]))
             .Where(x => string.IsNullOrWhiteSpace(category) || x.i.Category == category)
-            .Where(x => string.IsNullOrWhiteSpace(q) || $"{x.i.Category} {x.i.Description} {x.j.DonorName} {x.i.StockLocation}".Contains(q, StringComparison.OrdinalIgnoreCase))
+            .Where(x => string.IsNullOrWhiteSpace(section) || (x.i.Section ?? "furniture") == section)
+            .Where(x => string.IsNullOrWhiteSpace(q) || $"{x.i.Code} {x.i.Category} {x.i.Description} {x.j.DonorName} {x.i.StockLocation} {x.i.AddedBy}".Contains(q, StringComparison.OrdinalIgnoreCase))
             .Select(x => Item(x.i, x.j, x.j.DriverId is Guid g ? names.GetValueOrDefault(g) : null)).ToList();
         var cats = items.GroupBy(i => i.Category).Select(g => new { category = g.Key, count = g.Sum(i => i.ReceivedCount ?? i.Count) }).OrderByDescending(x => x.count).ToList();
         return Ok(new { rows, categories = cats, count = items.Sum(i => i.ReceivedCount ?? i.Count),
             valueAed = items.Sum(i => FleetCalc.ReportValue(i.Condition, i.ReceivedCount ?? i.Count, i.UnitValueLowAed)) });
+    }
+
+    /// <summary>v0.17.71: warehouse stock-in by staff (from Tarahum BMS → Warehouse stock-in).</summary>
+    [HttpGet("stock/warehouse-staff")]
+    public async Task<IActionResult> WarehouseStaff([FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken ct)
+    {
+        if (!await OfficeAsync(ct)) return Forbid();
+        return Ok(await NexusStockController.WarehousePerfAsync(db, from, to, ct));
     }
 
     public record OutRequest(List<Guid> ItemIds, string Status, string? To, string? Note);

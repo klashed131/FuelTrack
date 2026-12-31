@@ -64,6 +64,7 @@ builder.Services.AddScoped<CarCustodyService>();   // v0.15
 builder.Services.AddSingleton<PushService>();   // v0.15
 builder.Services.AddScoped<RoutePlanner>();   // v0.15
 builder.Services.AddHostedService<ThumbnailBackfill>();
+builder.Services.AddHostedService<StockCodeBackfill>();   // v0.17.71
 builder.Services.AddScoped<SpeedService>();   // v0.15.7
 builder.Services.AddHostedService<SpeedLimitFiller>();
 builder.Services.AddHostedService<WorkReminders>();   // v0.17.32

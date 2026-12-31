@@ -5,6 +5,7 @@
 //   BMS proves who it is with the same link key as the ID reading (header X-Nexus-Key). (c) 2026 Faraz Moula. All rights reserved.
 using System.Security.Cryptography;
 using System.Text;
+using FuelTrack.Core.Calc;
 using FuelTrack.Core.Domain;
 using FuelTrack.Server.Data;
 using FuelTrack.Server.Services;
@@ -57,7 +58,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         var t = await ThumbAsync(i);
         return new
         {
-            id = i.Id, i.Category, i.CategoryAr, i.Description, count = Avail(i), condition = i.Condition.ToString(), place = i.StockLocation,
+            id = i.Id, code = i.Code, i.Category, i.CategoryAr, i.Description, count = Avail(i), condition = i.Condition.ToString(), place = i.StockLocation,
             donor = j?.DonorName, source = j?.Status == FleetJobStatus.StockIn ? "stock-in" : "collection", date = j?.Date.ToString("yyyy-MM-dd"),
             received = i.ReceivedUtc, thumb = t is null ? null : "data:image/jpeg;base64," + Convert.ToBase64String(t), same,
         };
@@ -77,7 +78,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         if (!await KeyOk(ct)) return NoKey();
         var qy = InStock();
         if (!string.IsNullOrWhiteSpace(category)) qy = qy.Where(i => i.Category == category);
-        if (!string.IsNullOrWhiteSpace(q)) qy = qy.Where(i => i.Category.Contains(q) || (i.Description ?? "").Contains(q) || (i.StockLocation ?? "").Contains(q));
+        if (!string.IsNullOrWhiteSpace(q)) qy = qy.Where(i => i.Category.Contains(q) || (i.Code ?? "").Contains(q) || (i.Description ?? "").Contains(q) || (i.StockLocation ?? "").Contains(q));
         var items = await qy.OrderByDescending(i => i.ReceivedUtc).Skip(Math.Max(0, skip)).Take(48).ToListAsync(ct);
         var jobs = await JobsAsync(items.Select(i => i.JobId), ct);
         var rows = new List<object>();
@@ -144,7 +145,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
     // v0.17.67 (agreed 30 Dec 2026): the new handover page. Tarahum AI sees the item(s) - the one under the dot, every item in the photo,
     // or clothes on a table - and checks EVERY piece of that kind in the stock by photo. Only two answers: the same piece (in stock),
     // or not in stock after the whole check. No "similar" choices. Values follow the Logistics pricing rules.
-    public record ScanIn(List<string> Images, string? Mode, double? DotX, double? DotY, string? Ref, string? Phase = null);
+    public record ScanIn(List<string> Images, string? Mode, double? DotX, double? DotY, string? Ref, string? Phase = null, string? Section = null);
 
     async Task<byte[]?> Pic512(FleetItem i)
     {
@@ -186,7 +187,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
     sealed class ScanState
     {
         public required byte[] Photo; public required List<AiService.SeenItem> Seen; public required List<FleetItem> Stock;
-        public required Dictionary<Guid, FleetJob> Jobs; public readonly HashSet<Guid> Taken = new(); public DateTime Until;
+        public required Dictionary<Guid, FleetJob> Jobs; public readonly HashSet<Guid> Taken = new(); public DateTime Until; public string? Section; public string? Ref;
         public readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, Task<byte[]?>> Pics = new();
         public readonly System.Collections.Concurrent.ConcurrentDictionary<int, Task<byte[]>> Crops = new();
     }
@@ -204,7 +205,8 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         var jobs = await JobsAsync(list.Select(i => i.JobId), ct);
         var items = list.Select(i => { var j = jobs.GetValueOrDefault(i.JobId); return new
         {
-            id = i.Id, i.Category, i.CategoryAr, i.Description, count = Avail(i), condition = i.Condition.ToString(), place = i.StockLocation, unit = i.Unit,
+            id = i.Id, code = i.Code, section = i.Section ?? StockCatalog.Section(i.Category, i.Description), fp = i.Fingerprint, packed = Packed(i), brand = i.Brand, size = i.Size,
+            i.Category, i.CategoryAr, i.Description, count = Avail(i), condition = i.Condition.ToString(), place = i.StockLocation, unit = i.Unit,
             low = i.UnitValueLowAed, value1 = FuelTrack.Core.Calc.FleetCalc.ReportValue(i.Condition, 1, i.UnitValueLowAed),
             donor = j?.DonorName, date = j?.Date.ToString("yyyy-MM-dd"), received = i.ReceivedUtc,
             reservedFor = i.ReservedUntil > DateTime.UtcNow ? i.ReservedFor : null,
@@ -235,12 +237,16 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         catch { return BadRequest(new { message = "The photo could not be read." }); }
         if (photos.Count == 0) return BadRequest(new { message = "Send at least one photo of the items." });
         var mode = r.Mode is "dot" or "clothes" ? r.Mode : "whole";
-        var stock = await Free(r.Ref).AsNoTracking().ToListAsync(ct);
+        // v0.17.71: only the stock of the handover's own section group (no toys in a furniture handover)
+        var section = r.Section is "clothing" or "furniture" or "food" ? r.Section : null;
+        var stockQ = Free(r.Ref).AsNoTracking();
+        if (section is not null) stockQ = stockQ.Where(i => i.Section == section || i.Section == null);
+        var stock = await stockQ.ToListAsync(ct);
         var types = stock.GroupBy(i => i.Category).OrderByDescending(g => g.Count()).Select(g => g.Key).ToList();
         var seen = await ai.SeeItemsAsync(photos, mode, r.DotX, r.DotY, types, ct);
         if (seen is null) return StatusCode(503, new { message = AiService.LastGeminiError ?? "Tarahum AI could not look at the photo right now." });
         var seeSec = Math.Round(sw.Elapsed.TotalSeconds, 1);
-        var state = new ScanState { Photo = photos[0], Seen = seen, Stock = stock, Jobs = await JobsAsync(stock.Select(i => i.JobId), ct), Until = DateTime.UtcNow.AddMinutes(20) };
+        var state = new ScanState { Photo = photos[0], Seen = seen, Stock = stock, Jobs = await JobsAsync(stock.Select(i => i.JobId), ct), Until = DateTime.UtcNow.AddMinutes(20), Section = section, Ref = r.Ref };
         foreach (var k in Scans.Where(x => x.Value.Until < DateTime.UtcNow).Select(x => x.Key).ToList()) Scans.TryRemove(k, out _);
         if (r.Phase == "see")
         {
@@ -249,7 +255,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
             for (var n = 0; n < seen.Count; n++)
             {
                 var it = seen[n]; var crop = await CropOf(state, n);
-                list.Add(new { it.Index, check = n, it.Category, it.Description, it.Brand, it.Size, it.Count, it.Set, it.Electrical, status = "checking",
+                list.Add(new { it.Index, check = n, it.Category, it.CategoryAr, it.Description, it.Brand, it.Size, it.Count, it.Set, it.Electrical, status = "checking",
                     thumb = "data:image/jpeg;base64," + Convert.ToBase64String(crop.Length < 1_500_000 ? crop : photos[0]) });
             }
             return Ok(new { scanId = id, items = list, stockLines = stock.Count, seconds = seeSec });
@@ -276,35 +282,44 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
 
     Task<byte[]> CropOf(ScanState s, int n) => s.Crops.GetOrAdd(n, _ => CropAsync(s.Photo, s.Seen[n].Box));
 
-    async Task<(List<FleetItem> Cands, HashSet<Guid>? Same, int Checked)> CheckOne(ScanState s, int n, CancellationToken ct)
+    // v0.17.71 (agreed 31 Dec 2026): accurate matching. Clothes are counted, not matched (they arrive packed in boxes and bags).
+    // Other items: the stock of the same section and kind is ranked by its fingerprint words, and only the 3 likeliest pieces
+    // are compared by photo. "In stock" only when Tarahum AI is sure; "possible" pieces are confirmed by staff with one tap.
+    // Single pieces are never matched to packed boxes, bundles or assorted lots.
+    public static bool Packed(FleetItem i) => System.Text.RegularExpressions.Regex.IsMatch($"{i.Category} {i.Description} {i.Unit}".ToLowerInvariant(), @"\b(box|boxes|bag of|bags of|bundle|bundles|assorted|mixed|carton|cartons|lot|sack|bale)\b");
+    public static bool ClothesKind(string? category, string? description) => StockCatalog.Section(category, description) == "clothing";
+    public static List<FleetItem> Likeliest(IEnumerable<FleetItem> stock, string category, string? text, IReadOnlyCollection<string>? types, int take = 3, bool packedToo = false)
     {
-        var it = s.Seen[n];
-        var typeSet = it.StockTypes.Select(t => t.Trim().ToLowerInvariant()).ToHashSet();
-        var w = Words(it.Description);
-        var cands = s.Stock.Where(i => typeSet.Contains(i.Category.Trim().ToLowerInvariant()) || SameKind(i.Category, it.Category))
-            .OrderByDescending(i => Words(i.Description).Intersect(w).Count()).ThenByDescending(i => i.ReceivedUtc).ToList();
-        var crop = await CropOf(s, n);
-        var what = $"{it.Category}{(string.IsNullOrWhiteSpace(it.Description) ? "" : " - " + it.Description)}";
-        var look = cands.Take(40).ToList();
-        var same = new HashSet<Guid>(); var failed = false;
-        await Task.WhenAll(Enumerable.Range(0, (look.Count + 19) / 20).Select(async k =>
-        {
-            var batch = new List<(FleetItem Item, byte[] Pic)>();
-            foreach (var c in look.Skip(k * 20).Take(20)) if (await s.Pics.GetOrAdd(c.Id, _ => Pic512(c)) is byte[] pic) batch.Add((c, pic));
-            if (batch.Count == 0) return;
-            await AiGate.WaitAsync(ct);
-            try
-            {
-                var res = await ai.SamePieceAsync(crop, what, batch.Select(x => (x.Pic, $"{x.Item.Category}: {x.Item.Description}")).ToList(), ct);
-                if (res is null) { failed = true; return; }
-                lock (same) foreach (var ix in res) same.Add(batch[ix].Item.Id);
-            }
-            finally { AiGate.Release(); }
-        }));
-        return (cands, failed && same.Count == 0 ? null : same, look.Count);
+        var typeSet = (types ?? Array.Empty<string>()).Select(t => t.Trim().ToLowerInvariant()).ToHashSet();
+        return stock.Where(i => (packedToo || !Packed(i)) && (typeSet.Contains(i.Category.Trim().ToLowerInvariant()) || SameKind(i.Category, category)))
+            .Select(i => (i, sc: StockCatalog.Score(category, text, i.Category, i.Fingerprint ?? $"{i.Description} {i.Brand} {i.Size}")))
+            .OrderByDescending(x => x.sc).ThenByDescending(x => x.i.ReceivedUtc).Take(take).Select(x => x.i).ToList();
     }
 
-    async Task<object> Result(ScanState s, int n, (List<FleetItem> Cands, HashSet<Guid>? Same, int Checked) c)
+    async Task<(List<FleetItem> Cands, HashSet<Guid>? Same, int Checked, HashSet<Guid> Possible, int Kind)> CheckOne(ScanState s, int n, CancellationToken ct)
+    {
+        var it = s.Seen[n];
+        var warehouse = s.Ref?.StartsWith("wh-") == true;   // BMS Warehouse stock-in: packed boxes and clothes are checked too (no duplicates)
+        if (!warehouse && (s.Section == "clothing" || ClothesKind(it.Category, it.Description))) return (new(), new(), 0, new(), 0);   // clothes: new to stock, counted
+        var text = $"{it.Description} {it.Brand} {it.Size} {it.Marks}";
+        var kind = s.Stock.Count(i => (warehouse || !Packed(i)) && (it.StockTypes.Any(t => string.Equals(t.Trim(), i.Category.Trim(), StringComparison.OrdinalIgnoreCase)) || SameKind(i.Category, it.Category)));
+        var look = Likeliest(s.Stock, it.Category, text, it.StockTypes, 3, warehouse);
+        var crop = await CropOf(s, n);
+        var what = $"{it.Category}{(string.IsNullOrWhiteSpace(it.Description) ? "" : " - " + it.Description)}{(string.IsNullOrWhiteSpace(it.Marks) ? "" : " (marks: " + it.Marks + ")")}";
+        var batch = new List<(FleetItem Item, byte[] Pic)>();
+        foreach (var c in look) if (await s.Pics.GetOrAdd(c.Id, _ => Pic512(c)) is byte[] pic) batch.Add((c, pic));
+        if (batch.Count == 0) return (look, new(), 0, new(), kind);
+        await AiGate.WaitAsync(ct);
+        try
+        {
+            var res = await ai.SamePieceSureAsync(crop, what, batch.Select(x => (x.Pic, $"{x.Item.Code} {x.Item.Category}: {x.Item.Description}")).ToList(), ct);
+            if (res is null) return (look, null, batch.Count, new(), kind);
+            return (look, res.Value.Sure.Select(ix => batch[ix].Item.Id).ToHashSet(), batch.Count, res.Value.Possible.Select(ix => batch[ix].Item.Id).ToHashSet(), kind);
+        }
+        finally { AiGate.Release(); }
+    }
+
+    async Task<object> Result(ScanState s, int n, (List<FleetItem> Cands, HashSet<Guid>? Same, int Checked, HashSet<Guid> Possible, int Kind) c)
     {
         var it = s.Seen[n]; var crop = await CropOf(s, n);
         var failed = c.Same is null;
@@ -316,28 +331,48 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
                     if (need <= 0) break;
                     var k = Math.Min(need, Avail(p)); found.Add((p, k)); need -= k; s.Taken.Add(p.Id);
                 }
-        var cond = FuelTrack.Core.Calc.FleetCalc.SuggestCondition(it.Score);
+        var cond = ConditionOf(it.Condition, it.Score);
+        var clothes = s.Ref?.StartsWith("wh-") != true && (s.Section == "clothing" || ClothesKind(it.Category, it.Description));
         var rows = new List<object>();
         foreach (var f in found)
         {
             var t = await ThumbAsync(f.Item); var j = s.Jobs.GetValueOrDefault(f.Item.JobId);
-            rows.Add(new { id = f.Item.Id, f.Item.Category, f.Item.CategoryAr, f.Item.Description, take = f.Take, available = Avail(f.Item), condition = f.Item.Condition.ToString(),
+            rows.Add(new { id = f.Item.Id, code = f.Item.Code, f.Item.Category, f.Item.CategoryAr, f.Item.Description, take = f.Take, available = Avail(f.Item), condition = f.Item.Condition.ToString(),
                 donor = j?.DonorName, date = j?.Date.ToString("yyyy-MM-dd"), place = f.Item.StockLocation, unit = f.Item.Unit,
                 value = FuelTrack.Core.Calc.FleetCalc.ReportValue(f.Item.Condition, f.Take, f.Item.UnitValueLowAed),
                 thumb = t is null ? null : "data:image/jpeg;base64," + Convert.ToBase64String(t) });
         }
-        // a new item: the same pricing rule as a collected item (low end x count; electrical items count 0 until tested)
-        var newValue = need > 0 && !it.Electrical ? FuelTrack.Core.Calc.FleetCalc.ReportValue(cond, need, it.LowAed) : 0m;
+        // possible matches (not sure): staff confirm with one tap - never added by themselves
+        var maybe = new List<object>();
+        if (need > 0)
+            foreach (var p in c.Cands.Where(x => c.Possible.Contains(x.Id)))
+            {
+                var t = await ThumbAsync(p); var j = s.Jobs.GetValueOrDefault(p.JobId);
+                maybe.Add(new { id = p.Id, code = p.Code, p.Category, p.CategoryAr, p.Description, take = Math.Min(need, Avail(p)), available = Avail(p), condition = p.Condition.ToString(),
+                    donor = j?.DonorName, date = j?.Date.ToString("yyyy-MM-dd"), place = p.StockLocation, unit = p.Unit,
+                    value = FuelTrack.Core.Calc.FleetCalc.ReportValue(p.Condition, Math.Min(need, Avail(p)), p.UnitValueLowAed),
+                    thumb = t is null ? null : "data:image/jpeg;base64," + Convert.ToBase64String(t) });
+            }
+        // a new item: the fair price list (AI only chooses type and condition; the value is capped); electrical items count 0 until tested
+        var unit = StockCatalog.FairUnit(it.Category, it.Description, cond, it.LowAed);
+        var newValue = need > 0 && !it.Electrical ? FuelTrack.Core.Calc.FleetCalc.ReportValue(cond, need, unit) : 0m;
         return new
         {
-            it.Index, check = n, it.Category, it.Description, it.Brand, it.Size, it.Count, it.Set, it.Electrical, it.Box, condition = cond.ToString(), score = it.Score,
-            unitLowAed = it.LowAed, unitHighAed = it.HighAed,
-            status = failed ? "unchecked" : need <= 0 ? "in" : found.Count > 0 ? "partial" : "new",
-            missing = Math.Max(0, need), checkedCount = c.Checked, sameKindInStock = c.Cands.Count,
-            pieces = rows, newValue,
+            it.Index, check = n, it.Category, it.CategoryAr, it.Description, it.Brand, it.Size, it.Count, it.Set, it.Electrical, it.Box, condition = cond.ToString(), score = it.Score,
+            unitLowAed = unit, unitHighAed = unit is null ? null : (decimal?)Math.Round(unit.Value * 1.5m), clothes,
+            section = StockCatalog.Section(it.Category, it.Description),
+            status = failed ? "unchecked" : need <= 0 ? "in" : maybe.Count > 0 ? "possible" : found.Count > 0 ? "partial" : "new",
+            missing = Math.Max(0, need), checkedCount = c.Checked, sameKindInStock = c.Kind,
+            pieces = rows, possible = maybe, newValue,
             thumb = "data:image/jpeg;base64," + Convert.ToBase64String(crop.Length < 1_500_000 ? crop : s.Photo),
         };
     }
+
+    public static ItemCondition ConditionOf(string? said, int? score) => (said ?? "").Trim().ToLowerInvariant() switch
+    {
+        "new" => ItemCondition.New, "excellent" => ItemCondition.Excellent, "good" => ItemCondition.Good, "fair" => ItemCondition.Fair,
+        _ => score switch { null => ItemCondition.Good, >= 90 => ItemCondition.New, >= 78 => ItemCondition.Excellent, >= 55 => ItemCondition.Good, _ => ItemCondition.Fair },
+    };
 
     public record ReserveIn(string Ref, List<Guid>? Ids, bool Release = false, int Minutes = 45);
 
@@ -378,7 +413,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         foreach (var i in items)
         {
             var t = detail ? await ThumbAsync(i) : null; var j = jobs.GetValueOrDefault(i.JobId);
-            rows.Add(new { submission = i.BmsSubmissionId, id = i.Id, i.Category, i.Description, count = Avail(i), condition = i.Condition.ToString(), unit = i.Unit,
+            rows.Add(new { submission = i.BmsSubmissionId, id = i.Id, code = i.Code, i.Category, i.Description, count = Avail(i), condition = i.Condition.ToString(), unit = i.Unit,
                 donor = j?.DonorName, collected = j?.Date.ToString("yyyy-MM-dd"), notCheckedIn = i.ReceiveNote == FoundAtHandover,
                 value = FuelTrack.Core.Calc.FleetCalc.ReportValue(i.Condition, Avail(i), i.UnitValueLowAed), thumb = t is null ? null : "data:image/jpeg;base64," + Convert.ToBase64String(t) });
         }
@@ -401,7 +436,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
     /// <summary>v0.17.65 (agreed 30 Dec 2026): an item handed out that was never checked in (the bed frame, clothes, food...):
     /// it is recorded as received AND given out at once, from the handover photo, and flagged for the warehouse.</summary>
     public record NewItem(Guid Ref, string Category, string? Description, int Count, string? Photo, string? Brand = null, string? Size = null, decimal? UnitLowAed = null, decimal? UnitHighAed = null,
-        int? Score = null, bool Electrical = false, string? Unit = null);
+        int? Score = null, bool Electrical = false, string? Unit = null, string? CategoryAr = null, string? Condition = null, string? Set = null);
     public record OutIn(int SubmissionId, string? HouseholdNo, string? HouseholdName, string? Category, List<Pick>? Picks, List<NewItem>? NewItems = null);
     public const string FoundAtHandover = "Found at handover – not checked in at receiving";
 
@@ -451,10 +486,11 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
                 if (!string.IsNullOrWhiteSpace(x.Photo))
                     try { using var ms = new MemoryStream(B64(x.Photo)); if (ms.Length > 1000) rel = (await files.SaveAsync("fleet", Guid.NewGuid(), ms)).path; } catch { }
                 var n = Math.Clamp(x.Count, 1, 100000);
+                var clothes = ClothesKind(x.Category, x.Description);
                 db.FleetItems.Add(new FleetItem
                 {
-                    JobId = job.Id, PhotoPath = rel, PhotoId = Guid.NewGuid(), Category = (x.Category ?? "Item").Trim(), Description = x.Description?.Trim(), Count = n,
-                    Condition = FuelTrack.Core.Calc.FleetCalc.SuggestCondition(x.Score), AiScore = x.Score, Brand = x.Brand, Size = x.Size, Unit = x.Unit,
+                    JobId = job.Id, PhotoPath = rel, PhotoId = Guid.NewGuid(), Category = (x.Category ?? "Item").Trim(), CategoryAr = x.CategoryAr?.Trim(), Description = x.Description?.Trim(), Count = n,
+                    Condition = ConditionOf(x.Condition, x.Score), AiScore = x.Score, AddedSource = "Handover", AddedBy = "Tarahum BMS", Brand = x.Brand, Size = x.Size, Unit = x.Unit,
                     UnitValueLowAed = x.UnitLowAed, UnitValueHighAed = x.UnitHighAed, IsElectrical = x.Electrical, WorkingStatus = x.Electrical ? "NotTested" : null,
                     Confirmed = true, ReceiveStatus = "Received", ReceivedCount = n, ReceivedUtc = now, ReceiveNote = FoundAtHandover,
                     StockStatus = "Distributed", StockOutUtc = now, StockOutTo = to.Length > 400 ? to[..400] : to,
@@ -462,6 +498,10 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
                     BmsSubmissionId = r.SubmissionId, BmsHouseholdNo = r.HouseholdNo, BmsHouseholdName = r.HouseholdName,
                 });
             }
+            // v0.17.71: clothes handed out come from the packed clothing boxes/bags - the oldest one of the same kind is drawn down,
+            // so the same clothes are not counted twice (one box or bag = 25 garments)
+            foreach (var x in newIn.Where(x => ClothesKind(x.Category, x.Description)))
+                await DrawClothesAsync(Math.Clamp(x.Count, 1, 100000), x.Category, x.Description, r.SubmissionId, now, ct);
             // the warehouse is told: these were never checked in when they arrived
             var rules = await new SettingsService(db).GetAsync();
             foreach (var who in new[] { rules.WarehouseReceiverId, rules.WarehouseBackupId }.OfType<Guid>().Distinct())
@@ -471,6 +511,115 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         await db.SaveChangesAsync(ct);
         PerfCache.Clear();
         return Ok(new { ok = true, problems });
+    }
+
+    public const int GarmentsPerBox = 25;
+    static string ClothesGroup(string? category, string? description)
+    {
+        var t = $"{category} {description}".ToLowerInvariant();
+        if (System.Text.RegularExpressions.Regex.IsMatch(t, @"shoe|sneaker|sandal|slipper|boot|heel|footwear")) return "shoes";
+        if (System.Text.RegularExpressions.Regex.IsMatch(t, @"toy|doll|game|puzzle|lego|teddy|plush")) return "toys";
+        if (System.Text.RegularExpressions.Regex.IsMatch(t, @"stationer|notebook|pen|pencil|book")) return "stationery";
+        if (System.Text.RegularExpressions.Regex.IsMatch(t, @"handbag|backpack|school bag|wallet|purse|belt|jewel|watch|accessor|perfume")) return "accessories";
+        if (System.Text.RegularExpressions.Regex.IsMatch(t, @"towel|bedding|sheet|duvet|blanket|quilt|pillow|curtain|linen")) return "textiles";
+        return "clothes";
+    }
+    async Task DrawClothesAsync(int garments, string? category, string? description, int submissionId, DateTime now, CancellationToken ct)
+    {
+        var group = ClothesGroup(category, description);
+        var boxes = (await db.FleetItems.Where(i => i.StockStatus == "InStock" && i.Section == "clothing" && (i.ReceivedCount == null || i.ReceivedCount > 0)).OrderBy(i => i.ReceivedUtc).ToListAsync(ct))
+            .Where(i => StockCatalog.PackedClothing(i.Category, i.Description, i.Unit)).ToList();
+        var same = boxes.Where(b => ClothesGroup(b.Category, b.Description) == group).ToList();
+        var use = same.Count > 0 ? same : group == "clothes" ? boxes.Where(b => ClothesGroup(b.Category, b.Description) == "clothes").ToList() : same;
+        foreach (var b in use)
+        {
+            if (garments <= 0) break;
+            var room = Avail(b) * GarmentsPerBox - (b.DrawnPieces ?? 0);
+            var take = Math.Min(garments, Math.Max(0, room)); if (take <= 0) continue;
+            garments -= take; b.DrawnPieces = (b.DrawnPieces ?? 0) + take; b.UpdatedUtc = now;
+            var full = b.DrawnPieces.Value / GarmentsPerBox;
+            if (full <= 0) continue;
+            // whole boxes emptied: they leave the stock as given out (their garments were recorded one by one)
+            var have = Avail(b); b.DrawnPieces -= full * GarmentsPerBox;
+            if (full >= have) { b.StockStatus = "Distributed"; b.StockOutUtc = now; b.StockOutTo = "Opened for BMS handovers"; b.StockOutNote = $"Garments handed out one by one (last: BMS #{submissionId})"; b.DrawnPieces = 0; continue; }
+            var gone = new FleetItem();
+            foreach (var pr in typeof(FleetItem).GetProperties().Where(x => x.CanWrite && x.CanRead)) pr.SetValue(gone, pr.GetValue(b));
+            gone.Id = Guid.NewGuid(); gone.CreatedUtc = now; gone.SplitFromId = b.Id; gone.Count = full; gone.ReceivedCount = full; gone.AiCount = null; gone.Code = null; gone.DrawnPieces = 0;
+            gone.StockStatus = "Distributed"; gone.StockOutUtc = now; gone.StockOutTo = "Opened for BMS handovers"; gone.StockOutNote = $"Garments handed out one by one (last: BMS #{submissionId})";
+            b.Count = Math.Max(0, b.Count - full); b.ReceivedCount = have - full;
+            db.FleetItems.Add(gone);
+        }
+    }
+
+    // ======================================================================================================================
+    // v0.17.71 (agreed 31 Dec 2026): the BMS Warehouse stock-in tab. Assigned staff walk the warehouse with a live camera;
+    // each item is checked against the stock and anything not in it is added straight away (no approval), recorded as
+    // source Warehouse with the staff name and time. It counts in the staff member's performance.
+    public record WhItem(string Category, string? CategoryAr, string? Description, string? Brand, string? Size, int Count, string? Condition, int? Score,
+        decimal? UnitLowAed, bool Electrical = false, string? Photo = null, string? Set = null, string? Ref = null);
+    public record WhAddIn(string Staff, string? StaffUser, List<WhItem> Items, string? Place = null);
+
+    [HttpPost("warehouse-add")]
+    [RequestSizeLimit(60_000_000)]
+    public async Task<IActionResult> WarehouseAdd([FromBody] WhAddIn r, CancellationToken ct)
+    {
+        if (!await KeyOk(ct)) return NoKey();
+        var staff = (r.Staff ?? "").Trim(); if (staff.Length == 0) return BadRequest(new { message = "Staff name missing." });
+        if (staff.Length > 100) staff = staff[..100];
+        var list = (r.Items ?? new()).Where(x => !string.IsNullOrWhiteSpace(x.Category)).Take(60).ToList();
+        if (list.Count == 0) return BadRequest(new { message = "Nothing to add." });
+        // the same item sent twice (tablet retried): not added again
+        var refs = list.Select(x => x.Ref).OfType<string>().ToList();
+        var done = refs.Count == 0 ? new HashSet<string>() : (await db.FleetItems.AsNoTracking().Where(i => i.AddedSource == "Warehouse" && i.ReceiveNote != null && refs.Contains(i.ReceiveNote)).Select(i => i.ReceiveNote!).ToListAsync(ct)).ToHashSet();
+        var now = DateTime.UtcNow;
+        var job = new FleetJob { Date = DateOnly.FromDateTime(now.AddHours(4)), DonorName = $"Warehouse stock-in – {staff}", Status = FleetJobStatus.StockIn,
+            Notes = "Added in Tarahum BMS → Warehouse stock-in", Items = string.Join(", ", list.Select(x => $"{x.Count} × {x.Category}")) };
+        var added = new List<FleetItem>();
+        foreach (var x in list)
+        {
+            if (x.Ref is not null && done.Contains(x.Ref)) continue;
+            string? rel = null;
+            if (!string.IsNullOrWhiteSpace(x.Photo))
+                try { using var ms = new MemoryStream(B64(x.Photo)); if (ms.Length > 1000) rel = (await files.SaveAsync("fleet", Guid.NewGuid(), ms)).path; } catch { }
+            var n = Math.Clamp(x.Count, 1, 100000); var cond = ConditionOf(x.Condition, x.Score);
+            var i = new FleetItem
+            {
+                JobId = job.Id, PhotoPath = rel, PhotoId = Guid.NewGuid(), Category = x.Category.Trim(), CategoryAr = x.CategoryAr?.Trim(), Description = x.Description?.Trim(),
+                Brand = x.Brand, Size = x.Size, Count = n, Condition = cond, AiScore = x.Score, IsElectrical = x.Electrical, WorkingStatus = x.Electrical ? "NotTested" : null,
+                UnitValueLowAed = StockCatalog.FairUnit(x.Category, x.Description, cond, x.UnitLowAed), Confirmed = true,
+                ReceiveStatus = "Received", ReceivedCount = n, ReceivedUtc = now, ReceiveNote = x.Ref, StockStatus = "InStock", StockLocation = r.Place,
+                AddedSource = "Warehouse", AddedBy = staff,
+            };
+            if (i.UnitValueLowAed is decimal lo) i.UnitValueHighAed = Math.Round(lo * 1.5m);
+            added.Add(i);
+        }
+        if (added.Count == 0) return Ok(new { ok = true, added = Array.Empty<object>() });
+        db.FleetJobs.Add(job); db.FleetItems.AddRange(added);
+        audit.Log(null, "WarehouseStockIn", nameof(FleetItem), null, $"{staff} added {added.Sum(i => i.Count)} item(s) in BMS Warehouse stock-in");
+        await db.SaveChangesAsync(ct);
+        PerfCache.Clear();
+        return Ok(new { ok = true, added = added.Select(i => new { id = i.Id, code = i.Code, i.Category, i.CategoryAr, count = i.Count, condition = i.Condition.ToString(),
+            value = FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed), section = i.Section, @ref = i.ReceiveNote }) });
+    }
+
+    /// <summary>Warehouse stock-in by staff (items added, pieces, value) for a period - BMS Reports and the Logistics stock page.</summary>
+    [HttpGet("warehouse-perf")]
+    public async Task<IActionResult> WarehousePerf([FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken ct)
+    {
+        if (!await KeyOk(ct)) return NoKey();
+        return Ok(await WarehousePerfAsync(db, from, to, ct));
+    }
+    public static async Task<object> WarehousePerfAsync(AppDbContext db, DateOnly? from, DateOnly? to, CancellationToken ct)
+    {
+        var f = (from ?? DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4)).AddDays(-30)).ToDateTime(TimeOnly.MinValue).AddHours(-4);
+        var t = (to ?? DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4))).ToDateTime(TimeOnly.MaxValue).AddHours(-4);
+        var items = await db.FleetItems.AsNoTracking().Where(i => i.AddedSource == "Warehouse" && i.ReceivedUtc >= f && i.ReceivedUtc <= t && i.SplitFromId == null).ToListAsync(ct);
+        var rows = items.GroupBy(i => i.AddedBy ?? "—").Select(g => new
+        {
+            staff = g.Key, lines = g.Count(), pieces = g.Sum(i => i.Count), valueAed = g.Sum(i => FleetCalc.ReportValue(i.Condition, i.Count, i.UnitValueLowAed)),
+            days = g.Select(i => i.ReceivedUtc!.Value.AddHours(4).Date).Distinct().Count(), last = g.Max(i => i.ReceivedUtc),
+        }).OrderByDescending(x => x.pieces).ToList();
+        return new { from = f.AddHours(4).ToString("yyyy-MM-dd"), to = t.AddHours(4).ToString("yyyy-MM-dd"), rows };
     }
 
     /// <summary>RemoveNew (v0.17.66): the distribution was deleted in BMS - items that were only recorded at that handover are removed, not put in stock.</summary>

@@ -112,11 +112,12 @@ async function whReceive(body, date) {
 }
 
 async function whStock(body, status, q) {
-  const r = await api(`/api/warehouse/stock?status=${status}${q.get('cat') ? '&category=' + encodeURIComponent(q.get('cat')) : ''}`);
+  const r = await api(`/api/warehouse/stock?status=${status}${q.get('cat') ? '&category=' + encodeURIComponent(q.get('cat')) : ''}${q.get('sec') ? '&section=' + q.get('sec') : ''}`);
   const pick = new Set();
   body.innerHTML = `<div class="tiles"><div class="tile"><div class="label">${tr(status === 'InStock' ? 'In stock' : 'Given out')}</div><div class="value">${n0(r.count)}</div><div class="sub">${tr('items')}</div></div>
       <div class="tile"><div class="label">${tr('Value (low)')}</div><div class="value">${n0(r.valueAed)}</div><div class="sub">AED</div></div></div>
-    <div class="card"><div class="filters" style="margin:0;align-items:center"><input id="whQ" placeholder="${esc(tr('Search item, donor or place'))}" style="max-width:260px">
+    <div class="card"><div class="filters" style="margin:0;align-items:center"><input id="whQ" placeholder="${esc(tr('Search code, item, donor or place'))}" style="max-width:260px">
+      <select id="whSec"><option value="">${tr('All sections')}</option>${[['clothing', tr('Clothing, shoes, bags, toys')], ['furniture', tr('Furniture, electronics, appliances')], ['food', tr('Food')]].map(([v, l]) => opt(v, l, q.get('sec'))).join('')}</select>
       <select id="whCat"><option value="">${tr('All categories')}</option>${r.categories.map((c) => opt(c.category, `${c.category} (${c.count})`, q.get('cat'))).join('')}</select>
       <div class="spacer"></div>${status === 'InStock' ? `<button id="whOut" disabled>${tr('Give out / dispose')}</button>` : `<button id="whBack" disabled>${tr('Put back in stock')}</button>`}<button id="whCsv">${tr('Export (Excel / BMS)')}</button></div>
     <div class="table-wrap"><table><thead><tr><th></th><th></th><th>${tr('Item')}</th><th>${tr('Condition')}</th><th>${tr('Donor')}</th><th>${tr('Received')}</th><th>${tr(status === 'InStock' ? 'Place' : 'Given to')}</th></tr></thead>
@@ -124,10 +125,10 @@ async function whStock(body, status, q) {
   const rowsEl = $('#whRows', body);
   const paint = () => {
     const qq = ($('#whQ', body).value || '').toLowerCase();
-    rowsEl.innerHTML = r.rows.filter((i) => !qq || `${i.category} ${i.description} ${i.donor} ${i.stockLocation || ''}`.toLowerCase().includes(qq)).map((i) => `<tr>
+    rowsEl.innerHTML = r.rows.filter((i) => !qq || `${i.code || ''} ${i.category} ${i.description} ${i.donor} ${i.stockLocation || ''} ${i.addedBy || ''}`.toLowerCase().includes(qq)).map((i) => `<tr>
       <td>${status === 'InStock' || !i.bmsSubmissionId ? `<input type="checkbox" data-pk="${i.id}" ${pick.has(i.id) ? 'checked' : ''} style="width:auto">` : `<span class="small muted" title="${esc(tr('Revert it in Tarahum BMS: Settings → Delete or revert'))}">BMS</span>`}</td>
       <td style="width:84px">${i.hasPhoto ? `<img class="fx-th" data-src="/api/fleet/photo/item/${i.id}?thumb=1" data-big="${i.id}" data-ph="${phKey(i)}" data-crop="${i.cropBox ? 1 : 0}" data-cap="${esc(itemCap(i))}" alt="">` : ''}</td>
-      <td><b>${n0(i.receivedCount ?? i.count)} × ${esc(i.category)}</b>${i.pilot ? ' <span class="chip warn">PILOT</span>' : ''}<div class="small muted">${esc((i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
+      <td><b>${n0(i.receivedCount ?? i.count)} × ${esc(i.category)}</b>${i.code ? ` <span class="chip" style="font-family:ui-monospace,monospace">${esc(i.code)}</span>` : ''}${i.pilot ? ' <span class="chip warn">PILOT</span>' : ''}${i.addedSource === 'Warehouse' ? ` <span class="chip">${tr('Warehouse')} · ${esc(i.addedBy || '')}</span>` : ''}<div class="small muted">${esc((i.description || '').replace(/^Closest match:\s*/i, ''))}</div></td>
       <td>${tr(i.condition)} · ${n0(i.valueLowAed)} AED</td><td>${esc(i.donor)}<div class="small muted">${esc(i.date)}</div></td><td class="small">${fmtDT(i.receivedUtc)}</td>
       <td class="small">${status === 'InStock' ? esc(i.stockLocation || '—') + (i.stockIn ? ` <span class="chip">${tr('Stock in')}</span>` : '') : `${i.bmsSubmissionId ? `<span class="chip ok">BMS #${i.bmsSubmissionId}</span> ` : ''}${i.foundAtHandover ? `<span class="chip warn">${tr('Not checked in at receiving')}</span> ` : ''}${esc(i.stockOutTo || '')} ${i.stockStatus === 'Disposed' ? `<span class="chip">${tr('Disposed')}</span>` : ''}<div class="muted">${i.stockOutUtc ? fmtDate(i.stockOutUtc) : ''} ${esc(i.stockOutNote || '')}</div>`}</td></tr>`).join('')
       || `<tr><td colspan="7" class="empty">${tr('Nothing here yet. Items appear once the warehouse receives them.')}</td></tr>`;
@@ -136,7 +137,15 @@ async function whStock(body, status, q) {
   };
   paint();
   $('#whQ', body).oninput = paint;
-  $('#whCat', body).onchange = (e) => (location.hash = `#/fleet?t=warehouse&v=${status === 'InStock' ? 'stock' : 'out'}${e.target.value ? '&cat=' + encodeURIComponent(e.target.value) : ''}`);
+  $('#whCat', body).onchange = (e) => (location.hash = `#/fleet?t=warehouse&v=${status === 'InStock' ? 'stock' : 'out'}${e.target.value ? '&cat=' + encodeURIComponent(e.target.value) : ''}${q.get('sec') ? '&sec=' + q.get('sec') : ''}`);
+  $('#whSec', body).onchange = (e) => (location.hash = `#/fleet?t=warehouse&v=${status === 'InStock' ? 'stock' : 'out'}${e.target.value ? '&sec=' + e.target.value : ''}`);
+  // v0.17.71: warehouse stock-in by staff (Tarahum BMS → Warehouse stock-in) - counts in their performance
+  if (status === 'InStock') api('/api/warehouse/stock/warehouse-staff').then((w) => {
+    if (!w.rows || !w.rows.length) return;
+    const c = document.createElement('div'); c.className = 'card';
+    c.innerHTML = `<h3 style="margin-top:0">${tr('Warehouse stock-in by staff')} <span class="small muted">${esc(w.from)} – ${esc(w.to)}</span></h3><div class="table-wrap"><table><thead><tr><th>${tr('Staff')}</th><th>${tr('Lines added')}</th><th>${tr('Pieces')}</th><th>${tr('Value')} (AED)</th><th>${tr('Days')}</th><th>${tr('Last')}</th></tr></thead><tbody>${w.rows.map((x) => `<tr><td><b>${esc(x.staff)}</b></td><td>${n0(x.lines)}</td><td>${n0(x.pieces)}</td><td>${n0(x.valueAed)}</td><td>${n0(x.days)}</td><td class="small">${fmtDT(x.last)}</td></tr>`).join('')}</tbody></table></div>`;
+    body.append(c);
+  }).catch(() => {});
   $('#whCsv', body).onclick = (e) => runBusy(e.currentTarget, async () => download(`/api/warehouse/stock/export?status=${status === 'InStock' ? 'InStock' : 'All'}`, `Tarahum donated stock ${dubaiToday()}.csv`));
   // v0.17.66 (asked 30 Dec 2026): a give-out made here by mistake is reverted (BMS handovers are reverted from BMS)
   const back = $('#whBack', body);
@@ -168,7 +177,7 @@ async function whStockIn(body) {
       ${field(tr('How many'), '<input name="count" type="number" min="1" value="1">')}
       ${field(tr('Unit'), `<select name="unit">${['piece', 'kg', 'bag', 'box', 'carton', 'set', 'pair'].map((u) => `<option value="${u}">${tr(u)}</option>`).join('')}</select>`)}
       ${field(tr('Enter as separate pieces'), `<select name="pieces"><option value="1">${tr('No – one line with a count (plates, food boxes)')}</option><option value="each">${tr('Yes – each piece on its own (televisions, fridges)')}</option></select>`)}
-      ${field(tr('Condition'), `<select name="condition"><option value="New">${tr('New')}</option><option value="Excellent">${tr('Excellent')}</option><option value="Good">${tr('Good')}</option></select>`)}
+      ${field(tr('Condition'), `<select name="condition"><option value="New">${tr('New')}</option><option value="Excellent">${tr('Excellent')}</option><option value="Good">${tr('Good')}</option><option value="Fair">${tr('Fair')}</option></select>`)}
       ${field(tr('Place in the warehouse'), '<input name="place" data-type="nullable">')}
       ${field(tr('Note'), '<input name="note" data-type="nullable">', 'full')}
     </div><div style="margin-top:12px"><button class="primary" id="siSave">${tr('Add to stock')}</button></div></div>`;

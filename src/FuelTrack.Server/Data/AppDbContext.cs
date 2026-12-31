@@ -1,3 +1,4 @@
+using FuelTrack.Core.Calc;
 using FuelTrack.Core.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -200,7 +201,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FleetCall>(e => e.HasIndex(x => x.JobId));
         b.Entity<FleetDonorPin>(e => { e.HasIndex(x => x.DonorKey); e.Property(x => x.DonorKey).HasMaxLength(200); });
         b.Entity<VoiceNote>(e => { e.HasIndex(x => x.JobId); e.HasIndex(x => x.ItemId); e.Property(x => x.Id).ValueGeneratedNever(); });
-        b.Entity<FleetItem>(e => { e.HasIndex(x => x.JobId); e.HasIndex(x => x.BmsSubmissionId); e.HasIndex(x => x.StockStatus); e.HasIndex(x => x.DayId); e.Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<FleetItem>(e => { e.HasIndex(x => x.Code); e.HasIndex(x => x.Section); e.Property(x => x.Code).HasMaxLength(20); e.Property(x => x.Section).HasMaxLength(12); e.Property(x => x.Fingerprint).HasMaxLength(400); e.Property(x => x.AddedBy).HasMaxLength(120); e.Property(x => x.AddedSource).HasMaxLength(20); e.HasIndex(x => x.JobId); e.HasIndex(x => x.BmsSubmissionId); e.HasIndex(x => x.StockStatus); e.HasIndex(x => x.DayId); e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.UnitValueLowAed).HasPrecision(12, 2); e.Property(x => x.UnitValueHighAed).HasPrecision(12, 2); e.Property(x => x.Category).HasMaxLength(100); });
         b.Entity<FleetReport>(e => e.HasIndex(x => x.DayId));
         b.Entity<FleetFine>(e => { e.HasIndex(x => x.DriverId); e.HasIndex(x => x.Status); e.HasIndex(x => x.FineNo); e.Property(x => x.AmountAed).HasPrecision(10, 2);
@@ -214,8 +215,49 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     }
 
     // v0.17.66 (asked 30 Dec 2026): pilot mode - every change a pilot user makes is noted, so switching pilot mode off removes it
-    public override int SaveChanges(bool acceptAllChangesOnSuccess) { NotePilot(); return base.SaveChanges(acceptAllChangesOnSuccess); }
-    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) { NotePilot(); return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+    public override int SaveChanges(bool acceptAllChangesOnSuccess) { NoteStock(); NotePilot(); return base.SaveChanges(acceptAllChangesOnSuccess); }
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) { NoteStock(); NotePilot(); return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+    // v0.17.71 (agreed 31 Dec 2026): each piece gets its code, section and fingerprint, and its value follows the fair price list
+    private static long _codeSeq = -1;
+    private static readonly object _codeLock = new();
+    public long NextCodeNumber()
+    {
+        lock (_codeLock)
+        {
+            if (_codeSeq < 0)
+            {
+                long max = 0;
+                foreach (var c in Set<FleetItem>().IgnoreQueryFilters().AsNoTracking().Where(i => i.Code != null).Select(i => i.Code!).ToList())
+                    if (c.Length > 5 && long.TryParse(c[^5..], out var n) && n > max) max = n;
+                _codeSeq = max;
+            }
+            return ++_codeSeq;
+        }
+    }
+    public static void ResetCodeNumbers() { lock (_codeLock) _codeSeq = -1; }
+    private void NoteStock()
+    {
+        foreach (var e in ChangeTracker.Entries().ToList())
+        {
+            if (e.Entity is not FleetItem i || e.State is not (EntityState.Added or EntityState.Modified)) continue;
+            StockFix(i);
+            if (string.IsNullOrEmpty(i.Code)) i.Code = StockCatalog.Code(i.Category, i.Description, NextCodeNumber());
+        }
+    }
+    /// <summary>Section, fingerprint and the fair value cap of one piece (the code is given by the caller).</summary>
+    public static void StockFix(FleetItem i)
+    {
+        i.Section = StockCatalog.Section(i.Category, i.Description);
+        var fp = StockCatalog.Fingerprint(i);
+        i.Fingerprint = fp.Length > 400 ? fp[..400] : fp;
+        var low = StockCatalog.FairUnit(i.Category, i.Description, i.Condition, i.UnitValueLowAed, i.Unit);
+        if (low is not null && i.UnitValueLowAed is not null)
+        {
+            i.UnitValueLowAed = low;
+            if (i.UnitValueHighAed is null || i.UnitValueHighAed > low * 1.5m) i.UnitValueHighAed = Math.Round(low.Value * 1.5m);
+            if (i.UnitValueHighAed < low) i.UnitValueHighAed = low;
+        }
+    }
     private void NotePilot()
     {
         if (!FuelTrack.Server.Services.PilotState.Active) return;

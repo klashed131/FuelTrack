@@ -728,6 +728,15 @@ public class FleetItem : Entity
     public string? SizeClass { get; set; }          // small | medium | large | very large
     public int? Carriers { get; set; }              // people needed to carry one piece
     public string? Dismantle { get; set; }          // no | maybe | yes
+    // v0.17.71 (agreed 31 Dec 2026): every piece has a code (for example FUR-SOF-00123), its BMS section group
+    // (clothing | furniture | food), a short fingerprint of words (type, colour, material, brand, size) used to find the
+    // 3 likeliest pieces at a handover, and who added it (warehouse stock-in staff)
+    public string? Code { get; set; }
+    public string? Section { get; set; }
+    public string? Fingerprint { get; set; }
+    public string? AddedBy { get; set; }
+    public string? AddedSource { get; set; }        // Collection | Warehouse | Handover
+    public int? DrawnPieces { get; set; }           // a packed clothing box/bag: garments handed out from it so far (one box = 25 garments)
     public double? DismantleMin { get; set; }       // minutes to take one piece apart (when needed)
     public double? LoadMin { get; set; }            // minutes to carry one piece to the van and load it (place not included)
     // v0.15 (agreed 24 Dec 2026): warehouse receiving and the donated stock

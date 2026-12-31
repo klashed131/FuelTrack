@@ -1490,7 +1490,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
 
     // v0.17.67 (agreed 30 Dec 2026): the new handover page - one item under the dot, every item in the photo, or clothes on a table
     public record SeenItem(int Index, string Category, string? Description, string? Brand, string? Size, int Count, int? Score, decimal? LowAed, decimal? HighAed,
-        bool Electrical, string? Set, List<string> StockTypes, int[]? Box);
+        bool Electrical, string? Set, List<string> StockTypes, int[]? Box, string? CategoryAr = null, string? Condition = null, string? Marks = null);
     public async Task<List<SeenItem>?> SeeItemsAsync(IReadOnlyList<byte[]> photos, string mode, double? dotX, double? dotY, IReadOnlyCollection<string> stockTypes, CancellationToken ct = default)
     {
         geminiFirst = true;
@@ -1498,8 +1498,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         {
             var schema = Schema("""
                 {"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object",
-                  "required":["category","description","brand","size","count","score","lowAed","highAed","electrical","set","stockTypes","box"],
-                  "properties":{"category":{"type":"string"},"description":{"type":"string"},"brand":{"type":["string","null"]},"size":{"type":["string","null"]},
+                  "required":["category","categoryAr","description","brand","size","count","score","condition","marks","lowAed","highAed","electrical","set","stockTypes","box"],
+                  "properties":{"category":{"type":"string"},"categoryAr":{"type":"string"},"condition":{"type":"string"},"marks":{"type":["string","null"]},"description":{"type":"string"},"brand":{"type":["string","null"]},"size":{"type":["string","null"]},
                     "count":{"type":"integer"},"score":{"type":"integer"},"lowAed":{"type":["number","null"]},"highAed":{"type":["number","null"]},
                     "electrical":{"type":"boolean"},"set":{"type":["string","null"]},"stockTypes":{"type":"array","items":{"type":"string"}},
                     "box":{"type":"array","items":{"type":"integer"}}}}}}}
@@ -1513,7 +1513,10 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             var json = await AskAsync($"""
                 These {photos.Count} photo(s) were taken at a charity's handover desk: donated items a family is receiving now. List {what}
                 For each item:
-                - category: short English name (Sofa, Bed frame, Mattress, Nightstand, Dresser, Table lamp, T-shirt, Rice bag...). description: type, colour, material, size in a few words.
+                - category: short English name (Sofa, Bed frame, Mattress, Nightstand, Dresser, Table lamp, T-shirt, Rice bag...). categoryAr: the same name in correct Arabic
+                  (Sofa set = طقم كنب, Bed = سرير, Mattress = مرتبة, Console table = طاولة كونسول). description: type, colour, material, size in a few words.
+                - condition: New (unused, labels/packaging), Excellent (like new, no marks), Good (normal light use), Fair (clear wear, marks or small damage).
+                - marks: any label, logo, scratch, stain or pattern that makes THIS piece different from others of its kind, else null.
                 - brand: from a visible logo or label, else null. size: printed or clear size (120x200, 55 inch, M, 6 years), else null. count: how many.
                 - score: condition 0-100 (100 = new). lowAed / highAed: the typical UAE second-hand price range for ONE such item in this condition (dubizzle-style), in AED.
                 - electrical: needs power or batteries. set: when items clearly belong together as one set (a bedroom set: bed frame + mattress + nightstands + dresser of the same
@@ -1531,7 +1534,8 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 var types = x.TryGetProperty("stockTypes", out var st) && st.ValueKind == JsonValueKind.Array ? st.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList() : new List<string>();
                 int[]? box = x.TryGetProperty("box", out var bx) && bx.ValueKind == JsonValueKind.Array && bx.GetArrayLength() == 4 ? bx.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.Number ? Math.Clamp(e.GetInt32(), 0, 1000) : 0).ToArray() : null;
                 list.Add(new SeenItem(k++, Str(x, "category") ?? "Item", Str(x, "description"), Str(x, "brand"), Str(x, "size"), Math.Clamp(I("count") ?? 1, 1, 9999), I("score"),
-                    D("lowAed"), D("highAed"), x.TryGetProperty("electrical", out var el) && el.ValueKind == JsonValueKind.True, Str(x, "set"), types, box));
+                    D("lowAed"), D("highAed"), x.TryGetProperty("electrical", out var el) && el.ValueKind == JsonValueKind.True, Str(x, "set"), types, box,
+                    Str(x, "categoryAr"), Str(x, "condition"), Str(x, "marks")));
                 if (mode == "dot") break;
             }
             return list;
@@ -1558,6 +1562,33 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
                 new[] { item }.Concat(candidates.Select(c => c.Photo)).Select(b => Image(b, "image/jpeg")).ToArray());
             if (json is not JsonElement j || !j.TryGetProperty("same", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
             return arr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).Where(i => i >= 0 && i < candidates.Count).ToHashSet();
+        }
+        finally { geminiFirst = false; }
+    }
+
+    /// <summary>v0.17.71 (agreed 31 Dec 2026): the 3 likeliest stock pieces only. Sure = the very same piece; Possible = may be the same (staff confirm with one tap).</summary>
+    public async Task<(HashSet<int> Sure, HashSet<int> Possible)?> SamePieceSureAsync(byte[] item, string what, IReadOnlyList<(byte[] Photo, string Text)> candidates, CancellationToken ct = default)
+    {
+        if (candidates.Count == 0) return (new(), new());
+        geminiFirst = true;
+        try
+        {
+            var schema = Schema("""{"type":"object","required":["sure","possible"],"properties":{"sure":{"type":"array","items":{"type":"integer"}},"possible":{"type":"array","items":{"type":"integer"}}}}""");
+            var list = string.Join("\n", candidates.Select((c, i) => $"{i}: {c.Text}"));
+            var json = await AskAsync($"""
+                The FIRST photo shows a donated item being handed to a family now: {what}.
+                The next {candidates.Count} photos are numbered 0 to {candidates.Count - 1}; each was taken when one piece was collected from a donor (another angle and light):
+                {list}
+                sure: the numbers that are certainly THE SAME PHYSICAL PIECE - same model and shape, same colour and pattern, same legs, handles, buttons,
+                labels, marks or damage. A similar piece of the same kind is NOT the same piece.
+                possible: numbers that may be the same piece but you cannot be certain from these photos. Leave out everything else. Return only the JSON.
+                """, schema, false, ct, new[] { (item, "image/jpeg") }.Concat(candidates.Select(c => (c.Photo, "image/jpeg"))).ToArray(), true,
+                new[] { item }.Concat(candidates.Select(c => c.Photo)).Select(b => Image(b, "image/jpeg")).ToArray());
+            if (json is not JsonElement j) return null;
+            HashSet<int> Read(string n) => j.TryGetProperty(n, out var a) && a.ValueKind == JsonValueKind.Array
+                ? a.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).Where(i => i >= 0 && i < candidates.Count).ToHashSet() : new();
+            var sure = Read("sure"); var possible = Read("possible"); possible.ExceptWith(sure);
+            return (sure, possible);
         }
         finally { geminiFirst = false; }
     }
