@@ -637,32 +637,23 @@ async function fleetToday(box) {
     pts.push(...jobsNow.filter((j) => j.lat != null).map((j) => [j.lat, j.lng]));
     if (!fitted && pts.length) { map.fitBounds(pts, { paddingTopLeft: [wide && !rtl ? 420 : 40, 60], paddingBottomRight: [wide && rtl ? 420 : 40, 60].map((x, i) => i === 0 && wide ? Math.max(x, 320) : x), maxZoom: 14 }); fitted = true; }
   };
-  // v0.17.79 (asked 31 Dec 2026): every fleet van is on the map - vans not in use today at their Falcon tracker position
-  // (grey = parked, green ring = engine on, red = no signal for a day). The box at the top shows when Falcon last answered.
+  // v0.17.82 (asked 31 Dec 2026): every vehicle with a Falcon tracker is on the map at its real position - vans, cars and other trackers,
+  // working, idle or off (grey = parked, green = engine on, red = no signal for a day). Working vans keep their own marker above.
   const fmarks = {};
+  const fAgo = (m) => m == null ? '—' : m < 1 ? tr('just now') : m < 60 ? `${n0(m)} min ${tr('ago')}` : m < 48 * 60 ? `${n0(m / 60)} h ${tr('ago')}` : `${n0(m / 1440)} ${tr('days ago')}`;
   const fIcon = (v) => {
     const silent = v.minutesAgo == null || v.minutesAgo > 24 * 60;
     const c = silent ? '#dc2626' : v.ignition ? '#16a34a' : '#64748b';
-    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-veh fx-veh-idle"><div class="fx-veh-core" style="background:${c};opacity:.9;width:18px;height:18px;border:3px solid #fff"></div><div class="fx-veh-tag" style="background:#334155">${esc(v.plate)} · 🛰 ${silent ? tr('no signal') : v.ignition ? tr('engine on') : tr('parked')}</div></div>` });
+    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-veh"><div class="fx-veh-core" style="background:${c};width:18px;height:18px;border:3px solid #fff"></div><div class="fx-veh-tag" style="background:#334155">${esc(v.plate)}</div></div>` });
   };
-  const fAgo = (m) => m == null ? '—' : m < 1 ? tr('just now') : m < 60 ? `${n0(m)} min ${tr('ago')}` : m < 48 * 60 ? `${n0(m / 60)} h ${tr('ago')}` : `${n0(m / 1440)} ${tr('days ago')}`;
-  const fBox = document.createElement('div'); fBox.className = 'fx-falcon';
-  fBox.style.cssText = 'position:absolute;z-index:500;left:50%;transform:translateX(-50%);bottom:14px;background:#fff;border:1px solid #dfe4ec;border-radius:999px;padding:6px 14px;font-size:13px;font-weight:700;box-shadow:0 2px 10px #0002;white-space:nowrap';
-  $('#lmMap')?.append(fBox);
   const loadFalcon = async () => {
     if (!map) return;
     let r; try { r = await api('/api/falcon/map'); } catch { return; }
-    const ok = r.liveOk ? Math.round((Date.now() - new Date(r.liveOk)) / 60000) : r.lastOk ? Math.round((Date.now() - new Date(r.lastOk)) / 60000) : null;
-    const seenV = new Set(liveNow.map((d) => d.vehicle?.id).filter(Boolean));
-    const idle = r.vehicles.filter((v) => !seenV.has(v.id));
-    const placed = idle.filter((v) => v.lat != null && v.lng != null);
-    const noPos = idle.filter((v) => v.lat == null);
-    fBox.innerHTML = `🛰 ${tr('Falcon live')}: ${ok == null ? `<span style="color:#dc2626">${tr('no answer yet')}</span>` : `<span style="color:${ok <= 10 ? '#16a34a' : '#dc2626'}">${tr('updated')} ${fAgo(ok)}</span>`} · ${r.vehicles.length} ${tr('fleet vans')} · ${liveNow.length} ${tr('working')}, ${placed.length} ${tr('not in use')}${r.liveCount ? ` · ${r.liveCount} ${tr('trackers answered')}` : ''}${(r.liveError || '').trim() ? `<div style="color:#dc2626;white-space:normal;max-width:70vw">⚠ ${esc(r.liveError.replace(/^\S+\s/, ''))}</div>` : ''}${noPos.length ? `<div style="color:#b45309;white-space:normal;max-width:70vw;font-weight:600">${tr('No position')}: ${noPos.map((v) => `${esc(v.plate)} (${esc(tr(v.reason || 'no position'))})`).join(', ')}</div>` : ''}`;
-    fBox.style.borderRadius = noPos.length || (r.liveError || '').trim() ? '14px' : '999px';
+    const onDay = new Set(liveNow.map((d) => d.vehicle?.id).filter(Boolean));
     const keep = new Set();
-    placed.forEach((v) => {
+    r.vehicles.filter((v) => !onDay.has(v.id)).forEach((v) => {
       keep.add(v.id); const pos = [v.lat, v.lng];
-      const tip = `<b>${esc(v.plate)}</b> ${esc(v.name || '')}<br>${v.ignition ? tr('Engine on') : tr('Parked')}${v.speedKmh ? ' · ' + n0(v.speedKmh) + ' km/h' : ''}<br>${esc((v.place || '').split(',').slice(0, 2).join(','))}<br><span class="muted">🛰 Falcon · ${tr('last signal')} ${fAgo(v.minutesAgo)}</span>`;
+      const tip = `<b>${esc(v.plate)}</b> ${esc(v.name || '')} <span class="muted">${v.kind === 'car' ? tr('Tarahum car') : v.kind === 'van' ? tr('Fleet') : ''}</span><br>${v.ignition ? tr('Engine on') : tr('Parked')}${v.speedKmh ? ' · ' + n0(v.speedKmh) + ' km/h' : ''}<br>${esc((v.place || '').split(',').slice(0, 2).join(','))}<br><span class="muted">🛰 ${tr('last signal')} ${fAgo(v.minutesAgo)}</span>`;
       if (fmarks[v.id]) { fmarks[v.id].setIcon(fIcon(v)); fmarks[v.id].setLatLng(pos); fmarks[v.id].setPopupContent(tip); }
       else fmarks[v.id] = L.marker(pos, { icon: fIcon(v), zIndexOffset: 3000 }).addTo(map).bindPopup(tip);
     });

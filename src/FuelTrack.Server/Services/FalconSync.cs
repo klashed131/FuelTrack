@@ -389,10 +389,26 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         var url = await UrlAsync(db, KeyLiveUrl, ct); if (url is null) return;
         // v0.17.78: exactly as Falcon's example - today from midnight to now, "imei_no": "" = every vehicle in one answer
         var nowL = Dubai(DateTime.UtcNow);
+        // v0.17.82: Falcon answered "Invalid Request Parameters" to one way of asking - each way is tried in turn (one per round,
+        // Falcon allows the report once every 2 minutes) and the way Falcon accepts is kept
+        var forms = new List<Dictionary<string, string>>
+        {
+            new() { ["start_date_time"] = F(nowL.Date), ["end_date_time"] = F(nowL.Date.AddDays(1).AddSeconds(-1)), ["imei_no"] = "" },   // Falcon's example: the whole day
+            new() { ["imei_nos"] = string.Join(",", byImei.Keys) },                                                                      // the form used before 0.17.78
+            new() { ["start_date_time"] = F(nowL.Date), ["end_date_time"] = F(nowL), ["imei_no"] = "" },
+            new() { ["start_date_time"] = F(nowL.Date), ["end_date_time"] = F(nowL.Date.AddDays(1).AddSeconds(-1)), ["imei_no"] = string.Join(",", byImei.Keys) },
+        };
+        var formRow = await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == "Falcon.LiveForm", ct);
+        var form = int.TryParse(formRow?.Value, out var fi) ? Math.Clamp(fi, 0, forms.Count - 1) : 0;
         List<JsonElement> rows;
-        try { rows = await CallAsync(url, new() { ["start_date_time"] = F(nowL.Date), ["end_date_time"] = F(nowL), ["imei_no"] = "" }, ct); }
+        try { rows = await CallAsync(url, forms[form], ct); }
         catch (LaterException) { throw; }
-        catch (Exception ex) { await Put(db, "Falcon.LiveError", $"{DateTime.UtcNow:O} {ex.Message}", ct); throw; }
+        catch (Exception ex)
+        {
+            if (ex.Message.Contains("Invalid Request", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("parameter", StringComparison.OrdinalIgnoreCase))
+                await Put(db, "Falcon.LiveForm", ((form + 1) % forms.Count).ToString(), ct);   // next round asks the next way
+            await Put(db, "Falcon.LiveError", $"{DateTime.UtcNow:O} {ex.Message}", ct); throw;
+        }
         // v0.17.80: a van whose tracker IMEI is not saved is matched by its plate number in Falcon's vehicle name, and its IMEI is saved
         var noImei = await db.FleetVehicles.Where(v => v.IsActive && (v.TrackerImei == null || v.TrackerImei == "")).ToListAsync(ct);
         foreach (var r in rows)

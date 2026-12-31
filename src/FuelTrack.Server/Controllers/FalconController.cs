@@ -112,29 +112,32 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
         catch (Exception ex) { return BadRequest(new { message = "Falcon did not answer: " + ex.Message }); }
     }
 
-    /// <summary>v0.17.79 (asked 31 Dec 2026): EVERY fleet van on the live map at its Falcon tracker position - also vans not in use today.</summary>
+    /// <summary>v0.17.82 (asked 31 Dec 2026): EVERY vehicle with a Falcon tracker on the live map - fleet vans, Tarahum cars and any other
+    /// tracker Falcon sends - at its real tracker position, whether it is working, idle or off.</summary>
     [HttpGet("map")]
     public async Task<IActionResult> Map(CancellationToken ct)
     {
         if (!await OfficeAsync(ct)) return Forbid();
-        var vans = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => new { v.Id, v.PlateNo, v.Name, v.TrackerImei }).ToListAsync(ct);
-        var lives = (await db.FalconLives.AsNoTracking().ToListAsync(ct)).ToDictionary(l => l.Imei);
+        string Clean(string? s) => new((s ?? "").Where(char.IsDigit).ToArray());
+        var vans = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => new { v.Id, plate = v.PlateNo, v.Name, v.TrackerImei }).ToListAsync(ct);
+        var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && v.TrackerImei != null && v.TrackerImei != "").Select(v => new { v.Id, plate = v.PlateNumber, Name = (string?)null, v.TrackerImei }).ToListAsync(ct);
+        var lives = await db.FalconLives.AsNoTracking().Where(l => l.Lat != null && l.Lng != null).ToListAsync(ct);
         var since = DateTime.UtcNow.AddHours(-18);
         var working = await db.FleetDays.AsNoTracking().Where(d => d.Status == FleetDayStatus.Active && d.StartUtc >= since).Select(d => d.VehicleId).ToListAsync(ct);
-        string Clean(string? s) => new((s ?? "").Where(char.IsDigit).ToArray());
-        var rows = vans.OrderBy(v => v.PlateNo).Select(v =>
+        var known = new Dictionary<string, (Guid Id, string Plate, string? Name, string Kind)>();
+        foreach (var v in vans) if (!string.IsNullOrEmpty(v.TrackerImei)) known.TryAdd(Clean(v.TrackerImei), (v.Id, v.plate, v.Name, "van"));
+        foreach (var c in cars) known.TryAdd(Clean(c.TrackerImei), (c.Id, c.plate, c.Name, "car"));
+        var rows = lives.Select(l =>
         {
-            var l = v.TrackerImei is null ? null : lives.GetValueOrDefault(Clean(v.TrackerImei));
+            var k = known.TryGetValue(l.Imei, out var kk) ? kk : ((Guid Id, string Plate, string? Name, string Kind)?)null;
             return new
             {
-                v.Id, plate = v.PlateNo, v.Name, hasTracker = !string.IsNullOrEmpty(v.TrackerImei), working = working.Contains(v.Id),
-                reason = string.IsNullOrEmpty(v.TrackerImei) ? "no tracker IMEI" : l is null ? "not in Falcon's live answer" : l.Lat is null ? "Falcon sent no position" : null,
-                lat = l?.Lat, lng = l?.Lng, speedKmh = l?.SpeedKmh, ignition = l?.Ignition, status = l?.Status, place = l?.Place, lastDataUtc = l?.LastDataUtc,
-                minutesAgo = l?.LastDataUtc is DateTime t ? Math.Round((DateTime.UtcNow - t).TotalMinutes) : (double?)null,
+                id = k?.Id.ToString() ?? "imei-" + l.Imei, plate = k?.Plate ?? l.Plate ?? l.Imei, name = k?.Name, kind = k?.Kind ?? "tracker",
+                working = k is not null && working.Contains(k.Value.Id), lat = l.Lat, lng = l.Lng, speedKmh = l.SpeedKmh, ignition = l.Ignition, place = l.Place,
+                minutesAgo = l.LastDataUtc is DateTime t ? Math.Round((DateTime.UtcNow - t).TotalMinutes) : (double?)null,
             };
-        }).ToList();
-        return Ok(new { lastOk = await Get(FalconSync.KeyLastOk, ct), lastError = await Get(FalconSync.KeyLastError, ct),
-            liveOk = await Get("Falcon.LiveOkUtc", ct), liveCount = await Get("Falcon.LiveCount", ct), liveError = await Get("Falcon.LiveError", ct), vehicles = rows });
+        }).OrderBy(x => x.plate).ToList();
+        return Ok(new { vehicles = rows });
     }
 
     /// <summary>v0.17.76: tries the Falcon login now and shows the answer.</summary>
