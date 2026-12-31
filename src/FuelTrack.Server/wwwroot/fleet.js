@@ -669,7 +669,7 @@ async function fleetToday(box) {
   };
   await load();
   loadFalcon();
-  const ftick = setInterval(() => { if (!document.body.contains(box)) { clearInterval(ftick); return; } loadFalcon(); }, 60000);
+  const ftick = setInterval(() => { if (!document.body.contains(box)) { clearInterval(ftick); return; } loadFalcon(); }, 20000);
   const tick = setInterval(() => { if (!document.body.contains(box)) { clearInterval(tick); clearInterval(ago); document.removeEventListener('keydown', onKey); document.body.classList.remove('fx-noscroll'); return; } load(); if (picked) { const j = jobsNow.find((x) => x.id === picked); if (j) showDonor(j); } }, 20000);
   setTimeout(lateAlerts, 0);
   const ago = setInterval(() => { const e = $('#lmAgo'); if (e) e.textContent = `· ${tr('updated')} ${Math.round((Date.now() - last) / 1000)} s`; }, 1000);
@@ -2378,6 +2378,7 @@ async function falconCard(box) {
       ${field(tr('Falcon username'), `<input id="fcUser" value="${esc(r.username || '')}" autocomplete="off" data-nomic>`)}
       ${field(tr('Falcon password'), `<input id="fcPass" type="password" autocomplete="new-password" placeholder="${r.hasPassword ? esc(tr('Saved – type a new one only to replace it')) : ''}" data-nomic>`)}
       <div class="full">${field(tr('Login address'), `<input id="fcTok" value="${esc(r.tokenUrl || '')}" data-nomic>`)}</div>
+      ${field(`${tr('Falcon frequency (seconds)')} <span class="small muted">– ${tr('as set in Falcon › Customize APIs (now 2 minutes = 120). If Falcon lowers it, type the new number here.')}</span>`, `<input id="fcFreq" type="number" min="2" max="3600" value="${esc(r.frequencySec || 120)}" style="max-width:120px" data-nomic>`)}
       <div class="full row" style="gap:8px"><button id="fcLogin">${tr('Test the login')}</button></div>
       ${APIS.map(([k, l, d]) => `<div class="full">${field(`${tr(l)} <span class="small muted">– ${tr(d)}</span>`, `<input data-fu="${k}" value="${esc(r.urls?.[k] || '')}" data-nomic>`)}</div>`).join('')}
       <div class="full row" style="gap:8px;flex-wrap:wrap"><button class="primary" id="fcSave">${tr('Save')}</button><button id="fcNow">${tr('Collect now')}</button>
@@ -2391,9 +2392,9 @@ async function falconCard(box) {
       <td><button class="sm" data-fs="${v.id}">${tr('Save')}</button> ${v.imei ? `<button class="sm ghost" data-ft="${v.imei}">${tr('Test')}</button>` : ''}</td>
       <td class="small">${L ? `<span class="chip ${silent ? 'bad' : L.ignition ? 'ok' : 'info'}">${silent ? tr('Silent') : L.ignition ? tr('Engine on') : tr('Parked')}</span> ${L.speedKmh ? n0(L.speedKmh) + ' km/h · ' : ''}${esc((L.place || '').split(',').slice(0, 2).join(','))}<div class="muted">${tr('last signal')} ${ago(L.silentHours)}</div>` : v.imei ? '—' : ''}</td>
       <td class="num small">${v.today ? `<b>${n1(v.today.runningKm)} km</b> · ${n0(v.today.runMin)} ${tr('min driving')}${v.today.speeding ? ` · ⚠ ${v.today.speeding}` : ''}` : v.imei ? '—' : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
-  $('#fcSave', box).onclick = (e) => runBusy(e.currentTarget, async () => { const urls = {}; $$('[data-fu]', box).forEach((i) => { urls[i.dataset.fu] = i.value; }); await api('/api/falcon/settings', { method: 'PUT', body: { urls, username: $('#fcUser', box).value, password: $('#fcPass', box).value, tokenUrl: $('#fcTok', box).value } }); toast(tr('Saved'), 'ok'); falconCard(box); });
+  $('#fcSave', box).onclick = (e) => runBusy(e.currentTarget, async () => { const urls = {}; $$('[data-fu]', box).forEach((i) => { urls[i.dataset.fu] = i.value; }); await api('/api/falcon/settings', { method: 'PUT', body: { urls, username: $('#fcUser', box).value, password: $('#fcPass', box).value, tokenUrl: $('#fcTok', box).value, frequencySec: Number($('#fcFreq', box).value) || null } }); toast(tr('Saved'), 'ok'); falconCard(box); });
   $('#fcLogin', box).onclick = (e) => runBusy(e.currentTarget, async () => { const urls = {}; $$('[data-fu]', box).forEach((i) => { urls[i.dataset.fu] = i.value; });
-    await api('/api/falcon/settings', { method: 'PUT', body: { urls, username: $('#fcUser', box).value, password: $('#fcPass', box).value, tokenUrl: $('#fcTok', box).value } });
+    await api('/api/falcon/settings', { method: 'PUT', body: { urls, username: $('#fcUser', box).value, password: $('#fcPass', box).value, tokenUrl: $('#fcTok', box).value, frequencySec: Number($('#fcFreq', box).value) || null } });
     try { const x = await api('/api/falcon/login-test', { method: 'POST' }); toast(x.message, 'ok'); } catch (err) { toast(err.message, 'err'); } });
   $('#fcNow', box).onclick = (e) => runBusy(e.currentTarget, async () => { await api('/api/falcon/sync', { method: 'POST' }); toast(tr('Collecting from Falcon now – the list updates in a few minutes'), 'ok'); setTimeout(() => falconCard(box), 60000); });
   $$('[data-fs]', box).forEach((b) => b.onclick = () => runBusy(b, async () => { await api('/api/falcon/imei', { method: 'PUT', body: { vehicleId: b.dataset.fs, imei: $(`[data-fi="${b.dataset.fs}"]`, box).value } }); toast(tr('Saved'), 'ok'); }));

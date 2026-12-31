@@ -706,6 +706,8 @@ const AR = {
   'The key works.': 'المفتاح يعمل.',
   'Tripo3D does not accept this key.': 'لا تقبل Tripo3D هذا المفتاح.',
   'Make a new key at platform.tripo3d.ai › API Keys, copy it the moment it is shown (it starts with tsk_), paste it here and save.': 'أنشئ مفتاحاً جديداً في platform.tripo3d.ai › API Keys، وانسخه فور ظهوره (يبدأ بـ tsk_)، ثم الصقه هنا واحفظ.',
+  'Falcon frequency (seconds)': 'تكرار فالكون (بالثواني)',
+  'as set in Falcon › Customize APIs (now 2 minutes = 120). If Falcon lowers it, type the new number here.': 'كما هو مضبوط في فالكون › Customize APIs (الآن دقيقتان = 120). إذا خفّضته فالكون، اكتب الرقم الجديد هنا.',
 'Fair': 'مقبول',
   'Low': 'منخفض',
   'reached by': 'الوصول قبل',

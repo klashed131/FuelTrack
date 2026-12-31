@@ -95,9 +95,13 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
     static TaskCompletionSource poke = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public static void Poke() => poke.TrySetResult();
     static int travelRound, stopsTurn, ecoTurn;
+    /// <summary>v0.17.83: Falcon's frequency per report (Falcon › Customize APIs › Frequency, now 00:02:00). If Falcon lowers it, save the new
+    /// number of seconds in Settings › Falcon and Logistics asks that often (live positions every N seconds).</summary>
+    public static int FrequencySec = 120;
+    static double GapSec => FrequencySec + 3;
     static readonly TimeSpan Every = TimeSpan.FromSeconds(130);   // v0.17.78: just over Falcon's 2 minutes per report   // v0.17.78: every 5 minutes (Falcon refuses calls that come too often)
     static DateTime Dubai(DateTime utc) => utc.AddHours(4);
-    static string F(DateTime dubai) => dubai.ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+    static string F(DateTime dubai) => dubai.AddMinutes(FalconUtcOffsetMin - 240).ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);   // a Dubai time written in Falcon's time
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -107,7 +111,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
             try { await RunOnceAsync(stop); }
             catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogWarning(ex, "Falcon"); await SetAsync(KeyLastError, $"{DateTime.UtcNow:O} {ex.Message}", stop); }
             poke = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            await Task.WhenAny(Task.Delay(Every, stop), poke.Task);   // Collect now starts the next round at once
+            await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(Math.Max(10, FrequencySec + 8)), stop), poke.Task);   // Collect now starts the next round at once
         }
     }
 
@@ -139,7 +143,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         try
         {
             var rep = ReportOf(url);
-            var p = Pace.GetOrAdd(rep, _ => (DateTime.MinValue, 125));
+            var p = Pace.GetOrAdd(rep, _ => (DateTime.MinValue, GapSec));
             if (p.Last.AddSeconds(p.GapSec) > DateTime.UtcNow) throw new LaterException();
             var r = await PostOnceAsync(url, json, ct);
             if (TooOften(r.Text))
@@ -148,7 +152,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
                 log.LogInformation("Falcon: too often for {R} - next call in {S} s", rep, Math.Min(600, p.GapSec * 2));
                 throw new LaterException();
             }
-            Pace[rep] = (DateTime.UtcNow, 125);
+            Pace[rep] = (DateTime.UtcNow, GapSec);
             return r;
         }
         finally { PaceGate.Release(); }
@@ -214,7 +218,10 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         return null;
     }
     static double? Num(JsonElement r, params string[] keys) => double.TryParse(Str(r, keys), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
-    static DateTime? When(JsonElement r, params string[] keys) => DateTime.TryParseExact(Str(r, keys), "dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? DateTime.SpecifyKind(t.AddHours(-4), DateTimeKind.Utc) : null;
+    // v0.17.83: Falcon's server is in India - its times (in answers AND in the dates we send) are India time (UTC+5:30), not Dubai time.
+    // Read as Dubai time, every signal looked 90 minutes in the future ("last signal -90 min ago") and the end of today was cut off.
+    public static int FalconUtcOffsetMin = 330;
+    static DateTime? When(JsonElement r, params string[] keys) => DateTime.TryParseExact(Str(r, keys), "dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? DateTime.SpecifyKind(t.AddMinutes(-FalconUtcOffsetMin), DateTimeKind.Utc) : null;
     static double Mins(string? hhmm) { if (string.IsNullOrWhiteSpace(hhmm)) return 0; var p = hhmm.Split(':'); return p.Length >= 2 && int.TryParse(p[0], out var h) && int.TryParse(p[1], out var m) ? h * 60 + m + (p.Length == 3 && int.TryParse(p[2], out var se) ? se / 60.0 : 0) : 0; }
 
     /// <summary>One call to the Travel Summary API. Returns one row per IMEI that answered.</summary>
@@ -258,6 +265,8 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        if (int.TryParse((await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == "Falcon.FrequencySec", ct))?.Value, out var fq)) FrequencySec = Math.Clamp(fq, 2, 3600);
+        if (int.TryParse((await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == "Falcon.UtcOffsetMin", ct))?.Value, out var tzOff)) FalconUtcOffsetMin = Math.Clamp(tzOff, -720, 840);
         var audit = scope.ServiceProvider.GetRequiredService<AuditService>();
         var url = await UrlAsync(db, KeyTravelUrl, ct);
         if (string.IsNullOrEmpty(url)) return;
@@ -430,6 +439,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
             var coords = Str(r, "coordinates") ?? "";
             var m = System.Text.RegularExpressions.Regex.Match(coords, @"(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)");
             if (m.Success) { x.Lat = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture); x.Lng = double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture); }
+            else if (Num(r, "latitude", "lat", "Latitude") is double la && Num(r, "longitude", "lng", "lon", "Longitude") is double lo && la != 0 && lo != 0) { x.Lat = la; x.Lng = lo; }   // v0.17.83: other answer forms
             x.VehicleId = byImei.TryGetValue(imei, out var v) ? v.Id : null; x.Plate = Str(r, "0bject_name", "object_name", "vehicle_information") ?? (byImei.TryGetValue(imei, out var v2) ? v2.Plate : null);
             x.SpeedKmh = Num(r, "speed"); x.Ignition = Str(r, "ignition_status") is string ig ? ig.Equals("On", StringComparison.OrdinalIgnoreCase) : null;
             x.Status = Str(r, "status_hidden", "vehicle_mode"); x.Place = Str(r, "location", "address"); x.LastDataUtc = When(r, "last_data"); x.UpdatedUtc = DateTime.UtcNow;

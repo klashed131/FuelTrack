@@ -38,7 +38,7 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
             urls,
             lastOk = await Get(FalconSync.KeyLastOk, ct), lastError = await Get(FalconSync.KeyLastError, ct),
             username = await Get(FalconSync.KeyUser, ct), hasPassword = !string.IsNullOrEmpty(await Get(FalconSync.KeyPass, ct)),
-            tokenUrl = await Get(FalconSync.KeyTokenUrl, ct) ?? FalconSync.DefaultTokenUrl,
+            tokenUrl = await Get(FalconSync.KeyTokenUrl, ct) ?? FalconSync.DefaultTokenUrl, frequencySec = FalconSync.FrequencySec,
             vehicles = fleet.Concat(cars).OrderBy(v => v.plate).Select(v => new { v.Id, v.plate, v.imei, v.kind,
                 today = days.FirstOrDefault(d => d.VehicleId == v.Id) is { } d ? new { d.RunningKm, d.RunMin, d.IdleMin, d.MaxKmh, d.Speeding, updated = d.UpdatedUtc } : null,
                 live = lives.FirstOrDefault(l => l.VehicleId == v.Id) is { } l ? new { l.Lat, l.Lng, l.SpeedKmh, l.Ignition, l.Status, l.Place, l.LastDataUtc, l.InactiveDays,
@@ -46,7 +46,7 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
         });
     }
 
-    public record SettingsReq(Dictionary<string, string?> Urls, string? Username = null, string? Password = null, string? TokenUrl = null);
+    public record SettingsReq(Dictionary<string, string?> Urls, string? Username = null, string? Password = null, string? TokenUrl = null, int? FrequencySec = null);
 
     [HttpPut("settings")]
     public async Task<IActionResult> Save(SettingsReq r, CancellationToken ct)
@@ -67,6 +67,7 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
         if (!string.IsNullOrEmpty(r.Password)) await Put(FalconSync.KeyPass, r.Password.Trim());
         if (!string.IsNullOrWhiteSpace(r.TokenUrl)) { if (!Uri.TryCreate(r.TokenUrl.Trim(), UriKind.Absolute, out _)) return BadRequest(new { message = "The login address is not a web address." }); await Put(FalconSync.KeyTokenUrl, r.TokenUrl.Trim()); }
         FalconSync.ForgetToken();
+        if (r.FrequencySec is int fq && fq >= 2) { await Put("Falcon.FrequencySec", Math.Min(3600, fq).ToString()); FalconSync.FrequencySec = Math.Min(3600, fq); }
         await db.AppSettings.Where(x => x.Key == FalconSync.KeyPerImei).ExecuteDeleteAsync(ct);
         audit.Log(User.UserId(), "FalconSettings", "AppSetting", null, "Falcon API addresses saved");
         await db.SaveChangesAsync(ct);
@@ -109,6 +110,7 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
         if (imei.Length < 10) return BadRequest(new { message = "Type the tracker IMEI." });
         var now = DateTime.UtcNow.AddHours(4);
         try { return Ok(await sync.PullAsync(url, new[] { imei }, now.Date, now, ct)); }
+        catch (FalconSync.LaterException) { return BadRequest(new { message = $"Falcon allows each report once every {FalconSync.FrequencySec} seconds and it was just asked - press Test again in a minute (the list already shows the latest answer)." }); }
         catch (Exception ex) { return BadRequest(new { message = "Falcon did not answer: " + ex.Message }); }
     }
 
