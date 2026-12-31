@@ -92,7 +92,10 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         if (v == "-") return null;                    // switched off on purpose
         return string.IsNullOrEmpty(v) ? Defaults.GetValueOrDefault(key) : v;
     }
-    static readonly TimeSpan Every = TimeSpan.FromMinutes(5);   // v0.17.78: every 5 minutes (Falcon refuses calls that come too often)
+    static TaskCompletionSource poke = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public static void Poke() => poke.TrySetResult();
+    static int travelRound, stopsTurn, ecoTurn;
+    static readonly TimeSpan Every = TimeSpan.FromSeconds(130);   // v0.17.78: just over Falcon's 2 minutes per report   // v0.17.78: every 5 minutes (Falcon refuses calls that come too often)
     static DateTime Dubai(DateTime utc) => utc.AddHours(4);
     static string F(DateTime dubai) => dubai.ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
 
@@ -103,7 +106,8 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         {
             try { await RunOnceAsync(stop); }
             catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogWarning(ex, "Falcon"); await SetAsync(KeyLastError, $"{DateTime.UtcNow:O} {ex.Message}", stop); }
-            await Task.Delay(Every, stop);
+            poke = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await Task.WhenAny(Task.Delay(Every, stop), poke.Task);   // Collect now starts the next round at once
         }
     }
 
@@ -126,23 +130,26 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
     static readonly SemaphoreSlim PaceGate = new(1, 1);
     static string ReportOf(string url) { var q = url.IndexOf('?'); return q > 0 ? url[..q] : url; }
     public static bool TooOften(string text) => text.Contains("Frequent Call", StringComparison.OrdinalIgnoreCase) || text.Contains("too many", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Falcon allows each report once every 2 minutes (set in Falcon › Customize APIs: Frequency 00:02:00).
+    /// A call that would come too soon is not sent: it waits for the next round.</summary>
+    public sealed class LaterException() : Exception("Falcon allows each report once every 2 minutes - this part follows in the next round.");
     async Task<(int Code, string Text)> PostAsync(string url, string json, CancellationToken ct)
     {
         await PaceGate.WaitAsync(ct);
         try
         {
             var rep = ReportOf(url);
-            for (var attempt = 0; ; attempt++)
+            var p = Pace.GetOrAdd(rep, _ => (DateTime.MinValue, 125));
+            if (p.Last.AddSeconds(p.GapSec) > DateTime.UtcNow) throw new LaterException();
+            var r = await PostOnceAsync(url, json, ct);
+            if (TooOften(r.Text))
             {
-                var p = Pace.GetOrAdd(rep, _ => (DateTime.MinValue, 20));
-                var wait = p.Last.AddSeconds(p.GapSec) - DateTime.UtcNow;
-                if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
-                var r = await PostOnceAsync(url, json, ct);
-                Pace[rep] = (DateTime.UtcNow, p.GapSec);
-                if (!TooOften(r.Text) || attempt >= 2) return r;
-                Pace[rep] = (DateTime.UtcNow, Math.Min(300, p.GapSec * 2));
-                log.LogInformation("Falcon asked to call less often ({R}) - waiting {S} s", rep, Math.Min(300, p.GapSec * 2));
+                Pace[rep] = (DateTime.UtcNow, Math.Min(600, p.GapSec * 2));   // Falcon still said too often: wait longer before this report again
+                log.LogInformation("Falcon: too often for {R} - next call in {S} s", rep, Math.Min(600, p.GapSec * 2));
+                throw new LaterException();
             }
+            Pace[rep] = (DateTime.UtcNow, 125);
+            return r;
         }
         finally { PaceGate.Release(); }
     }
@@ -241,16 +248,8 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
     async Task<List<Summary>> PullManyAsync(AppDbContext db, string url, List<string> imeis, DateTime from, DateTime to, CancellationToken ct)
     {
         if (imeis.Count == 0) return new();
-        var perImei = await db.AppSettings.AsNoTracking().AnyAsync(x => x.Key == KeyPerImei && x.Value == "1", ct);
-        if (!perImei)
-        {
-            var all = await PullAsync(url, imeis, from, to, ct);
-            if (imeis.Count == 1 || all.Select(x => x.Imei).Distinct().Count() >= imeis.Count) return all;
-            db.AppSettings.Add(new AppSetting { Key = KeyPerImei, Value = "1" }); await db.SaveChangesAsync(ct);
-        }
-        var list = new List<Summary>();
-        foreach (var i in imeis) list.AddRange(await PullAsync(url, new[] { i }, from, to, ct));   // each call keeps Falcon's gap
-        return list;
+        // v0.17.78: always ONE call for all vehicles (a vehicle that did not move simply has no row) - one call per vehicle is refused by Falcon
+        return await PullAsync(url, imeis, from, to, ct);
     }
 
     public static Task SeedAsync(AppDbContext db, CancellationToken ct) => SeedImeisAsync(db, ct);
@@ -272,24 +271,19 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         var nowD = Dubai(DateTime.UtcNow); var today = DateOnly.FromDateTime(nowD);
         var runUntil = DateTime.UtcNow.AddMinutes(4);   // extra calls (older days, each van's day) carry on in the next round
 
-        // 1) today so far, every vehicle
-        await SaveDaysAsync(db, await PullManyAsync(db, url, byImei.Keys.ToList(), today.ToDateTime(TimeOnly.MinValue), nowD, ct), today, byImei, ct);
+        // 1) today so far, every vehicle (one call). Falcon allows each report once every 2 minutes: the extra Travel Summary
+        //    calls below (yesterday, older days, each van's working day) wait their turn - one more each round.
+        //    Rounds take turns: one round today's totals, the next round the next waiting extra (so both move on).
+        if (++travelRound % 2 == 1)
+            try { await SaveDaysAsync(db, await PullManyAsync(db, url, byImei.Keys.ToList(), today.ToDateTime(TimeOnly.MinValue), nowD, ct), today, byImei, ct); }
+            catch (LaterException) { }
+        try
+        {
         // 2) yesterday once more after midnight (complete day), and one older missing day per run (up to 60 days back)
         var yesterday = today.AddDays(-1);
         var yDone = await db.FalconDays.AsNoTracking().Where(d => d.Date == yesterday).MaxAsync(d => (DateTime?)d.UpdatedUtc, ct);
         if (yDone is null || Dubai(yDone.Value) < today.ToDateTime(new TimeOnly(0, 5)))
             await SaveDaysAsync(db, await PullManyAsync(db, url, byImei.Keys.ToList(), yesterday.ToDateTime(TimeOnly.MinValue), yesterday.ToDateTime(new TimeOnly(23, 59, 59)), ct), yesterday, byImei, ct);
-        var have = (await db.FalconDays.AsNoTracking().Where(d => d.Date >= today.AddDays(-60)).Select(d => d.Date).Distinct().ToListAsync(ct)).ToHashSet();
-        for (var k = 2; k <= 60 && DateTime.UtcNow < runUntil; k++)
-        {
-            var d = today.AddDays(-k);
-            if (have.Contains(d)) continue;
-            var rows = await PullManyAsync(db, url, byImei.Keys.ToList(), d.ToDateTime(TimeOnly.MinValue), d.ToDateTime(new TimeOnly(23, 59, 59)), ct);
-            if (rows.Count == 0) rows.Add(new Summary(byImei.Keys.First(), null, 0, null, null, null, null, 0, 0, 0, null, null, 0, 0, null, null));   // mark the day as asked
-            await SaveDaysAsync(db, rows, d, byImei, ct);
-            break;
-        }
-
         // 3) each van's working day, exactly from its start to its end
         var fleetIds = fleet.ToDictionary(v => v.Id);
         var since = DateTime.UtcNow.AddDays(-3);
@@ -324,9 +318,24 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
             }
         }
         await db.SaveChangesAsync(ct);
+        // older missing days last (each van's day comes first)
+        var have = (await db.FalconDays.AsNoTracking().Where(d => d.Date >= today.AddDays(-60)).Select(d => d.Date).Distinct().ToListAsync(ct)).ToHashSet();
+        for (var k = 2; k <= 60 && DateTime.UtcNow < runUntil; k++)
+        {
+            var d = today.AddDays(-k);
+            if (have.Contains(d)) continue;
+            var rows = await PullManyAsync(db, url, byImei.Keys.ToList(), d.ToDateTime(TimeOnly.MinValue), d.ToDateTime(new TimeOnly(23, 59, 59)), ct);
+            if (rows.Count == 0) rows.Add(new Summary(byImei.Keys.First(), null, 0, null, null, null, null, 0, 0, 0, null, null, 0, 0, null, null));   // mark the day as asked
+            await SaveDaysAsync(db, rows, d, byImei, ct);
+            break;
+        }
+
+        await db.SaveChangesAsync(ct);
+        }
+        catch (LaterException) { await db.SaveChangesAsync(ct); }
         // v0.17.52 (agreed 29 Dec 2026): live positions, stops at donors, driving violations, silent trackers
         var problems = new List<string>();
-        async Task Try(string what, Func<Task> work) { try { await work(); } catch (Exception ex) when (!ct.IsCancellationRequested) { problems.Add($"{what}: {ex.Message}"); db.ChangeTracker.Clear(); } }
+        async Task Try(string what, Func<Task> work) { try { await work(); } catch (LaterException) { } catch (Exception ex) when (!ct.IsCancellationRequested) { problems.Add($"{what}: {ex.Message}"); db.ChangeTracker.Clear(); } }
         await Try("Live", () => LiveAsync(db, audit, byImei, ct));
         var rs = await scope.ServiceProvider.GetRequiredService<SettingsService>().GetAsync();
         await Try("Stops", () => StopsAsync(db, fleet, (rs.OfficeLat, rs.OfficeLng), ct));
@@ -399,6 +408,8 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         var ids = fleet.Select(v => v.Id).ToList();
         // vans working now, or whose day ended in the last 30 minutes (one more look to catch the last stops)
         var days = await db.FleetDays.Where(d => ids.Contains(d.VehicleId) && d.StartUtc >= since && (d.Status == FleetDayStatus.Active || (d.EndUtc != null && d.EndUtc > DateTime.UtcNow.AddMinutes(-30)))).ToListAsync(ct);
+        // v0.17.78: one van per round (Falcon allows the report once every 2 minutes) - the vans take turns
+        if (days.Count > 1) { var k = stopsTurn++ % days.Count; days = days.Skip(k).Concat(days.Take(k)).ToList(); }
         foreach (var d in days)
         {
             var v = fleet.First(x => x.Id == d.VehicleId); var imei = Clean(v.TrackerImei);
@@ -439,7 +450,8 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         var url = await UrlAsync(db, KeyEcoUrl, ct); if (url is null) return;
         var nowD = Dubai(DateTime.UtcNow);
         // today, and yesterday once more after midnight
-        foreach (var day in new[] { DateOnly.FromDateTime(nowD), DateOnly.FromDateTime(nowD).AddDays(-1) })
+        // v0.17.78: today and yesterday take turns (one call per round)
+        foreach (var day in (ecoTurn++ % 3 == 2 ? new[] { DateOnly.FromDateTime(nowD).AddDays(-1) } : new[] { DateOnly.FromDateTime(nowD) }))
         {
             if (day < DateOnly.FromDateTime(nowD) && nowD.TimeOfDay > TimeSpan.FromMinutes(30)) continue;
             var rows = await CallAsync(url, new() { ["start_date_time"] = F(day.ToDateTime(TimeOnly.MinValue)), ["end_date_time"] = F(day == DateOnly.FromDateTime(nowD) ? nowD : day.ToDateTime(new TimeOnly(23, 59, 59))),
