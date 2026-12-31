@@ -384,6 +384,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
     internal static List<Perf> Fair(List<Perf> all)
     {
         var effAvg = all.Where(x => x.EffortPerDay > 0).Select(x => x.EffortPerDay).DefaultIfEmpty().Average();
+        var totAvg = all.Where(x => x.EffortPerDay > 0).Select(x => x.EffortPerDay * x.Days).DefaultIfEmpty().Average();
         var tTot = all.Sum(x => x.Timed); double? onAvg = tTot > 0 ? 100.0 * all.Sum(x => x.OnTime) / tTot : null;
         var oTot = all.Sum(x => x.WithOutcome); double? colAvg = oTot > 0 ? 100.0 * all.Sum(x => x.Collected) / oTot : null;
         all = all.Select(p =>
@@ -393,7 +394,9 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
             parts["onTime"] = Shrunk(p.OnTimePct, p.Timed, onAvg);
             parts["collected"] = Shrunk(p.CollectedPct, p.WithOutcome, colAvg);
             // v0.17.86: little work done is low work done (not "no data")
-            parts["workload"] = effAvg > 0 && p.EffortKnown ? Math.Clamp(p.EffortPerDay / effAvg * 75, 0, 100) : null;
+            // v0.17.86 (asked 31 Dec 2026): compared with the other drivers - half how much work a day, half how much work in the period
+            parts["workload"] = effAvg > 0 && totAvg > 0 && p.EffortKnown
+                ? (Math.Clamp(p.EffortPerDay / effAvg * 75, 0, 100) + Math.Clamp(p.EffortPerDay * p.Days / totAvg * 75, 0, 100)) / 2 : null;
             var ws = parts.Where(x => x.Value != null && W.ContainsKey(x.Key)).Sum(x => W[x.Key]);
             int? score = ws > 0 ? (int)Math.Round(parts.Where(x => x.Value != null && W.ContainsKey(x.Key)).Sum(x => x.Value!.Value * W[x.Key]) / ws) : null;
             return p with { Score = score, RawScore = score, Parts = parts.ToDictionary(x => x.Key, x => x.Value is null ? (int?)null : (int)Math.Round(x.Value.Value)), FewVisits = Donors(p) < FewVisits };
@@ -589,6 +592,7 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         }).ToList();
         var effAvg = raw.Where(x => x.effortPerDay > 0).Select(x => x.effortPerDay).DefaultIfEmpty().Average();
         // v0.17.85: a helper with few measured visits is pulled towards the team's loading speed
+        var totAvg = raw.Where(x => x.effortPerDay > 0).Select(x => x.effortPerDay * x.hd.Count).DefaultIfEmpty().Average();
         var eTot = raw.Sum(x => x.exp); var aTot = raw.Sum(x => x.act);
         double? loadAvg = aTot > 0 ? Math.Clamp(eTot / aTot * 100, 0, 100) : null;
         var care = await VehicleCareController.CareAsync(db, from, to, ct);
@@ -601,7 +605,9 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
             double? att = workDates > 0 && !whStaff.Contains(x.h.Id) ? Math.Min(100, 100.0 * dates / workDates) : null;
             double? speedPct = x.measured > 0 && x.act > 0 ? x.exp / x.act * 100 : null;
             double? load = speedPct is double sp ? Shrunk(Math.Clamp(sp, 0, 100), x.measured, loadAvg) : null;
-            double? eff = x.effortPerDay > 0 && effAvg > 0 ? Math.Clamp(x.effortPerDay / effAvg * 75, 0, 100) : null;
+            // v0.17.86: compared with the other helpers - half how much work a day, half how much work in the period
+            double? eff = effAvg > 0 && totAvg > 0 && x.hd.Count > 0 && !whStaff.Contains(x.h.Id)
+                ? (Math.Clamp(x.effortPerDay / effAvg * 75, 0, 100) + Math.Clamp(x.effortPerDay * x.hd.Count / totAvg * 75, 0, 100)) / 2 : null;
             var dr = ratings.Where(r => r.HelperId == x.h.Id && r.Source == "Driver").Select(r => RateScore(r.Rating)).ToList();
             var sr = ratings.Where(r => r.HelperId == x.h.Id && r.Source == "Supervisor").Select(r => RateScore(r.Rating)).ToList();
             double? drv = dr.Count > 0 ? dr.Average() : null, sup = sr.Count > 0 ? sr.Average() : null;

@@ -211,7 +211,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             new("onTime", "Reaching donors on time", 20, p.Parts.GetValueOrDefault("onTime"), "Reached by the time the donor could really be reached (office's order, drive, work and waiting at the donors before)"),
             new("collected", "Collecting from donors", 20, p.Parts.GetValueOrDefault("collected"), "Donors collected out of those with a result"),
             new("driving", "Safe driving", 20, p.Parts.GetValueOrDefault("driving"), "Falcon tracker for vans with one (speeding, harsh driving, idling); the phone only without a tracker"),
-            new("workload", "Work done at the donors", 15, p.Parts.GetValueOrDefault("workload"), "Items, taking apart, floors, lifts, stairs and walking - against the fleet's average day"),
+            new("workload", "Work done at the donors", 15, p.Parts.GetValueOrDefault("workload"), "Items, taking apart, floors, lifts, stairs and walking - compared with the other drivers, per day and over the whole period"),
             new("fuel", "Fuel use", 10, p.Parts.GetValueOrDefault("fuel"), "Km per litre against the fleet"),
             new("fines", "No road fines", 5, p.Parts.GetValueOrDefault("fines"), "Fines and black points"),
             new("care", "Vehicle care", 10, p.Parts.GetValueOrDefault("care"), "No damage found to be his fault at inspections"),
@@ -257,7 +257,7 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         var parts = new List<Part>
         {
             new("loading", "Loading speed for the work", 30, p.Parts.GetValueOrDefault("loading"), "Actual loading time against the time Tarahum AI expects"),
-            new("effort", "Loading work done", 20, p.Parts.GetValueOrDefault("effort"), "Weight, big items, taking apart, hard places"),
+            new("effort", "Loading work done", 20, p.Parts.GetValueOrDefault("effort"), "Weight, big items, taking apart, hard places - compared with the other helpers, per day and over the whole period"),
             new("attendance", "Attendance", 15, p.Parts.GetValueOrDefault("attendance"), "Days on a van out of fleet working days"),
             new("rating", "Ratings", 25, p.Parts.GetValueOrDefault("rating"), "Driver's and supervisor's ratings"),
             new("care", "Vehicle care", 10, p.Parts.GetValueOrDefault("care"), "No damage found to be his fault at inspections"),
