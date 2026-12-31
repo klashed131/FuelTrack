@@ -131,8 +131,9 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
     public async Task<IActionResult> SyncNow(CancellationToken ct)
     {
         if (!await OfficeAsync(ct)) return Forbid();
-        try { await sync.RunOnceAsync(ct); return Ok(new { ok = true }); }
-        catch (Exception ex) { return BadRequest(new { message = "Falcon did not answer: " + ex.Message }); }
+        // v0.17.78: Falcon allows calls only every so often - the collection runs in the background and the page answers at once
+        FalconSync.Poke();
+        return Ok(new { ok = true, started = true });
     }
 
     /// <summary>A vehicle's tracker days (vehicle page).</summary>

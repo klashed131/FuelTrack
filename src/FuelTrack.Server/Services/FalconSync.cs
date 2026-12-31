@@ -1,5 +1,5 @@
 // v0.17.49 (agreed with Faraz Moula, 29 Dec 2026): Falcon GPS tracker link.
-// Every 2 minutes the server pulls Falcon's "Travel Summary" custom API (POST JSON: start_date_time, end_date_time, imei_nos)
+// Every 5 minutes (v0.17.78) the server pulls Falcon's "Travel Summary" custom API (POST JSON: start_date_time, end_date_time, imei_nos)
 // for every vehicle with a tracker IMEI: (1) today's figures per vehicle (FalconDay), (2) each van's working day from its start
 // to its end (FleetDay.Tracker*): the tracker km is the day's official km, the odometer photos are checked against it,
 // the vehicle's last odometer is kept up to date, and speeding / idling go into driver performance.
@@ -92,7 +92,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         if (v == "-") return null;                    // switched off on purpose
         return string.IsNullOrEmpty(v) ? Defaults.GetValueOrDefault(key) : v;
     }
-    static readonly TimeSpan Every = TimeSpan.FromMinutes(2);
+    static readonly TimeSpan Every = TimeSpan.FromMinutes(5);   // v0.17.78: every 5 minutes (Falcon refuses calls that come too often)
     static DateTime Dubai(DateTime utc) => utc.AddHours(4);
     static string F(DateTime dubai) => dubai.ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
 
@@ -120,7 +120,33 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         double RunMin, double IdleMin, double StopMin, double? MaxKmh, double? AvgKmh, int Speeding, int IdleCount, string? StartPlace, string? EndPlace);
 
     /// <summary>v0.17.77: every Falcon report call - with the login token (each header form tried once if Falcon refuses it).</summary>
+    // v0.17.78 (31 Dec 2026): Falcon refuses calls that come too often ("Frequent Call Not Allow"). Each report keeps a gap
+    // between its calls; when Falcon still says "too often" the gap is doubled (up to 5 minutes) and the call waits and tries again.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Last, double GapSec)> Pace = new();
+    static readonly SemaphoreSlim PaceGate = new(1, 1);
+    static string ReportOf(string url) { var q = url.IndexOf('?'); return q > 0 ? url[..q] : url; }
+    public static bool TooOften(string text) => text.Contains("Frequent Call", StringComparison.OrdinalIgnoreCase) || text.Contains("too many", StringComparison.OrdinalIgnoreCase);
     async Task<(int Code, string Text)> PostAsync(string url, string json, CancellationToken ct)
+    {
+        await PaceGate.WaitAsync(ct);
+        try
+        {
+            var rep = ReportOf(url);
+            for (var attempt = 0; ; attempt++)
+            {
+                var p = Pace.GetOrAdd(rep, _ => (DateTime.MinValue, 20));
+                var wait = p.Last.AddSeconds(p.GapSec) - DateTime.UtcNow;
+                if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
+                var r = await PostOnceAsync(url, json, ct);
+                Pace[rep] = (DateTime.UtcNow, p.GapSec);
+                if (!TooOften(r.Text) || attempt >= 2) return r;
+                Pace[rep] = (DateTime.UtcNow, Math.Min(300, p.GapSec * 2));
+                log.LogInformation("Falcon asked to call less often ({R}) - waiting {S} s", rep, Math.Min(300, p.GapSec * 2));
+            }
+        }
+        finally { PaceGate.Release(); }
+    }
+    async Task<(int Code, string Text)> PostOnceAsync(string url, string json, CancellationToken ct)
     {
         var client = http.CreateClient("falcon");
         client.Timeout = TimeSpan.FromSeconds(60);
@@ -223,7 +249,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
             db.AppSettings.Add(new AppSetting { Key = KeyPerImei, Value = "1" }); await db.SaveChangesAsync(ct);
         }
         var list = new List<Summary>();
-        foreach (var i in imeis) { list.AddRange(await PullAsync(url, new[] { i }, from, to, ct)); await Task.Delay(300, ct); }
+        foreach (var i in imeis) list.AddRange(await PullAsync(url, new[] { i }, from, to, ct));   // each call keeps Falcon's gap
         return list;
     }
 
@@ -244,6 +270,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         foreach (var c in cars) byImei.TryAdd(Clean(c.TrackerImei), (c.Id, c.PlateNumber));
         if (byImei.Count == 0) return;
         var nowD = Dubai(DateTime.UtcNow); var today = DateOnly.FromDateTime(nowD);
+        var runUntil = DateTime.UtcNow.AddMinutes(4);   // extra calls (older days, each van's day) carry on in the next round
 
         // 1) today so far, every vehicle
         await SaveDaysAsync(db, await PullManyAsync(db, url, byImei.Keys.ToList(), today.ToDateTime(TimeOnly.MinValue), nowD, ct), today, byImei, ct);
@@ -253,7 +280,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         if (yDone is null || Dubai(yDone.Value) < today.ToDateTime(new TimeOnly(0, 5)))
             await SaveDaysAsync(db, await PullManyAsync(db, url, byImei.Keys.ToList(), yesterday.ToDateTime(TimeOnly.MinValue), yesterday.ToDateTime(new TimeOnly(23, 59, 59)), ct), yesterday, byImei, ct);
         var have = (await db.FalconDays.AsNoTracking().Where(d => d.Date >= today.AddDays(-60)).Select(d => d.Date).Distinct().ToListAsync(ct)).ToHashSet();
-        for (var k = 2; k <= 60; k++)
+        for (var k = 2; k <= 60 && DateTime.UtcNow < runUntil; k++)
         {
             var d = today.AddDays(-k);
             if (have.Contains(d)) continue;
@@ -269,8 +296,9 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         var fleetIdList = fleetIds.Keys.ToList();
         var days = await db.FleetDays.Where(d => fleetIdList.Contains(d.VehicleId) && d.StartUtc >= since
             && (d.Status == FleetDayStatus.Active || d.TrackerUtc == null || (d.EndUtc != null && d.TrackerUtc < d.EndUtc.Value.AddMinutes(15)))).ToListAsync(ct);
-        foreach (var d in days)
+        foreach (var d in days.OrderBy(x => x.TrackerUtc ?? DateTime.MinValue))
         {
+            if (DateTime.UtcNow >= runUntil) break;
             var v = fleetIds[d.VehicleId];
             var endUtc = d.EndUtc ?? DateTime.UtcNow;
             var row = (await PullAsync(url, new[] { Clean(v.TrackerImei) }, Dubai(d.StartUtc), Dubai(endUtc), ct)).FirstOrDefault();
@@ -344,7 +372,9 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
     async Task LiveAsync(AppDbContext db, AuditService audit, Dictionary<string, (Guid Id, string Plate)> byImei, CancellationToken ct)
     {
         var url = await UrlAsync(db, KeyLiveUrl, ct); if (url is null) return;
-        var rows = await CallAsync(url, new() { ["imei_nos"] = string.Join(",", byImei.Keys) }, ct);
+        // v0.17.78: exactly as Falcon's example - today from midnight to now, "imei_no": "" = every vehicle in one answer
+        var nowL = Dubai(DateTime.UtcNow);
+        var rows = await CallAsync(url, new() { ["start_date_time"] = F(nowL.Date), ["end_date_time"] = F(nowL), ["imei_no"] = "" }, ct);
         var have = await db.FalconLives.ToListAsync(ct);
         foreach (var r in rows)
         {

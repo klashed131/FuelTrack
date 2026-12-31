@@ -2371,7 +2371,7 @@ async function falconCard(box) {
   $('#fcLogin', box).onclick = (e) => runBusy(e.currentTarget, async () => { const urls = {}; $$('[data-fu]', box).forEach((i) => { urls[i.dataset.fu] = i.value; });
     await api('/api/falcon/settings', { method: 'PUT', body: { urls, username: $('#fcUser', box).value, password: $('#fcPass', box).value, tokenUrl: $('#fcTok', box).value } });
     try { const x = await api('/api/falcon/login-test', { method: 'POST' }); toast(x.message, 'ok'); } catch (err) { toast(err.message, 'err'); } });
-  $('#fcNow', box).onclick = (e) => runBusy(e.currentTarget, async () => { await api('/api/falcon/sync', { method: 'POST' }); toast(tr('Data collected from Falcon'), 'ok'); falconCard(box); });
+  $('#fcNow', box).onclick = (e) => runBusy(e.currentTarget, async () => { await api('/api/falcon/sync', { method: 'POST' }); toast(tr('Collecting from Falcon now – the list updates in a few minutes'), 'ok'); setTimeout(() => falconCard(box), 60000); });
   $$('[data-fs]', box).forEach((b) => b.onclick = () => runBusy(b, async () => { await api('/api/falcon/imei', { method: 'PUT', body: { vehicleId: b.dataset.fs, imei: $(`[data-fi="${b.dataset.fs}"]`, box).value } }); toast(tr('Saved'), 'ok'); }));
   $$('[data-ft]', box).forEach((b) => b.onclick = () => runBusy(b, async () => {
     const x = await api('/api/falcon/test', { method: 'POST', body: { imei: b.dataset.ft } });

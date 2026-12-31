@@ -686,6 +686,7 @@ const AR = {
   'Saved – type a new one only to replace it': 'محفوظة – اكتب كلمة جديدة فقط لاستبدالها',
   'Login address': 'عنوان تسجيل الدخول',
   'Test the login': 'اختبار تسجيل الدخول',
+  'Collecting from Falcon now – the list updates in a few minutes': 'يجري الجمع من فالكون الآن – تُحدَّث القائمة خلال دقائق',
 'Fair': 'مقبول',
   'Low': 'منخفض',
   'reached by': 'الوصول قبل',
