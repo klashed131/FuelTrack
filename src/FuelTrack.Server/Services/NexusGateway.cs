@@ -18,15 +18,49 @@ public static class NexusAccess
     public const string Key = "Nexus.Access", CookieKeySetting = "Nexus.CookieKey", SsoKeySetting = "Nexus.SsoKey", BmsUrlSetting = "Nexus.BmsUrl";
     public static readonly string[] BmsRoles = { "none", "staff", "admin", "super" };
 
-    public class Group { public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8]; public string Name { get; set; } = ""; public bool Logistics { get; set; } = true; public string Bms { get; set; } = "none"; }
-    public class Person { public List<string> Groups { get; set; } = new(); public bool? Logistics { get; set; } public string? Bms { get; set; } }
+    public static readonly string[] Sections = { "furniture", "clothing", "food" };
+    /// <summary>A group. Built-in groups (drivers, helpers, supervisors, managers) take their people from the employee records.</summary>
+    public class Group
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+        public string Name { get; set; } = "";
+        public string? Builtin { get; set; }            // drivers | helpers | supervisors | managers | null (people chosen)
+        public bool Logistics { get; set; } = true;
+        public string Bms { get; set; } = "none";
+        public List<string>? Sections { get; set; }      // BMS sections; null = all
+        public bool Warehouse { get; set; }              // BMS Warehouse stock-in staff
+    }
+    public class Person
+    {
+        public List<string> Groups { get; set; } = new();
+        public bool? Logistics { get; set; }
+        public string? Bms { get; set; }
+        public List<string>? Sections { get; set; }
+        public bool? Warehouse { get; set; }
+        public bool? Full { get; set; }                  // full access to everything (Nexus); default only the System Administrator
+    }
     public class Model { public List<Group> Groups { get; set; } = new(); public Dictionary<string, Person> People { get; set; } = new(); }
+    public record Rights(bool Logistics, string Bms, List<string> Sections, bool Warehouse, bool Full);
+
+    public static readonly (string Key, string Name)[] Builtins = { ("drivers", "Drivers"), ("helpers", "Helpers"), ("supervisors", "Supervisors"), ("managers", "Managers") };
+    public static bool InBuiltin(string b, Employee e) => b switch
+    {
+        "drivers" => e.FleetRole == FleetRole.Driver, "helpers" => e.FleetRole == FleetRole.Helper, "supervisors" => e.FleetRole == FleetRole.Supervisor,
+        "managers" => e.Role is UserRole.Manager or UserRole.ProcurementManager, _ => false,
+    };
+    public static void EnsureBuiltins(Model m)
+    {
+        foreach (var (k, n) in Builtins.Reverse())
+            if (!m.Groups.Any(g => g.Builtin == k)) m.Groups.Insert(0, new Group { Id = "b-" + k, Name = n, Builtin = k, Logistics = true, Bms = "none" });
+    }
+    public static bool IsSystemAdmin(Employee e) => string.Equals(e.EmployeeNo, "admin", StringComparison.OrdinalIgnoreCase);
 
     static readonly JsonSerializerOptions J = new(JsonSerializerDefaults.Web);
     public static async Task<Model> LoadAsync(AppDbContext db, CancellationToken ct)
     {
         var v = (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == Key, ct))?.Value;
-        try { return string.IsNullOrEmpty(v) ? new() : JsonSerializer.Deserialize<Model>(v, J) ?? new(); } catch { return new(); }
+        Model m; try { m = string.IsNullOrEmpty(v) ? new() : JsonSerializer.Deserialize<Model>(v, J) ?? new(); } catch { m = new(); }
+        EnsureBuiltins(m); return m;
     }
     public static async Task SaveAsync(AppDbContext db, Model m, CancellationToken ct)
     {
@@ -36,17 +70,21 @@ public static class NexusAccess
         await db.SaveChangesAsync(ct);
     }
 
-    /// <summary>What a person may open: Logistics (yes/no) and BMS (none/staff/admin/super). Super users and developers: everything.
-    /// Otherwise the person's own setting, else the best of their groups, else Logistics yes and BMS none.</summary>
-    public static (bool Logistics, string Bms) Of(Model m, Employee e)
+    /// <summary>What a person may open (v0.17.91): full access (the System Administrator, or anyone given it) opens everything;
+    /// otherwise the person's own settings win, else the best of his groups (built-in groups by his job, and chosen groups),
+    /// else Logistics yes and BMS none.</summary>
+    public static Rights Of(Model m, Employee e)
     {
-        if (!e.IsActive) return (false, "none");
-        if (e.IsSuperUser || e.Role == UserRole.Developer) return (true, "super");
+        if (!e.IsActive) return new(false, "none", new(), false, false);
         m.People.TryGetValue(e.Id.ToString(), out var p);
-        var groups = m.Groups.Where(g => p?.Groups.Contains(g.Id) == true).ToList();
+        var full = p?.Full ?? IsSystemAdmin(e);
+        if (full) return new(true, "super", Sections.ToList(), true, true);
+        var groups = m.Groups.Where(g => g.Builtin is string b ? InBuiltin(b, e) : p?.Groups.Contains(g.Id) == true).ToList();
         var log = p?.Logistics ?? (groups.Count > 0 ? groups.Any(g => g.Logistics) : true);
         var bms = p?.Bms is string pb && BmsRoles.Contains(pb) ? pb : groups.Select(g => g.Bms).OrderByDescending(r => Array.IndexOf(BmsRoles, r)).FirstOrDefault() ?? "none";
-        return (log, bms);
+        var secs = p?.Sections ?? (groups.Any(g => g.Bms != "none" && g.Sections is null) || !groups.Any(g => g.Sections is not null) ? Sections.ToList() : groups.Where(g => g.Sections is not null).SelectMany(g => g.Sections!).Distinct().ToList());
+        var wh = p?.Warehouse ?? groups.Any(g => g.Warehouse);
+        return new(log, bms, secs.Where(x => Sections.Contains(x)).ToList(), wh, false);
     }
 
     public static async Task<string> SecretAsync(AppDbContext db, string key, CancellationToken ct)
@@ -81,7 +119,7 @@ public static class NexusGateway
 {
     static readonly HttpClient Http = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = System.Net.DecompressionMethods.None }) { Timeout = TimeSpan.FromMinutes(5) };
     static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase) { "Host", "Connection", "Transfer-Encoding", "Keep-Alive", "Upgrade", "Accept-Encoding", "Content-Length", "Content-Type",
-        "X-Nexus-User", "X-Nexus-Name", "X-Nexus-Role", "X-Nexus-Ts", "X-Nexus-Sig" };
+        "X-Nexus-User", "X-Nexus-Name", "X-Nexus-Role", "X-Nexus-Ts", "X-Nexus-Sig", "X-Nexus-Extra" };
 
     public static bool IsNexusHost(HttpContext ctx) => (ctx.Request.Host.Host ?? "").Contains("tarahum-nexus", StringComparison.OrdinalIgnoreCase);
 
@@ -123,9 +161,9 @@ public static class NexusGateway
         var ct = ctx.RequestAborted;
         var secret = await NexusAccess.SecretAsync(db, NexusAccess.CookieKeySetting, ct);
         var emp = NexusAccess.ReadCookie(secret, ctx.Request.Cookies[NexusAccess.Cookie]) is Guid id ? await db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct) : null;
-        var rights = emp is null ? (false, "none") : NexusAccess.Of(await NexusAccess.LoadAsync(db, ct), emp);
+        var rights = emp is null ? null : NexusAccess.Of(await NexusAccess.LoadAsync(db, ct), emp);
         var isPage = HttpMethods.IsGet(ctx.Request.Method) && (rest == "/" || rest == "/mobile");
-        if (emp is null || rights.Item2 == "none")
+        if (emp is null || rights is null || rights.Bms == "none")
         {
             if (isPage) { ctx.Response.Redirect(emp is null ? "/nexus?next=/bms/" : "/nexus?denied=bms"); return; }
             ctx.Response.StatusCode = 401; await ctx.Response.WriteAsJsonAsync(new { error = emp is null ? "Sign in to Tarahum Nexus first." : "You do not have access to Tarahum BMS. Ask the administrator (Nexus → Access rights)." }, ct); return;
@@ -148,9 +186,11 @@ public static class NexusGateway
         var name = Convert.ToBase64String(Encoding.UTF8.GetBytes(emp.FullName ?? ""));
         req.Headers.TryAddWithoutValidation("X-Nexus-User", emp.Id.ToString("N"));
         req.Headers.TryAddWithoutValidation("X-Nexus-Name", name);
-        req.Headers.TryAddWithoutValidation("X-Nexus-Role", rights.Item2);
+        var extra = $"{string.Join(",", rights.Sections)};{(rights.Warehouse ? 1 : 0)}";   // BMS sections and Warehouse stock-in (v0.17.91)
+        req.Headers.TryAddWithoutValidation("X-Nexus-Role", rights.Bms);
+        req.Headers.TryAddWithoutValidation("X-Nexus-Extra", extra);
         req.Headers.TryAddWithoutValidation("X-Nexus-Ts", ts);
-        req.Headers.TryAddWithoutValidation("X-Nexus-Sig", NexusAccess.Hmac(sso, $"{emp.Id:N}|{name}|{rights.Item2}|{ts}"));
+        req.Headers.TryAddWithoutValidation("X-Nexus-Sig", NexusAccess.Hmac(sso, $"{emp.Id:N}|{name}|{rights.Bms}|{ts}|{extra}"));
         HttpResponseMessage resp;
         try { resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct); }
         catch (Exception) when (!ct.IsCancellationRequested)
@@ -183,7 +223,7 @@ public static class NexusGateway
             text = Prefix(text);
             if (type == "text/html")
             {
-                var inject = "<script>window.TARAHUM_NEXUS={prefix:'/bms',home:'/nexus'};</script><script src=\"/nexus-bar.js?v=17-90\"></script>";
+                var inject = "<style>html.nx-wait body{visibility:hidden}html.nx-wait{background:#f1f5f9 url(/img/nexus-mark.svg) center/72px no-repeat}</style><script>document.documentElement.classList.add('nx-wait');setTimeout(function(){document.documentElement.classList.remove('nx-wait')},4000);window.TARAHUM_NEXUS={prefix:'/bms',home:'/nexus'};</script><script src=\"/nexus-bar.js?v=17-91\"></script>";
                 var i = text.IndexOf("<head>", StringComparison.OrdinalIgnoreCase);
                 text = i >= 0 ? text.Insert(i + 6, inject) : inject + text;
             }

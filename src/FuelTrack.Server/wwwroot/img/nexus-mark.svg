@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Tarahum Nexus mark (c) 2026 Faraz Moula: three apps joined at one hub - an N drawn as a path through connected nodes, inside the Tarahum eight-point frame -->
+  <defs>
+    <linearGradient id="nxg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset=".55" stop-color="#2563eb"/><stop offset="1" stop-color="#0d9488"/></linearGradient>
+    <linearGradient id="nxl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#dbeafe"/></linearGradient>
+  </defs>
+  <path d="M32 2l8.5 6.2 10.5-.4 3.2 10 8.6 6.1-3.4 9.9 3.4 9.9-8.6 6.1-3.2 10-10.5-.4L32 62l-8.5-6.2-10.5.4-3.2-10-8.6-6.1 3.4-9.9L1.2 24.3l8.6-6.1 3.2-10 10.5.4z" fill="url(#nxg)"/>
+  <path d="M20 44V20l24 24V20" fill="none" stroke="url(#nxl)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="20" cy="20" r="4.6" fill="#fff"/><circle cx="20" cy="44" r="4.6" fill="#fff"/><circle cx="44" cy="20" r="4.6" fill="#fff"/><circle cx="44" cy="44" r="4.6" fill="#fff"/>
+  <circle cx="32" cy="32" r="5.2" fill="#fbbf24" stroke="#fff" stroke-width="2"/>
+</svg>

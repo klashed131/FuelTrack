@@ -1636,6 +1636,7 @@ table.kv th { text-align: start; color: #64748b; font-weight: 600; padding: 4px 
 .fx-vans.fx-vans-closed > :not(.fx-vans-h) { display: none !important; }
 .fx-vans.fx-vans-closed .fx-vans-h { border-bottom: 0; cursor: pointer; }
 
-/* v0.17.88 Tarahum Nexus link */
-.nexus-home { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; font-weight: 650; color: #1e3a8a; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 999px; padding: 5px 12px; margin-inline-start: 10px; }
-.nexus-home:hover { background: #e0e7ff; }
+/* v0.17.91 Tarahum Nexus button - the same in Logistics and BMS */
+.nexus-home { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 650; font-size: 13.5px; color: #fff; background: linear-gradient(135deg, #0b1736, #1e3a8a); border: 1px solid rgba(255,255,255,.15); border-radius: 999px; padding: 7px 14px 7px 9px; margin-inline-start: 12px; box-shadow: 0 8px 20px -10px rgba(30,58,138,.8); white-space: nowrap; }
+.nexus-home img { width: 20px; height: 20px; } .nexus-home:hover { filter: brightness(1.12); }
+@media (max-width: 700px) { .nexus-home span { display: none; } .nexus-home { padding: 7px; } }

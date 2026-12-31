@@ -1,49 +1,63 @@
-/* v0.17.88 (agreed with Faraz Moula, 31 Dec 2026): Tarahum BMS opened through Tarahum Nexus - signed in by Nexus (no second
-   sign-in) and a link back to the Nexus home. (c) 2026 Faraz Moula. All rights reserved. */
+/* v0.17.91 (agreed with Faraz Moula, 31 Dec 2026): Tarahum BMS opened through Tarahum Nexus - signed in by Nexus (no second
+   sign-in, no flash of the sign-in page), the same "Tarahum Nexus" button as in Logistics, and Sign out signs out of Nexus.
+   (c) 2026 Faraz Moula. All rights reserved. */
 (() => {
   'use strict';
   const N = window.TARAHUM_NEXUS || { prefix: '/bms', home: '/nexus' };
+  const root = document.documentElement;
+  const ready = () => root.classList.remove('nx-wait');
   const key = () => {
     let k = localStorage.getItem('tarahumDeviceKeyV3');
     if (!/^[A-Za-z0-9_-]{20,128}$/.test(k || '')) { k = 'bms-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2) + '-' + Math.random().toString(36).slice(2)); localStorage.setItem('tarahumDeviceKeyV3', k); }
     return k;
   };
   const lane = () => (/iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'mobile' : 'web');
-  // signed in to BMS through Nexus
+  const note = (text) => { const b = document.createElement('div'); b.textContent = text; b.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:10px 16px;border-radius:12px;font:600 13px Inter,system-ui,sans-serif;max-width:90vw'; (document.body || root).appendChild(b); };
+  // signed in through Nexus; the page stays hidden until BMS knows who it is (no flash of the sign-in page)
   (async () => {
     try {
       const me = await fetch(N.prefix + '/api/me', { credentials: 'same-origin', cache: 'no-store' });
-      if (me.ok) { sessionStorage.removeItem('nx-sso'); return; }
+      if (me.ok) { sessionStorage.removeItem('nx-sso'); setTimeout(ready, 350); return; }
       const tries = +(sessionStorage.getItem('nx-sso') || 0);
-      if (tries >= 2) return;                       // shows the BMS sign-in instead of trying for ever
+      if (tries >= 2) { ready(); return; }
       sessionStorage.setItem('nx-sso', String(tries + 1));
       const r = await fetch(N.prefix + '/api/nexus-sso', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-BMS-Device': key(), 'X-BMS-Client': lane() }, body: '{}' });
       if (r.ok) { location.reload(); return; }
-      // v0.17.89: say why, so it can be fixed
       let why = ''; try { why = (await r.json()).error || ''; } catch (e) { }
-      const show = () => { const b = document.createElement('div'); b.textContent = why || ('Tarahum Nexus sign-in failed (' + r.status + ')'); b.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:10px 16px;border-radius:12px;font:600 13px Inter,system-ui,sans-serif;max-width:90vw'; document.body.appendChild(b); };
+      ready();
+      const show = () => note(why || ('Tarahum Nexus sign-in failed (' + r.status + ')'));
       if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
-    } catch (e) { /* BMS shows its own sign-in */ }
+    } catch (e) { ready(); }
   })();
-  // the way back to the Nexus home - a button in the BMS header next to "Sign out" (v0.17.89), a corner button until the header is there
+  // Sign out in BMS = sign out of Tarahum Nexus (otherwise Nexus would sign him straight back in)
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('button,a');
+    if (!b || b.id === 'nxHome' || !/^(Sign out|تسجيل الخروج)$/.test((b.textContent || '').trim())) return;
+    ['ft_access', 'ft_refresh', 'ft_me'].forEach((k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); });
+    sessionStorage.removeItem('nx-sso');
+    fetch('/api/nexus-home/session', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
+    setTimeout(() => { location.href = N.home; }, 700);   // BMS signs out first
+  }, true);
+  // the same "Tarahum Nexus" button as in Logistics, in the BMS header next to Sign out
+  const btn = (fixed) => {
+    const a = document.createElement('a');
+    a.id = 'nxHome'; a.href = N.home; a.title = 'Tarahum Nexus';
+    a.innerHTML = '<img src="/img/nexus-mark.svg?v=1" alt="" style="width:20px;height:20px;flex:none"><span>Tarahum Nexus</span>';
+    a.style.cssText = 'display:inline-flex;align-items:center;gap:8px;text-decoration:none;font:650 13.5px Inter,system-ui,sans-serif;color:#fff;background:linear-gradient(135deg,#0b1736,#1e3a8a);border:1px solid rgba(255,255,255,.15);border-radius:999px;padding:7px 14px 7px 9px;box-shadow:0 8px 20px -10px rgba(30,58,138,.8);white-space:nowrap;'
+      + (fixed ? 'position:fixed;top:14px;inset-inline-end:14px;z-index:99999;' : 'margin-inline-end:8px;');
+    return a;
+  };
   const place = () => {
-    const out = [...document.querySelectorAll('button,a')].find((b) => /^(Sign out|تسجيل الخروج)$/.test((b.textContent || '').trim()) && b.offsetParent !== null);
+    const out = [...document.querySelectorAll('button,a')].find((b) => b.id !== 'nxHome' && /^(Sign out|تسجيل الخروج)$/.test((b.textContent || '').trim()) && b.offsetParent !== null);
     let a = document.getElementById('nxHome');
     if (out) {
       if (a && a.dataset.inHeader === '1' && a.nextElementSibling === out) return;
       if (a) a.remove();
-      a = document.createElement('a');
-      a.id = 'nxHome'; a.dataset.inHeader = '1'; a.href = N.home; a.title = 'Tarahum Nexus';
-      a.className = out.className; a.textContent = '\u2302 Tarahum Nexus';
-      a.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;text-decoration:none;background:#0f172a;color:#fff;border-color:#0f172a;margin-inline-end:8px';
+      a = btn(false); a.dataset.inHeader = '1';
       out.parentNode.insertBefore(a, out);
       return;
     }
-    if (a) return;
-    a = document.createElement('a');
-    a.id = 'nxHome'; a.href = N.home; a.title = 'Tarahum Nexus'; a.textContent = '\u2302 Tarahum Nexus';
-    a.style.cssText = 'position:fixed;top:14px;inset-inline-end:14px;z-index:99999;background:#0f172a;color:#fff;font:600 13px Inter,system-ui,sans-serif;padding:9px 16px;border-radius:999px;text-decoration:none;box-shadow:0 8px 24px -10px rgba(15,23,42,.6)';
-    document.body.appendChild(a);
+    if (!a) document.body.appendChild(btn(true));
   };
   const add = () => { place(); new MutationObserver(() => { clearTimeout(add.t); add.t = setTimeout(place, 150); }).observe(document.body, { childList: true, subtree: true }); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add); else add();
