@@ -430,7 +430,7 @@ async function fleetToday(box) {
   box.innerHTML = `
     <section class="fx-hero"><div id="lmMap"></div>
       <div class="fx-kpis" id="fxKpis"></div>
-      <div class="fx-vans"><div class="fx-vans-h" id="lmHead"><span class="ai-dot"></span> ${tr('Vans on the road')} <span class="small muted" id="lmAgo"></span></div><div id="lmList"></div>
+      <div class="fx-vans" id="fxVans"><div class="fx-vans-h" id="lmHead"><span class="ai-dot"></span> ${tr('Vans on the road')} <span class="small muted" id="lmAgo"></span><button type="button" class="fx-vans-x" id="fxVansX" title="${esc(tr('Hide the list'))}" aria-label="${esc(tr('Hide the list'))}">‹</button></div><div id="lmList"></div>
         <div id="lmDonor" hidden><button class="fx-back" id="lmBack">← ${tr('Vans on the road')}</button><div id="lmDonorBody"></div></div></div>
       <button class="fx-full" id="fxFull" title="${esc(tr('Full screen'))}" aria-label="${esc(tr('Full screen'))}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>${tr('Full screen')}</span></button>
       <div class="fx-legend" id="fxLegend"></div></section>
@@ -517,6 +517,11 @@ async function fleetToday(box) {
     setTimeout(() => map?.invalidateSize(), 50);
   };
   $('#fxFull').onclick = () => setFull(!hero.classList.contains('full'));
+  // v0.17.84 (asked 31 Dec 2026): the "Vans on the road" panel can be hidden and shown again (remembered on this computer)
+  const setVans = (open) => { const p = $('#fxVans'); if (!p) return; p.classList.toggle('fx-vans-closed', !open); const b = $('#fxVansX'); if (b) { b.textContent = open ? '‹' : '›'; b.title = tr(open ? 'Hide the list' : 'Show the list'); } try { localStorage.setItem('fx-vans-open', open ? '1' : '0'); } catch { } };
+  setVans((() => { try { return localStorage.getItem('fx-vans-open') !== '0'; } catch { return true; } })());
+  $('#fxVansX').onclick = (e) => { e.stopPropagation(); setVans($('#fxVans').classList.contains('fx-vans-closed')); };
+  $('#lmHead').onclick = () => { if ($('#fxVans').classList.contains('fx-vans-closed')) setVans(true); };
   const onKey = (e) => { if (e.key === 'Escape') { if (!$('#lmDonor')?.hidden) closeDonor(); else if (hero.classList.contains('full')) setFull(false); } };
   document.addEventListener('keydown', onKey);
   // v0.17.29 (asked 28 Dec 2026, "things are overlapping"): a name tag that would cover a van or a more important tag is hidden

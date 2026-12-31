@@ -1619,3 +1619,10 @@ select { max-width: 100%; }
 table.kv th { text-align: start; color: #64748b; font-weight: 600; padding: 4px 12px 4px 0; white-space: nowrap; vertical-align: top; } table.kv td { padding: 4px 0; }
 .bill-row-info { font-size: 12px; color: #64748b; }
 @media (max-width: 640px) { .bs-card { grid-template-columns: 1fr; } .bs-pages { flex-direction: row; overflow-x: auto; } .bs-pages img { width: 90px; } .bs-g { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* v0.17.84: the "Vans on the road" panel collapses to its title */
+.fx-vans-x { margin-inline-start: auto; width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--fx-line); background: #fff; font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer; color: #334155; }
+[dir=rtl] .fx-vans-x { transform: scaleX(-1); }
+.fx-vans.fx-vans-closed { bottom: auto; width: auto; max-width: 330px; }
+.fx-vans.fx-vans-closed > :not(.fx-vans-h) { display: none !important; }
+.fx-vans.fx-vans-closed .fx-vans-h { border-bottom: 0; cursor: pointer; }
