@@ -678,6 +678,8 @@ const AR = {
   'Furniture, electronics, appliances': 'أثاث وإلكترونيات وأجهزة',
   'Warehouse stock-in by staff': 'الإدخال إلى المستودع حسب الموظف',
   'Work done at the donors': 'العمل المنجز لدى المتبرعين',
+  "Manager's rating": 'تقييم المدير',
+  "The manager's star rating this month": 'تقييم المدير بالنجوم هذا الشهر',
   'Why this rating? (optional, up to 20 lines)': 'لماذا هذا التقييم؟ (اختياري، حتى 20 سطراً)',
   'Save rating': 'حفظ التقييم',
   'He helps that section today; its KPIs count for him on this day.': 'يساعد هذا القسم اليوم؛ وتُحتسب مؤشراته له في هذا اليوم.',

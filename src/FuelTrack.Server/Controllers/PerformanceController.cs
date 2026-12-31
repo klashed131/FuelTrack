@@ -219,12 +219,13 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         if (p is null) return Empty(e, "Driver", f, t, trend);
         var parts = new List<Part>
         {
-            new("onTime", "Reaching donors on time", 20, p.Parts.GetValueOrDefault("onTime"), "Reached by the time the donor could really be reached (office's order, drive, work and waiting at the donors before)"),
-            new("collected", "Collecting from donors", 20, p.Parts.GetValueOrDefault("collected"), "Donors collected out of those with a result"),
-            new("driving", "Safe driving", 20, p.Parts.GetValueOrDefault("driving"), "Falcon tracker for vans with one (speeding, harsh driving, idling); the phone only without a tracker"),
-            new("workload", "Work done at the donors", 15, p.Parts.GetValueOrDefault("workload"), "Items, taking apart, floors, lifts, stairs and walking - compared with the other drivers, per day and over the whole period"),
-            new("fuel", "Fuel use", 10, p.Parts.GetValueOrDefault("fuel"), "Km per litre against the fleet"),
-            new("fines", "No road fines", 5, p.Parts.GetValueOrDefault("fines"), "Fines and black points"),
+            new("onTime", "Reaching donors on time", 18, p.Parts.GetValueOrDefault("onTime"), "Reached by the time the donor could really be reached (office's order, drive, work and waiting at the donors before)"),
+            new("collected", "Collecting from donors", 18, p.Parts.GetValueOrDefault("collected"), "Donors collected out of those with a result"),
+            new("driving", "Safe driving", 18, p.Parts.GetValueOrDefault("driving"), "Falcon tracker for vans with one (speeding, harsh driving, idling); the phone only without a tracker"),
+            new("workload", "Work done at the donors", 13, p.Parts.GetValueOrDefault("workload"), "Items, taking apart, floors, lifts, stairs and walking - compared with the other drivers, per day and over the whole period"),
+            new("fuel", "Fuel use", 9, p.Parts.GetValueOrDefault("fuel"), "Km per litre against the fleet"),
+            new("rating", "Manager's rating", 10, p.Parts.GetValueOrDefault("rating"), "The manager's star rating this month"),
+            new("fines", "No road fines", 4, p.Parts.GetValueOrDefault("fines"), "Fines and black points"),
             new("care", "Vehicle care", 10, p.Parts.GetValueOrDefault("care"), "No damage found to be his fault at inspections"),
         };
         string Every(double per100) => per100 > 0 ? $"1 every {100 / per100:0} km" : "None";
@@ -502,8 +503,23 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             var b = Blend(list[li].Score, list[li].Parts, list[li].Indicators, list[li].Summary, rs, true);
             list[li] = list[li] with { Score = b.Score, Parts = b.Parts, Indicators = b.Ind, Summary = b.Sum };
         }
+        // v0.17.86 (agreed 31 Dec 2026): the manager's star rating is 10% of a supervisor's score (the other parts make room)
+        var starRated = await RatingsAsync(list.Select(x => x.Id).ToList(), f, t, ct);
+        for (var li = 0; li < list.Count; li++)
+        {
+            var x = list[li];
+            if (x.Score is null || !starRated.TryGetValue(x.Id, out var rp)) continue;
+            var parts = x.Parts.Select(p => p with { Weight = Math.Max(1, (int)Math.Round(p.Weight * 0.9)) }).ToList();
+            parts.Add(new Part("mrating", "Manager's rating", 10, rp, "The manager's star rating this month"));
+            var ws = parts.Where(p => p.Points != null).Sum(p => p.Weight);
+            list[li] = x with { Parts = parts, Score = ws > 0 ? (int)Math.Round(parts.Where(p => p.Points != null).Sum(p => p.Points!.Value * p.Weight) / (double)ws) : x.Score };
+        }
         return list;
     }
+
+    /// <summary>v0.17.86: the star rating (fleet work, 1-5 → 20-100) of each person in the period.</summary>
+    internal async Task<Dictionary<Guid, int>> RatingsAsync(List<Guid> ids, DateOnly f, DateOnly t, CancellationToken ct) =>
+        await FleetInsightsController.RatingsAsync(db, ids, f, t, ct);
     private static DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
 
     /// <summary>v0.17.32 (agreed 28 Dec 2026): a person's job roles (display, reception, assisting, donor calls) are added to the score:

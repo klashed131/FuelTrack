@@ -1977,7 +1977,7 @@ function driverAppraisal(r) {
 
   // 1) how the score is made
   // v0.17.86: the weights agreed 31 Dec 2026 (same as the server)
-  const PARTS = [['onTime', 'Reaching donors on time', 20], ['collected', 'Collecting from donors', 20], ['driving', 'Safe driving', 20], ['workload', 'Work done at the donors', 15], ['fuel', 'Fuel use', 10], ['fines', 'No road fines', 5], ['care', 'Vehicle care', 10]];
+  const PARTS = [['onTime', 'Reaching donors on time', 18], ['collected', 'Collecting from donors', 18], ['driving', 'Safe driving', 18], ['workload', 'Work done at the donors', 13], ['fuel', 'Fuel use', 9], ['fines', 'No road fines', 4], ['care', 'Vehicle care', 10], ['rating', "Manager's rating", 10]];
   const donors = Math.max(p.timed || 0, p.withOutcome || 0);
   if (p.score == null && p.days > 0 && donors < 5) sections.push({ heading: tr('No score yet'), points: [`${tr('Only')} ${donors} ${tr('donor(s) in this period. A score comes after 5 donors, so a few easy visits cannot beat a full month of work.')}`] });
   else if (p.fewVisits) sections.push({ heading: tr('Too few visits to judge'), points: [tr('Under 10 donors: the score is pulled towards the fleet average until there are more visits.')] });
@@ -2066,7 +2066,9 @@ async function fleetPerformance(box, q) {
   const scoreCol = (s) => s == null ? '#94a3b8' : s >= 85 ? '#16a34a' : s >= 75 ? '#d97706' : '#dc2626';
   const ini = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
   let list = [];
+  let listSeq = 0;
   const loadList = async () => {
+    const mySeq = ++listSeq, myRole = role;
     $('#pRows', box).innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     $$('[data-r]', box).forEach((b) => b.classList.toggle('on', b.dataset.r === role));
     let r;
@@ -2074,12 +2076,14 @@ async function fleetPerformance(box, q) {
     if (role === 'top') { list = []; $('#pRows', box).innerHTML = `<div class="small muted" style="padding:10px">${tr('The best scores of every section in this period.')}</div>`; detail(); return; }
     if (role === 'managers') {
       try { r = await api(`/api/performance/managers?from=${from}&to=${to}`); } catch (e) { $('#pRows', box).innerHTML = `<div class="notice warn small">${esc(e.message)}</div>`; $('#pDet', box).innerHTML = ''; return; }
+      if (mySeq !== listSeq) return;
       list = r.managers.map((x) => ({ days: 0, collected: 0, ...x }));
       if (!pick || !list.some((d) => d.id === pick)) pick = list[0]?.id || null;
       drawList(); detail(); return;
     }
     try { r = await api(role === 'helpers' ? `/api/fleet/helpers-performance?from=${from}&to=${to}` : role === 'supervisors' ? `/api/fleet/supervisors-performance?from=${from}&to=${to}` : role === 'staff' ? `/api/performance/section-staff?from=${from}&to=${to}` : `/api/fleet/performance?from=${from}&to=${to}`); }
     catch (e) { $('#pRows', box).innerHTML = `<div class="notice warn small">${esc(e.message)}</div>`; $('#pDet', box).innerHTML = ''; return; }   // v0.17.32: one failing list no longer blanks the page
+    if (mySeq !== listSeq || myRole !== role) return;   // a newer tab was chosen meanwhile
     list = (role === 'helpers' ? r.helpers : role === 'supervisors' ? r.supervisors : role === 'staff' ? r.staff : r.drivers).map((x) => ({ days: 0, collected: 0, ...x }));
     if (!pick || !list.some((d) => d.id === pick)) pick = list[0]?.id || null;
     drawList(); detail();
@@ -2093,7 +2097,8 @@ async function fleetPerformance(box, q) {
   };
   const detail = async () => {
     keep();
-    const d = $('#pDet', box);
+    // v0.17.86: a fresh box for each choice - an older answer arriving late is drawn into its own (removed) box, never over this one
+    const old = $('#pDet', box); const d = old.cloneNode(false); old.replaceWith(d);
     if (!pick) { d.innerHTML = `<div class="empty">${tr(role === 'staff' ? 'No section staff yet. Put people in a job role in Settings → Job roles and KPIs.' : 'Nobody to show for this period.')}</div>`; return; }
     // v0.17.86 (asked 31 Dec 2026): the monthly rating and today's help bar on everyone's page (drivers, helpers, supervisors, staff)
     if (role === 'top') {

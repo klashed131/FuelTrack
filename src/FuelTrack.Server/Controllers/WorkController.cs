@@ -196,7 +196,7 @@ public class WorkController(AppDbContext db, SettingsService settings, AuditServ
             hr.RaterId = me.Id; hr.Rating = r.Stars >= 4 ? 3 : r.Stars == 3 ? 2 : 1; hr.UpdatedUtc = DateTime.UtcNow;
         }
         await db.SaveChangesAsync(ct);
-        PerfCache.Clear();
+        PerfCache.Drop();   // v0.17.86: the new score shows straight away
         return Ok(new { saved = true });
     }
 

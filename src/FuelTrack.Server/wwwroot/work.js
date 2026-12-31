@@ -141,7 +141,7 @@ async function wireWorkStaffTools(d, id, reload) {
   // the rating part of his score for the chosen role, and what each star would make it
   const ratingPart = () => {
     const parts = perf?.parts || [];
-    if (!sel.value) return fleetRole === 'Helper' ? parts.find((x) => x.key === 'rating') : null;
+    if (!sel.value) return parts.find((x) => x.key === 'rating' || x.key === 'mrating') || null;
     const name = sel.selectedOptions[0]?.textContent || '';
     const rp = parts.filter((x) => x.key === 'job:rating');
     return rp.find((x) => x.label.startsWith(name)) || (rp.length === 1 ? rp[0] : null);

@@ -370,7 +370,15 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
     }
 
     /// <summary>v0.17.85 (agreed 31 Dec 2026): on time 20, collected 20, safe driving 20, work done 15, fuel 10, fines 5, vehicle care 10.</summary>
-    public static readonly Dictionary<string, double> W = new() { ["onTime"] = .20, ["collected"] = .20, ["driving"] = .20, ["workload"] = .15, ["fuel"] = .10, ["fines"] = .05, ["care"] = .10 };
+    public static readonly Dictionary<string, double> W = new() { ["onTime"] = .18, ["collected"] = .18, ["driving"] = .18, ["workload"] = .13, ["fuel"] = .09, ["fines"] = .04, ["care"] = .10, ["rating"] = .10 };   // v0.17.86: manager's rating 10%
+
+    /// <summary>v0.17.86: the star rating (fleet work, 1-5 → 20-100) of each person in the period (average when rated more than once).</summary>
+    internal static async Task<Dictionary<Guid, int>> RatingsAsync(AppDbContext db, List<Guid> ids, DateOnly f, DateOnly t, CancellationToken ct)
+    {
+        var m0 = new DateOnly(f.Year, f.Month, 1);
+        var rows = await db.WorkLogs.AsNoTracking().Where(l => l.Key == "rating" && l.JobRoleId == null && ids.Contains(l.EmployeeId) && l.Date >= m0 && l.Date <= t).ToListAsync(ct);
+        return rows.GroupBy(l => l.EmployeeId).ToDictionary(g => g.Key, g => (int)Math.Round(g.Average(l => (double)l.Value) * 20));
+    }
     /// <summary>Under this many donors the score is pulled towards the fleet average and marked "too few visits to judge".</summary>
     public const int FewVisits = 10;
     /// <summary>v0.17.86 (31 Dec 2026): under this many donors there is no score and no rank - one good visit is not a month's work.</summary>
@@ -459,7 +467,8 @@ public class FleetInsightsController(AppDbContext db, SpeedService speed) : Cont
         var fu = f.ToDateTime(TimeOnly.MinValue).AddHours(-4); var tu = t.ToDateTime(TimeOnly.MinValue).AddDays(1).AddHours(-4);
         var vio = (await db.FalconViolations.AsNoTracking().Where(v => v.DriverId != null && v.Utc >= fu && v.Utc < tu).Select(v => new { v.DriverId, v.Points, v.Kind }).ToListAsync(ct))
             .GroupBy(v => v.DriverId!.Value).ToDictionary(g => g.Key, g => (Count: g.Count(), Points: g.Sum(x => x.Points)));
-        return Fair(drivers.Select(d => { var x = data[d.Id]; var vv = vio.GetValueOrDefault(d.Id); return Compute(d.Id, d.FullName, x.days, x.facts, x.jobs, x.items, x.fines, fleetKmL, care.TryGetValue(d.Id, out var c) ? c.Points : null, vv.Count, vv.Points); }).ToList());
+        var rated = await RatingsAsync(db, drivers.Select(d => d.Id).ToList(), f, t, ct);
+        return Fair(drivers.Select(d => { var x = data[d.Id]; var vv = vio.GetValueOrDefault(d.Id); return Compute(d.Id, d.FullName, x.days, x.facts, x.jobs, x.items, x.fines, fleetKmL, care.TryGetValue(d.Id, out var c) ? c.Points : null, vv.Count, vv.Points); }).Select(p => rated.TryGetValue(p.Id, out var rr) && p.Days > 0 ? p with { Parts = new Dictionary<string, int?>(p.Parts) { ["rating"] = rr } } : p).ToList());
     }
 
     internal static object FleetAverage(List<Perf> all)

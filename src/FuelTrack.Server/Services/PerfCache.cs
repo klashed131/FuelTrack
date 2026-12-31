@@ -48,6 +48,9 @@ public static class PerfCache
             if (Items.TryGetValue(k, out var v)) Items[k] = (DateTime.MinValue, v.made, v.value);
     }
 
+    /// <summary>v0.17.86: a change made by a person on screen (a rating): the scores are worked out again on the next look.</summary>
+    public static void Drop() => Items.Clear();
+
     /// <summary>Marks a period to be kept ready.</summary>
     internal static void KeepReady(string kind, DateOnly f, DateOnly t) => Warm[Key(kind, f, t)] = 1;
     internal static bool Fresh(string kind, DateOnly f, DateOnly t) => Items.TryGetValue(Key(kind, f, t), out var v) && v.until > DateTime.UtcNow;
