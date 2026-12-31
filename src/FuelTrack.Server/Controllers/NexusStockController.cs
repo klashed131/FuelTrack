@@ -192,7 +192,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         public readonly System.Collections.Concurrent.ConcurrentDictionary<int, Task<byte[]>> Crops = new();
     }
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ScanState> Scans = new();
-    static readonly SemaphoreSlim AiGate = new(8);
+    static readonly SemaphoreSlim AiGate = new(4);   // v0.17.73: 4 at a time (8 made Google refuse)
 
     // v0.17.70 (instant handover): BMS keeps its own copy of the stock list and the piece photos, so it can show
     // "in stock / not in stock" without asking Logistics for every photo. Logistics stays the main record:
@@ -312,7 +312,10 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
         await AiGate.WaitAsync(ct);
         try
         {
-            var res = await ai.SamePieceSureAsync(crop, what, batch.Select(x => (x.Pic, $"{x.Item.Code} {x.Item.Category}: {x.Item.Description}")).ToList(), ct);
+            var cands = batch.Select(x => (x.Pic, $"{x.Item.Code} {x.Item.Category}: {x.Item.Description}")).ToList();
+            var res = await ai.SamePieceSureAsync(crop, what, cands, ct);
+            // v0.17.73: Google sometimes refuses when many photos are checked at once - try again twice, a little later
+            for (var t = 1; res is null && t <= 2; t++) { await Task.Delay(1500 * t, ct); res = await ai.SamePieceSureAsync(crop, what, cands, ct); }
             if (res is null) return (look, null, batch.Count, new(), kind);
             return (look, res.Value.Sure.Select(ix => batch[ix].Item.Id).ToHashSet(), batch.Count, res.Value.Possible.Select(ix => batch[ix].Item.Id).ToHashSet(), kind);
         }
@@ -362,6 +365,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
             unitLowAed = unit, unitHighAed = unit is null ? null : (decimal?)Math.Round(unit.Value * 1.5m), clothes,
             section = StockCatalog.Section(it.Category, it.Description),
             status = failed ? "unchecked" : need <= 0 ? "in" : maybe.Count > 0 ? "possible" : found.Count > 0 ? "partial" : "new",
+            err = failed ? "Tarahum AI could not compare the photos: " + (AiService.LastGeminiError ?? "no answer from Google") : null,
             missing = Math.Max(0, need), checkedCount = c.Checked, sameKindInStock = c.Kind,
             pieces = rows, possible = maybe, newValue,
             thumb = "data:image/jpeg;base64," + Convert.ToBase64String(crop.Length < 1_500_000 ? crop : s.Photo),
