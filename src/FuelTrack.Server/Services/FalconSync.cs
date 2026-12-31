@@ -21,7 +21,7 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         // v0.17.76 (31 Dec 2026, given by Falcon): log in with the Falcon username and password, then send the token in "Authorization"
         KeyUser = "Falcon.Username", KeyPass = "Falcon.Password", KeyTokenUrl = "Falcon.TokenUrl";
     public const string DefaultTokenUrl = "http://3.110.178.189/ReportServices/config/usertoken";
-    static string? token; static DateTime tokenUntil; static string? tokenFor;
+    static string? token; static DateTime tokenUntil; static string? tokenFor; static int headerForm;
     static readonly SemaphoreSlim TokenGate = new(1, 1);
     public static void ForgetToken() { token = null; tokenUntil = DateTime.MinValue; }
     public static string? LastLoginAnswer { get; private set; }
@@ -119,25 +119,49 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
     public record Summary(string Imei, string? Plate, double RunningKm, double? StartOdo, double? EndOdo, DateTime? FirstOnUtc, DateTime? LastOffUtc,
         double RunMin, double IdleMin, double StopMin, double? MaxKmh, double? AvgKmh, int Speeding, int IdleCount, string? StartPlace, string? EndPlace);
 
-    /// <summary>v0.17.52: one call to any Falcon custom API; returns the "data" rows.</summary>
-    public async Task<List<JsonElement>> CallAsync(string url, Dictionary<string, string> body, CancellationToken ct)
+    /// <summary>v0.17.77: every Falcon report call - with the login token (each header form tried once if Falcon refuses it).</summary>
+    async Task<(int Code, string Text)> PostAsync(string url, string json, CancellationToken ct)
     {
         var client = http.CreateClient("falcon");
         client.Timeout = TimeSpan.FromSeconds(60);
-        async Task<(HttpResponseMessage Res, string Text)> Send(string? tk)
+        async Task<(HttpResponseMessage Res, string Text)> Send(string? tk, int form)
         {
-            var rq = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
-            if (tk is not null) rq.Headers.TryAddWithoutValidation("Authorization", tk);
+            var rq = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            if (tk is not null)
+                switch (form)
+                {
+                    case 1: rq.Headers.TryAddWithoutValidation("Authorization", "Bearer " + tk); break;
+                    case 2: rq.Headers.TryAddWithoutValidation("Authorization", "Token " + tk); break;
+                    case 3: rq.Headers.TryAddWithoutValidation("token", tk); rq.Headers.TryAddWithoutValidation("Authorization", tk); break;
+                    case 4: rq.Headers.TryAddWithoutValidation("x-access-token", tk); rq.Headers.TryAddWithoutValidation("Authorization", tk); break;
+                    default: rq.Headers.TryAddWithoutValidation("Authorization", tk); break;
+                }
             var r = await client.SendAsync(rq, ct);
             return (r, await r.Content.ReadAsStringAsync(ct));
         }
+        static bool Refused(HttpResponseMessage r, string t) => (int)r.StatusCode is 401 or 403
+            || t.Contains("token", StringComparison.OrdinalIgnoreCase) && (t.Contains("invalid", StringComparison.OrdinalIgnoreCase) || t.Contains("expired", StringComparison.OrdinalIgnoreCase));
         var tok = await TokenAsync(false, ct);
-        var (res, text) = await Send(tok);
-        // the token ran out or was refused: log in again once
-        if (tok is not null && ((int)res.StatusCode is 401 or 403 || text.Contains("token", StringComparison.OrdinalIgnoreCase) && text.Contains("invalid", StringComparison.OrdinalIgnoreCase) || text.Contains("expired", StringComparison.OrdinalIgnoreCase)))
-        { res.Dispose(); (res, text) = await Send(await TokenAsync(true, ct)); }
+        var (res, text) = await Send(tok, headerForm);
+        if (tok is not null && Refused(res, text))
+        {
+            // v0.17.77: Falcon refused - a new token, then each way of writing the token in the header; the one Falcon accepts is kept
+            var fresh = await TokenAsync(true, ct);
+            foreach (var form in new[] { headerForm, 0, 1, 2, 3, 4 }.Distinct())
+            {
+                res.Dispose(); (res, text) = await Send(fresh, form);
+                if (!Refused(res, text)) { if (headerForm != form) { headerForm = form; log.LogInformation("Falcon accepts the token in header form {F}", form); } break; }
+            }
+        }
         using var _res = res;
-        if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Falcon answered {(int)res.StatusCode}: {text[..Math.Min(200, text.Length)]}");
+        return ((int)res.StatusCode, text);
+    }
+
+    /// <summary>v0.17.52: one call to any Falcon custom API; returns the "data" rows.</summary>
+    public async Task<List<JsonElement>> CallAsync(string url, Dictionary<string, string> body, CancellationToken ct)
+    {
+        var (code, text) = await PostAsync(url, JsonSerializer.Serialize(body), ct);
+        if (code is < 200 or > 299) throw new InvalidOperationException($"Falcon answered {code}: {text[..Math.Min(200, text.Length)]}");
         using var doc = JsonDocument.Parse(text);
         var root = doc.RootElement;
         if (root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String && !string.Equals(st.GetString(), "success", StringComparison.OrdinalIgnoreCase))
@@ -164,11 +188,8 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
     public async Task<List<Summary>> PullAsync(string url, IEnumerable<string> imeis, DateTime fromDubai, DateTime toDubai, CancellationToken ct)
     {
         var body = JsonSerializer.Serialize(new Dictionary<string, string> { ["start_date_time"] = F(fromDubai), ["end_date_time"] = F(toDubai), ["imei_nos"] = string.Join(",", imeis) });
-        var client = http.CreateClient("falcon");
-        client.Timeout = TimeSpan.FromSeconds(60);
-        using var res = await client.PostAsync(url, new StringContent(body, Encoding.UTF8, "application/json"), ct);
-        var text = await res.Content.ReadAsStringAsync(ct);
-        if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Falcon answered {(int)res.StatusCode}: {text[..Math.Min(200, text.Length)]}");
+        var (code, text) = await PostAsync(url, body, ct);
+        if (code is < 200 or > 299) throw new InvalidOperationException($"Falcon answered {code}: {text[..Math.Min(200, text.Length)]}");
         using var doc = JsonDocument.Parse(text);
         var root = doc.RootElement;
         if (root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String && !string.Equals(st.GetString(), "success", StringComparison.OrdinalIgnoreCase))
