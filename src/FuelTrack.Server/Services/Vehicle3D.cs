@@ -104,7 +104,7 @@ public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var files = scope.ServiceProvider.GetRequiredService<FileStorage>();
         var ai = scope.ServiceProvider.GetRequiredService<AiService>();
-        var key = (await ai.GetSettingsAsync(ct)).Tripo3dApiKey?.Trim();
+        var key = FuelTrack.Server.Controllers.FleetRecordsController.CleanKey((await ai.GetSettingsAsync(ct)).Tripo3dApiKey?.Trim());   // v0.17.81: no invisible characters
         if (string.IsNullOrEmpty(key)) return;
         var fleet = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => v.Id).ToListAsync(ct);
         var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).Select(v => v.Id).ToListAsync(ct);

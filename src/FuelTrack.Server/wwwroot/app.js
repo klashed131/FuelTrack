@@ -2133,7 +2133,7 @@ async function pageSettings(el) {
             ${field('TomTom key (free, live traffic for drivers: developer.tomtom.com)', '<input name="tomTomApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK5">', 'full')}
             ${field('Tripo3D key (real 3D model of each vehicle from its inspection photos: platform.tripo3d.ai)', '<input name="tripo3dApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK6">', 'full')}
             <div class="full small muted" id="aiState">…</div>
-            <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="aiSave">Save AI settings</button><button id="aiTest">Test Tarahum AI</button></div>
+            <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="aiSave">Save AI settings</button><button id="aiTest">Test Tarahum AI</button><button id="aiTripoTest">${tr('Test the Tripo3D key')}</button></div>
             <div class="full small" id="aiTestOut"></div>
             <div class="full small" id="voiceState"></div></div></div>` : ''}
         ${isDev() && demo.exists ? `<div class="card"><h2>Sample data</h2>
@@ -2234,6 +2234,11 @@ async function pageSettings(el) {
       if (body.geminiApiKey && (body.geminiApiKey.trim().length < 30 || /\s/.test(body.geminiApiKey.trim()))) { toast(tr('That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com.'), 'bad'); return; }
       try { await api('/api/fleet/ai-settings', { method: 'PUT', body }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
     };
+    // v0.17.81: asks Tripo3D directly whether the saved key is accepted, and shows its exact answer
+    if ($('#aiTripoTest')) $('#aiTripoTest').onclick = (e) => runBusy(e.currentTarget, async () => {
+      try { const r = await api('/api/fleet/ai-settings/tripo-test', { method: 'POST' }); modal(tr('Tripo3D key test'), `<p><b style="color:${r.ok ? '#166534' : '#991b1b'}">${r.ok ? tr('The key works.') : tr('Tripo3D does not accept this key.')}</b></p><pre style="white-space:pre-wrap;font-size:13px">${esc(r.message)}</pre>${r.ok ? '' : `<p class="small">${tr('Make a new key at platform.tripo3d.ai › API Keys, copy it the moment it is shown (it starts with tsk_), paste it here and save.')}</p>`}`, [{ label: tr('Close') }]); }
+      catch (err) { toast(err.message, 'err'); }
+    });
   }
   // v0.15.4: OneDrive / Google Drive folders on the server PC, one tap to use
   if ($('#bkFound')) api('/api/admin/backup/folders').then((list) => {

@@ -474,6 +474,41 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
     }
 
     // ================================================================== AI service settings (admin)
+    /// <summary>v0.17.81: a pasted key keeps only letters, digits, - and _ (copying from a web page can add invisible characters).</summary>
+    public static string? CleanKey(string? k) => k is null ? null : new string(k.Where(ch => ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_').ToArray());
+
+    /// <summary>v0.17.81: asks Tripo3D directly whether the saved key is accepted (account balance), on both Tripo3D sites.</summary>
+    [HttpPost("ai-settings/tripo-test")]
+    public async Task<IActionResult> TripoTest([FromServices] IHttpClientFactory http, CancellationToken ct)
+    {
+        if (!User.IsAdmin()) return Forbid();
+        var raw = (await ai.GetSettingsAsync(ct)).Tripo3dApiKey ?? "";
+        if (raw.Trim().Length == 0) return BadRequest(new { message = "No Tripo3D key is saved." });
+        var key = CleanKey(raw.Trim())!;
+        var odd = raw.Trim().Length != key.Length ? $" ({raw.Trim().Length - key.Length} invisible character(s) were removed)" : "";
+        var shown = key.Length > 10 ? $"{key[..6]}…{key[^4..]}" : "too short";
+        var lines = new List<string> { $"Saved key: {shown}, {key.Length} characters{odd}." };
+        var c = http.CreateClient("ai"); var ok = false;
+        foreach (var (name, url) in new[] { ("International v3", "https://openapi.tripo3d.ai/v3/account/balance"), ("China v3", "https://openapi.tripo3d.com/v3/account/balance"),
+                                            ("International v2", "https://api.tripo3d.ai/v2/openapi/user/balance") })
+        {
+            try
+            {
+                using var rq = new HttpRequestMessage(HttpMethod.Get, url);
+                rq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(TimeSpan.FromSeconds(20));
+                using var res = await c.SendAsync(rq, cts.Token);
+                var body = await res.Content.ReadAsStringAsync(cts.Token);
+                if (res.IsSuccessStatusCode) ok = true;
+                lines.Add($"{name}: {(res.IsSuccessStatusCode ? "ACCEPTED" : "refused")} ({(int)res.StatusCode}) {(body.Length > 160 ? body[..160] : body)}");
+            }
+            catch (Exception ex) { lines.Add($"{name}: could not be reached ({ex.Message})"); }
+        }
+        if (raw != key) { var s = await ai.GetSettingsAsync(ct); await ai.SaveSettingsAsync(s with { Tripo3dApiKey = key }, ct); }   // the cleaned key is kept
+        if (ok) Vehicle3DMaker.Poke();
+        return Ok(new { ok, message = string.Join("\n", lines) });
+    }
+
     [HttpGet("ai-settings")]
     [Authorize(Policy = Policies.AdminOnly)]
     public async Task<IActionResult> GetAi(CancellationToken ct)
@@ -515,7 +550,7 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
             OpenAiApiKey = Pick(r.OpenAiApiKey, s.OpenAiApiKey, r.ClearOpenAi),
             GoogleMapsApiKey = Pick(r.GoogleMapsApiKey, s.GoogleMapsApiKey, r.ClearGoogle),
             TomTomApiKey = Pick(r.TomTomApiKey, s.TomTomApiKey, r.ClearTomTom),
-            Tripo3dApiKey = Pick(r.Tripo3dApiKey, s.Tripo3dApiKey, r.ClearTripo),
+            Tripo3dApiKey = Pick(CleanKey(r.Tripo3dApiKey), s.Tripo3dApiKey, r.ClearTripo),
             GeminiApiKey = Pick(r.GeminiApiKey, s.GeminiApiKey, r.ClearGemini),
             GeminiModel = string.IsNullOrWhiteSpace(r.GeminiModel) ? s.GeminiModel : r.GeminiModel.Trim(),
             ValuePercent = r.ValuePercent is int vp ? Math.Clamp(vp, 10, 200) : s.ValuePercent,
