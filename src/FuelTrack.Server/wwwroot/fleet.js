@@ -652,12 +652,13 @@ async function fleetToday(box) {
   const loadFalcon = async () => {
     if (!map) return;
     let r; try { r = await api('/api/falcon/map'); } catch { return; }
-    const ok = r.lastOk ? Math.round((Date.now() - new Date(r.lastOk)) / 60000) : null;
+    const ok = r.liveOk ? Math.round((Date.now() - new Date(r.liveOk)) / 60000) : r.lastOk ? Math.round((Date.now() - new Date(r.lastOk)) / 60000) : null;
     const seenV = new Set(liveNow.map((d) => d.vehicle?.id).filter(Boolean));
     const idle = r.vehicles.filter((v) => !seenV.has(v.id));
     const placed = idle.filter((v) => v.lat != null && v.lng != null);
     const noPos = idle.filter((v) => v.lat == null);
-    fBox.innerHTML = `🛰 ${tr('Falcon live')}: ${ok == null ? `<span style="color:#dc2626">${tr('no answer yet')}</span>` : `<span style="color:${ok <= 10 ? '#16a34a' : '#dc2626'}">${tr('updated')} ${fAgo(ok)}</span>`} · ${r.vehicles.length} ${tr('fleet vans')} · ${liveNow.length} ${tr('working')}, ${placed.length} ${tr('not in use')}${noPos.length ? ` · <span title="${esc(noPos.map((v) => v.plate + (v.hasTracker ? '' : ' (' + tr('no tracker IMEI') + ')')).join(', '))}" style="color:#b45309">${noPos.length} ${tr('without position')}</span>` : ''}`;
+    fBox.innerHTML = `🛰 ${tr('Falcon live')}: ${ok == null ? `<span style="color:#dc2626">${tr('no answer yet')}</span>` : `<span style="color:${ok <= 10 ? '#16a34a' : '#dc2626'}">${tr('updated')} ${fAgo(ok)}</span>`} · ${r.vehicles.length} ${tr('fleet vans')} · ${liveNow.length} ${tr('working')}, ${placed.length} ${tr('not in use')}${r.liveCount ? ` · ${r.liveCount} ${tr('trackers answered')}` : ''}${(r.liveError || '').trim() ? `<div style="color:#dc2626;white-space:normal;max-width:70vw">⚠ ${esc(r.liveError.replace(/^\S+\s/, ''))}</div>` : ''}${noPos.length ? `<div style="color:#b45309;white-space:normal;max-width:70vw;font-weight:600">${tr('No position')}: ${noPos.map((v) => `${esc(v.plate)} (${esc(tr(v.reason || 'no position'))})`).join(', ')}</div>` : ''}`;
+    fBox.style.borderRadius = noPos.length || (r.liveError || '').trim() ? '14px' : '999px';
     const keep = new Set();
     placed.forEach((v) => {
       keep.add(v.id); const pos = [v.lat, v.lng];

@@ -359,6 +359,12 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         ("X-20788", "869066062217824"),
     };
 
+    static async Task Put(AppDbContext db, string key, string value, CancellationToken ct)
+    {
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == key, ct);
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = key, Value = value }); else row.Value = value;
+        await db.SaveChangesAsync(ct);
+    }
     static async Task SeedImeisAsync(AppDbContext db, CancellationToken ct)
     {
         var fleet = await db.FleetVehicles.ToListAsync(ct);
@@ -383,7 +389,22 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
         var url = await UrlAsync(db, KeyLiveUrl, ct); if (url is null) return;
         // v0.17.78: exactly as Falcon's example - today from midnight to now, "imei_no": "" = every vehicle in one answer
         var nowL = Dubai(DateTime.UtcNow);
-        var rows = await CallAsync(url, new() { ["start_date_time"] = F(nowL.Date), ["end_date_time"] = F(nowL), ["imei_no"] = "" }, ct);
+        List<JsonElement> rows;
+        try { rows = await CallAsync(url, new() { ["start_date_time"] = F(nowL.Date), ["end_date_time"] = F(nowL), ["imei_no"] = "" }, ct); }
+        catch (LaterException) { throw; }
+        catch (Exception ex) { await Put(db, "Falcon.LiveError", $"{DateTime.UtcNow:O} {ex.Message}", ct); throw; }
+        // v0.17.80: a van whose tracker IMEI is not saved is matched by its plate number in Falcon's vehicle name, and its IMEI is saved
+        var noImei = await db.FleetVehicles.Where(v => v.IsActive && (v.TrackerImei == null || v.TrackerImei == "")).ToListAsync(ct);
+        foreach (var r in rows)
+        {
+            var imei0 = Clean(Str(r, "imei_no", "display_imei_no")); if (imei0.Length == 0 || byImei.ContainsKey(imei0)) continue;
+            var name = Str(r, "0bject_name", "object_name", "vehicle_information") ?? "";
+            var tokens = System.Text.RegularExpressions.Regex.Matches(name, @"\d{3,}").Select(m2 => m2.Value).ToHashSet();
+            var van = noImei.FirstOrDefault(v => { var d = new string((v.PlateNo ?? "").Where(char.IsDigit).ToArray()); return d.Length >= 3 && tokens.Contains(d); });
+            if (van is null) continue;
+            van.TrackerImei = imei0; noImei.Remove(van); byImei[imei0] = (van.Id, van.PlateNo);
+            log.LogInformation("Falcon tracker {I} matched to van {P} by plate", imei0, van.PlateNo);
+        }
         var have = await db.FalconLives.ToListAsync(ct);
         foreach (var r in rows)
         {
@@ -398,6 +419,10 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
             x.Status = Str(r, "status_hidden", "vehicle_mode"); x.Place = Str(r, "location", "address"); x.LastDataUtc = When(r, "last_data"); x.UpdatedUtc = DateTime.UtcNow;
         }
         await db.SaveChangesAsync(ct);
+        // v0.17.80: when the live positions last came, and how many trackers answered (shown on the live map)
+        await Put(db, "Falcon.LiveOkUtc", DateTime.UtcNow.ToString("O"), ct);
+        await Put(db, "Falcon.LiveCount", rows.Count.ToString(), ct);
+        await Put(db, "Falcon.LiveError", "", ct);
     }
 
     // ------------------------------------------------------------------ v0.17.52 stops: real arrival at donors, unplanned stops

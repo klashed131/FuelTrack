@@ -128,11 +128,13 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
             return new
             {
                 v.Id, plate = v.PlateNo, v.Name, hasTracker = !string.IsNullOrEmpty(v.TrackerImei), working = working.Contains(v.Id),
+                reason = string.IsNullOrEmpty(v.TrackerImei) ? "no tracker IMEI" : l is null ? "not in Falcon's live answer" : l.Lat is null ? "Falcon sent no position" : null,
                 lat = l?.Lat, lng = l?.Lng, speedKmh = l?.SpeedKmh, ignition = l?.Ignition, status = l?.Status, place = l?.Place, lastDataUtc = l?.LastDataUtc,
                 minutesAgo = l?.LastDataUtc is DateTime t ? Math.Round((DateTime.UtcNow - t).TotalMinutes) : (double?)null,
             };
         }).ToList();
-        return Ok(new { lastOk = await Get(FalconSync.KeyLastOk, ct), lastError = await Get(FalconSync.KeyLastError, ct), vehicles = rows });
+        return Ok(new { lastOk = await Get(FalconSync.KeyLastOk, ct), lastError = await Get(FalconSync.KeyLastError, ct),
+            liveOk = await Get("Falcon.LiveOkUtc", ct), liveCount = await Get("Falcon.LiveCount", ct), liveError = await Get("Falcon.LiveError", ct), vehicles = rows });
     }
 
     /// <summary>v0.17.76: tries the Falcon login now and shows the answer.</summary>
