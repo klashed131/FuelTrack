@@ -186,9 +186,29 @@ public class WorkController(AppDbContext db, SettingsService settings, AuditServ
         var row = await db.WorkLogs.FirstOrDefaultAsync(l => l.EmployeeId == r.EmployeeId && l.Key == "rating" && l.JobRoleId == r.JobRoleId && l.Date >= m0, ct);
         if (row is null) db.WorkLogs.Add(row = new WorkLog { EmployeeId = r.EmployeeId, Key = "rating", JobRoleId = r.JobRoleId, Date = today });
         row.Value = Math.Clamp(r.Stars, 1, 5); row.Note = r.Note?.Trim(); row.Source = "rating"; row.ById = me.Id; row.UpdatedUtc = DateTime.UtcNow;
+        // v0.17.86: a helper's fleet-work rating is also his supervisor's monthly rating in the helper score (5 stars: 4-5 good, 3 OK, 1-2 poor)
+        var who = await db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == r.EmployeeId, ct);
+        if (r.JobRoleId is null && who?.FleetRole == FleetRole.Helper)
+        {
+            var month = today.ToString("yyyy-MM");
+            var hr = await db.FleetHelperRatings.FirstOrDefaultAsync(x => x.HelperId == r.EmployeeId && x.Source == "Supervisor" && x.Month == month && x.DayId == null, ct);
+            if (hr is null) db.FleetHelperRatings.Add(hr = new FleetHelperRating { HelperId = r.EmployeeId, Source = "Supervisor", Month = month });
+            hr.RaterId = me.Id; hr.Rating = r.Stars >= 4 ? 3 : r.Stars == 3 ? 2 : 1; hr.UpdatedUtc = DateTime.UtcNow;
+        }
         await db.SaveChangesAsync(ct);
         PerfCache.Clear();
         return Ok(new { saved = true });
+    }
+
+    /// <summary>v0.17.86: this month's ratings of a person (to show the stars).</summary>
+    [HttpGet("rating/{id:guid}")]
+    public async Task<IActionResult> Rating(Guid id, CancellationToken ct)
+    {
+        var me = await MeAsync(ct);
+        if (!Office(me)) return Forbid();
+        var today = WorkService.Today(); var m0 = new DateOnly(today.Year, today.Month, 1);
+        var rows = await db.WorkLogs.AsNoTracking().Where(l => l.EmployeeId == id && l.Key == "rating" && l.Date >= m0).OrderBy(l => l.UpdatedUtc).ToListAsync(ct);
+        return Ok(new { ratings = rows.GroupBy(l => l.JobRoleId).Select(g => new { jobRoleId = g.Key, stars = (int)g.Last().Value }) });
     }
 
     /// <summary>My reminders and notes (made with Tarahum AI).</summary>

@@ -105,21 +105,43 @@ async function workRolesCard(box) {
 }
 
 // ---------------------------------------------------------------- Section staff (Fleet > Drivers > Section staff): rating and today's help
+// v0.17.86 (asked 31 Dec 2026): a clearer bar - stars save at once (no note box), the month's rating is shown; on everyone's page
 function workStaffTools(id) {
-  return `<div class="card wk-tools" id="wkT"><div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
-      <b>${tr('Rate this month')}</b><select id="wkRole"></select><span class="wk-stars" id="wkStars">${[1, 2, 3, 4, 5].map((n) => `<button class="star" data-st="${n}" aria-label="${n}">★</button>`).join('')}</span>
-      <span class="spacer"></span><b>${tr('Today\'s help')}</b><select id="wkHelp"><option value="">${tr('Section…')}</option></select><button class="sm" id="wkHelpGo">${tr('Give')}</button></div></div>`;
+  return `<div class="card wk-tools" id="wkT">
+    <div class="wk-blk"><div class="wk-h">⭐ ${tr('Rate this month')}</div>
+      <div class="wk-row"><select id="wkRole" class="wk-sel"></select>
+        <span class="wk-stars" id="wkStars">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star" data-st="${n}" aria-label="${n}">★</button>`).join('')}</span>
+        <span class="wk-lbl" id="wkLbl"></span></div></div>
+    <div class="wk-blk"><div class="wk-h">🤝 ${tr("Today's help")}</div>
+      <div class="wk-row"><select id="wkHelp" class="wk-sel"><option value="">${tr('Choose the section…')}</option></select><button class="primary sm" id="wkHelpGo">${tr('Give')}</button></div></div>
+  </div>`;
 }
 async function wireWorkStaffTools(d, id, reload) {
-  const r = await api('/api/work/roles').catch(() => null);
+  const [r, cur] = await Promise.all([api('/api/work/roles').catch(() => null), api(`/api/work/rating/${id}`).catch(() => ({ ratings: [] }))]);
   if (!r) { $('#wkT', d)?.remove(); return; }
+  const WORD = ['', tr('Poor'), tr('Below expectations'), tr('Meets expectations'), tr('Very good'), tr('Excellent')];
   const mine = r.assignments.filter((a) => a.employeeId === id).map((a) => a.jobRoleId);
-  $('#wkRole', d).innerHTML = r.roles.filter((x) => mine.includes(x.id)).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  const person = (r.people || []).find((x) => x.id === id);
+  const fleetOpt = person && person.fleetRole && person.fleetRole !== 'None' ? `<option value="">${tr('Fleet work')}</option>` : '';
+  const roleOpts = r.roles.filter((x) => mine.includes(x.id)).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  const sel = $('#wkRole', d);
+  sel.innerHTML = fleetOpt + roleOpts || `<option value="">${tr('Overall work')}</option>`;
+  sel.style.display = sel.options.length > 1 ? '' : 'none';
   $('#wkHelp', d).innerHTML += r.roles.filter((x) => x.isActive && !x.name.toLowerCase().includes('assist')).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
-  $$('[data-st]', d).forEach((b) => b.onclick = async () => {
-    const stars = +b.dataset.st, note = prompt(tr('A short note for the rating (optional)'), '') ?? null;
-    await api('/api/work/rate', { method: 'POST', body: { employeeId: id, jobRoleId: $('#wkRole', d).value || null, stars, note } });
-    toast(tr('Rating saved'), 'ok'); reload();
+  const stars = $$('[data-st]', d), lbl = $('#wkLbl', d);
+  const now = () => (cur.ratings || []).find((x) => (x.jobRoleId || '') === (sel.value || ''))?.stars || 0;
+  const paint = (n, hover = false) => { stars.forEach((b) => b.classList.toggle('on', +b.dataset.st <= n)); lbl.textContent = n ? `${n}/5 · ${WORD[n]}${hover ? '' : ' ✓'}` : tr('Not rated this month'); lbl.classList.toggle('muted', !n); };
+  paint(now());
+  sel.onchange = () => paint(now());
+  stars.forEach((b) => {
+    b.onmouseenter = () => paint(+b.dataset.st, true);
+    b.onmouseleave = () => paint(now());
+    b.onclick = async () => {
+      const n = +b.dataset.st;
+      await api('/api/work/rate', { method: 'POST', body: { employeeId: id, jobRoleId: sel.value || null, stars: n, note: null } });
+      cur.ratings = (cur.ratings || []).filter((x) => (x.jobRoleId || '') !== (sel.value || '')).concat([{ jobRoleId: sel.value || null, stars: n }]);
+      paint(n); toast(`${tr('Rating saved')}: ${n}/5`, 'ok');
+    };
   });
   $('#wkHelpGo', d).onclick = (e) => runBusy(e.currentTarget, async () => {
     const roleId = $('#wkHelp', d).value; if (!roleId) throw new Error(tr('Choose the section.'));

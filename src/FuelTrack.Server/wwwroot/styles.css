@@ -1578,8 +1578,15 @@ body.tai-live-on { overflow: hidden; }
 .wr-role { border: 1px solid #e5e7eb; border-radius: 14px; padding: 12px; background: #fbfcfe; } .wr-role.off { opacity: .55; }
 .wr-k { margin: 6px 0 8px 16px; } .wr-ppl { display: flex; gap: 6px; flex-wrap: wrap; } .wr-ppl .link { border: 0; background: none; cursor: pointer; color: #b91c1c; }
 .wr-kt input, .wr-kt select { min-width: 0; }
-.wk-stars .star { border: 0; background: none; font-size: 22px; color: #cbd5e1; cursor: pointer; padding: 0 2px; } .wk-stars .star:hover, .wk-stars .star:hover ~ .star { color: #cbd5e1; }
-.wk-stars:hover .star { color: #f59e0b; } .wk-stars .star:hover ~ .star { color: #cbd5e1; }
+.wk-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; padding: 14px 16px; }
+.wk-blk { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; }
+.wk-h { font-weight: 700; font-size: 13px; color: #334155; margin-bottom: 8px; }
+.wk-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wk-sel { min-width: 160px; max-width: 240px; }
+.wk-stars { display: inline-flex; gap: 2px; }
+.wk-stars .star { border: 0; background: none; font-size: 28px; line-height: 1; color: #cbd5e1; cursor: pointer; padding: 0 2px; transition: transform .12s, color .12s; }
+.wk-stars .star.on { color: #f59e0b; } .wk-stars .star:hover { transform: scale(1.15); }
+.wk-lbl { font-size: 13px; font-weight: 600; color: #b45309; } .wk-lbl.muted { color: #94a3b8; font-weight: 500; }
 
 /* v0.17.32: layout fixes found by checking every screen at 1440, 1280, 1024 and phone width */
 .main { overflow-x: clip; }   /* a wide element can no longer shift the whole page sideways */

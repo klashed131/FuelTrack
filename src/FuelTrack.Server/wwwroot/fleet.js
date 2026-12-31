@@ -2087,8 +2087,10 @@ async function fleetPerformance(box, q) {
     keep();
     const d = $('#pDet', box);
     if (!pick) { d.innerHTML = `<div class="empty">${tr(role === 'staff' ? 'No section staff yet. Put people in a job role in Settings → Job roles and KPIs.' : 'Nobody to show for this period.')}</div>`; return; }
-    if (role === 'helpers') return helperDetail(d, pick, from, to, scoreCol, ini);
-    if (role === 'supervisors') { d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>'; const pp = await api(`/api/performance/person/${pick}?from=${from}&to=${to}`); d.innerHTML = myPerfHtml(pp, true); wireMyPerf(d, pp); return; }
+    // v0.17.86 (asked 31 Dec 2026): the monthly rating and today's help bar on everyone's page (drivers, helpers, supervisors, staff)
+    const withTools = () => { if (role === 'staff' || $('#wkT', d)) return; d.insertAdjacentHTML('afterbegin', workStaffTools(pick)); wireWorkStaffTools(d, pick, () => detail()); };
+    if (role === 'helpers') { await helperDetail(d, pick, from, to, scoreCol, ini); withTools(); return; }
+    if (role === 'supervisors') { d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>'; const pp = await api(`/api/performance/person/${pick}?from=${from}&to=${to}`); d.innerHTML = myPerfHtml(pp, true); wireMyPerf(d, pp); withTools(); return; }
     if (role === 'staff') { d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>'; const pp = await api(`/api/performance/person/${pick}?from=${from}&to=${to}`); d.innerHTML = workStaffTools(pick) + myPerfHtml(pp, true); wireMyPerf(d, pp); wireWorkStaffTools(d, pick, () => detail()); return; }
     d.innerHTML = '<div class="fx-loading"><span class="spin"></span></div>';
     const r = await api(`/api/fleet/performance/${pick}?from=${from}&to=${to}`);
@@ -2122,6 +2124,7 @@ async function fleetPerformance(box, q) {
         ...(r.fines.length ? [{ heading: tr('Road fines'), columns: [{ h: tr('Date') }, { h: tr('Violation') }, { h: tr('Place') }, { h: 'AED', fmt: 'int' }, { h: tr('Black points'), fmt: 'int' }],
           rows: r.fines.map((x) => ({ cells: [x.occurred ? fmtDate(x.occurred) : '', x.violation || '', x.place || '', x.amountAed || 0, x.blackPoints || 0] })) }] : [])],
     }));
+    withTools();
   };
   const setPer = (k) => { per = k; if (PERIODS[k]) { [from, to] = PERIODS[k]; $('#pFrom', box).value = from; $('#pTo', box).value = to; } loadList(); };
   $('#pPer', box).onchange = (e) => setPer(e.target.value);
