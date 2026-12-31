@@ -109,7 +109,7 @@ public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http
         var fleet = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => v.Id).ToListAsync(ct);
         var cars = await db.Vehicles.AsNoTracking().Where(v => v.IsActive && (v.Ownership == "TarahumAssigned" || v.Ownership == "TarahumPool")).Select(v => v.Id).ToListAsync(ct);
         var started = 0;
-        var keyMark = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key + "|v0.17.74")))[..16];
+        var keyMark = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key + "|v0.17.76")))[..16];
         var mark = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == "Veh3D.KeyMark", ct);
         if (mark?.Value != keyMark)
         {
@@ -296,7 +296,8 @@ public class Vehicle3DMaker(IServiceScopeFactory scopes, IHttpClientFactory http
 
     static string Fail(int code, string msg) => code switch
     {
-        401 or 403 => "The Tripo3D key was not accepted. Check it in Settings > AI services.",
+        // v0.17.76: Tripo3D's own words are shown too, so the real reason is visible (wrong key, key for another site, no API access...)
+        401 or 403 => $"The Tripo3D key was not accepted ({code}: {msg}). Both Tripo3D sites were tried. Check it in Settings > AI services.",
         402 => "The Tripo3D account has no credit left. Add credit at platform.tripo3d.ai.",
         429 => "Tripo3D is busy (too many requests). It will be tried again with Remake.",
         _ => $"Tripo3D: {msg} ({code})",

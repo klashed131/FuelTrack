@@ -17,7 +17,65 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
 {
     public const string KeyTravelUrl = "Falcon.TravelUrl", KeySpeedUrl = "Falcon.SpeedUrl", KeyLastOk = "Falcon.LastOkUtc", KeyLastError = "Falcon.LastError",
         KeyPerImei = "Falcon.PerImei", KeyBackfill = "Falcon.BackfillDone",
-        KeyLiveUrl = "Falcon.LiveUrl", KeyStopsUrl = "Falcon.StopsUrl", KeyEcoUrl = "Falcon.EcoUrl", KeyInactiveUrl = "Falcon.InactiveUrl", KeyEcoSince = "Falcon.EcoSince";
+        KeyLiveUrl = "Falcon.LiveUrl", KeyStopsUrl = "Falcon.StopsUrl", KeyEcoUrl = "Falcon.EcoUrl", KeyInactiveUrl = "Falcon.InactiveUrl", KeyEcoSince = "Falcon.EcoSince",
+        // v0.17.76 (31 Dec 2026, given by Falcon): log in with the Falcon username and password, then send the token in "Authorization"
+        KeyUser = "Falcon.Username", KeyPass = "Falcon.Password", KeyTokenUrl = "Falcon.TokenUrl";
+    public const string DefaultTokenUrl = "http://3.110.178.189/ReportServices/config/usertoken";
+    static string? token; static DateTime tokenUntil; static string? tokenFor;
+    static readonly SemaphoreSlim TokenGate = new(1, 1);
+    public static void ForgetToken() { token = null; tokenUntil = DateTime.MinValue; }
+    public static string? LastLoginAnswer { get; private set; }
+
+    /// <summary>The Falcon login token (kept 50 minutes, a new one when Falcon refuses it). Null when no username is saved.</summary>
+    public async Task<string?> TokenAsync(bool fresh, CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        async Task<string?> Get(string k) => (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == k, ct))?.Value?.Trim();
+        var user = await Get(KeyUser); var pass = await Get(KeyPass);
+        if (string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass)) return null;
+        var url = await Get(KeyTokenUrl); if (string.IsNullOrEmpty(url)) url = DefaultTokenUrl;
+        var who = user + "|" + pass.GetHashCode();
+        await TokenGate.WaitAsync(ct);
+        try
+        {
+            if (!fresh && token is not null && tokenFor == who && DateTime.UtcNow < tokenUntil) return token;
+            var client = http.CreateClient("falcon"); client.Timeout = TimeSpan.FromSeconds(40);
+            using var res = await client.PostAsync(url, new StringContent(JsonSerializer.Serialize(new { username = user, password = pass }), Encoding.UTF8, "application/json"), ct);
+            var text = await res.Content.ReadAsStringAsync(ct);
+            LastLoginAnswer = $"{(int)res.StatusCode}: {(text.Length > 300 ? text[..300] : text)}";
+            if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Falcon login refused ({(int)res.StatusCode}): {text[..Math.Min(200, text.Length)]}");
+            var t = ReadToken(text) ?? throw new InvalidOperationException("Falcon login answered, but no token was found in: " + text[..Math.Min(200, text.Length)]);
+            token = t; tokenFor = who; tokenUntil = DateTime.UtcNow.AddMinutes(50);
+            return token;
+        }
+        finally { TokenGate.Release(); }
+    }
+
+    /// <summary>The token from Falcon's login answer, whatever its shape (token, access_token, data.token, a plain text answer...).</summary>
+    static string? ReadToken(string text)
+    {
+        var tx = text.Trim();
+        if (tx.Length == 0) return null;
+        if (tx[0] is not '{' and not '[' and not '"') return tx.Length < 4000 && !tx.Contains(' ') ? tx : null;
+        try
+        {
+            using var doc = JsonDocument.Parse(tx);
+            string? Find(JsonElement e, int depth)
+            {
+                if (depth > 4) return null;
+                if (e.ValueKind == JsonValueKind.String) return depth > 0 ? e.GetString() : e.GetString();
+                if (e.ValueKind != JsonValueKind.Object) return null;
+                foreach (var name in new[] { "token", "access_token", "accessToken", "auth_token", "authToken", "user_token", "usertoken", "jwt", "Token" })
+                    if (e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString())) return v.GetString();
+                foreach (var name in new[] { "data", "result", "response", "Data" })
+                    if (e.TryGetProperty(name, out var v)) { var f = Find(v, depth + 1); if (!string.IsNullOrWhiteSpace(f)) return f; }
+                return null;
+            }
+            return Find(doc.RootElement, 0)?.Trim();
+        }
+        catch { return null; }
+    }
     /// <summary>The addresses Tarahum's Falcon account gave for each custom API (29 Dec 2026) - used until others are saved.</summary>
     public static readonly Dictionary<string, string> Defaults = new()
     {
@@ -66,8 +124,19 @@ public class FalconSync(IServiceScopeFactory scopes, IHttpClientFactory http, IL
     {
         var client = http.CreateClient("falcon");
         client.Timeout = TimeSpan.FromSeconds(60);
-        using var res = await client.PostAsync(url, new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"), ct);
-        var text = await res.Content.ReadAsStringAsync(ct);
+        async Task<(HttpResponseMessage Res, string Text)> Send(string? tk)
+        {
+            var rq = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
+            if (tk is not null) rq.Headers.TryAddWithoutValidation("Authorization", tk);
+            var r = await client.SendAsync(rq, ct);
+            return (r, await r.Content.ReadAsStringAsync(ct));
+        }
+        var tok = await TokenAsync(false, ct);
+        var (res, text) = await Send(tok);
+        // the token ran out or was refused: log in again once
+        if (tok is not null && ((int)res.StatusCode is 401 or 403 || text.Contains("token", StringComparison.OrdinalIgnoreCase) && text.Contains("invalid", StringComparison.OrdinalIgnoreCase) || text.Contains("expired", StringComparison.OrdinalIgnoreCase)))
+        { res.Dispose(); (res, text) = await Send(await TokenAsync(true, ct)); }
+        using var _res = res;
         if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Falcon answered {(int)res.StatusCode}: {text[..Math.Min(200, text.Length)]}");
         using var doc = JsonDocument.Parse(text);
         var root = doc.RootElement;

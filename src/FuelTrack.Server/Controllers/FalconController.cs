@@ -37,6 +37,8 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
         {
             urls,
             lastOk = await Get(FalconSync.KeyLastOk, ct), lastError = await Get(FalconSync.KeyLastError, ct),
+            username = await Get(FalconSync.KeyUser, ct), hasPassword = !string.IsNullOrEmpty(await Get(FalconSync.KeyPass, ct)),
+            tokenUrl = await Get(FalconSync.KeyTokenUrl, ct) ?? FalconSync.DefaultTokenUrl,
             vehicles = fleet.Concat(cars).OrderBy(v => v.plate).Select(v => new { v.Id, v.plate, v.imei, v.kind,
                 today = days.FirstOrDefault(d => d.VehicleId == v.Id) is { } d ? new { d.RunningKm, d.RunMin, d.IdleMin, d.MaxKmh, d.Speeding, updated = d.UpdatedUtc } : null,
                 live = lives.FirstOrDefault(l => l.VehicleId == v.Id) is { } l ? new { l.Lat, l.Lng, l.SpeedKmh, l.Ignition, l.Status, l.Place, l.LastDataUtc, l.InactiveDays,
@@ -44,7 +46,7 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
         });
     }
 
-    public record SettingsReq(Dictionary<string, string?> Urls);
+    public record SettingsReq(Dictionary<string, string?> Urls, string? Username = null, string? Password = null, string? TokenUrl = null);
 
     [HttpPut("settings")]
     public async Task<IActionResult> Save(SettingsReq r, CancellationToken ct)
@@ -59,6 +61,12 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
             var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == k, ct);
             if (row is null) db.AppSettings.Add(new AppSetting { Key = k, Value = val }); else row.Value = val;
         }
+        // v0.17.76: the Falcon login (the password is only replaced when a new one is typed)
+        async Task Put(string k, string v) { var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == k, ct); if (row is null) db.AppSettings.Add(new AppSetting { Key = k, Value = v }); else row.Value = v; }
+        if (r.Username is not null) await Put(FalconSync.KeyUser, r.Username.Trim());
+        if (!string.IsNullOrEmpty(r.Password)) await Put(FalconSync.KeyPass, r.Password.Trim());
+        if (!string.IsNullOrWhiteSpace(r.TokenUrl)) { if (!Uri.TryCreate(r.TokenUrl.Trim(), UriKind.Absolute, out _)) return BadRequest(new { message = "The login address is not a web address." }); await Put(FalconSync.KeyTokenUrl, r.TokenUrl.Trim()); }
+        FalconSync.ForgetToken();
         await db.AppSettings.Where(x => x.Key == FalconSync.KeyPerImei).ExecuteDeleteAsync(ct);
         audit.Log(User.UserId(), "FalconSettings", "AppSetting", null, "Falcon API addresses saved");
         await db.SaveChangesAsync(ct);
@@ -102,6 +110,20 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
         var now = DateTime.UtcNow.AddHours(4);
         try { return Ok(await sync.PullAsync(url, new[] { imei }, now.Date, now, ct)); }
         catch (Exception ex) { return BadRequest(new { message = "Falcon did not answer: " + ex.Message }); }
+    }
+
+    /// <summary>v0.17.76: tries the Falcon login now and shows the answer.</summary>
+    [HttpPost("login-test")]
+    public async Task<IActionResult> LoginTest(CancellationToken ct)
+    {
+        if (!await OfficeAsync(ct)) return Forbid();
+        try
+        {
+            var t = await sync.TokenAsync(true, ct);
+            if (t is null) return BadRequest(new { message = "Save the Falcon username and password first." });
+            return Ok(new { ok = true, message = $"Login OK – Falcon gave a token (…{t[^Math.Min(4, t.Length)..]})." });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     }
 
     /// <summary>Pull everything now (instead of waiting up to 2 minutes).</summary>
