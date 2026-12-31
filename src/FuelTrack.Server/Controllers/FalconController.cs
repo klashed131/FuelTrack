@@ -112,6 +112,29 @@ public class FalconController(AppDbContext db, FalconSync sync, AuditService aud
         catch (Exception ex) { return BadRequest(new { message = "Falcon did not answer: " + ex.Message }); }
     }
 
+    /// <summary>v0.17.79 (asked 31 Dec 2026): EVERY fleet van on the live map at its Falcon tracker position - also vans not in use today.</summary>
+    [HttpGet("map")]
+    public async Task<IActionResult> Map(CancellationToken ct)
+    {
+        if (!await OfficeAsync(ct)) return Forbid();
+        var vans = await db.FleetVehicles.AsNoTracking().Where(v => v.IsActive).Select(v => new { v.Id, v.PlateNo, v.Name, v.TrackerImei }).ToListAsync(ct);
+        var lives = (await db.FalconLives.AsNoTracking().ToListAsync(ct)).ToDictionary(l => l.Imei);
+        var since = DateTime.UtcNow.AddHours(-18);
+        var working = await db.FleetDays.AsNoTracking().Where(d => d.Status == FleetDayStatus.Active && d.StartUtc >= since).Select(d => d.VehicleId).ToListAsync(ct);
+        string Clean(string? s) => new((s ?? "").Where(char.IsDigit).ToArray());
+        var rows = vans.OrderBy(v => v.PlateNo).Select(v =>
+        {
+            var l = v.TrackerImei is null ? null : lives.GetValueOrDefault(Clean(v.TrackerImei));
+            return new
+            {
+                v.Id, plate = v.PlateNo, v.Name, hasTracker = !string.IsNullOrEmpty(v.TrackerImei), working = working.Contains(v.Id),
+                lat = l?.Lat, lng = l?.Lng, speedKmh = l?.SpeedKmh, ignition = l?.Ignition, status = l?.Status, place = l?.Place, lastDataUtc = l?.LastDataUtc,
+                minutesAgo = l?.LastDataUtc is DateTime t ? Math.Round((DateTime.UtcNow - t).TotalMinutes) : (double?)null,
+            };
+        }).ToList();
+        return Ok(new { lastOk = await Get(FalconSync.KeyLastOk, ct), lastError = await Get(FalconSync.KeyLastError, ct), vehicles = rows });
+    }
+
     /// <summary>v0.17.76: tries the Falcon login now and shows the answer.</summary>
     [HttpPost("login-test")]
     public async Task<IActionResult> LoginTest(CancellationToken ct)

@@ -598,7 +598,7 @@ async function fleetToday(box) {
     const c = LIVE_COLOR[d.live?.color || 'green'];
     const h = d.live?.heading;
     return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-veh"><div class="fx-veh-core" style="background:${c}">${h != null ? `<svg viewBox="0 0 24 24" style="transform:rotate(${h}deg)"><path d="M12 3l6 16-6-3-6 3z" fill="#fff"/></svg>` : ''}</div>
-      <div class="fx-veh-tag">${esc(d.vehicle?.plateNo || '')} · ${esc((d.driverName || '').split(' ')[0])}</div></div>` });
+      <div class="fx-veh-tag">${esc(d.vehicle?.plateNo || '')} · ${esc((d.driverName || '').split(' ')[0])}${d.last?.source === 'tracker' ? ' · 🛰' : ''}</div></div>` });
   };
   const glide = (m, to) => { const f = m.getLatLng(); const t0 = performance.now(); const step = (t) => { const k = Math.min(1, (t - t0) / 1200); m.setLatLng([f.lat + (to[0] - f.lat) * k, f.lng + (to[1] - f.lng) * k]); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); };
   let liveNow = [];
@@ -637,6 +637,36 @@ async function fleetToday(box) {
     pts.push(...jobsNow.filter((j) => j.lat != null).map((j) => [j.lat, j.lng]));
     if (!fitted && pts.length) { map.fitBounds(pts, { paddingTopLeft: [wide && !rtl ? 420 : 40, 60], paddingBottomRight: [wide && rtl ? 420 : 40, 60].map((x, i) => i === 0 && wide ? Math.max(x, 320) : x), maxZoom: 14 }); fitted = true; }
   };
+  // v0.17.79 (asked 31 Dec 2026): every fleet van is on the map - vans not in use today at their Falcon tracker position
+  // (grey = parked, green ring = engine on, red = no signal for a day). The box at the top shows when Falcon last answered.
+  const fmarks = {};
+  const fIcon = (v) => {
+    const silent = v.minutesAgo == null || v.minutesAgo > 24 * 60;
+    const c = silent ? '#dc2626' : v.ignition ? '#16a34a' : '#64748b';
+    return L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fx-veh fx-veh-idle"><div class="fx-veh-core" style="background:${c};opacity:.9;width:18px;height:18px;border:3px solid #fff"></div><div class="fx-veh-tag" style="background:#334155">${esc(v.plate)} · 🛰 ${silent ? tr('no signal') : v.ignition ? tr('engine on') : tr('parked')}</div></div>` });
+  };
+  const fAgo = (m) => m == null ? '—' : m < 1 ? tr('just now') : m < 60 ? `${n0(m)} min ${tr('ago')}` : m < 48 * 60 ? `${n0(m / 60)} h ${tr('ago')}` : `${n0(m / 1440)} ${tr('days ago')}`;
+  const fBox = document.createElement('div'); fBox.className = 'fx-falcon';
+  fBox.style.cssText = 'position:absolute;z-index:500;left:50%;transform:translateX(-50%);bottom:14px;background:#fff;border:1px solid #dfe4ec;border-radius:999px;padding:6px 14px;font-size:13px;font-weight:700;box-shadow:0 2px 10px #0002;white-space:nowrap';
+  $('#lmMap')?.append(fBox);
+  const loadFalcon = async () => {
+    if (!map) return;
+    let r; try { r = await api('/api/falcon/map'); } catch { return; }
+    const ok = r.lastOk ? Math.round((Date.now() - new Date(r.lastOk)) / 60000) : null;
+    const seenV = new Set(liveNow.map((d) => d.vehicle?.id).filter(Boolean));
+    const idle = r.vehicles.filter((v) => !seenV.has(v.id));
+    const placed = idle.filter((v) => v.lat != null && v.lng != null);
+    const noPos = idle.filter((v) => v.lat == null);
+    fBox.innerHTML = `🛰 ${tr('Falcon live')}: ${ok == null ? `<span style="color:#dc2626">${tr('no answer yet')}</span>` : `<span style="color:${ok <= 10 ? '#16a34a' : '#dc2626'}">${tr('updated')} ${fAgo(ok)}</span>`} · ${r.vehicles.length} ${tr('fleet vans')} · ${liveNow.length} ${tr('working')}, ${placed.length} ${tr('not in use')}${noPos.length ? ` · <span title="${esc(noPos.map((v) => v.plate + (v.hasTracker ? '' : ' (' + tr('no tracker IMEI') + ')')).join(', '))}" style="color:#b45309">${noPos.length} ${tr('without position')}</span>` : ''}`;
+    const keep = new Set();
+    placed.forEach((v) => {
+      keep.add(v.id); const pos = [v.lat, v.lng];
+      const tip = `<b>${esc(v.plate)}</b> ${esc(v.name || '')}<br>${v.ignition ? tr('Engine on') : tr('Parked')}${v.speedKmh ? ' · ' + n0(v.speedKmh) + ' km/h' : ''}<br>${esc((v.place || '').split(',').slice(0, 2).join(','))}<br><span class="muted">🛰 Falcon · ${tr('last signal')} ${fAgo(v.minutesAgo)}</span>`;
+      if (fmarks[v.id]) { fmarks[v.id].setIcon(fIcon(v)); fmarks[v.id].setLatLng(pos); fmarks[v.id].setPopupContent(tip); }
+      else fmarks[v.id] = L.marker(pos, { icon: fIcon(v), zIndexOffset: 3000 }).addTo(map).bindPopup(tip);
+    });
+    Object.keys(fmarks).forEach((k) => { if (!keep.has(k)) { map.removeLayer(fmarks[k]); delete fmarks[k]; } });
+  };
   let last = Date.now();
   const load = async () => {
     try {
@@ -646,6 +676,8 @@ async function fleetToday(box) {
     } catch { /* keep the last picture */ }
   };
   await load();
+  loadFalcon();
+  const ftick = setInterval(() => { if (!document.body.contains(box)) { clearInterval(ftick); return; } loadFalcon(); }, 60000);
   const tick = setInterval(() => { if (!document.body.contains(box)) { clearInterval(tick); clearInterval(ago); document.removeEventListener('keydown', onKey); document.body.classList.remove('fx-noscroll'); return; } load(); if (picked) { const j = jobsNow.find((x) => x.id === picked); if (j) showDonor(j); } }, 20000);
   setTimeout(lateAlerts, 0);
   const ago = setInterval(() => { const e = $('#lmAgo'); if (e) e.textContent = `· ${tr('updated')} ${Math.round((Date.now() - last) / 1000)} s`; }, 1000);
