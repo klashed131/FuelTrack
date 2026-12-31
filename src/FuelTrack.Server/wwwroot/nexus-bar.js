@@ -25,13 +25,26 @@
       if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
     } catch (e) { /* BMS shows its own sign-in */ }
   })();
-  // the way back to the Nexus home
-  const add = () => {
-    if (document.getElementById('nxHome')) return;
-    const a = document.createElement('a');
-    a.id = 'nxHome'; a.href = N.home; a.title = 'Tarahum Nexus'; a.textContent = '\u2302 Nexus';
-    a.style.cssText = 'position:fixed;bottom:14px;inset-inline-start:14px;z-index:99999;background:#0f172a;color:#fff;font:600 13px Inter,system-ui,sans-serif;padding:8px 14px;border-radius:999px;text-decoration:none;box-shadow:0 8px 24px -10px rgba(15,23,42,.6);opacity:.92';
+  // the way back to the Nexus home - a button in the BMS header next to "Sign out" (v0.17.89), a corner button until the header is there
+  const place = () => {
+    const out = [...document.querySelectorAll('button,a')].find((b) => /^(Sign out|تسجيل الخروج)$/.test((b.textContent || '').trim()) && b.offsetParent !== null);
+    let a = document.getElementById('nxHome');
+    if (out) {
+      if (a && a.dataset.inHeader === '1' && a.nextElementSibling === out) return;
+      if (a) a.remove();
+      a = document.createElement('a');
+      a.id = 'nxHome'; a.dataset.inHeader = '1'; a.href = N.home; a.title = 'Tarahum Nexus';
+      a.className = out.className; a.textContent = '\u2302 Tarahum Nexus';
+      a.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;text-decoration:none;background:#0f172a;color:#fff;border-color:#0f172a;margin-inline-end:8px';
+      out.parentNode.insertBefore(a, out);
+      return;
+    }
+    if (a) return;
+    a = document.createElement('a');
+    a.id = 'nxHome'; a.href = N.home; a.title = 'Tarahum Nexus'; a.textContent = '\u2302 Tarahum Nexus';
+    a.style.cssText = 'position:fixed;top:14px;inset-inline-end:14px;z-index:99999;background:#0f172a;color:#fff;font:600 13px Inter,system-ui,sans-serif;padding:9px 16px;border-radius:999px;text-decoration:none;box-shadow:0 8px 24px -10px rgba(15,23,42,.6)';
     document.body.appendChild(a);
   };
+  const add = () => { place(); new MutationObserver(() => { clearTimeout(add.t); add.t = setTimeout(place, 150); }).observe(document.body, { childList: true, subtree: true }); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add); else add();
 })();
