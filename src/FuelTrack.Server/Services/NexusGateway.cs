@@ -162,6 +162,7 @@ public static class NexusGateway
         using (resp)
         {
             ctx.Response.StatusCode = (int)resp.StatusCode;
+            ctx.Response.Headers.CacheControl = "no-store";   // Cloudflare must never keep BMS pages
             var type = resp.Content.Headers.ContentType?.MediaType ?? "";
             var rewrite = type is "text/html" or "application/javascript" or "text/javascript" or "text/css" or "application/json";
             foreach (var h in resp.Headers.Concat(resp.Content.Headers))

@@ -18,14 +18,18 @@
       if (tries >= 2) return;                       // shows the BMS sign-in instead of trying for ever
       sessionStorage.setItem('nx-sso', String(tries + 1));
       const r = await fetch(N.prefix + '/api/nexus-sso', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-BMS-Device': key(), 'X-BMS-Client': lane() }, body: '{}' });
-      if (r.ok) location.reload();
+      if (r.ok) { location.reload(); return; }
+      // v0.17.89: say why, so it can be fixed
+      let why = ''; try { why = (await r.json()).error || ''; } catch (e) { }
+      const show = () => { const b = document.createElement('div'); b.textContent = why || ('Tarahum Nexus sign-in failed (' + r.status + ')'); b.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:10px 16px;border-radius:12px;font:600 13px Inter,system-ui,sans-serif;max-width:90vw'; document.body.appendChild(b); };
+      if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
     } catch (e) { /* BMS shows its own sign-in */ }
   })();
   // the way back to the Nexus home
   const add = () => {
     if (document.getElementById('nxHome')) return;
     const a = document.createElement('a');
-    a.id = 'nxHome'; a.href = N.home; a.title = 'Tarahum Nexus'; a.textContent = '⌂ Nexus';
+    a.id = 'nxHome'; a.href = N.home; a.title = 'Tarahum Nexus'; a.textContent = '\u2302 Nexus';
     a.style.cssText = 'position:fixed;bottom:14px;inset-inline-start:14px;z-index:99999;background:#0f172a;color:#fff;font:600 13px Inter,system-ui,sans-serif;padding:8px 14px;border-radius:999px;text-decoration:none;box-shadow:0 8px 24px -10px rgba(15,23,42,.6);opacity:.92';
     document.body.appendChild(a);
   };
