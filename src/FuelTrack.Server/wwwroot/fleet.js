@@ -1976,13 +1976,17 @@ function driverAppraisal(r) {
   sections.push({ heading: tr('Summary'), points: r.summary });
 
   // 1) how the score is made
-  const PARTS = [['onTime', 'Reaching donors on time', 25], ['collected', 'Collecting from donors', 25], ['driving', 'Safe driving', 25], ['fuel', 'Fuel use', 10], ['fines', 'No road fines', 5], ['care', 'Vehicle care', 10]];
+  // v0.17.86: the weights agreed 31 Dec 2026 (same as the server)
+  const PARTS = [['onTime', 'Reaching donors on time', 20], ['collected', 'Collecting from donors', 20], ['driving', 'Safe driving', 20], ['workload', 'Work done at the donors', 15], ['fuel', 'Fuel use', 10], ['fines', 'No road fines', 5], ['care', 'Vehicle care', 10]];
+  const donors = Math.max(p.timed || 0, p.withOutcome || 0);
+  if (p.score == null && p.days > 0 && donors < 5) sections.push({ heading: tr('No score yet'), points: [`${tr('Only')} ${donors} ${tr('donor(s) in this period. A score comes after 5 donors, so a few easy visits cannot beat a full month of work.')}`] });
+  else if (p.fewVisits) sections.push({ heading: tr('Too few visits to judge'), points: [tr('Under 10 donors: the score is pulled towards the fleet average until there are more visits.')] });
   sections.push({ heading: tr('How the score is made'), note: tr('Each part is out of 100. A part with no data this period is left out and the others count more.'),
     bars: PARTS.map(([k, l, w]) => { const v = p.parts?.[k]; return { label: tr(l), note: `${w}% ${tr('of the score')}`, value: v == null ? tr('no data') : `${v} / 100`, pct: v || 0,
       tone: v == null ? 'info' : v >= 85 ? 'good' : v >= 60 ? 'ok' : 'bad', verdict: v == null ? '' : v >= 85 ? tr('Good') : v >= 60 ? tr('Fair') : tr('Low') }; }) });
 
   // 2) donors, in one clear count
-  const lateNote = `${tr('reached by')} ${LATE_AT}`;
+  const lateNote = tr('Against the time each donor could really be reached (office order, drive, work and waiting before)');
   sections.push({ heading: tr('Donors'), columns: [{ h: tr('What') }, { h: tr('Count'), fmt: 'int' }, { h: tr('Meaning') }], rows: [
     [tr('Donors given'), p.assigned, tr('All donors on his days')],
     [tr('Collected'), p.collected, tr('Items picked up')],
@@ -2056,7 +2060,7 @@ async function fleetPerformance(box, q) {
     <div class="card"><div class="filters" style="margin:0;gap:8px;align-items:center">
       <select id="pPer">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === per ? 'selected' : ''}>${esc(tr(v[2]))}</option>`).join('')}<option value="custom" ${per === 'custom' ? 'selected' : ''}>${tr('Choose dates…')}</option></select>
       <label class="small muted">${tr('From')} <input type="date" id="pFrom" value="${from}"></label><label class="small muted">${tr('To')} <input type="date" id="pTo" value="${to}"></label>
-      <div class="spacer"></div><span class="small muted">${tr('Over-speeding: above')} 100 km/h · ${tr('late: not reached by')} ${LATE_AT}</span></div></div>
+      <div class="spacer"></div><span class="small muted">${tr('Driving: Falcon tracker for vans with one')} · ${tr('late: not reached by the time the donor could be reached (never before')} ${LATE_AT})</span></div></div>
     <div class="pf"><div class="card pf-list"><div class="seg pf-role"><button data-r="drivers">${tr('Drivers')}</button><button data-r="helpers">${tr('Helpers')}</button><button data-r="supervisors">${tr('Supervisors')}</button><button data-r="staff">${tr('Section staff')}</button></div><input id="pQ" type="search" placeholder="${esc(tr('Search'))}"><div id="pRows"></div></div><div class="card pf-det" id="pDet"></div></div>`;
   const keep = () => history.replaceState(null, '', `#/fleet?t=drivers&v=perf&r=${role}&p=${per}&from=${from}&to=${to}${pick ? '&id=' + pick : ''}`);
   const scoreCol = (s) => s == null ? '#94a3b8' : s >= 85 ? '#16a34a' : s >= 75 ? '#d97706' : '#dc2626';
@@ -2224,6 +2228,12 @@ function helperAppraisal(r) {
   const rateTxt = (x) => (x == null ? tr('no rating yet') : x >= 85 ? tr('Good') : x >= 55 ? tr('OK') : tr('Poor'));
   const rating = p.score == null ? tr('No score yet') : p.score >= 85 ? tr('Excellent') : p.score >= 75 ? tr('Good') : p.score >= 60 ? tr('Fair – can improve') : tr('Needs improvement');
   const sections = [{ heading: tr('Summary'), points: r.summary }];
+  // v0.17.86: warehouse staff - stock-in work from Tarahum BMS and van items received
+  const w = r.warehouse;
+  if (w) sections.push({ heading: `${tr('Warehouse stock-in')} – ${w.score != null ? `${w.score} / 100` : tr('No score yet')}`, columns: [{ h: tr('What') }, { h: tr('Result') }, { h: tr('Meaning') }],
+    rows: [[tr('Checked (already in stock)'), n0(w.checkedPieces), tr('Pieces checked in BMS Warehouse stock-in')], [tr('Added'), n0(w.addedPieces), tr('Pieces added to the stock in BMS')],
+      [tr('Received from the vans'), n0(w.receivedPieces), tr('Collected items received at the warehouse')], [tr('Days with stock-in work'), `${w.workedDays} / ${w.days}`, tr('Working days in the role')],
+      ...(w.parts || []).map((x) => [tr(x.label), x.points != null ? `${x.points} / 100` : tr('no data'), `${x.weight}% ${tr('of the warehouse score')}`])].map((c) => ({ cells: c })) });
   const PARTS = [['loading', 'Loading speed for the work', 30, 'Actual time against the time Tarahum AI expects'], ['effort', 'Loading work done', 20, 'Weight, big items, taking apart, hard places'],
     ['attendance', 'Attendance', 15, 'Days worked out of fleet working days'], ['rating', 'Ratings', 25, "Driver's and supervisor's ratings"], ['care', 'Vehicle care', 10, 'No damage found to be his fault at inspections']];
   sections.push({ heading: tr('How the score is made'), note: tr('Each part is out of 100. A part with no data this period is left out and the others count more.'),

@@ -72,7 +72,8 @@ builder.Services.AddHttpClient("falcon");
 builder.Services.AddSingleton<FalconSync>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FalconSync>());   // v0.17.49: Falcon GPS tracker
 builder.Services.AddHostedService<LoadingEffortFiller>();
-builder.Services.AddHostedService<PlaceSurvey>();   // v0.17.85: villa / building / floor / walk from the map and phones
+builder.Services.AddHostedService<PlaceSurvey>();
+builder.Services.AddHostedService<PerfWarmer>();   // v0.17.86: scores kept ready, screens open at once   // v0.17.85: villa / building / floor / walk from the map and phones
 builder.Services.AddHostedService<FuelTrack.Server.Controllers.VehicleCareReminder>();
 builder.Services.AddHostedService<FuelTrack.Server.Services.Vehicle3DMaker>();   // v0.16.6
 builder.Services.AddHostedService<FuelTrack.Server.Services.TripRecalculator>();   // v0.17.1

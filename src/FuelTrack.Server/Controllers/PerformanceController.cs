@@ -59,7 +59,10 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         var me = await MeAsync(ct);
         if (!(me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager)) return Forbid();
         var ids = await db.JobAssignments.AsNoTracking().Select(a => a.EmployeeId).Distinct().ToListAsync(ct);
-        var people = await db.Employees.AsNoTracking().Where(e => ids.Contains(e.Id) && e.IsActive && e.FleetRole == FleetRole.None).OrderBy(e => e.FullName).ToListAsync(ct);
+        // v0.17.86: warehouse staff show here even when they are also van helpers (whoever is chosen in BMS)
+        var whRole = await db.JobRoles.AsNoTracking().Where(r => r.Name == WorkService.WarehouseRole).Select(r => (Guid?)r.Id).FirstOrDefaultAsync(ct);
+        var wh = whRole is null ? new List<Guid>() : await db.JobAssignments.AsNoTracking().Where(a => a.JobRoleId == whRole).Select(a => a.EmployeeId).Distinct().ToListAsync(ct);
+        var people = await db.Employees.AsNoTracking().Where(e => ids.Contains(e.Id) && e.IsActive && (e.FleetRole == FleetRole.None || wh.Contains(e.Id))).OrderBy(e => e.FullName).ToListAsync(ct);
         var rows = new List<object>();
         foreach (var e in people)
         {
@@ -230,7 +233,9 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             new("Fuel use", p.KmPerL is double kl ? $"{kl} km/L" : "—", null, Tone(p.Parts.GetValueOrDefault("fuel")), null),
             new("Road fines", p.Fines == 0 ? "None" : $"{p.Fines} (AED {p.FinesAed:N0})", null, p.Fines == 0 ? "good" : "bad", null),
         };
-        if (p.FewVisits) ind.Insert(0, new("Too few visits to judge", $"{Math.Max(p.Timed, p.WithOutcome)} donors", $"under {FleetInsightsController.FewVisits}", "info", "The score is pulled towards the fleet average until there are more visits"));
+        var nd = FleetInsightsController.Donors(p);
+        if (nd < FleetInsightsController.MinDonors) ind.Insert(0, new("No score yet", $"{nd} donor(s)", $"{FleetInsightsController.MinDonors} needed", "info", "Too few donors to judge - a score comes after 5 donors, so a few easy visits can't beat a full month's work"));
+        else if (p.FewVisits) ind.Insert(0, new("Too few visits to judge", $"{nd} donors", $"under {FleetInsightsController.FewVisits}", "info", "The score is pulled towards the fleet average until there are more visits"));
         var rank = Rank(all.Select(x => (x.Id, x.Score)), e.Id);
         return new MyPerf(e.Id, e.FullName, "Driver", f.ToString("yyyy-MM-dd"), t.ToString("yyyy-MM-dd"), p.Score, RatingOf(p.Score), rank.pos, rank.of,
             parts, ind, FleetInsightsController.Summary(p, all, trend.Select(x => (int?)((dynamic)x).score).ToList()), Tips(parts), trend);
@@ -269,7 +274,8 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
             new("Driver's rating", p.DriverRating is double d ? (d >= 85 ? "Good" : d >= 55 ? "OK" : "Poor") : "no rating yet", null, Tone(p.DriverRating is double d2 ? (int)d2 : null), null),
             new("Supervisor's rating", p.SupervisorRating is double s ? (s >= 85 ? "Good" : s >= 55 ? "OK" : "Poor") : "no rating yet", null, Tone(p.SupervisorRating is double s2 ? (int)s2 : null), null),
         };
-        if (p.VisitsMeasured < 5 && p.Days > 0) ind.Insert(0, new("Too few visits to judge", $"{p.VisitsMeasured} measured", "under 5", "info", "Loading speed is pulled towards the team average until there are more visits"));
+        if (p.Collected < FleetInsightsController.MinDonors && p.Days > 0) ind.Insert(0, new("No score yet", $"{p.Collected} donor(s) collected", $"{FleetInsightsController.MinDonors} needed", "info", "Too few donors to judge - a score comes after 5 donors"));
+        else if (p.VisitsMeasured < 5 && p.Days > 0) ind.Insert(0, new("Too few visits to judge", $"{p.VisitsMeasured} measured", "under 5", "info", "Loading speed is pulled towards the team average until there are more visits"));
         var summary = new List<string> { $"Worked {p.Days} of {p.WorkingDays} fleet working days; the team collected from {p.Collected} donors ({p.Items} items, about {p.Kg:N0} kg)." };
         if (p.SpeedPct is double sp) summary.Add(sp >= 95 ? "Loading is on time for the work or faster." : $"Loading took {p.ActualMin:0} min for work expected to take {p.ExpectedMin:0} min.");
         var rank = Rank(all.Select(x => (x.Id, x.Score)), e.Id);
@@ -319,8 +325,8 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
 
     /// <summary>Weights: A = team 30, planning 25, response 20, follow-up 15, data 10; B = team 40, planning 25, response 15,
     /// follow-up 10, data 10 (chosen in Settings).</summary>
-    internal Task<List<SupPerf>> SupervisorsAsync(DateOnly f, DateOnly t, CancellationToken ct) =>
-        PerfCache.GetAsync("supervisors", f, t, () => SupervisorsCoreAsync(f, t, CancellationToken.None));   // v0.17.29
+    internal Task<List<SupPerf>> SupervisorsAsync(DateOnly f, DateOnly t, CancellationToken ct, bool force = false) =>
+        PerfCache.GetAsync("supervisors", f, t, () => SupervisorsCoreAsync(f, t, CancellationToken.None), force);   // v0.17.29
 
     private async Task<List<SupPerf>> SupervisorsCoreAsync(DateOnly f, DateOnly t, CancellationToken ct)
     {

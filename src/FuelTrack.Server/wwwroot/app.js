@@ -41,7 +41,34 @@ async function tryRefresh() {
   } catch { return false; }
 }
 
-async function api(path, { method = 'GET', body, raw = false, form } = {}) {
+// v0.17.86 (asked 31 Dec 2026): pages ready before they are opened - the screens each person opens most are fetched in the
+// background after sign-in (and every 3 minutes), so opening them shows at once. A prefetched answer is used once, within 90 s;
+// any change (save, delete) throws the prefetched answers away.
+const PF = new Map();
+function pfNote(path) {
+  try { const m = JSON.parse(localStorage.getItem('tl-pf') || '{}'); const e = m[path] || { n: 0 }; e.n++; e.t = Date.now(); m[path] = e;
+    const keep = Object.entries(m).sort((a, b) => b[1].n - a[1].n).slice(0, 40); localStorage.setItem('tl-pf', JSON.stringify(Object.fromEntries(keep))); } catch { }
+}
+function prefetchPages() {
+  if (!S.access || document.hidden) return;
+  let m = {}; try { m = JSON.parse(localStorage.getItem('tl-pf') || '{}'); } catch { }
+  const old = Date.now() - 14 * 864e5;
+  Object.entries(m).filter(([, e]) => e.t > old).sort((a, b) => b[1].n - a[1].n).slice(0, 15).map(([p]) => p)
+    .filter((p) => !/\/(live|map|ping|notifications|unread|photo|file|thumb|export|pdf|excel|download)/i.test(p))
+    .forEach((p, i) => setTimeout(() => { if (PF.has(p)) return; const pr = apiNet(p).catch(() => null); PF.set(p, { t: Date.now(), pr }); }, 300 * i));
+}
+window.addEventListener('load', () => { setTimeout(prefetchPages, 1500); setInterval(prefetchPages, 180000); });
+async function api(path, opts = {}) {
+  const method = opts.method || 'GET';
+  if (method !== 'GET') PF.clear();
+  else if (!opts.raw && path.startsWith('/api/') && !path.startsWith('/api/auth')) {
+    pfNote(path);
+    const hit = PF.get(path);
+    if (hit) { PF.delete(path); if (Date.now() - hit.t < 90000) { const v = await hit.pr; if (v != null) return v; } }
+  }
+  return apiNet(path, opts);
+}
+async function apiNet(path, { method = 'GET', body, raw = false, form } = {}) {
   const send = () => {
     const opt = { method, headers: { 'X-Lang': LANG } };
     if (S.access) opt.headers.Authorization = 'Bearer ' + S.access;
@@ -566,6 +593,7 @@ function parseHash() {
 }
 
 async function route() {
+  if (S.access && !window.__tlpf) { window.__tlpf = 1; setTimeout(prefetchPages, 2000); }   // v0.17.86
   // Signed in without the profile (e.g. opened from the phone app, which hands over only the sign-in): load it.
   if (S.access && !S.me) {
     try {
