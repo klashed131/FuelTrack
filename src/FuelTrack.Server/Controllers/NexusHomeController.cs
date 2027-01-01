@@ -109,7 +109,7 @@ public class NexusHomeController(AppDbContext db, AuditService audit) : Controll
             if (x.Inspector is bool ins && e.IsVehicleInspector != ins) { e.IsVehicleInspector = ins; changed++; }
             if (x.CarForWork is bool cw && e.IsDriver != cw) { e.IsDriver = cw; changed++; }
         }
-        await db.SaveChangesAsync(ct);
+        await db.SaveChangesAsync(ct); NexusGateway.Forget();
         PerfCache.Drop();
         audit.Log(me.Id, "NexusAccess", "Nexus", null, $"Access rights saved: {m.Groups.Count} groups, {m.People.Count} people with own settings, {changed} Logistics changes");
         return Ok(new { ok = true, changed });

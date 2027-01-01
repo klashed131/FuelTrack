@@ -178,20 +178,41 @@ public static class NexusGateway
         await ctx.Response.WriteAsync(html);
     }
 
+    sealed record Keys(string Cookie, string Sso, string BmsUrl, NexusAccess.Model Access, DateTime At);
+    static Keys? keys;
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (Employee? E, DateTime At)> emps = new();
+    static async Task<Keys> KeysAsync(AppDbContext db, CancellationToken ct)
+    {
+        var k = keys;
+        if (k is not null && DateTime.UtcNow - k.At < TimeSpan.FromSeconds(15)) return k;
+        var url = ((await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == NexusAccess.BmsUrlSetting, ct))?.Value ?? "http://127.0.0.1:8765").TrimEnd('/');
+        k = new Keys(await NexusAccess.SecretAsync(db, NexusAccess.CookieKeySetting, ct), await NexusAccess.SecretAsync(db, NexusAccess.SsoKeySetting, ct), url, await NexusAccess.LoadAsync(db, ct), DateTime.UtcNow);
+        keys = k; return k;
+    }
+    static async Task<Employee?> EmpAsync(AppDbContext db, Guid id, CancellationToken ct)
+    {
+        if (emps.TryGetValue(id, out var x) && DateTime.UtcNow - x.At < TimeSpan.FromSeconds(15)) return x.E;
+        var e = await db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct);
+        emps[id] = (e, DateTime.UtcNow); return e;
+    }
+    /// <summary>After Access rights are saved, the gateway reads them again at once.</summary>
+    public static void Forget() { keys = null; emps.Clear(); }
+
     static async Task BmsAsync(HttpContext ctx, string rest)
     {
         var db = ctx.RequestServices.GetRequiredService<AppDbContext>();
         var ct = ctx.RequestAborted;
-        var secret = await NexusAccess.SecretAsync(db, NexusAccess.CookieKeySetting, ct);
-        var emp = NexusAccess.ReadCookie(secret, ctx.Request.Cookies[NexusAccess.Cookie]) is Guid id ? await db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct) : null;
-        var rights = emp is null ? null : NexusAccess.Of(await NexusAccess.LoadAsync(db, ct), emp);
+        // v0.17.99: the keys, the access rights and the person are kept for 15 seconds, so each BMS request no longer waits for 5 database look-ups
+        var k = await KeysAsync(db, ct);
+        var emp = NexusAccess.ReadCookie(k.Cookie, ctx.Request.Cookies[NexusAccess.Cookie]) is Guid id ? await EmpAsync(db, id, ct) : null;
+        var rights = emp is null ? null : NexusAccess.Of(k.Access, emp);
         var isPage = HttpMethods.IsGet(ctx.Request.Method) && (rest == "/" || rest == "/mobile");
         if (emp is null || rights is null || rights.Bms == "none")
         {
             if (isPage) { ctx.Response.Redirect(emp is null ? "/nexus?next=/bms/" : "/nexus?denied=bms"); return; }
             ctx.Response.StatusCode = 401; await ctx.Response.WriteAsJsonAsync(new { error = emp is null ? "Sign in to Tarahum Nexus first." : "You do not have access to Tarahum BMS. Ask the administrator (Nexus → Access rights)." }, ct); return;
         }
-        var baseUrl = ((await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == NexusAccess.BmsUrlSetting, ct))?.Value ?? "http://127.0.0.1:8765").TrimEnd('/');
+        var baseUrl = k.BmsUrl;
         var req = new HttpRequestMessage(new HttpMethod(ctx.Request.Method), baseUrl + rest + ctx.Request.QueryString);
         if (ctx.Request.ContentLength > 0 || ctx.Request.Headers.TransferEncoding.Count > 0)
         {
@@ -204,7 +225,7 @@ public static class NexusGateway
         req.Headers.TryAddWithoutValidation("X-Forwarded-For", ctx.Connection.RemoteIpAddress?.ToString());
         req.Headers.TryAddWithoutValidation("X-Forwarded-Prefix", "/bms");
         // who the person is, signed with the key BMS fetched from Logistics (the BMS link)
-        var sso = await NexusAccess.SecretAsync(db, NexusAccess.SsoKeySetting, ct);
+        var sso = k.Sso;
         var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
         var name = Convert.ToBase64String(Encoding.UTF8.GetBytes(emp.FullName ?? ""));
         req.Headers.TryAddWithoutValidation("X-Nexus-User", emp.Id.ToString("N"));
