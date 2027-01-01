@@ -716,7 +716,7 @@ function renderShell(active) {
         <button class="ghost menu-btn" id="menuBtn" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
         <div class="tb-title"><div class="tb-page">${esc((NAV.find((n) => n.id === active) || {}).label || 'Tarahum Logistics')}</div>
           <div class="tb-date">${new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
-        <a class="nexus-home" href="/nexus" title="Tarahum Nexus"><img src="/img/nexus-mark.svg?v=2" alt=""><span>Tarahum Nexus</span></a>
+        <a class="nexus-home" href="/nexus" title="Tarahum Nexus"><img src="/img/nexus-mark.svg?v=3" alt=""><span>Tarahum Nexus</span></a>
         <div class="spacer"></div>
         ${langSwitch()}
         <button class="ghost bell" id="bell" title="Notifications">${icon('bell').replace('<svg', '<svg width="20" height="20"')}<span class="dot" id="bdot" hidden></span></button>

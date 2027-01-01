@@ -141,6 +141,17 @@ public static class NexusGateway
         {
             var path = ctx.Request.Path.Value ?? "/";
             var get = HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method);
+            // v0.17.96: Nexus and BMS pages opened on tarahumdrive.com move to tarahum-nexus.com (Logistics itself stays on tarahumdrive.com)
+            var host = ctx.Request.Host.Host ?? "";
+            if (get && host.EndsWith("tarahumdrive.com", StringComparison.OrdinalIgnoreCase)
+                && (ctx.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase))
+                && (path.Equals("/nexus", StringComparison.OrdinalIgnoreCase) || path.Equals("/nexus/", StringComparison.OrdinalIgnoreCase)
+                    || path.Equals("/bms", StringComparison.OrdinalIgnoreCase) || path.Equals("/bms/", StringComparison.OrdinalIgnoreCase)
+                    || path.Equals("/bms/mobile", StringComparison.OrdinalIgnoreCase) || path.Equals("/bms/index.html", StringComparison.OrdinalIgnoreCase)))
+            {
+                var to = path.StartsWith("/nexus", StringComparison.OrdinalIgnoreCase) ? "/" : path;
+                ctx.Response.Redirect("https://tarahum-nexus.com" + to + ctx.Request.QueryString); return;
+            }
             // the Nexus home: the root of tarahum-nexus.ae, and /nexus on any address
             if (get && ((path == "/" && IsNexusHost(ctx)) || path.Equals("/nexus", StringComparison.OrdinalIgnoreCase) || path.Equals("/nexus/", StringComparison.OrdinalIgnoreCase)))
             { await HtmlAsync(ctx, Path.Combine(app.Environment.WebRootPath, "nexus.html"), webVersion()); return; }
@@ -235,7 +246,7 @@ public static class NexusGateway
             text = Prefix(text);
             if (type == "text/html")
             {
-                var inject = "<style>html.nx-wait body{visibility:hidden}html.nx-wait{background:#f1f5f9 url(/img/nexus-mark.svg) center/72px no-repeat}</style><script>document.documentElement.classList.add('nx-wait');setTimeout(function(){document.documentElement.classList.remove('nx-wait')},4000);window.TARAHUM_NEXUS={prefix:'/bms',home:'/nexus'};</script><script src=\"/nexus-bar.js?v=17-95\"></script>";
+                var inject = "<style>html.nx-wait body{visibility:hidden}html.nx-wait{background:radial-gradient(circle at 50% 45%,#1b2757,#0b1230 70%)}html.nx-wait::before{content:\"\";position:fixed;left:50%;top:45%;width:84px;height:84px;margin:-42px;background:url(/img/nexus-mark.svg?v=3) center/contain no-repeat;animation:nxw 1.6s ease-in-out infinite;z-index:2147483647}@keyframes nxw{0%,100%{transform:scale(.92);filter:drop-shadow(0 0 0 rgba(201,180,143,0))}50%{transform:scale(1.04);filter:drop-shadow(0 0 22px rgba(201,180,143,.75))}}</style><script>document.documentElement.classList.add('nx-wait');setTimeout(function(){document.documentElement.classList.remove('nx-wait')},7000);window.TARAHUM_NEXUS={prefix:'/bms',home:'/nexus'};</script><script src=\"/nexus-bar.js?v=17-96\"></script>";
                 var i = text.IndexOf("<head>", StringComparison.OrdinalIgnoreCase);
                 text = i >= 0 ? text.Insert(i + 6, inject) : inject + text;
             }

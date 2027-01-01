@@ -17,7 +17,16 @@
   (async () => {
     try {
       const me = await fetch(N.prefix + '/api/me', { credentials: 'same-origin', cache: 'no-store' });
-      if (me.ok) { sessionStorage.removeItem('nx-sso'); setTimeout(ready, 350); return; }
+      if (me.ok) {
+        sessionStorage.removeItem('nx-sso');
+        // v0.17.96: stay hidden until BMS has really put its own sign-in screen away (it shows it first while it checks)
+        const t0 = Date.now();
+        const inApp = () => { const l = document.getElementById('login'), m = document.getElementById('loginArea');
+          const gone = (el, c) => !el || el.classList.contains(c) || el.offsetParent === null;
+          return document.body && (l || m) && gone(l, 'hidden') && gone(m, 'hide'); };
+        const wait = () => { if (inApp() || Date.now() - t0 > 6000) { setTimeout(ready, 120); return; } setTimeout(wait, 60); };
+        wait(); return;
+      }
       const tries = +(sessionStorage.getItem('nx-sso') || 0);
       if (tries >= 2) { ready(); return; }
       sessionStorage.setItem('nx-sso', String(tries + 1));
@@ -42,7 +51,7 @@
   const btn = (fixed) => {
     const a = document.createElement('a');
     a.id = 'nxHome'; a.href = N.home; a.title = 'Tarahum Nexus';
-    a.innerHTML = '<img src="/img/nexus-mark.svg?v=2" alt="" style="width:20px;height:20px;flex:none"><span>Tarahum Nexus</span>';
+    a.innerHTML = '<img src="/img/nexus-mark.svg?v=3" alt="" style="width:20px;height:20px;flex:none"><span>Tarahum Nexus</span>';
     a.style.cssText = 'display:inline-flex;align-items:center;gap:8px;text-decoration:none;font:650 13.5px Inter,system-ui,sans-serif;color:#fff;background:linear-gradient(135deg,#0b1736,#1e3a8a);border:1px solid rgba(255,255,255,.15);border-radius:999px;padding:7px 14px 7px 9px;box-shadow:0 8px 20px -10px rgba(30,58,138,.8);white-space:nowrap;'
       + (fixed ? 'position:fixed;top:14px;inset-inline-end:14px;z-index:99999;' : 'margin-inline-end:8px;');
     return a;
