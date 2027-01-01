@@ -16,7 +16,21 @@
   // signed in through Nexus; the page stays hidden until BMS knows who it is (no flash of the sign-in page)
   (async () => {
     try {
-      const me = await fetch(N.prefix + '/api/me', { credentials: 'same-origin', cache: 'no-store' });
+      // v0.18.4: BMS may be restarting (after an upgrade): wait and try again quietly instead of showing an error
+      const busy = (x) => x.status === 502 || x.status === 503 || x.status === 504;
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      let me, t1 = Date.now();
+      for (;;) {
+        try { me = await fetch(N.prefix + '/api/me', { credentials: 'same-origin', cache: 'no-store' }); } catch (e) { me = { ok: false, status: 502 }; }
+        if (!busy(me)) { if (me.ok && Date.now() - t1 > 1500 && !sessionStorage.getItem('nx-rl')) { sessionStorage.setItem('nx-rl', '1'); location.reload(); return; } sessionStorage.removeItem('nx-rl'); break; }
+        if (Date.now() - t1 > 20000) {
+          ready();
+          const show = () => note('Tarahum BMS is restarting – this page opens by itself as soon as it answers.');
+          if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+          for (;;) { await sleep(5000); try { const x = await fetch(N.prefix + '/api/me', { credentials: 'same-origin', cache: 'no-store' }); if (!busy(x)) { location.reload(); return; } } catch (e) { } }
+        }
+        await sleep(2000);
+      }
       if (me.ok) {
         sessionStorage.removeItem('nx-sso');
         // v0.17.96: stay hidden until BMS has really put its own sign-in screen away (it shows it first while it checks)
@@ -30,7 +44,13 @@
       const tries = +(sessionStorage.getItem('nx-sso') || 0);
       if (tries >= 2) { ready(); return; }
       sessionStorage.setItem('nx-sso', String(tries + 1));
-      const r = await fetch(N.prefix + '/api/nexus-sso', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-BMS-Device': key(), 'X-BMS-Client': lane() }, body: '{}' });
+      let r;
+      for (let i = 0; ; i++) {
+        r = await fetch(N.prefix + '/api/nexus-sso', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-BMS-Device': key(), 'X-BMS-Client': lane() }, body: '{}' });
+        if (!busy(r) || i >= 8) break;
+        await sleep(2500);
+      }
+      if (busy(r)) { sessionStorage.removeItem('nx-sso'); ready(); note('Tarahum BMS is restarting – refresh the page in a minute.'); return; }
       if (r.ok) { location.reload(); return; }
       let why = ''; try { why = (await r.json()).error || ''; } catch (e) { }
       ready();
