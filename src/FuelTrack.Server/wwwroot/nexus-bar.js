@@ -24,7 +24,7 @@
         const inApp = () => { const l = document.getElementById('login'), m = document.getElementById('loginArea');
           const gone = (el, c) => !el || el.classList.contains(c) || el.offsetParent === null;
           return document.body && (l || m) && gone(l, 'hidden') && gone(m, 'hide'); };
-        const wait = () => { if (inApp() || Date.now() - t0 > 6000) { setTimeout(ready, 120); return; } setTimeout(wait, 60); };
+        const wait = () => { if (inApp() || Date.now() - t0 > 25000) { setTimeout(ready, 120); return; } setTimeout(wait, 60); };
         wait(); return;
       }
       const tries = +(sessionStorage.getItem('nx-sso') || 0);
