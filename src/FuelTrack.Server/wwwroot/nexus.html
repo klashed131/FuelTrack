@@ -269,14 +269,16 @@ async function home() {
   const r = await api('/api/nexus-home/apps');
   $('#out').hidden = false;
   $('#who').innerHTML = `<span class="av">${esc(r.name.split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase())}</span>${esc(r.name)}`;
-  if (location.hash === '#access' && r.admin) return access();
-  if (location.hash.startsWith('#settings') && r.settings) return settingsView(r, location.hash.split('/')[1] || 'health', location.hash.split('/')[2] || '');
+  if (location.hash === '#access') { location.replace('#settings/access'); return; }
+  if (location.hash.startsWith('#settings') && (r.settings || r.admin)) {
+    const t = location.hash.split('/')[1] || (r.settings ? 'health' : 'access');
+    if (t === 'access' ? r.admin : r.settings) return settingsView(r, t, location.hash.split('/')[2] || '');
+  }
   $('#m').innerHTML = `<div class="hello"><h1>${tr('Good day')}, ${esc(r.name.split(' ')[0])}</h1><div class="mut">${tr('Your apps')}</div></div>
     ${q.get('denied') === 'bms' ? `<div class="notice">${tr('You do not have access to Tarahum BMS. Ask the administrator.')}</div>` : ''}
     ${r.settings && r.health && r.health.open ? `<a class="nx-alert ${r.health.errors ? 'bad' : ''}" href="#settings/health"><span>⚠</span><b>${r.health.open} ${tr(r.health.open === 1 ? 'problem needs attention' : 'problems need attention')}</b><span class="mut">${r.health.errors ? `${r.health.errors} ${tr('serious')} · ` : ''}${tr('Open Settings → Health')}</span><i>→</i></a>` : ''}
     <div class="tiles">${r.apps.map((a) => `<a class="tile ${a.url ? '' : 'off'}" style="--c:${COL[a.key] || a.color}" ${a.url ? `href="${a.url}"` : ''}><div class="top"><span class="emb"></span><div class="ico">${ICO(a.key)}</div>${a.url ? '' : `<span class="tag">${tr('Coming soon')}</span>`}</div><div class="body"><b>${esc(LANG === 'ar' ? a.nameAr : a.name)}</b><span class="mut">${esc(a.url ? a.note : tr('Coming soon'))}</span>${a.url ? `<span class="go">${tr('Open')} <i>→</i></span>` : ''}</div></a>`).join('')}
-      ${r.admin ? `<a class="tile" style="--c:${COL.access}" href="#access"><div class="top"><span class="emb"></span><div class="ico">${ICO('access')}</div></div><div class="body"><b>${tr('Access rights')}</b><span class="mut">${tr('Who may open which app, and what they may do in it')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}
-      ${r.settings ? `<a class="tile" style="--c:${COL.settings}" href="#settings"><div class="top"><span class="emb"></span><div class="ico">${ICO('settings')}</div>${r.health && r.health.open ? `<span class="tag bad">${r.health.open}</span>` : ''}</div><div class="body"><b>${tr('Settings')}</b><span class="mut">${tr('Settings of all Tarahum software in one place, health checks and backups')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}</div>`;
+      ${r.settings || r.admin ? `<a class="tile" style="--c:${COL.settings}" href="#settings${r.settings ? '' : '/access'}"><div class="top"><span class="emb"></span><div class="ico">${ICO('settings')}</div>${r.health && r.health.open ? `<span class="tag bad">${r.health.open}</span>` : ''}</div><div class="body"><b>${tr('Settings')}</b><span class="mut">${tr('Settings of all Tarahum software in one place, health checks and backups')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}</div>`;
 }
 
 // v0.18.0 (asked by Faraz Moula, 1 Jan 2027): Tarahum Nexus Settings - the settings of every Tarahum app in one place, grouped
@@ -333,6 +335,13 @@ function nxFocus(k) {
 }
 async function settingsView(r, topic, focus = '') {
   window.__nxTopic = topic;
+  if (topic === 'access') {
+    window.__nxTopic = 'access';
+    $('#m').innerHTML = `<div class="nxs"><nav class="nxs-menu"><a class="nxs-back" href="#">← ${tr('Home')}</a><div class="nxs-h">${tr('Settings')}</div>
+      ${(r.settings ? TOPICS : []).map((t) => `<a href="#settings/${t.k}"><span class="i">${t.i}</span><span>${esc(LANG === 'ar' ? t.ar : t.n)}</span>${t.k === 'health' && r.health && r.health.open ? `<em class="${r.health.errors ? 'bad' : ''}">${r.health.open}</em>` : ''}</a>`).join('')}
+      <a href="#settings/access" class="acc on"><span class="i">🔐</span><span>${tr('Access rights')}</span></a></nav><section class="nxs-body" id="nxsAccess"></section></div>`;
+    return access($('#nxsAccess'));
+  }
   if (!TOPICS.some((t) => t.k === topic)) topic = 'health';
   const rt = r.rights || {};
   const T = TOPICS.find((t) => t.k === topic);
@@ -340,8 +349,8 @@ async function settingsView(r, topic, focus = '') {
   const name = (t) => LANG === 'ar' ? t.ar : t.n;
   $('#m').innerHTML = `<div class="nxs">
     <nav class="nxs-menu"><a class="nxs-back" href="#">← ${tr('Home')}</a><div class="nxs-h">${tr('Settings')}</div>
-      ${TOPICS.map((t) => `<a href="#settings/${t.k}" class="${t.k === topic ? 'on' : ''}"><span class="i">${t.i}</span><span>${esc(name(t))}</span>${t.k === 'health' && r.health && r.health.open ? `<em class="${r.health.errors ? 'bad' : ''}">${r.health.open}</em>` : ''}</a>`).join('')}
-      ${r.admin ? `<a href="#access" class="acc"><span class="i">🔐</span><span>${tr('Access rights')}</span></a>` : ''}</nav>
+      ${(r.settings ? TOPICS : []).map((t) => `<a href="#settings/${t.k}" class="${t.k === topic ? 'on' : ''}"><span class="i">${t.i}</span><span>${esc(name(t))}</span>${t.k === 'health' && r.health && r.health.open ? `<em class="${r.health.errors ? 'bad' : ''}">${r.health.open}</em>` : ''}</a>`).join('')}
+      ${r.admin ? `<a href="#settings/access" class="acc ${topic === 'access' ? 'on' : ''}"><span class="i">🔐</span><span>${tr('Access rights')}</span></a>` : ''}</nav>
     <section class="nxs-body"><div class="nxs-head"><div><h1>${T.i} ${esc(name(T))}</h1><div class="mut">${esc(tr(T.d))}</div></div>
       ${topic === 'health' && rt.logAdmin ? `<button class="primary" id="nxCheck">↻ ${tr('Check both apps now')}</button>` : ''}</div>
       <div class="nxs-cards ${topic === 'pilot' ? 'two' : ''}">${cards.length ? cards.map((c) => { const id = 'nxf' + (++nxFrames);
@@ -360,7 +369,7 @@ window.addEventListener('hashchange', () => {
   if (store().getItem('ft_access')) home().catch(() => {});
 });
 
-async function access() {
+async function access(host = $('#m')) {
   const d = await api('/api/nexus-home/access');
   let dev = sessionStorage.getItem('nx-dev') === '1';
   const groups = d.groups.map((g) => ({ ...g }));
@@ -414,7 +423,7 @@ async function access() {
       return `<tr><td><b>${esc(p.name)}</b>${p.me ? ` <span class="pill">${tr('You')}</span>` : ''}<div class="mut small">${esc(p.no)} · ${esc(L.fleetRole !== 'None' ? L.fleetRole : L.role)}</div></td><td style="max-width:260px">${groupsCell}</td><td>${lgCell}</td><td>${bmsCell}</td>
         <td class="eff">${tr('Logistics')}: <span class="${e.log ? 'y' : 'n'}">${e.log ? '✓' : '✗'}</span><br>BMS: <span class="${e.bms !== 'none' ? 'y' : 'n'}">${tr(e.bms)}</span>${e.bms !== 'none' ? `<br><span class="small">${e.secs.map(tr).join(', ')}${e.wh ? ` · ${tr('Warehouse stock-in')}` : ''}</span>` : ''}${e.perms.length ? `<br><span class="small">${e.perms.map((k) => esc((d.perms.find((z) => z.key === k) || {})[LANG === 'ar' ? 'nameAr' : 'name'] || k)).join(', ')}</span>` : ''}</td></tr>`;
     };
-    $('#m').innerHTML = `<div class="bar"><a class="btn" href="#">← ${tr('Back')}</a><h1 style="margin:0;font-size:28px">${tr('Access rights')}</h1><span style="flex:1"></span>
+    host.innerHTML = `<div class="bar"><h1 style="margin:0;font-size:28px">🔐 ${tr('Access rights')}</h1><span style="flex:1"></span>
         <label class="small" style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="dev" ${dev ? 'checked' : ''}> ${tr('Developer mode')}</label><button class="primary" id="save">${tr('Save')}</button></div>
       <div class="mut small" style="margin-top:8px">${tr('Built-in groups follow each person\'s job (driver, helper, supervisor, manager). Chosen groups you fill yourself. A person\'s own setting wins over his groups.')} ${tr('Only the System Administrator has full access unless you give it to someone.')}</div>
       <div class="card"><div class="bar"><h3>${tr('Groups')}</h3><span style="flex:1"></span><button id="addG">+ ${tr('Add group')}</button></div>
