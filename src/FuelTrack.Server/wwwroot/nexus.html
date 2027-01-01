@@ -179,6 +179,33 @@ button,.btn{border-color:#dfe3ee;background:#fff;color:var(--ink)}button.primary
 .nxs-native{padding:18px 20px}
 .nxs-card iframe{display:block;width:100%;height:320px;border:0;background:transparent}
 @media(max-width:900px){.nxs{grid-template-columns:minmax(0,1fr)}.nxs-menu{position:static;flex-direction:row;flex-wrap:wrap;padding:10px}.nxs-menu .nxs-h{display:none}.nxs-menu a{padding:8px 10px;font-size:13.5px}.nxs-menu a.acc{margin-top:0;border-top:0}.nxs-cards.two{grid-template-columns:minmax(0,1fr)}.nxs-head{flex-direction:column}.nxs-head h1{font-size:23px}}
+/* v0.20.0: top performers of the month */
+.nx-topbtn{margin-top:10px;border:1px solid #ecdcbf;background:linear-gradient(135deg,#fffaf0,#fff);color:#8b6b3e;border-radius:999px;padding:7px 14px;font:700 13.5px inherit;cursor:pointer;box-shadow:0 8px 18px -14px rgba(139,107,62,.7)}
+.nx-topbtn:hover{transform:translateY(-1px)}
+.nx-top-ov{position:fixed;inset:0;z-index:2000;background:rgba(15,23,42,.42);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:18px;animation:nxfade .25s both}
+.nx-top-ov.out{opacity:0;transition:opacity .25s}
+@keyframes nxfade{from{opacity:0}to{opacity:1}}
+.nx-top{position:relative;width:min(980px,100%);max-height:90vh;overflow:auto;background:#fff;border-radius:26px;padding:26px 26px 22px;box-shadow:0 40px 90px -30px rgba(15,23,42,.6);border-top:6px solid #c9a36a;animation:nxpop .45s cubic-bezier(.2,.9,.3,1.2) both}
+@keyframes nxpop{from{transform:translateY(18px) scale(.96);opacity:0}to{transform:none;opacity:1}}
+.nx-top-x{position:absolute;top:14px;inset-inline-end:14px;border:0;background:#f1f5f9;border-radius:12px;width:36px;height:36px;cursor:pointer;font-size:15px}
+.nx-top-h{display:flex;align-items:center;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+.nx-top-h h2{margin:2px 0;font-size:26px;letter-spacing:-.02em}
+.nx-top-h select{margin-inline-start:auto;margin-inline-end:44px;border:1px solid #e3e6ef;border-radius:12px;padding:8px 10px;font:inherit}
+.nx-top-cup{font-size:46px;filter:drop-shadow(0 8px 14px rgba(201,163,106,.55));animation:nxcup 2.4s ease-in-out infinite}
+@keyframes nxcup{50%{transform:translateY(-4px) rotate(-4deg)}}
+.nx-top-k{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#a88a64;font-weight:800}
+.nx-top-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
+.nx-top-sec{border:1px solid #eef0f6;border-radius:18px;padding:12px 14px;background:linear-gradient(180deg,#fcfcfe,#fff);animation:nxpop .5s both}
+.nx-top-st{font-weight:800;margin-bottom:8px;font-size:15px}
+.nx-top-p{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:12px;margin-top:6px}
+.nx-top-p.p1{background:linear-gradient(135deg,#fff7e6,#fffdf8);border:1px solid #f1deb8}
+.nx-top-p.p2{background:#f6f8fb}.nx-top-p.p3{background:#fbf7f3}
+.nx-top-p.me{outline:2px solid #10a37f}
+.nx-top-p .md{font-size:24px}
+.nx-top-p .nm{flex:1;min-width:0}.nx-top-p .nm b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nx-top-p .nm small{color:#64748b}
+.nx-top-p .sc{font-weight:800;font-size:18px;color:#313c6f;direction:ltr}
+.nx-top-you{margin-top:16px;text-align:center;font-weight:700;color:#065f46;background:#ecfdf5;border-radius:14px;padding:10px}
+@media(max-width:560px){.nx-top{padding:20px 16px}.nx-top-h h2{font-size:21px}.nx-top-cup{font-size:36px}}
 </style>
 </head>
 <body>
@@ -209,6 +236,7 @@ const AR = {
 
  'Settings': 'الإعدادات', 'Home': 'الرئيسية', 'problem needs attention': 'مشكلة تحتاج إلى متابعة', 'problems need attention': 'مشكلات تحتاج إلى متابعة', 'serious': 'خطيرة',
  'Performance & appraisals': 'الأداء والتقييمات', 'Monthly records of your people from both apps, and appraisals with Tarahum AI': 'السجلات الشهرية لموظفيك من البرنامجين، والتقييمات بمساعدة تراحم AI',
+ 'Top performers': 'الأفضل أداءً', 'Top performers of the month': 'الأفضل أداءً لهذا الشهر', 'Well done to everyone – from Tarahum Logistics and Tarahum BMS': 'أحسنتم جميعاً – من تراحم لوجستيكس وتراحم BMS', 'You are in the top of the month – congratulations!': 'أنت من الأفضل هذا الشهر – مبروك!', 'Drivers': 'السائقون', 'Helpers': 'المساعدون', 'Supervisors': 'المشرفون', 'Managers': 'المدراء', 'Office staff': 'موظفو المكتب', 'Other': 'أخرى', 'Close': 'إغلاق',
  'Open Settings → Health': 'افتح الإعدادات ← السلامة', 'Settings of all Tarahum software in one place, health checks and backups': 'إعدادات جميع برامج تراحم في مكان واحد، وفحوصات السلامة والنسخ الاحتياطية',
  'Check both apps now': 'افحص البرنامجين الآن', 'Checking…': 'جارٍ الفحص…', 'Both apps': 'كلا البرنامجين', 'Tarahum Logistics': 'تراحم اللوجستيات', 'Tarahum BMS': 'نظام تراحم BMS',
  'You do not have the rights for these settings in the apps. Ask the System Administrator (Access rights).': 'ليست لديك صلاحيات هذه الإعدادات في البرامج. اطلبها من مدير النظام (صلاحيات الوصول).',
@@ -288,6 +316,36 @@ GL.appraise = '<g class="g-set"><path d="M10 38V22M20 38V14M30 38V26M40 38V10"/>
 GL.settings = '<g class="g-set"><circle cx="24" cy="24" r="6"/><path d="M24 6v5M24 37v5M6 24h5M37 24h5M11.3 11.3l3.5 3.5M33.2 33.2l3.5 3.5M11.3 36.7l3.5-3.5M33.2 14.8l3.5-3.5"/></g>';
 const ICO = (k) => `<svg class="ic" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${GL[k] || ''}</svg>`;
 
+
+// ---- v0.20.0 (asked by Faraz Moula, 1 Jan 2027): the top performers of the month in every section, with positions -
+// a pop-up for everyone on the Nexus home (once a month for each person; the 🏆 button opens it again).
+const NX_MEDAL = ['🥇', '🥈', '🥉'];
+function nxMonthName(m) { try { return new Date(m + '-01T08:00:00Z').toLocaleDateString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { month: 'long', year: 'numeric' }); } catch { return m; } }
+async function nxTop(force, month) {
+  const d = await api('/api/nexus-home/top-month' + (month ? '?month=' + month : ''));
+  const btn = $('#nxTopBtn');
+  if (!d.month || !d.sections.length) { if (btn) btn.hidden = true; return; }
+  if (btn) { btn.hidden = false; $('span', btn).textContent = tr('Top performers') + ' · ' + nxMonthName(d.month); btn.onclick = () => nxTop(true); }
+  let me = {}; try { me = JSON.parse(store().getItem('ft_me') || '{}'); } catch { }
+  const key = 'nx-top-seen-' + (me.id || '') + '-' + d.month;
+  if (!force && (localStorage.getItem(key) || d.running)) return;
+  try { localStorage.setItem(key, '1'); } catch { }
+  $('#nxTop')?.remove();
+  const ov = document.createElement('div'); ov.id = 'nxTop'; ov.className = 'nx-top-ov';
+  ov.innerHTML = `<div class="nx-top" role="dialog" aria-label="${esc(tr('Top performers of the month'))}">
+    <button class="nx-top-x" aria-label="${esc(tr('Close'))}">✕</button>
+    <div class="nx-top-h"><div class="nx-top-cup">🏆</div><div><div class="nx-top-k">${tr('Top performers of the month')}</div><h2>${esc(nxMonthName(d.month))}</h2>
+      <div class="mut">${tr('Well done to everyone – from Tarahum Logistics and Tarahum BMS')}</div></div>
+      ${d.months && d.months.length > 1 ? `<select id="nxTopM">${d.months.map((m) => `<option value="${m}" ${m === d.month ? 'selected' : ''}>${esc(nxMonthName(m))}</option>`).join('')}</select>` : ''}</div>
+    <div class="nx-top-grid">${d.sections.map((s, si) => `<div class="nx-top-sec" style="animation-delay:${si * 0.06}s"><div class="nx-top-st">${esc(tr(s.name))} <span class="mut">· ${s.people}</span></div>
+      ${s.top.map((p) => `<div class="nx-top-p p${p.pos} ${p.me ? 'me' : ''}"><span class="md">${NX_MEDAL[p.pos - 1]}</span><span class="nm"><b>${esc(p.name)}</b>${p.jobTitle ? `<small>${esc(p.jobTitle)}</small>` : ''}</span><span class="sc">${p.score}</span></div>`).join('')}</div>`).join('')}</div>
+    ${d.sections.some((s) => s.top.some((p) => p.me)) ? `<div class="nx-top-you">🎉 ${tr('You are in the top of the month – congratulations!')}</div>` : ''}</div>`;
+  document.body.appendChild(ov);
+  const close = () => { ov.classList.add('out'); setTimeout(() => ov.remove(), 250); };
+  $('.nx-top-x', ov).onclick = close; ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
+  $('#nxTopM', ov)?.addEventListener('change', (e) => { ov.remove(); nxTop(true, e.target.value); });
+}
+
 async function home() {
   // v0.19.0: a first password (or one reset by the administrator) is changed here, before anything opens
   let meNow = {}; try { meNow = JSON.parse(store().getItem('ft_me') || '{}'); } catch { }
@@ -300,12 +358,13 @@ async function home() {
   $('#who').innerHTML = `<span class="av">${esc(r.name.split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase())}</span>${esc(r.name)}`;
   if (location.hash === '#access') { location.replace('#settings/access'); return; }
   if (location.hash.startsWith('#settings')) return settingsView(r, location.hash.split('/')[1] || '', location.hash.split('/')[2] || '');
-  $('#m').innerHTML = `<div class="hello"><h1>${tr('Good day')}, ${esc(r.name.split(' ')[0])}</h1><div class="mut">${tr('Your apps')}</div></div>
+  $('#m').innerHTML = `<div class="hello"><h1>${tr('Good day')}, ${esc(r.name.split(' ')[0])}</h1><div class="mut">${tr('Your apps')}</div><button class="nx-topbtn" id="nxTopBtn" hidden>🏆 <span></span></button></div>
     ${q.get('denied') === 'bms' ? `<div class="notice">${tr('You do not have access to Tarahum BMS. Ask the administrator.')}</div>` : ''}
     ${r.settings && r.health && r.health.open ? `<a class="nx-alert ${r.health.errors ? 'bad' : ''}" href="#settings/health"><span>⚠</span><b>${r.health.open} ${tr(r.health.open === 1 ? 'problem needs attention' : 'problems need attention')}</b><span class="mut">${r.health.errors ? `${r.health.errors} ${tr('serious')} · ` : ''}${tr('Open Settings → Health')}</span><i>→</i></a>` : ''}
     <div class="tiles">${r.apps.map((a) => `<a class="tile ${a.url ? '' : 'off'}" style="--c:${COL[a.key] || a.color}" ${a.url ? `href="${a.url}"` : ''}><div class="top"><span class="emb"></span><div class="ico">${ICO(a.key)}</div>${a.url ? '' : `<span class="tag">${tr('Coming soon')}</span>`}</div><div class="body"><b>${esc(LANG === 'ar' ? a.nameAr : a.name)}</b><span class="mut">${esc(a.url ? a.note : tr('Coming soon'))}</span>${a.url ? `<span class="go">${tr('Open')} <i>→</i></span>` : ''}</div></a>`).join('')}
       ${r.appraise ? `<a class="tile" style="--c:${COL.access}" href="/logistics/#/appraisals"><div class="top"><span class="emb"></span><div class="ico">${ICO('appraise')}</div></div><div class="body"><b>${tr('Performance & appraisals')}</b><span class="mut">${tr('Monthly records of your people from both apps, and appraisals with Tarahum AI')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}
       ${r.admin || TOPICS.some((t) => settingsCards(t.k, r.rights || {}, r).length) ? `<a class="tile" style="--c:${COL.settings}" href="#settings"><div class="top"><span class="emb"></span><div class="ico">${ICO('settings')}</div>${r.health && r.health.open ? `<span class="tag bad">${r.health.open}</span>` : ''}</div><div class="body"><b>${tr('Settings')}</b><span class="mut">${tr('Settings of all Tarahum software in one place, health checks and backups')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}</div>`;
+  nxTop(false).catch(() => {});   // v0.20.0: top performers of the month
 }
 
 // v0.18.0 (asked by Faraz Moula, 1 Jan 2027): Tarahum Nexus Settings - the settings of every Tarahum app in one place, grouped

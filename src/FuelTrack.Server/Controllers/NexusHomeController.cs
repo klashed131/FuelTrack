@@ -139,6 +139,32 @@ public class NexusHomeController(AppDbContext db, AuditService audit, Microsoft.
         return Ok(new { done });
     }
 
+    // v0.20.0 (asked by Faraz Moula, 1 Jan 2027): the top performers of the month in every section of both apps, with their
+    // positions - shown to everyone as a pop-up on the Tarahum Nexus home (the last finished month; the running one if none yet).
+    [Authorize, HttpGet("top-month")]
+    public async Task<IActionResult> TopMonth([FromQuery] string? month, CancellationToken ct)
+    {
+        var now = WorkService.Today(); var cur = now.ToString("yyyy-MM");
+        var months = await db.PerformanceMonths.AsNoTracking().Where(m => m.Score != null).Select(m => m.Month).Distinct().OrderByDescending(m => m).Take(24).ToListAsync(ct);
+        var pick = month is { Length: 7 } && months.Contains(month) ? month : months.FirstOrDefault(m => string.CompareOrdinal(m, cur) < 0) ?? months.FirstOrDefault();
+        if (pick is null) return Ok(new { month = (string?)null, sections = Array.Empty<object>() });
+        var rows = await (from m in db.PerformanceMonths.AsNoTracking()
+                          join e in db.Employees.AsNoTracking() on m.EmployeeId equals e.Id
+                          where m.Month == pick && m.Score != null && e.IsActive
+                          select new { e.Id, e.FullName, e.JobTitle, m.Role, m.Score }).ToListAsync(ct);
+        static string Sec(string role)
+        {
+            var r = (role ?? "").Split('·')[0].Trim();
+            return r switch { "Driver" => "Drivers", "Helper" => "Helpers", "Supervisor" => "Supervisors", "Manager" => "Managers", "Staff" => "Office staff", "" => "Other", _ => r };
+        }
+        var sections = rows.GroupBy(r => Sec(r.Role)).Select(g => new
+        {
+            name = g.Key, people = g.Count(),
+            top = g.OrderByDescending(x => x.Score).ThenBy(x => x.FullName).Take(3).Select((x, i) => new { pos = i + 1, name = x.FullName, x.JobTitle, x.Score, me = x.Id == User.UserId() }),
+        }).OrderByDescending(g => g.people).ThenBy(g => g.name).ToList();
+        return Ok(new { month = pick, running = pick == cur, months = months.Take(12), sections });
+    }
+
     // ------------------------------------------------------------------ access rights (super users and admins)
     [Authorize, HttpGet("access")]
     public async Task<IActionResult> Access(CancellationToken ct)
