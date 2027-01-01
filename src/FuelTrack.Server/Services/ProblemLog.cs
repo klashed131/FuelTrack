@@ -205,8 +205,12 @@ public class HealthMonitor(IServiceScopeFactory scopes, ProblemLog problems, ICo
         var integ = r.GetProperty("integrity");
         var changed = integ.GetProperty("changed").GetInt32();
         if (changed > 0)
+        {
+            var names = integ.TryGetProperty("files", out var fl) && fl.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? string.Join("\n", fl.EnumerateArray().Select(x => x.GetString())) : "";
             await problems.ReportAsync("bms-files", "Tarahum BMS", $"{changed} Tarahum BMS program file{(changed == 1 ? " is" : "s are")} different from the installed version",
-                "Run the latest BMS upgrade file again - it puts the right files back.", link);
+                "Run the latest BMS upgrade file again - it puts the right files back." + (names.Length > 0 ? "\n" + names : ""), link);
+        }
         else await problems.ResolveAsync("bms-files");
         var ai = r.GetProperty("ai");
         if (ai.GetProperty("enabled").GetBoolean() && !ai.GetProperty("has_key").GetBoolean() && !ai.GetProperty("has_gemini").GetBoolean())
