@@ -231,6 +231,26 @@ public static class NexusGateway
 
     static async Task BmsAsync(HttpContext ctx, string rest)
     {
+        // v0.18.5: every BMS request is timed - all of it, and BMS's own part - for Settings > Health > Speed check
+        var all = System.Diagnostics.Stopwatch.StartNew();
+        var bmsMs = new long[1];
+        try { await BmsInnerAsync(ctx, rest, bmsMs); }
+        finally
+        {
+            if (rest.StartsWith("/api/") && HttpMethods.IsGet(ctx.Request.Method))
+            {
+                var key = Regex.Replace(rest, "[0-9a-fA-F-]{32,36}|(?<=/)\\d+(?=/|$)", "{id}");
+                SpeedStats.Add("BMS " + key + " (all)", all.ElapsedMilliseconds);
+                SpeedStats.Add("BMS " + key + " (BMS itself)", bmsMs[0]);
+                if (all.ElapsedMilliseconds > 5000 && !key.Contains("/photo") && !key.Contains("/report") && !key.Contains("backup") && !key.Contains("download"))
+                    ProblemLog.Current?.Report("slow:bms" + key, "Speed", $"Slow BMS screen: {key}",
+                        $"Took {all.ElapsedMilliseconds / 1000.0:0.0} s in all; BMS itself {bmsMs[0] / 1000.0:0.0} s, the rest is the way between the browser, Tarahum Nexus and BMS.", severity: "Info");
+            }
+        }
+    }
+
+    static async Task BmsInnerAsync(HttpContext ctx, string rest, long[] bmsMs)
+    {
         var db = ctx.RequestServices.GetRequiredService<AppDbContext>();
         var ct = ctx.RequestAborted;
         // v0.17.99: the keys, the access rights and the person are kept for 15 seconds, so each BMS request no longer waits for 5 database look-ups
@@ -267,7 +287,8 @@ public static class NexusGateway
         req.Headers.TryAddWithoutValidation("X-Nexus-Ts", ts);
         req.Headers.TryAddWithoutValidation("X-Nexus-Sig", NexusAccess.Hmac(sso, $"{emp.Id:N}|{name}|{rights.Bms}|{ts}|{extra}"));
         HttpResponseMessage resp;
-        try { resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct); }
+        var up = System.Diagnostics.Stopwatch.StartNew();
+        try { resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct); bmsMs[0] = up.ElapsedMilliseconds; }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
             ctx.Response.StatusCode = 502; ctx.Response.ContentType = "text/html; charset=utf-8";
@@ -288,6 +309,9 @@ public static class NexusGateway
                 if (h.Key.Equals("Location", StringComparison.OrdinalIgnoreCase)) { ctx.Response.Headers[h.Key] = h.Value.Select(v => v.StartsWith("/") && !v.StartsWith("/bms") ? "/bms" + v : v).ToArray(); continue; }
                 ctx.Response.Headers[h.Key] = h.Value.ToArray();
             }
+            // v0.18.5: BMS's own files (scripts, styles, fonts, pictures) are kept by the browser for a day - pages open faster over the
+            // internet. Pages and answers are never kept ("private": Cloudflare never keeps any of it).
+            ctx.Response.Headers.CacheControl = HttpMethods.IsGet(ctx.Request.Method) && rest.StartsWith("/assets/") && resp.IsSuccessStatusCode ? "private, max-age=86400" : "no-store";
             if (!rewrite)
             {
                 // live answers (Tarahum AI reading photos) are passed on as they come
@@ -297,6 +321,7 @@ public static class NexusGateway
                 return;
             }
             var text = await resp.Content.ReadAsStringAsync(ct);
+            bmsMs[0] = up.ElapsedMilliseconds;
             text = Prefix(text);
             if (type == "text/html")
             {
