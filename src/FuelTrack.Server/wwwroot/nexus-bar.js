@@ -42,7 +42,7 @@
   const btn = (fixed) => {
     const a = document.createElement('a');
     a.id = 'nxHome'; a.href = N.home; a.title = 'Tarahum Nexus';
-    a.innerHTML = '<img src="/img/nexus-mark.svg?v=1" alt="" style="width:20px;height:20px;flex:none"><span>Tarahum Nexus</span>';
+    a.innerHTML = '<img src="/img/nexus-mark.svg?v=2" alt="" style="width:20px;height:20px;flex:none"><span>Tarahum Nexus</span>';
     a.style.cssText = 'display:inline-flex;align-items:center;gap:8px;text-decoration:none;font:650 13.5px Inter,system-ui,sans-serif;color:#fff;background:linear-gradient(135deg,#0b1736,#1e3a8a);border:1px solid rgba(255,255,255,.15);border-radius:999px;padding:7px 14px 7px 9px;box-shadow:0 8px 20px -10px rgba(30,58,138,.8);white-space:nowrap;'
       + (fixed ? 'position:fixed;top:14px;inset-inline-end:14px;z-index:99999;' : 'margin-inline-end:8px;');
     return a;

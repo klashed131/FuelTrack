@@ -235,7 +235,7 @@ public static class NexusGateway
             text = Prefix(text);
             if (type == "text/html")
             {
-                var inject = "<style>html.nx-wait body{visibility:hidden}html.nx-wait{background:#f1f5f9 url(/img/nexus-mark.svg) center/72px no-repeat}</style><script>document.documentElement.classList.add('nx-wait');setTimeout(function(){document.documentElement.classList.remove('nx-wait')},4000);window.TARAHUM_NEXUS={prefix:'/bms',home:'/nexus'};</script><script src=\"/nexus-bar.js?v=17-93\"></script>";
+                var inject = "<style>html.nx-wait body{visibility:hidden}html.nx-wait{background:#f1f5f9 url(/img/nexus-mark.svg) center/72px no-repeat}</style><script>document.documentElement.classList.add('nx-wait');setTimeout(function(){document.documentElement.classList.remove('nx-wait')},4000);window.TARAHUM_NEXUS={prefix:'/bms',home:'/nexus'};</script><script src=\"/nexus-bar.js?v=17-95\"></script>";
                 var i = text.IndexOf("<head>", StringComparison.OrdinalIgnoreCase);
                 text = i >= 0 ? text.Insert(i + 6, inject) : inject + text;
             }
