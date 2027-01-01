@@ -302,7 +302,6 @@ function settingsCards(topic, rt) {
       ...B('storage,release', 'BMS complete backup and recovery', 'نسخة BMS الكاملة والاستعادة')];
     case 'ai': return [
       ...L('ai', 'Tarahum AI – one Google key for both apps', 'ذكاء تراحم – مفتاح Google واحد لكلا البرنامجين'),
-      ...(rt.logDev ? [{ app: 'Tarahum Logistics', src: '/logistics/?nxembed=settings&sec=abouttarahum#/settings', title: 'About Tarahum (what Tarahum AI answers from) and the supervisors\' score', ar: 'عن تراحم (ما يجيب منه ذكاء تراحم) ونقاط المشرفين' }] : []),
       ...L('bmslink', 'Link between the apps (made and saved in BMS by itself)', 'الربط بين البرنامجين (يُنشأ ويُحفظ في BMS تلقائياً)'),
       ...B('ai', 'Tarahum BMS side – address, keys and status', 'جهة نظام BMS – العنوان والمفاتيح والحالة')];
     case 'pilot': return [...L('pilot', 'Logistics pilot users', 'مستخدمو التجربة في اللوجستيات'), ...B('pilot', 'BMS pilot users', 'مستخدمو التجربة في BMS')];
