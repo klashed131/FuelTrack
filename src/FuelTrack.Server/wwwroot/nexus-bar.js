@@ -48,6 +48,16 @@
     return a;
   };
   const place = () => {
+    // v0.17.93: like Logistics - straight after the page title in the header
+    const top = document.querySelector('header.topbar');
+    if (top && top.firstElementChild) {
+      let a = document.getElementById('nxHome');
+      if (a && a.dataset.inHeader === '2' && a.parentNode === top && a.previousElementSibling === top.firstElementChild) return;
+      if (a) a.remove();
+      a = btn(false); a.dataset.inHeader = '2'; a.style.margin = '0 0 0 8px';
+      top.firstElementChild.after(a);
+      return;
+    }
     const out = [...document.querySelectorAll('button,a')].find((b) => b.id !== 'nxHome' && /^(Sign out|تسجيل الخروج)$/.test((b.textContent || '').trim()) && b.offsetParent !== null);
     let a = document.getElementById('nxHome');
     if (out) {
