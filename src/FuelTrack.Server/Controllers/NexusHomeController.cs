@@ -13,7 +13,7 @@ namespace FuelTrack.Server.Controllers;
 
 [ApiController]
 [Route("api/nexus-home")]
-public class NexusHomeController(AppDbContext db, AuditService audit) : ControllerBase
+public class NexusHomeController(AppDbContext db, AuditService audit, Microsoft.AspNetCore.Identity.IPasswordHasher<Employee> hasher) : ControllerBase
 {
     async Task<Employee?> MeAsync(CancellationToken ct) => User.Identity?.IsAuthenticated == true ? await db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == User.UserId(), ct) : null;
     bool Boss(Employee me) => NexusAccess.IsSystemAdmin(me) || me.Role is UserRole.Admin || me.IsSuperUser;
@@ -50,9 +50,92 @@ public class NexusHomeController(AppDbContext db, AuditService audit) : Controll
             var open = await db.SystemProblems.AsNoTracking().Where(p => p.ResolvedUtc == null).Select(p => p.Severity).ToListAsync(ct);
             health = new { open = open.Count, errors = open.Count(x => x == "Error") };
         }
-        var logDev = me.Role is UserRole.Developer || me.IsSuperUser;
+        var logDev = (me.Role is UserRole.Developer || me.IsSuperUser) && log;
         var logAdmin = logDev || me.Role is UserRole.Admin;
-        return Ok(new { name = me.FullName, admin = Boss(me) || rr.Full, apps, settings, health, rights = new { logistics = log, logDev, logAdmin, bms } });
+        var logOffice = logAdmin || me.Role is UserRole.Manager or UserRole.Finance or UserRole.Procurement or UserRole.ProcurementManager;
+        return Ok(new { name = me.FullName, admin = Boss(me) || rr.Full, apps, settings, health, rights = new { logistics = log, logDev, logAdmin = logAdmin && log, logOffice = logOffice && log, bms } });
+    }
+
+    // ------------------------------------------------------------------ v0.19.0 (asked by Faraz Moula, 1 Jan 2027): one staff list
+    // Everyone signs in to Tarahum Nexus only. People who had only a BMS account get a Nexus account (their BMS user name as the
+    // employee number, a first password they change at the first sign-in) linked to the same BMS account, so their history stays.
+    public record BmsUser(int Id, string Username, string Name, string Role, bool Active, string? Nexus_id, List<string> Sections);
+    record BmsUsers(List<BmsUser> Users);
+    static readonly System.Text.Json.JsonSerializerOptions Jso = new() { PropertyNameCaseInsensitive = true };
+
+    async Task<(List<BmsUser>? Users, string? Error)> BmsUsersAsync(CancellationToken ct)
+    {
+        var (code, body) = await NexusGateway.BmsCallAsync(db, HttpMethod.Get, "/api/nexus/users", null, ct);
+        if (code != 200) return (null, code == 0 ? "Tarahum BMS could not be reached: " + body : NexusGateway.BmsMessage(body));
+        return (System.Text.Json.JsonSerializer.Deserialize<BmsUsers>(body, Jso)?.Users ?? new(), null);
+    }
+
+    [Authorize, HttpGet("bms-staff")]
+    public async Task<IActionResult> BmsStaff(CancellationToken ct)
+    {
+        var me = await MeAsync(ct); if (me is null || !Boss(me)) return Forbid();
+        var (users, err) = await BmsUsersAsync(ct); if (users is null) return StatusCode(502, new { message = err });
+        var people = await db.Employees.AsNoTracking().Where(e => e.IsActive).Select(e => new { e.Id, e.FullName, e.EmployeeNo }).ToListAsync(ct);
+        var rows = users.Where(u => u.Active && u.Username != "superuser").Select(u =>
+        {
+            var linked = u.Nexus_id is string n ? people.FirstOrDefault(p => p.Id.ToString("N") == n) : null;
+            var same = people.Where(p => string.Equals(p.FullName.Trim(), u.Name.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+            return new
+            {
+                id = u.Id, username = u.Username, name = u.Name, role = u.Role, sections = u.Sections,
+                status = linked is not null ? "linked" : same.Count == 1 ? "same" : "none",
+                person = linked is not null ? new { name = linked.FullName, no = linked.EmployeeNo } : same.Count == 1 ? new { name = same[0].FullName, no = same[0].EmployeeNo } : null,
+            };
+        }).OrderBy(x => x.status == "linked").ThenBy(x => x.name).ToList();
+        return Ok(new { rows });
+    }
+
+    public record MakeIn(List<int> Ids);
+    [Authorize, HttpPost("bms-staff/make")]
+    public async Task<IActionResult> MakeBmsStaff(MakeIn r, CancellationToken ct)
+    {
+        var me = await MeAsync(ct); if (me is null || !Boss(me)) return Forbid();
+        var (users, err) = await BmsUsersAsync(ct); if (users is null) return StatusCode(502, new { message = err });
+        var m = await NexusAccess.LoadAsync(db, ct);
+        var all = await db.Employees.ToListAsync(ct);
+        var done = new List<object>();
+        foreach (var u in users.Where(x => r.Ids.Contains(x.Id) && x.Active && x.Username != "superuser"))
+        {
+            if (u.Nexus_id is string n && all.Any(p => p.IsActive && p.Id.ToString("N") == n)) continue;   // already linked
+            var same = all.Where(p => p.IsActive && string.Equals(p.FullName.Trim(), u.Name.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+            Employee e; string? pw = null;
+            if (same.Count == 1)
+            {
+                e = same[0];
+                // the same person already in Nexus: he keeps his Nexus rights and also opens BMS as before
+                if (NexusAccess.Of(m, e).Bms == "none")
+                {
+                    if (!m.People.TryGetValue(e.Id.ToString(), out var p)) m.People[e.Id.ToString()] = p = new NexusAccess.Person();
+                    p.Bms = u.Role; if (u.Sections.Count < 3) p.Sections = u.Sections;
+                }
+            }
+            else
+            {
+                var baseNo = new string(u.Username.Trim().Where(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_').ToArray());
+                if (baseNo.Length == 0) baseNo = "bms" + u.Id;
+                var no = baseNo; var i = 2;
+                while (all.Any(p => string.Equals(p.EmployeeNo, no, StringComparison.OrdinalIgnoreCase))) no = baseNo + i++;
+                e = new Employee { EmployeeNo = no, FullName = u.Name.Trim(), Role = UserRole.Employee, IsActive = true, MustChangePassword = true, Department = "In-Kind Donation" };
+                pw = AdminController.FirstPassword();
+                e.PasswordHash = hasher.HashPassword(e, pw);
+                db.Employees.Add(e); all.Add(e);
+                await db.SaveChangesAsync(ct);
+                // a BMS-only person opens BMS with the same role and sections as before, not Logistics
+                m.People[e.Id.ToString()] = new NexusAccess.Person { Logistics = false, Bms = u.Role, Sections = u.Sections.Count == 3 ? null : u.Sections };
+            }
+            var (code, body) = await NexusGateway.BmsCallAsync(db, HttpMethod.Post, "/api/nexus/users/link", new { user_id = u.Id, nexus_id = e.Id.ToString("N") }, ct);
+            done.Add(new { name = e.FullName, no = e.EmployeeNo, firstPassword = pw, linked = code == 200, bms = code == 200 ? null : NexusGateway.BmsMessage(body) });
+        }
+        await NexusAccess.SaveAsync(db, m, ct);
+        NexusGateway.Forget();
+        audit.Log(me.Id, "NexusBmsStaffMade", nameof(Employee), null, $"{done.Count} BMS staff given Nexus accounts or linked");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { done });
     }
 
     // ------------------------------------------------------------------ access rights (super users and admins)

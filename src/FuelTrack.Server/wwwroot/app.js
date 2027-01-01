@@ -581,15 +581,15 @@ const NAV = [
   { id: 'findings', label: 'Findings' },
   { id: 'reports', label: 'Reports' },
   { id: 'fleet', label: 'Fleet', show: () => isFleetOffice() || ['Driver', 'Helper'].includes(S.me?.fleetRole) },
-  { section: 'Setup', roles: SETUP },
-  { id: 'places', label: 'Places', roles: OFFICE },
-  { id: 'employees', label: 'Employees', roles: SETUP },
-  { id: 'cars', label: 'Cars', roles: SETUP },
-  { id: 'cards', label: 'Fuel cards', roles: SETUP },
-  { id: 'prices', label: 'Fuel prices', roles: SETUP },
+  { section: 'Setup', roles: SETUP, inNexus: true },   // v0.19.0: Setup is in Tarahum Nexus Settings
+  { id: 'places', label: 'Places', roles: OFFICE, inNexus: true },
+  { id: 'employees', label: 'Employees', roles: SETUP, inNexus: true },
+  { id: 'cars', label: 'Cars', roles: SETUP, inNexus: true },
+  { id: 'cards', label: 'Fuel cards', roles: SETUP, inNexus: true },
+  { id: 'prices', label: 'Fuel prices', roles: SETUP, inNexus: true },
   { id: 'settings', label: 'Settings', roles: ['Developer'], inNexus: true },   // v0.18.0: in Tarahum Nexus Settings
-  { id: 'cleanup', label: 'Clean data', roles: ['Developer'] },
-  { id: 'records', label: 'All records', show: () => isDev() },   // v0.17.55: super user - find, change or delete any record
+  { id: 'cleanup', label: 'Clean data', roles: ['Developer'], inNexus: true },
+  { id: 'records', label: 'All records', show: () => isDev(), inNexus: true },   // v0.17.55: super user - find, change or delete any record
   { id: 'problems', label: 'Problems', roles: ['Admin', 'Developer'], inNexus: true },
 ];
 
@@ -661,6 +661,10 @@ async function loadBranding() {
 }
 
 function renderLogin() {
+  // v0.19.0 (asked by Faraz Moula): one sign-in - Tarahum Nexus only (the phone apps keep their own sign-in with the same account)
+  if (NX_EMBED) { app.innerHTML = '<div class="notice" style="margin:16px">Signed out – refresh Tarahum Nexus.</div>'; return; }
+  location.replace('/nexus' + (location.pathname.startsWith('/logistics') ? '?next=/logistics/' : ''));
+  return;
   app.innerHTML = `<div class="login2">
     <section class="login-hero">
       <img class="hero-logo" src="img/logo-white.png" alt="${esc(S.brand.organizationName)}">

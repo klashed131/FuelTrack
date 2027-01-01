@@ -229,11 +229,13 @@ function drawAi(busy = false) {
       ${m.table ? aiTableHtml(m.table, i) : ''}
       ${m.notify ? aiNotifyHtml(m.notify, i) : ''}
       ${m.work ? aiWorkHtml(m.work) : ''}${m.reminder ? aiReminderHtml(m.reminder) : ''}${m.donors ? aiDonorsHtml(m.donors, i) : ''}${m.file ? aiFileHtml(m.file, i) : ''}
+      ${m.actions?.length ? aiActionsHtml(m.actions, i) : ''}
       ${m.screens?.length ? `<div class="tai-acts">${m.screens.filter((s) => AI_SCREENS[s]).map((s) => `<a class="tai-go" href="${AI_SCREENS[s][0]}">${esc(tr(AI_SCREENS[s][1]))} →</a>`).join('')}</div>` : ''}
       ${m.followUps?.length && i === AI_CHAT.history.length - 1 ? `<div class="tai-acts">${m.followUps.map((f) => `<button class="tai-chip" dir="auto" data-q="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}</div></div>`).join('')
     + (busy ? `<div class="tai-m ai in">${taiLogo('sm busy')}<div class="tai-mc"><div class="tai-b tai-typing"><span class="tai-dots"><i></i><i></i><i></i></span> <span class="small muted">${esc(busy === 'voice' ? tr('Listening to your voice…') : tr('Thinking…'))}</span></div></div></div>` : '');
   AI_CHAT.history.forEach((m) => { m.fresh = false; });
   $$('[data-q]', box).forEach((b) => b.onclick = () => sendAi(b.dataset.q));
+  $$('[data-aiact]', box).forEach((b) => b.onclick = () => aiDoAction(b));
   $$('[data-say]', box).forEach((b) => b.onclick = () => aiSpeak(AI_CHAT.history[+b.dataset.say].text, false, null, b));
   $$('[data-copy]', box).forEach((b) => b.onclick = () => { navigator.clipboard?.writeText(AI_CHAT.history[+b.dataset.copy].text); toast(tr('Copied'), 'ok'); });
   $$('[data-tsort]', box).forEach((th) => th.onclick = () => { const m = AI_CHAT.history[+th.dataset.m]; const c = +th.dataset.tsort; m.sort = { c, d: m.sort?.c === c ? !m.sort.d : true }; drawAi(); });
@@ -376,7 +378,7 @@ async function sendAi(text, viaVoice = false, voiceLang = null) {
       lang: LANG, page: aiPage(), record: aiRecord(), files: enc } });
     m = { role: 'ai', text: r.answer, followUps: r.followUps, screens: r.screens, table: r.table || null,
       notify: r.notify ? { ...r.notify, to: [...(r.notify.to || [])] } : null, fresh: true,
-      work: r.work || null, reminder: r.reminder || null, donors: r.donors ? { ...r.donors, pick: r.donors.list.map(() => true) } : null, file: r.file ? { ...r.file, blobs: files } : null };
+      actions: r.actions || [], work: r.work || null, reminder: r.reminder || null, donors: r.donors ? { ...r.donors, pick: r.donors.list.map(() => true) } : null, file: r.file ? { ...r.file, blobs: files } : null };
   } catch (e) { m = { role: 'ai', text: e.message || tr('Tarahum AI is not available right now.'), fresh: true }; }
   // it introduces itself once, at the start of a chat: written for a typed question, spoken for a spoken one
   const intro = first && !AI_CHAT.introduced;
@@ -574,3 +576,24 @@ window.addEventListener('message', (e) => {
     if (m.open && AI_SCREENS[m.open]) { const to = AI_SCREENS[m.open][0]; if (to.startsWith('/')) location.href = to; else location.hash = to; }
   }
 });
+
+// v0.19.0 (asked by Faraz Moula): the super user's Tarahum AI suggests a safe action; it is done only when he presses it and says OK
+function aiActionLabel(a) {
+  return a.kind === 'check_now' ? tr('Check both apps now') : a.kind === 'resolve_all' ? tr('Mark all problems resolved') : `${tr('Mark resolved')}: ${a.title || ''}`;
+}
+function aiActionsHtml(list, i) {
+  return `<div class="tai-acts">${list.map((a, j) => a.done ? `<span class="tai-chip" style="background:#ecfdf5;color:#065f46">✓ ${esc(aiActionLabel(a))}</span>`
+    : `<button class="tai-chip" style="border-color:#c9a36a;font-weight:700" data-aiact="${i}:${j}">⚡ ${esc(aiActionLabel(a))}</button>`).join('')}</div>`;
+}
+async function aiDoAction(b) {
+  const [i, j] = b.dataset.aiact.split(':').map(Number);
+  const a = AI_CHAT.history[i]?.actions?.[j]; if (!a) return;
+  if (!confirm(`${tr('Do this now?')}\n\n${aiActionLabel(a)}`)) return;
+  b.disabled = true;
+  try {
+    if (a.kind === 'check_now') await api('/api/problems/check-now', { method: 'POST' });
+    else if (a.kind === 'resolve_all') await api('/api/problems/resolve-all', { method: 'POST' });
+    else if (a.kind === 'resolve') await api(`/api/problems/${a.id}/resolve`, { method: 'POST' });
+    a.done = true; toast(tr('Done'), 'ok'); drawAi();
+  } catch (e) { toast(e.message, 'bad'); b.disabled = false; }
+}

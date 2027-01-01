@@ -49,6 +49,10 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
         if (await work.AiFactsAsync(User.UserId(), ct) is string wf) context += "\n" + wf;   // fresh, not cached
         var history = (r.History ?? new()).Where(x => !string.IsNullOrWhiteSpace(x.Text)).Select(x => new AiService.ChatTurn(x.Role, x.Text)).ToList();
         var me = await db.Employees.AsNoTracking().FirstAsync(e => e.Id == User.UserId(), ct);
+        // v0.19.0 (asked by Faraz Moula): for the super user Tarahum AI is a full assistant - developer helper, problem checker and
+        // adviser for both apps. It changes nothing by itself: it may suggest one of a few safe actions, done only after he presses OK.
+        var superUser = NexusAccess.IsSystemAdmin(me) || me.IsSuperUser || me.Role == UserRole.Developer;
+        if (superUser) context += "\n" + await DevContextAsync(ct);
         var anyone = CanNotifyAnyone(me);
         var office = me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
         var a = await ai.ChatAsync(context, history, question.Trim(), ar, Screens, ct, await PageContextAsync(r.Page, r.Record, ct), AssistantReports.Kinds, anyone, files.ToArray(), office);
@@ -117,7 +121,26 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
             }
             file = new { kind = fl.Kind, plateRead = fl.Plate, vehicleId = vid, plate, summary = fl.Summary, canFile = office };
         }
-        return Ok(new { answer = a.Answer, followUps = a.FollowUps, screens = a.Screens, table, notify = draft, work = workSaved, reminder, donors, file });
+        var answer = a.Answer ?? "";
+        var actions = new List<object>();
+        if (superUser)
+        {
+            var openIds = await db.SystemProblems.AsNoTracking().Where(p => p.ResolvedUtc == null).Select(p => new { p.Id, p.Title }).ToListAsync(ct);
+            foreach (System.Text.RegularExpressions.Match x in System.Text.RegularExpressions.Regex.Matches(answer, @"\[ACTION:(check_now|resolve_all|resolve):?([0-9a-fA-F]{0,32})\]"))
+            {
+                var kind = x.Groups[1].Value; var code = x.Groups[2].Value.ToLowerInvariant();
+                string? id = null, title = null;
+                if (kind == "resolve")
+                {
+                    var hit = code.Length >= 6 ? openIds.FirstOrDefault(p => p.Id.ToString("N").StartsWith(code)) : null;
+                    if (hit is null) continue;
+                    id = hit.Id.ToString(); title = hit.Title;
+                }
+                if (!actions.Any(y => y.ToString() == new { kind, id, title }.ToString())) actions.Add(new { kind, id, title });
+            }
+        }
+        answer = System.Text.RegularExpressions.Regex.Replace(answer, @"\s*\[ACTION:[^\]]*\]", "").Trim();
+        return Ok(new { answer, followUps = a.FollowUps, screens = a.Screens, table, notify = draft, work = workSaved, reminder, donors, file, actions });
     }
 
     // ------------------------------------------------------------------ v0.17.16 (agreed 27 Dec 2026): notifications, voice, page awareness
@@ -240,6 +263,28 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
     // kept for 10 minutes per person and language, and worked out already when the chat opens (starters) - questions then
     // only wait for the AI itself
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Utc, Task<string> Text)> contexts = new();
+    /// <summary>v0.19.0: what the super user's Tarahum AI knows about the health of both apps (fresh for every question).</summary>
+    async Task<string> DevContextAsync(CancellationToken ct)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("SUPER USER MODE. You are talking to the super user and developer of the Tarahum software (Tarahum Nexus, Tarahum Logistics, Tarahum BMS).");
+        sb.AppendLine("Be a full assistant for him: answer any question he asks (general knowledge, writing, code, planning, anything), and be his developer helper: check the problems below, explain the likely cause in plain words, and give exact steps to fix them (which screen, which button, which upgrade).");
+        sb.AppendLine("You cannot change anything yourself. When one of these actions would help, put it at the very end of your answer on its own line, exactly like this, and he decides: [ACTION:check_now] (run the health check of both apps now), [ACTION:resolve:<problem code>] (mark one problem resolved; the code is the first column), [ACTION:resolve_all] (mark all open problems resolved). Suggest an action only when it really helps. Never say an action was done.");
+        sb.AppendLine($"Tarahum Logistics version: {typeof(AssistantController).Assembly.GetName().Version}.");
+        var open = await db.SystemProblems.AsNoTracking().Where(p => p.ResolvedUtc == null).OrderByDescending(p => p.Severity == "Error").ThenByDescending(p => p.LastUtc).Take(25).ToListAsync(ct);
+        sb.AppendLine(open.Count == 0 ? "Open problems: none." : "Open problems (code | severity | area | title | detail | times | last seen, Dubai time):");
+        foreach (var p in open)
+            sb.AppendLine($"{p.Id.ToString("N")[..8]} | {p.Severity} | {p.Area} | {p.Title} | {(p.Detail ?? "").Replace("\n", " / ")[..Math.Min((p.Detail ?? "").Length, 300)]} | {p.Count} | {p.LastUtc.AddHours(4):dd MMM HH:mm}");
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(TimeSpan.FromSeconds(5));
+            var (code, body) = await NexusGateway.BmsCallAsync(db, HttpMethod.Get, "/api/nexus/health", null, cts.Token);
+            sb.AppendLine(code == 200 ? "Tarahum BMS health now (JSON): " + (body.Length > 2500 ? body[..2500] : body) : $"Tarahum BMS did not answer the health check ({(code == 0 ? body : code.ToString())}).");
+        }
+        catch { sb.AppendLine("Tarahum BMS did not answer the health check in time."); }
+        return sb.ToString();
+    }
+
     async Task<string> ContextAsync(bool ar, CancellationToken ct)
     {
         var k = $"{User.UserId()}|{(ar ? "ar" : "en")}";

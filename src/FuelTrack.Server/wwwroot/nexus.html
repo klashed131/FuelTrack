@@ -170,6 +170,7 @@ button,.btn{border-color:#dfe3ee;background:#fff;color:var(--ink)}button.primary
 .nxs-ch .app{margin-inline-start:auto;font-size:11.5px;font-weight:700;border-radius:999px;padding:3px 10px;white-space:nowrap}.nxs-ch .app.log{background:#eaf1ff;color:#2f6fe4}.nxs-ch .app.bms{background:#e7f7f1;color:#0f8a6b}.nxs-ch .app.both{background:#f4efe6;color:#8b6b3e}
 .nxs-card.flash{animation:nxflash 2.4s ease}@keyframes nxflash{0%,100%{box-shadow:0 20px 44px -36px rgba(49,60,111,.55)}15%,55%{box-shadow:0 0 0 3px #c9a36a,0 20px 44px -30px rgba(201,163,106,.8)}}
 .nxs-card{scroll-margin-top:90px}
+.nxs-native{padding:18px 20px}
 .nxs-card iframe{display:block;width:100%;height:320px;border:0;background:transparent}
 @media(max-width:900px){.nxs{grid-template-columns:minmax(0,1fr)}.nxs-menu{position:static;flex-direction:row;flex-wrap:wrap;padding:10px}.nxs-menu .nxs-h{display:none}.nxs-menu a{padding:8px 10px;font-size:13.5px}.nxs-menu a.acc{margin-top:0;border-top:0}.nxs-cards.two{grid-template-columns:minmax(0,1fr)}.nxs-head{flex-direction:column}.nxs-head h1{font-size:23px}}
 </style>
@@ -177,7 +178,7 @@ button,.btn{border-color:#dfe3ee;background:#fff;color:var(--ink)}button.primary
 <body>
 <div class="bg"></div><div class="glow a"></div><div class="glow b"></div><div class="glow c"></div><div class="sweep"></div><div class="wm"></div>
 <header><a class="brand" href="/nexus"><img src="/img/nexus-mark.svg?v=3" alt=""><b>Tarahum <span>Nexus</span></b></a><div class="sp"></div>
-  <span class="who" id="who"></span><button id="lang">العربية</button><button id="out" hidden>Sign out</button><img class="logo" src="/img/logo.png" alt="Tarahum Charity Foundation"></header>
+  <span class="who" id="who"></span><button id="lang">العربية</button><button id="pw" hidden title="My password">🔑</button><button id="out" hidden>Sign out</button><img class="logo" src="/img/logo.png" alt="Tarahum Charity Foundation"></header>
 <main id="m"></main>
 <div class="foot">© <span id="nxYear">2027</span> Faraz Moula. All rights reserved. · Tarahum Nexus, developed by Faraz Moula</div><script>document.getElementById('nxYear')&&(document.getElementById('nxYear').textContent=new Date().getFullYear())</script>
 <script>
@@ -185,6 +186,21 @@ button,.btn{border-color:#dfe3ee;background:#fff;color:var(--ink)}button.primary
 const LANG = localStorage.getItem('ft_lang') === 'ar' ? 'ar' : 'en';
 document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr'; document.documentElement.lang = LANG;
 const AR = {
+ 'Choose your own password': 'اختر كلمة المرور الخاصة بك', 'Change my password': 'تغيير كلمة المرور',
+ 'For your safety, set your own password before you continue. It is the one password for every Tarahum app.': 'لسلامتك، اختر كلمة مرورك قبل المتابعة. إنها كلمة مرور واحدة لجميع برامج تراحم.',
+ 'One password for every Tarahum app.': 'كلمة مرور واحدة لجميع برامج تراحم.', 'First password (from the administrator)': 'كلمة المرور الأولى (من المسؤول)', 'Current password': 'كلمة المرور الحالية',
+ 'New password (8 or more characters)': 'كلمة المرور الجديدة (8 أحرف أو أكثر)', 'New password again': 'كلمة المرور الجديدة مرة أخرى', 'Save password': 'حفظ كلمة المرور', 'Cancel': 'إلغاء',
+ 'The two new passwords are not the same.': 'كلمتا المرور الجديدتان غير متطابقتين.', 'Linked to': 'مرتبط بـ', 'Same person in Nexus': 'نفس الشخص في نكسس', 'will be linked': 'سيتم الربط',
+ 'No Nexus account – one will be made': 'لا يوجد حساب نكسس – سيتم إنشاء حساب', 'All': 'الكل', 'Link and make accounts': 'ربط وإنشاء الحسابات', 'BMS account': 'حساب BMS', 'BMS role': 'دور BMS', 'Sections': 'الأقسام',
+ 'Every BMS account is linked to a Nexus person.': 'كل حساب BMS مرتبط بشخص في نكسس.', 'No BMS accounts.': 'لا توجد حسابات BMS.', 'Link or make Nexus accounts for the ticked people?': 'ربط أو إنشاء حسابات نكسس للأشخاص المحددين؟',
+ 'Working…': 'جارٍ العمل…', 'Done': 'تم', 'Name': 'الاسم', 'First password': 'كلمة المرور الأولى', 'own password (same person)': 'كلمة مروره (نفس الشخص)', 'linked': 'مرتبط', 'Print': 'طباعة', 'Loading…': 'جارٍ التحميل…',
+ 'Give each person their employee number and first password. They choose their own password at the first sign-in. This list is shown only now – print it or write it down.': 'أعطِ كل شخص رقمه الوظيفي وكلمة المرور الأولى. يختار كلمة مروره عند أول دخول. تظهر هذه القائمة الآن فقط – اطبعها أو دوّنها.',
+ 'Everyone signs in to Tarahum Nexus only. Each BMS account is linked to its Nexus person, so the history stays with the same person. A new account gets the BMS user name as employee number and a first password that is changed at the first sign-in.': 'يدخل الجميع إلى تراحم نكسس فقط. يُربط كل حساب BMS بالشخص نفسه في نكسس فيبقى سجله معه. يحصل الحساب الجديد على اسم مستخدم BMS رقماً وظيفياً وكلمة مرور أولى تُغيَّر عند أول دخول.',
+ 'One staff list for every app, staff from BMS, fleet roles, job roles and KPIs, warehouse and on-behalf staff.': 'قائمة موظفين واحدة لجميع البرامج، وموظفو BMS، وأدوار الأسطول، والأدوار الوظيفية ومؤشرات الأداء، وموظفو المستودع والإنابة.',
+ 'BMS items and form fields, service times and daily tokens.': 'أصناف وحقول نماذج BMS وأوقات الخدمة والأرقام اليومية.', 'Cars, agreements, fuel cards, fuel prices, checks and the Falcon tracker.': 'السيارات والاتفاقيات وبطاقات الوقود وأسعار الوقود والفحوصات وجهاز فالكون.',
+ 'Places, the office location and the devices connected to BMS.': 'الأماكن وموقع المكتب والأجهزة المتصلة بنظام BMS.', 'Clean data, all records, historical import, archive, match check, delete or revert.': 'تنظيف البيانات وجميع السجلات والاستيراد التاريخي والأرشيف وفحص المطابقة والحذف أو التراجع.',
+ 'Branding, app downloads, sample data and about.': 'الهوية وتنزيل التطبيقات والبيانات التجريبية ومعلومات البرنامج.',
+
  'Settings': 'الإعدادات', 'Home': 'الرئيسية', 'problem needs attention': 'مشكلة تحتاج إلى متابعة', 'problems need attention': 'مشكلات تحتاج إلى متابعة', 'serious': 'خطيرة',
  'Open Settings → Health': 'افتح الإعدادات ← السلامة', 'Settings of all Tarahum software in one place, health checks and backups': 'إعدادات جميع برامج تراحم في مكان واحد، وفحوصات السلامة والنسخ الاحتياطية',
  'Check both apps now': 'افحص البرنامجين الآن', 'Checking…': 'جارٍ الفحص…', 'Both apps': 'كلا البرنامجين', 'Tarahum Logistics': 'تراحم اللوجستيات', 'Tarahum BMS': 'نظام تراحم BMS',
@@ -237,7 +253,7 @@ function signOut(callServer = true) {
 $('#out').onclick = () => signOut();
 
 function login() {
-  $('#out').hidden = true; $('#who').innerHTML = '';
+  $('#out').hidden = true; $('#pw').hidden = true; $('#who').innerHTML = '';
   $('#m').innerHTML = `<div class="signin"><div class="art"><img class="mk" src="/img/nexus-mark.svg?v=3" alt="">
       <h1>Tarahum<br>Nexus</h1><p>${tr('One sign-in for all Tarahum apps')}.</p>
       <div class="apps"><span class="ico" style="--c:${COL.logistics}" title="${tr('Tarahum Logistics')}">${ICO('logistics')}</span><span class="ico" style="--c:${COL.bms}" title="${tr('Tarahum BMS')}">${ICO('bms')}</span><span class="ico" style="--c:${COL.studio}" title="Tarahum Studio">${ICO('studio')}</span></div></div>
@@ -253,6 +269,7 @@ function login() {
       const t = await api('/api/auth/login', { method: 'POST', body: { employeeNo: e.target.no.value.trim(), password: e.target.pw.value } });
       store().setItem('ft_access', t.accessToken); store().setItem('ft_refresh', t.refreshToken);
       const me = await api('/api/auth/me'); store().setItem('ft_me', JSON.stringify(me));
+      if (me.mustChangePassword) return passwordView(true);
       await home();
     } catch (x) { $('#err').textContent = x.message; b.disabled = false; }
   };
@@ -264,21 +281,22 @@ GL.settings = '<g class="g-set"><circle cx="24" cy="24" r="6"/><path d="M24 6v5M
 const ICO = (k) => `<svg class="ic" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${GL[k] || ''}</svg>`;
 
 async function home() {
+  // v0.19.0: a first password (or one reset by the administrator) is changed here, before anything opens
+  let meNow = {}; try { meNow = JSON.parse(store().getItem('ft_me') || '{}'); } catch { }
+  if (meNow.mustChangePassword) return passwordView(true);
   await api(`/api/nexus-home/session?remember=${localStorage.getItem('ft_remember') !== '0'}`, { method: 'POST' });
   if (q.get('next') && q.get('next').startsWith('/') && !q.get('next').startsWith('//')) { location.href = q.get('next'); return; }
   const r = await api('/api/nexus-home/apps');
-  $('#out').hidden = false;
+  $('#out').hidden = false; $('#pw').hidden = false;
+  if (location.hash === '#password') return passwordView(false);
   $('#who').innerHTML = `<span class="av">${esc(r.name.split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase())}</span>${esc(r.name)}`;
   if (location.hash === '#access') { location.replace('#settings/access'); return; }
-  if (location.hash.startsWith('#settings') && (r.settings || r.admin)) {
-    const t = location.hash.split('/')[1] || (r.settings ? 'health' : 'access');
-    if (t === 'access' ? r.admin : r.settings) return settingsView(r, t, location.hash.split('/')[2] || '');
-  }
+  if (location.hash.startsWith('#settings')) return settingsView(r, location.hash.split('/')[1] || '', location.hash.split('/')[2] || '');
   $('#m').innerHTML = `<div class="hello"><h1>${tr('Good day')}, ${esc(r.name.split(' ')[0])}</h1><div class="mut">${tr('Your apps')}</div></div>
     ${q.get('denied') === 'bms' ? `<div class="notice">${tr('You do not have access to Tarahum BMS. Ask the administrator.')}</div>` : ''}
     ${r.settings && r.health && r.health.open ? `<a class="nx-alert ${r.health.errors ? 'bad' : ''}" href="#settings/health"><span>⚠</span><b>${r.health.open} ${tr(r.health.open === 1 ? 'problem needs attention' : 'problems need attention')}</b><span class="mut">${r.health.errors ? `${r.health.errors} ${tr('serious')} · ` : ''}${tr('Open Settings → Health')}</span><i>→</i></a>` : ''}
     <div class="tiles">${r.apps.map((a) => `<a class="tile ${a.url ? '' : 'off'}" style="--c:${COL[a.key] || a.color}" ${a.url ? `href="${a.url}"` : ''}><div class="top"><span class="emb"></span><div class="ico">${ICO(a.key)}</div>${a.url ? '' : `<span class="tag">${tr('Coming soon')}</span>`}</div><div class="body"><b>${esc(LANG === 'ar' ? a.nameAr : a.name)}</b><span class="mut">${esc(a.url ? a.note : tr('Coming soon'))}</span>${a.url ? `<span class="go">${tr('Open')} <i>→</i></span>` : ''}</div></a>`).join('')}
-      ${r.settings || r.admin ? `<a class="tile" style="--c:${COL.settings}" href="#settings${r.settings ? '' : '/access'}"><div class="top"><span class="emb"></span><div class="ico">${ICO('settings')}</div>${r.health && r.health.open ? `<span class="tag bad">${r.health.open}</span>` : ''}</div><div class="body"><b>${tr('Settings')}</b><span class="mut">${tr('Settings of all Tarahum software in one place, health checks and backups')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}</div>`;
+      ${r.admin || TOPICS.some((t) => settingsCards(t.k, r.rights || {}, r).length) ? `<a class="tile" style="--c:${COL.settings}" href="#settings"><div class="top"><span class="emb"></span><div class="ico">${ICO('settings')}</div>${r.health && r.health.open ? `<span class="tag bad">${r.health.open}</span>` : ''}</div><div class="body"><b>${tr('Settings')}</b><span class="mut">${tr('Settings of all Tarahum software in one place, health checks and backups')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}</div>`;
 }
 
 // v0.18.0 (asked by Faraz Moula, 1 Jan 2027): Tarahum Nexus Settings - the settings of every Tarahum app in one place, grouped
@@ -286,37 +304,56 @@ async function home() {
 // (the Google key, the link key, pilot mode, health) is saved in both at once.
 const TOPICS = [
   { k: 'health', n: 'Health & backups', ar: 'السلامة والنسخ الاحتياطية', i: '🩺', d: 'Checked by itself every hour, for both apps. Problems, backups and upgrade history.' },
+  { k: 'people', n: 'People & roles', ar: 'الأشخاص والأدوار', i: '👥', d: 'One staff list for every app, staff from BMS, fleet roles, job roles and KPIs, warehouse and on-behalf staff.' },
+  { k: 'items', n: 'Items & forms', ar: 'الأصناف والنماذج', i: '📦', d: 'BMS items and form fields, service times and daily tokens.' },
+  { k: 'fleet', n: 'Fleet & fuel', ar: 'الأسطول والوقود', i: '🚚', d: 'Cars, agreements, fuel cards, fuel prices, checks and the Falcon tracker.' },
+  { k: 'places', n: 'Places & devices', ar: 'الأماكن والأجهزة', i: '📍', d: 'Places, the office location and the devices connected to BMS.' },
   { k: 'ai', n: 'Tarahum AI & links', ar: 'ذكاء تراحم والربط', i: '✦', d: 'One Google key for both apps; the BMS link key is made and saved in BMS by itself.' },
   { k: 'pilot', n: 'Pilot mode', ar: 'وضع التجربة', i: '🧪', d: 'One switch for both apps; pick the pilot users of each app.' },
-  { k: 'operations', n: 'Operations', ar: 'التشغيل', i: '⚙', d: 'Limits, office location, tracker, service times and daily tokens.' },
-  { k: 'people', n: 'People & roles', ar: 'الأشخاص والأدوار', i: '👥', d: 'Fleet roles, job roles and KPIs, warehouse staff.' },
-  { k: 'general', n: 'General & tools', ar: 'عام وأدوات', i: '🏷', d: 'Branding, app downloads, match check, delete or revert, sample data and about.' },
+  { k: 'data', n: 'Data tools', ar: 'أدوات البيانات', i: '🗂', d: 'Clean data, all records, historical import, archive, match check, delete or revert.' },
+  { k: 'general', n: 'General', ar: 'عام', i: '🏷', d: 'Branding, app downloads, sample data and about.' },
 ];
-function settingsCards(topic, rt) {
-  const L = (sec, title, ar) => rt.logDev ? [{ app: 'Tarahum Logistics', src: `/logistics/?nxembed=settings&sec=${sec}#/settings`, title, ar }] : [];
-  const B = (sec, title, ar, page = 'settings') => rt.bms === 'super' || (rt.bms === 'admin' && !/ai|pilot|match|delete|maintenance/.test(sec + page)) ? [{ app: 'Tarahum BMS', src: `/bms/?nxembed=${page}&sec=${sec}`, title, ar }] : [];
+function settingsCards(topic, rt, r) {
+  const LS = (sec, title, ar, need = 'dev') => (need === 'dev' ? rt.logDev : need === 'admin' ? rt.logAdmin : rt.logOffice) ? [{ app: 'Tarahum Logistics', src: `/logistics/?nxembed=settings&sec=${sec}#/settings`, title, ar }] : [];
+  const LP = (page, title, ar, need = 'admin') => (need === 'dev' ? rt.logDev : need === 'admin' ? rt.logAdmin : rt.logOffice) ? [{ app: 'Tarahum Logistics', src: `/logistics/?nxembed=${page}#/${page}`, title, ar, k: 'lg-' + page }] : [];
+  const superOnly = /ai|pilot|match|delete|maintenance|import|archives/;
+  const B = (sec, title, ar, page = 'settings') => rt.bms === 'super' || (rt.bms === 'admin' && !superOnly.test(sec + page)) ? [{ app: 'Tarahum BMS', src: `/bms/?nxembed=${page}&sec=${sec}`, title, ar, k: page === 'settings' ? '' : 'bms-' + page }] : [];
+  const N = (key, title, ar, ok) => ok ? [{ app: 'Both apps', native: key, title, ar, k: key }] : [];
+  const S = r.settings;
   switch (topic) {
-    case 'health': return [
+    case 'health': return S ? [
       ...(rt.logAdmin ? [{ app: 'Both apps', src: '/logistics/?nxembed=problems#/problems', title: 'Problems – both apps, checked every hour', ar: 'المشكلات – كلا البرنامجين، تُفحص كل ساعة' }] : []),
       ...B('', 'BMS system health and verified recovery backups', 'سلامة نظام BMS والنسخ الاحتياطية المتحقق منها', 'operations'),
       ...B('', 'BMS Maintenance Centre – checks, backups, upgrade history', 'مركز صيانة BMS – الفحوصات والنسخ وسجل الترقيات', 'maintenance'),
-      ...L('backup', 'Logistics daily backup', 'النسخ الاحتياطي اليومي للوجستيات'),
-      ...B('storage,release', 'BMS complete backup and recovery', 'نسخة BMS الكاملة والاستعادة')];
-    case 'ai': return [
-      ...L('ai', 'Tarahum AI – one Google key for both apps', 'ذكاء تراحم – مفتاح Google واحد لكلا البرنامجين'),
-      ...L('bmslink', 'Link between the apps (made and saved in BMS by itself)', 'الربط بين البرنامجين (يُنشأ ويُحفظ في BMS تلقائياً)'),
-      ...B('ai', 'Tarahum BMS side – address, keys and status', 'جهة نظام BMS – العنوان والمفاتيح والحالة')];
-    case 'pilot': return [...L('pilot', 'Logistics pilot users', 'مستخدمو التجربة في اللوجستيات'), ...B('pilot', 'BMS pilot users', 'مستخدمو التجربة في BMS')];
-    case 'operations': return [
-      ...L('checks', 'Checks & limits', 'الفحوصات والحدود'), ...L('office', 'Tarahum office location', 'موقع مكتب تراحم'), ...L('falcon', 'Falcon GPS tracker', 'جهاز تتبع فالكون'),
-      ...B('rules', 'Service times and Emirates ID warning', 'أوقات الخدمة وتنبيه الهوية'), ...B('tokens', 'Daily token limits', 'حدود الأرقام اليومية')];
+      ...LS('backup', 'Logistics daily backup', 'النسخ الاحتياطي اليومي للوجستيات'),
+      ...B('storage,release', 'BMS complete backup and recovery', 'نسخة BMS الكاملة والاستعادة')] : [];
     case 'people': return [
-      ...L('fleetroles', 'Fleet roles', 'أدوار الأسطول'), ...L('jobroles', 'Job roles and KPIs', 'الأدوار الوظيفية ومؤشرات الأداء'),
-      ...B('warehouse', 'Warehouse stock-in – assigned staff', 'الإدخال إلى المستودع – الموظفون المكلّفون')];
-    case 'general': return [
-      ...L('branding,about,sample', 'Branding and about', 'الهوية ومعلومات البرنامج'),
-      ...(rt.logDev ? [{ app: 'Tarahum Logistics', src: '/logistics/?nxembed=settings&sec=apps#/settings', title: 'App downloads (iPhone and Android files for staff)', ar: 'تنزيل التطبيقات (ملفات آيفون وأندرويد للموظفين)' }] : []),
+      ...LP('employees', 'Staff – one list for every Tarahum app (sign-in, password, job)', 'الموظفون – قائمة واحدة لجميع برامج تراحم (الدخول وكلمة المرور والوظيفة)'),
+      ...N('bmsstaff', 'Staff who only had a BMS account – make their Nexus accounts', 'موظفون لديهم حساب BMS فقط – إنشاء حسابات نكسس لهم', r.admin && (rt.bms === 'super' || rt.bms === 'admin')),
+      ...LS('fleetroles', 'Fleet roles', 'أدوار الأسطول', 'admin'), ...LS('jobroles', 'Job roles and KPIs', 'الأدوار الوظيفية ومؤشرات الأداء', 'admin'),
+      ...B('warehouse', 'Warehouse stock-in – assigned staff', 'الإدخال إلى المستودع – الموظفون المكلّفون'),
+      ...B('', 'On-behalf staff (BMS)', 'موظفو الإنابة (BMS)', 'delegateStaff')];
+    case 'items': return [
+      ...B('', 'Items & form fields (BMS)', 'الأصناف وحقول النماذج (BMS)', 'catalog'),
+      ...B('rules', 'Service times and Emirates ID warning', 'أوقات الخدمة وتنبيه الهوية'), ...B('tokens', 'Daily token limits', 'حدود الأرقام اليومية')];
+    case 'fleet': return [
+      ...LP('cars', 'Cars', 'السيارات'), ...LP('agreements', 'Agreements', 'الاتفاقيات'), ...LP('cards', 'Fuel cards', 'بطاقات الوقود'), ...LP('prices', 'Fuel prices', 'أسعار الوقود'),
+      ...LS('checks', 'Checks & limits', 'الفحوصات والحدود'), ...LS('falcon', 'Falcon GPS tracker', 'جهاز تتبع فالكون', 'admin')];
+    case 'places': return [
+      ...LP('places', 'Places', 'الأماكن', 'office'), ...LS('office', 'Tarahum office location', 'موقع مكتب تراحم', 'admin'),
+      ...B('', 'Devices connected to BMS', 'الأجهزة المتصلة بنظام BMS', 'devices')];
+    case 'ai': return S ? [
+      ...LS('ai', 'Tarahum AI – one Google key for both apps', 'ذكاء تراحم – مفتاح Google واحد لكلا البرنامجين', 'admin'),
+      ...LS('bmslink', 'Link between the apps (made and saved in BMS by itself)', 'الربط بين البرنامجين (يُنشأ ويُحفظ في BMS تلقائياً)'),
+      ...B('ai', 'Tarahum BMS side – address, keys and status', 'جهة نظام BMS – العنوان والمفاتيح والحالة')] : [];
+    case 'pilot': return S ? [...LS('pilot', 'Logistics pilot users', 'مستخدمو التجربة في اللوجستيات'), ...B('pilot', 'BMS pilot users', 'مستخدمو التجربة في BMS')] : [];
+    case 'data': return [
+      ...LP('cleanup', 'Clean data (Logistics)', 'تنظيف البيانات (اللوجستيات)', 'dev'), ...LP('records', 'All records – find, change or delete any record (Logistics)', 'جميع السجلات (اللوجستيات)', 'dev'),
+      ...B('', 'Historical Excel import (BMS)', 'استيراد Excel التاريخي (BMS)', 'import'), ...B('', 'Super User archive (BMS)', 'أرشيف المستخدم الأعلى (BMS)', 'archives'),
       ...B('match', 'Match check – BMS and Logistics', 'فحص المطابقة'), ...B('delete', 'Delete or revert (BMS)', 'حذف أو تراجع (BMS)')];
+    case 'general': return [
+      ...LS('branding,about,sample', 'Branding and about', 'الهوية ومعلومات البرنامج'),
+      ...LS('apps', 'App downloads (iPhone and Android files for staff)', 'تنزيل التطبيقات (ملفات آيفون وأندرويد للموظفين)')];
   }
   return [];
 }
@@ -338,30 +375,89 @@ async function settingsView(r, topic, focus = '') {
   if (topic === 'access') {
     window.__nxTopic = 'access';
     $('#m').innerHTML = `<div class="nxs"><nav class="nxs-menu"><a class="nxs-back" href="#">← ${tr('Home')}</a><div class="nxs-h">${tr('Settings')}</div>
-      ${(r.settings ? TOPICS : []).map((t) => `<a href="#settings/${t.k}"><span class="i">${t.i}</span><span>${esc(LANG === 'ar' ? t.ar : t.n)}</span>${t.k === 'health' && r.health && r.health.open ? `<em class="${r.health.errors ? 'bad' : ''}">${r.health.open}</em>` : ''}</a>`).join('')}
+      ${TOPICS.filter((t) => settingsCards(t.k, r.rights || {}, r).length).map((t) => `<a href="#settings/${t.k}"><span class="i">${t.i}</span><span>${esc(LANG === 'ar' ? t.ar : t.n)}</span>${t.k === 'health' && r.health && r.health.open ? `<em class="${r.health.errors ? 'bad' : ''}">${r.health.open}</em>` : ''}</a>`).join('')}
       <a href="#settings/access" class="acc on"><span class="i">🔐</span><span>${tr('Access rights')}</span></a></nav><section class="nxs-body" id="nxsAccess"></section></div>`;
     return access($('#nxsAccess'));
   }
-  if (!TOPICS.some((t) => t.k === topic)) topic = 'health';
   const rt = r.rights || {};
+  const mine = TOPICS.filter((t) => settingsCards(t.k, rt, r).length);
+  if (!mine.some((t) => t.k === topic)) topic = mine[0] ? mine[0].k : 'access';
+  if (topic === 'access' && !r.admin) { $('#m').innerHTML = `<div class="notice">${tr('You do not have the rights for these settings in the apps. Ask the System Administrator (Access rights).')}</div>`; return; }
   const T = TOPICS.find((t) => t.k === topic);
-  const cards = settingsCards(topic, rt);
+  const cards = settingsCards(topic, rt, r);
   const name = (t) => LANG === 'ar' ? t.ar : t.n;
   $('#m').innerHTML = `<div class="nxs">
     <nav class="nxs-menu"><a class="nxs-back" href="#">← ${tr('Home')}</a><div class="nxs-h">${tr('Settings')}</div>
-      ${(r.settings ? TOPICS : []).map((t) => `<a href="#settings/${t.k}" class="${t.k === topic ? 'on' : ''}"><span class="i">${t.i}</span><span>${esc(name(t))}</span>${t.k === 'health' && r.health && r.health.open ? `<em class="${r.health.errors ? 'bad' : ''}">${r.health.open}</em>` : ''}</a>`).join('')}
+      ${TOPICS.filter((t) => settingsCards(t.k, r.rights || {}, r).length).map((t) => `<a href="#settings/${t.k}" class="${t.k === topic ? 'on' : ''}"><span class="i">${t.i}</span><span>${esc(name(t))}</span>${t.k === 'health' && r.health && r.health.open ? `<em class="${r.health.errors ? 'bad' : ''}">${r.health.open}</em>` : ''}</a>`).join('')}
       ${r.admin ? `<a href="#settings/access" class="acc ${topic === 'access' ? 'on' : ''}"><span class="i">🔐</span><span>${tr('Access rights')}</span></a>` : ''}</nav>
     <section class="nxs-body"><div class="nxs-head"><div><h1>${T.i} ${esc(name(T))}</h1><div class="mut">${esc(tr(T.d))}</div></div>
       ${topic === 'health' && rt.logAdmin ? `<button class="primary" id="nxCheck">↻ ${tr('Check both apps now')}</button>` : ''}</div>
       <div class="nxs-cards ${topic === 'pilot' ? 'two' : ''}">${cards.length ? cards.map((c) => { const id = 'nxf' + (++nxFrames);
-        const k = (c.src.match(/[?&]sec=([a-z]+)/) || c.src.match(/nxembed=([a-z]+)/) || [])[1] || '';
+        const k = c.k || (c.src && (c.src.match(/[?&]sec=([a-z]+)/) || c.src.match(/nxembed=([a-z]+)/) || [])[1]) || '';
         return `<div class="nxs-card" data-k="${k}"><div class="nxs-ch"><b>${esc(LANG === 'ar' ? c.ar : c.title)}</b><span class="app ${c.app === 'Tarahum BMS' ? 'bms' : c.app === 'Tarahum Logistics' ? 'log' : 'both'}">${esc(tr(c.app))}</span></div>
-          <iframe id="${id}" src="${c.src.replace('?', `?nxid=${id}&`)}" loading="lazy" title="${esc(c.title)}"></iframe></div>`; }).join('')
+          ${c.native ? `<div class="nxs-native" data-native="${c.native}"><span class="mut">${tr('Loading…')}</span></div>` : `<iframe id="${id}" src="${c.src.replace('?', `?nxid=${id}&`)}" loading="lazy" title="${esc(c.title)}"></iframe>`}</div>`; }).join('')
         : `<div class="notice">${tr('You do not have the rights for these settings in the apps. Ask the System Administrator (Access rights).')}</div>`}</div></section></div>`;
+  $$('.nxs-native').forEach((el) => { if (NATIVE[el.dataset.native]) NATIVE[el.dataset.native](el, r).catch((e) => { el.innerHTML = `<div class="notice">${esc(e.message)}</div>`; }); });
   nxFocus(focus);
   const b = $('#nxCheck');
   if (b) b.onclick = async () => { b.disabled = true; b.textContent = tr('Checking…'); try { await api('/api/problems/check-now', { method: 'POST' }); location.reload(); } catch (e) { alert(e.message); b.disabled = false; b.textContent = '↻ ' + tr('Check both apps now'); } };
 }
+
+// v0.19.0 (asked by Faraz Moula): one sign-in - the password is set and changed here, for every Tarahum app
+$('#pw').onclick = () => passwordView(false);
+function passwordView(forced) {
+  $('#out').hidden = false; $('#pw').hidden = forced;
+  $('#m').innerHTML = `<div class="signin" style="grid-template-columns:1fr;max-width:520px"><form id="pf"><h2>${tr(forced ? 'Choose your own password' : 'Change my password')}</h2>
+    <div class="mut small">${tr(forced ? 'For your safety, set your own password before you continue. It is the one password for every Tarahum app.' : 'One password for every Tarahum app.')}</div>
+    <label>${tr(forced ? 'First password (from the administrator)' : 'Current password')}</label><input type="password" name="cur" autocomplete="current-password" required>
+    <label>${tr('New password (8 or more characters)')}</label><input type="password" name="n1" autocomplete="new-password" minlength="8" required>
+    <label>${tr('New password again')}</label><input type="password" name="n2" autocomplete="new-password" minlength="8" required>
+    <div class="err" id="perr"></div><button class="primary go">${tr('Save password')}</button>${forced ? '' : `<a class="btn" href="#" style="margin-top:10px;justify-content:center">${tr('Cancel')}</a>`}</form></div>`;
+  $('#pf').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target; $('#perr').textContent = '';
+    if (f.n1.value !== f.n2.value) { $('#perr').textContent = tr('The two new passwords are not the same.'); return; }
+    const b = $('button', f); b.disabled = true;
+    try {
+      await api('/api/auth/change-password', { method: 'POST', body: { currentPassword: f.cur.value, newPassword: f.n1.value } });
+      try { const m = JSON.parse(store().getItem('ft_me') || '{}'); m.mustChangePassword = false; store().setItem('ft_me', JSON.stringify(m)); } catch { }
+      if (location.hash) history.replaceState(null, '', location.pathname);
+      await home();
+    } catch (x) { $('#perr').textContent = x.message; b.disabled = false; }
+  };
+}
+const NATIVE = {
+  // staff who had only a BMS account: link them to the same person, or make their Nexus account
+  async bmsstaff(el) {
+    const d = await api('/api/nexus-home/bms-staff');
+    const rows = d.rows || [];
+    const todo = rows.filter((x) => x.status !== 'linked');
+    const st = (x) => x.status === 'linked' ? `<span class="chip auto">✓ ${tr('Linked to')} ${esc(x.person.name)} (${esc(x.person.no)})</span>`
+      : x.status === 'same' ? `<span class="chip on">${tr('Same person in Nexus')}: ${esc(x.person.name)} (${esc(x.person.no)}) – ${tr('will be linked')}</span>`
+      : `<span class="chip sec on">${tr('No Nexus account – one will be made')}</span>`;
+    el.innerHTML = `<p class="mut small" style="margin-top:0">${tr('Everyone signs in to Tarahum Nexus only. Each BMS account is linked to its Nexus person, so the history stays with the same person. A new account gets the BMS user name as employee number and a first password that is changed at the first sign-in.')}</p>
+      ${todo.length ? `<div class="bar" style="margin:8px 0"><label class="chip on" style="cursor:pointer"><input type="checkbox" id="bsAll" checked> ${tr('All')} (${todo.length})</label><span style="flex:1"></span><button class="primary" id="bsGo">${tr('Link and make accounts')}</button></div>` : `<div class="notice" style="background:#ecfdf5;border-color:#a7f3d0;color:#065f46">✓ ${tr('Every BMS account is linked to a Nexus person.')}</div>`}
+      <div class="tablewrap"><table><thead><tr><th></th><th>${tr('BMS account')}</th><th>${tr('BMS role')}</th><th>${tr('Sections')}</th><th>Tarahum Nexus</th></tr></thead><tbody>
+      ${rows.map((x) => `<tr><td>${x.status !== 'linked' ? `<input type="checkbox" class="bs" value="${x.id}" checked>` : ''}</td><td><b>${esc(x.name)}</b><div class="mut small">${esc(x.username)}</div></td><td>${esc(x.role)}</td><td class="small">${(x.sections || []).map(esc).join(', ')}</td><td>${st(x)}</td></tr>`).join('') || `<tr><td colspan="5" class="mut">${tr('No BMS accounts.')}</td></tr>`}
+      </tbody></table></div><div id="bsOut"></div>`;
+    const all = $('#bsAll', el); if (all) all.onchange = () => $$('.bs', el).forEach((c) => { c.checked = all.checked; });
+    const go = $('#bsGo', el);
+    if (go) go.onclick = async () => {
+      const ids = $$('.bs:checked', el).map((c) => Number(c.value)); if (!ids.length) return;
+      if (!confirm(tr('Link or make Nexus accounts for the ticked people?'))) return;
+      go.disabled = true; go.textContent = tr('Working…');
+      try {
+        const x = await api('/api/nexus-home/bms-staff/make', { method: 'POST', body: { ids } });
+        const made = x.done.filter((y) => y.firstPassword);
+        $('#bsOut', el).innerHTML = `<div class="card" id="bsPrint"><h3>${tr('Done')} – ${x.done.length}</h3>
+          ${made.length ? `<p class="mut small">${tr('Give each person their employee number and first password. They choose their own password at the first sign-in. This list is shown only now – print it or write it down.')}</p>` : ''}
+          <div class="tablewrap"><table><thead><tr><th>${tr('Name')}</th><th>${tr('Employee number')}</th><th>${tr('First password')}</th><th>BMS</th></tr></thead><tbody>
+          ${x.done.map((y) => `<tr><td>${esc(y.name)}</td><td><b>${esc(y.no)}</b></td><td>${y.firstPassword ? `<code>${esc(y.firstPassword)}</code>` : `<span class="mut">${tr('own password (same person)')}</span>`}</td><td>${y.linked ? '✓ ' + tr('linked') : '⚠ ' + esc(y.bms || '')}</td></tr>`).join('')}
+          </tbody></table></div>${made.length ? `<button onclick="window.print()" style="margin-top:10px">🖨 ${tr('Print')}</button>` : ''}</div>`;
+        go.remove();
+      } catch (e) { alert(e.message); go.disabled = false; go.textContent = tr('Link and make accounts'); }
+    };
+  },
+};
 window.addEventListener('hashchange', () => {
   // same Settings topic: only bring the card into view (the cards are not loaded again)
   const h = location.hash.split('/');
@@ -477,5 +573,6 @@ async function access(host = $('#m')) {
 
 (async () => { if (store().getItem('ft_access')) { try { await home(); } catch { login(); } } else login(); })();
 </script>
+<script src="/tarahum-ai.js?v=1" defer></script>
 </body>
 </html>
