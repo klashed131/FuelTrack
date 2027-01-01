@@ -76,6 +76,9 @@ public class NexusHomeController(AppDbContext db, AuditService audit, Microsoft.
     {
         var me = await MeAsync(ct); if (me is null || !Boss(me)) return Forbid();
         var (users, err) = await BmsUsersAsync(ct); if (users is null) return StatusCode(502, new { message = err });
+        // v0.20.2: every BMS account is linked to the person's real staff record by itself (one login per person)
+        var auto = await AccountLinker.LinkAllAsync(db, hasher, users, ct);
+        if (auto.Linked.Count > 0) { audit.Log(me.Id, "NexusAccountsLinked", nameof(Employee), null, string.Join("; ", auto.Linked.Select(x => $"{x.BmsUser}→{x.EmployeeNo}"))); await db.SaveChangesAsync(ct); (users, _) = await BmsUsersAsync(ct); users ??= new(); }
         var people = await db.Employees.AsNoTracking().Where(e => e.IsActive).Select(e => new { e.Id, e.FullName, e.EmployeeNo }).ToListAsync(ct);
         var rows = users.Where(u => u.Active && u.Username != "superuser").Select(u =>
         {
@@ -88,7 +91,7 @@ public class NexusHomeController(AppDbContext db, AuditService audit, Microsoft.
                 person = linked is not null ? new { name = linked.FullName, no = linked.EmployeeNo } : same.Count == 1 ? new { name = same[0].FullName, no = same[0].EmployeeNo } : null,
             };
         }).OrderBy(x => x.status == "linked").ThenBy(x => x.name).ToList();
-        return Ok(new { rows });
+        return Ok(new { rows, auto });
     }
 
     public record MakeIn(List<int> Ids);
@@ -122,7 +125,7 @@ public class NexusHomeController(AppDbContext db, AuditService audit, Microsoft.
                 var no = baseNo; var i = 2;
                 while (all.Any(p => string.Equals(p.EmployeeNo, no, StringComparison.OrdinalIgnoreCase))) no = baseNo + i++;
                 e = new Employee { EmployeeNo = no, FullName = u.Name.Trim(), Role = UserRole.Employee, IsActive = true, MustChangePassword = true, Department = "In-Kind Donation" };
-                pw = AdminController.FirstPassword();
+                pw = AdminController.FirstPassword(u.Name);
                 e.PasswordHash = hasher.HashPassword(e, pw);
                 db.Employees.Add(e); all.Add(e);
                 await db.SaveChangesAsync(ct);

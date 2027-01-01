@@ -180,6 +180,7 @@ button,.btn{border-color:#dfe3ee;background:#fff;color:var(--ink)}button.primary
 .nxs-card iframe{display:block;width:100%;height:320px;border:0;background:transparent}
 @media(max-width:900px){.nxs{grid-template-columns:minmax(0,1fr)}.nxs-menu{position:static;flex-direction:row;flex-wrap:wrap;padding:10px}.nxs-menu .nxs-h{display:none}.nxs-menu a{padding:8px 10px;font-size:13.5px}.nxs-menu a.acc{margin-top:0;border-top:0}.nxs-cards.two{grid-template-columns:minmax(0,1fr)}.nxs-head{flex-direction:column}.nxs-head h1{font-size:23px}}
 /* v0.20.0: top performers of the month */
+.nx-pf .nxs-back{display:inline-block;margin:0 0 10px;color:#64748b;text-decoration:none;font-weight:600}.nx-pf-f{display:block;width:100%;min-height:640px;border:0;background:transparent}
 .nx-topbtn{margin-top:10px;border:1px solid #ecdcbf;background:linear-gradient(135deg,#fffaf0,#fff);color:#8b6b3e;border-radius:999px;padding:7px 14px;font:700 13.5px inherit;cursor:pointer;box-shadow:0 8px 18px -14px rgba(139,107,62,.7)}
 .nx-topbtn:hover{transform:translateY(-1px)}
 .nx-top-ov{position:fixed;inset:0;z-index:2000;background:rgba(15,23,42,.42);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:18px;animation:nxfade .25s both}
@@ -237,6 +238,8 @@ const AR = {
  'Settings': 'الإعدادات', 'Home': 'الرئيسية', 'problem needs attention': 'مشكلة تحتاج إلى متابعة', 'problems need attention': 'مشكلات تحتاج إلى متابعة', 'serious': 'خطيرة',
  'Performance & appraisals': 'الأداء والتقييمات', 'Monthly records of your people from both apps, and appraisals with Tarahum AI': 'السجلات الشهرية لموظفيك من البرنامجين، والتقييمات بمساعدة تراحم AI',
  'Top performers': 'الأفضل أداءً', 'Top performers of the month': 'الأفضل أداءً لهذا الشهر', 'Well done to everyone – from Tarahum Logistics and Tarahum BMS': 'أحسنتم جميعاً – من تراحم لوجستيكس وتراحم BMS', 'You are in the top of the month – congratulations!': 'أنت من الأفضل هذا الشهر – مبروك!', 'Drivers': 'السائقون', 'Helpers': 'المساعدون', 'Supervisors': 'المشرفون', 'Managers': 'المدراء', 'Office staff': 'موظفو المكتب', 'Other': 'أخرى', 'Close': 'إغلاق',
+ 'My performance': 'أدائي', 'Your score this month, tips and the top of the month': 'درجتك هذا الشهر والنصائح والأفضل في الشهر', 'Home': 'الرئيسية',
+ 'Joined to the real staff record – one login each': 'تم ربطه بسجل الموظف الحقيقي – تسجيل دخول واحد لكل شخص', 'Now signs in as': 'يسجل الدخول الآن باسم', 'First password': 'كلمة المرور الأولى', 'Extra login switched off': 'تم إيقاف حساب الدخول الإضافي', 'own password (unchanged)': 'كلمة مروره (بدون تغيير)', 'More than one staff record has this name – choose the right person in Access rights': 'يوجد أكثر من سجل موظف بهذا الاسم – اختر الشخص الصحيح في صلاحيات الوصول', 'No staff record has this name – check the name in BMS or in the staff list': 'لا يوجد سجل موظف بهذا الاسم – تحقق من الاسم في BMS أو في قائمة الموظفين', 'Print': 'طباعة',
  'Open Settings → Health': 'افتح الإعدادات ← السلامة', 'Settings of all Tarahum software in one place, health checks and backups': 'إعدادات جميع برامج تراحم في مكان واحد، وفحوصات السلامة والنسخ الاحتياطية',
  'Check both apps now': 'افحص البرنامجين الآن', 'Checking…': 'جارٍ الفحص…', 'Both apps': 'كلا البرنامجين', 'Tarahum Logistics': 'تراحم اللوجستيات', 'Tarahum BMS': 'نظام تراحم BMS',
  'You do not have the rights for these settings in the apps. Ask the System Administrator (Access rights).': 'ليست لديك صلاحيات هذه الإعدادات في البرامج. اطلبها من مدير النظام (صلاحيات الوصول).',
@@ -312,6 +315,7 @@ function login() {
 
 const GL = {"logistics": "<g class=\"g-log\"><path d=\"M6 14h22v16H6z\"/><path d=\"M28 19h8l6 6v5H28z\"/><circle class=\"wh\" cx=\"13\" cy=\"32\" r=\"3.4\"/><circle class=\"wh\" cx=\"35\" cy=\"32\" r=\"3.4\"/><path class=\"road\" d=\"M4 40h40\" stroke-dasharray=\"5 4\"/></g>", "bms": "<g class=\"g-bms\"><circle cx=\"16\" cy=\"12\" r=\"4.5\"/><circle cx=\"32\" cy=\"12\" r=\"4.5\"/><path d=\"M8 28c0-5 3.6-8 8-8s8 3 8 8M24 28c0-5 3.6-8 8-8s8 3 8 8\"/><path class=\"heart\" d=\"M24 42c-6-4-9-7-9-10.2a4.4 4.4 0 0 1 9-1.6 4.4 4.4 0 0 1 9 1.6c0 3.2-3 6.2-9 10.2z\"/></g>", "studio": "<g class=\"g-stu\"><rect x=\"6\" y=\"8\" width=\"36\" height=\"24\" rx=\"3\"/><path d=\"M18 40h12M24 32v8\"/><path class=\"play\" d=\"M21 14.5v11l9-5.5z\"/></g>", "access": "<g class=\"g-acc\"><path d=\"M24 5l15 6v11c0 9.5-6.3 16.5-15 20-8.7-3.5-15-10.5-15-20V11z\"/><g class=\"key\"><circle cx=\"24\" cy=\"21\" r=\"4\"/><path d=\"M24 25v8\"/></g></g>"};
 const COL = { logistics:'#2f6fe4', bms:'#10a37f', studio:'#9b5de5', access:'#b8894e', settings:'#313c6f' };
+GL.myperf = '<g class="g-set"><path d="M24 6l5 11 12 1-9 8 3 12-11-6-11 6 3-12-9-8 12-1z"/></g>';
 GL.appraise = '<g class="g-set"><path d="M10 38V22M20 38V14M30 38V26M40 38V10"/><path d="M8 40h34"/></g>';   // v0.20.0
 GL.settings = '<g class="g-set"><circle cx="24" cy="24" r="6"/><path d="M24 6v5M24 37v5M6 24h5M37 24h5M11.3 11.3l3.5 3.5M33.2 33.2l3.5 3.5M11.3 36.7l3.5-3.5M33.2 14.8l3.5-3.5"/></g>';
 const ICO = (k) => `<svg class="ic" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${GL[k] || ''}</svg>`;
@@ -346,6 +350,15 @@ async function nxTop(force, month) {
   $('#nxTopM', ov)?.addEventListener('change', (e) => { ov.remove(); nxTop(true, e.target.value); });
 }
 
+
+// v0.20.2 (asked by Faraz Moula): performance lives in Tarahum Nexus - My performance (everyone) and Performance records &
+// appraisals (managers) open here, full page; they are no longer tabs inside Tarahum Logistics or Tarahum BMS.
+function perfView(v, rest) {
+  const q = rest ? decodeURIComponent(rest) : '';
+  $('#m').innerHTML = `<div class="nx-pf"><a class="nxs-back" href="#">← ${tr('Home')}</a>
+    <iframe id="nxpf" class="nx-pf-f" title="${esc(tr(v === 'performance' ? 'My performance' : 'Performance & appraisals'))}" src="/logistics/?nxembed=${v}&nxid=nxpf#/${v}${q ? '?' + q : ''}"></iframe></div>`;
+}
+
 async function home() {
   // v0.19.0: a first password (or one reset by the administrator) is changed here, before anything opens
   let meNow = {}; try { meNow = JSON.parse(store().getItem('ft_me') || '{}'); } catch { }
@@ -358,11 +371,13 @@ async function home() {
   $('#who').innerHTML = `<span class="av">${esc(r.name.split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase())}</span>${esc(r.name)}`;
   if (location.hash === '#access') { location.replace('#settings/access'); return; }
   if (location.hash.startsWith('#settings')) return settingsView(r, location.hash.split('/')[1] || '', location.hash.split('/')[2] || '');
+  if (/^#(performance|appraisals)\b/.test(location.hash)) return perfView(location.hash.slice(1).split('/')[0], location.hash.split('/').slice(1).join('/'));   // v0.20.2
   $('#m').innerHTML = `<div class="hello"><h1>${tr('Good day')}, ${esc(r.name.split(' ')[0])}</h1><div class="mut">${tr('Your apps')}</div><button class="nx-topbtn" id="nxTopBtn" hidden>🏆 <span></span></button></div>
     ${q.get('denied') === 'bms' ? `<div class="notice">${tr('You do not have access to Tarahum BMS. Ask the administrator.')}</div>` : ''}
     ${r.settings && r.health && r.health.open ? `<a class="nx-alert ${r.health.errors ? 'bad' : ''}" href="#settings/health"><span>⚠</span><b>${r.health.open} ${tr(r.health.open === 1 ? 'problem needs attention' : 'problems need attention')}</b><span class="mut">${r.health.errors ? `${r.health.errors} ${tr('serious')} · ` : ''}${tr('Open Settings → Health')}</span><i>→</i></a>` : ''}
     <div class="tiles">${r.apps.map((a) => `<a class="tile ${a.url ? '' : 'off'}" style="--c:${COL[a.key] || a.color}" ${a.url ? `href="${a.url}"` : ''}><div class="top"><span class="emb"></span><div class="ico">${ICO(a.key)}</div>${a.url ? '' : `<span class="tag">${tr('Coming soon')}</span>`}</div><div class="body"><b>${esc(LANG === 'ar' ? a.nameAr : a.name)}</b><span class="mut">${esc(a.url ? a.note : tr('Coming soon'))}</span>${a.url ? `<span class="go">${tr('Open')} <i>→</i></span>` : ''}</div></a>`).join('')}
-      ${r.appraise ? `<a class="tile" style="--c:${COL.access}" href="/logistics/#/appraisals"><div class="top"><span class="emb"></span><div class="ico">${ICO('appraise')}</div></div><div class="body"><b>${tr('Performance & appraisals')}</b><span class="mut">${tr('Monthly records of your people from both apps, and appraisals with Tarahum AI')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}
+      ${(r.rights || {}).logistics ? `<a class="tile" style="--c:#2f9e8f" href="#performance"><div class="top"><span class="emb"></span><div class="ico">${ICO('myperf')}</div></div><div class="body"><b>${tr('My performance')}</b><span class="mut">${tr('Your score this month, tips and the top of the month')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}
+      ${r.appraise ? `<a class="tile" style="--c:${COL.access}" href="#appraisals"><div class="top"><span class="emb"></span><div class="ico">${ICO('appraise')}</div></div><div class="body"><b>${tr('Performance & appraisals')}</b><span class="mut">${tr('Monthly records of your people from both apps, and appraisals with Tarahum AI')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}
       ${r.admin || TOPICS.some((t) => settingsCards(t.k, r.rights || {}, r).length) ? `<a class="tile" style="--c:${COL.settings}" href="#settings"><div class="top"><span class="emb"></span><div class="ico">${ICO('settings')}</div>${r.health && r.health.open ? `<span class="tag bad">${r.health.open}</span>` : ''}</div><div class="body"><b>${tr('Settings')}</b><span class="mut">${tr('Settings of all Tarahum software in one place, health checks and backups')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}</div>`;
   nxTop(false).catch(() => {});   // v0.20.0: top performers of the month
 }
@@ -503,7 +518,14 @@ const NATIVE = {
     const st = (x) => x.status === 'linked' ? `<span class="chip auto">✓ ${tr('Linked to')} ${esc(x.person.name)} (${esc(x.person.no)})</span>`
       : x.status === 'same' ? `<span class="chip on">${tr('Same person in Nexus')}: ${esc(x.person.name)} (${esc(x.person.no)}) – ${tr('will be linked')}</span>`
       : `<span class="chip sec on">${tr('No Nexus account – one will be made')}</span>`;
-    el.innerHTML = `<p class="mut small" style="margin-top:0">${tr('Everyone signs in to Tarahum Nexus only. Each BMS account is linked to its Nexus person, so the history stays with the same person. A new account gets the BMS user name as employee number and a first password that is changed at the first sign-in.')}</p>
+    const au = d.auto || { linked: [], noMatch: [], severalMatches: [] };
+    const autoHtml = (au.linked.length ? `<div class="notice ok" style="margin:8px 0"><b>✓ ${tr('Joined to the real staff record – one login each')}</b>
+        <div class="tablewrap" style="margin-top:6px"><table><thead><tr><th>${tr('BMS account')}</th><th>${tr('Now signs in as')}</th><th>${tr('First password')}</th><th>${tr('Extra login switched off')}</th></tr></thead><tbody>
+        ${au.linked.map((x) => `<tr><td>${esc(x.bmsName)} <span class="mut small">${esc(x.bmsUser)} · ${esc(x.role)}</span></td><td><b>${esc(x.employeeNo)}</b> · ${esc(x.person)}</td><td>${x.firstPassword ? `<code>${esc(x.firstPassword)}</code>` : `<span class="mut small">${tr('own password (unchanged)')}</span>`}</td><td>${x.removed ? esc(x.removed) : '—'}</td></tr>`).join('')}
+        </tbody></table></div><button onclick="window.print()" style="margin-top:8px">🖨 ${tr('Print')}</button></div>` : '')
+      + (au.severalMatches.length ? `<div class="notice" style="margin:8px 0"><b>${tr('More than one staff record has this name – choose the right person in Access rights')}</b><ul style="margin:4px 0">${au.severalMatches.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '')
+      + (au.noMatch.length ? `<div class="notice" style="margin:8px 0"><b>${tr('No staff record has this name – check the name in BMS or in the staff list')}</b><ul style="margin:4px 0">${au.noMatch.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '');
+    el.innerHTML = autoHtml + `<p class="mut small" style="margin-top:0">${tr('Everyone signs in to Tarahum Nexus only. Each BMS account is linked to its Nexus person, so the history stays with the same person. A new account gets the BMS user name as employee number and a first password that is changed at the first sign-in.')}</p>
       ${todo.length ? `<div class="bar" style="margin:8px 0"><label class="chip on" style="cursor:pointer"><input type="checkbox" id="bsAll" checked> ${tr('All')} (${todo.length})</label><span style="flex:1"></span><button class="primary" id="bsGo">${tr('Link and make accounts')}</button></div>` : `<div class="notice" style="background:#ecfdf5;border-color:#a7f3d0;color:#065f46">✓ ${tr('Every BMS account is linked to a Nexus person.')}</div>`}
       <div class="tablewrap"><table><thead><tr><th></th><th>${tr('BMS account')}</th><th>${tr('BMS role')}</th><th>${tr('Sections')}</th><th>Tarahum Nexus</th></tr></thead><tbody>
       ${rows.map((x) => `<tr><td>${x.status !== 'linked' ? `<input type="checkbox" class="bs" value="${x.id}" checked>` : ''}</td><td><b>${esc(x.name)}</b><div class="mut small">${esc(x.username)}</div></td><td>${esc(x.role)}</td><td class="small">${(x.sections || []).map(esc).join(', ')}</td><td>${st(x)}</td></tr>`).join('') || `<tr><td colspan="5" class="mut">${tr('No BMS accounts.')}</td></tr>`}

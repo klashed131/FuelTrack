@@ -242,7 +242,7 @@ public static class NexusGateway
                 var key = Regex.Replace(rest, "[0-9a-fA-F-]{32,36}|(?<=/)\\d+(?=/|$)", "{id}");
                 SpeedStats.Add("BMS " + key + " (all)", all.ElapsedMilliseconds);
                 SpeedStats.Add("BMS " + key + " (BMS itself)", bmsMs[0]);
-                if (all.ElapsedMilliseconds > 5000 && !key.Contains("/photo") && !key.Contains("/report") && !key.Contains("backup") && !key.Contains("download"))
+                if (all.ElapsedMilliseconds > (ProblemFixer.HeavyScreen(key) ? 20000 : 5000) && !key.Contains("/photo") && !key.Contains("/report") && !key.Contains("backup") && !key.Contains("download"))
                     ProblemLog.Current?.Report("slow:bms" + key, "Speed", $"Slow BMS screen: {key}",
                         $"Took {all.ElapsedMilliseconds / 1000.0:0.0} s in all; BMS itself {bmsMs[0] / 1000.0:0.0} s, the rest is the way between the browser, Tarahum Nexus and BMS.", severity: "Info");
             }

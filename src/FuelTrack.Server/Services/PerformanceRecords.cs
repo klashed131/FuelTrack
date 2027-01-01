@@ -34,6 +34,14 @@ public class PerformanceRecords(IServiceScopeFactory scopes, ILogger<Performance
                 using (var scope = scopes.CreateScope())
                 {
                     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    // v0.20.2: one login per person - BMS accounts are linked to the real staff record by themselves
+                    try
+                    {
+                        var (uc, ub) = await NexusGateway.BmsCallAsync(db, HttpMethod.Get, "/api/nexus/users", null, stop);
+                        if (uc == 200 && JsonSerializer.Deserialize<UsersFeed>(ub, J)?.Users is { } us)
+                            await AccountLinker.LinkAllAsync(db, scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Identity.IPasswordHasher<Employee>>(), us, stop);
+                    }
+                    catch (Exception ex) { log.LogDebug(ex, "Account linking"); }
                     var full = !await db.AppSettings.AnyAsync(x => x.Key == FullKey, stop);
                     if (await SyncBmsAsync(db, full ? null : WorkService.Today().AddDays(-10), stop) && full)
                     {
@@ -49,6 +57,7 @@ public class PerformanceRecords(IServiceScopeFactory scopes, ILogger<Performance
         }
     }
 
+    record UsersFeed(List<NexusHomeController.BmsUser>? Users);
     record Row(int user_id, string? nexus_id, string? name, string day, int served = 0, int served_furniture = 0, int served_clothing = 0, int served_food = 0,
         int checks = 0, int registered = 0, int cancelled = 0, int seconds = 0, int timed = 0);
     record Legacy(string name, string day, int served);

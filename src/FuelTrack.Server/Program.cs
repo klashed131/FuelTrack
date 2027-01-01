@@ -69,6 +69,7 @@ builder.Services.AddScoped<SpeedService>();   // v0.15.7
 builder.Services.AddHostedService<SpeedLimitFiller>();
 builder.Services.AddHostedService<WorkReminders>();   // v0.17.32
 builder.Services.AddHostedService<PerformanceRecords>();   // v0.20.0: performance from both apps, every month
+builder.Services.AddScoped<ProblemFixer>();   // v0.20.2: Fix automatically on the Problems card
 builder.Services.AddSingleton<DevAgent>();   // v0.20.0: developer Tarahum AI (super user)
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DevAgent>());
 builder.Services.AddHttpClient("falcon");
@@ -282,7 +283,8 @@ app.Use(async (ctx, next) =>
     var path = ctx.Request.Path.Value ?? "";
     if (path.StartsWith("/api/") && ctx.Request.Method == "GET" && !ctx.WebSockets.IsWebSocketRequest)
         SpeedStats.Add(System.Text.RegularExpressions.Regex.Replace(path, "[0-9a-fA-F-]{32,36}|(?<=/)\\d+(?=/|$)", "{id}"), sw.ElapsedMilliseconds);   // v0.17.29: speed check
-    if (sw.ElapsedMilliseconds > 5000 && path.StartsWith("/api/") && !path.Contains("/photo/") && !path.Contains("/report") && ctx.Request.Method == "GET")
+    // v0.20.2: big reports and documents (PDF, Excel, a year of performance) may take up to 20 s; everything else 5 s
+    if (sw.ElapsedMilliseconds > (ProblemFixer.HeavyScreen(path) ? 20000 : 5000) && path.StartsWith("/api/") && !path.Contains("/photo/") && !path.Contains("/report") && ctx.Request.Method == "GET")
     {
         var key = System.Text.RegularExpressions.Regex.Replace(path, "[0-9a-fA-F-]{32,36}", "{id}");
         ProblemLog.Current?.Report("slow:" + key, "Speed", $"Slow screen: {key}", $"Took {sw.ElapsedMilliseconds / 1000.0:0.0} s to answer", severity: "Info");

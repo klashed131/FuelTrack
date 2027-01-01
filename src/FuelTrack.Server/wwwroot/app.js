@@ -6,6 +6,7 @@ const NX_Q = new URLSearchParams(location.search);
 const NX_EMBED = NX_Q.get('nxembed') || '';
 // v0.20.0 (asked by Faraz Moula): ?nxembed=ai is Tarahum AI alone - exactly the Logistics assistant - shown over Tarahum BMS and
 // Tarahum Nexus (the page around it shows only the part of this window the chat uses)
+if (NX_EMBED === 'performance' || NX_EMBED === 'appraisals') document.documentElement.classList.add('nx-full');   // v0.20.2: a whole page inside Nexus (keeps its title)
 if (NX_EMBED === 'ai') {
   document.documentElement.classList.add('nx-ai-host');
   const st = document.createElement('style');
@@ -16,6 +17,7 @@ if (NX_EMBED === 'ai') {
   document.documentElement.classList.add('nx-embed');
   const st = document.createElement('style');
   st.textContent = 'html.nx-embed .side,html.nx-embed .side-shade,html.nx-embed .topbar,html.nx-embed .app-foot,html.nx-embed .page-head>div:first-child,html.nx-embed #probBanner,html.nx-embed .nexus-home,html.nx-embed .print-only,html.nx-embed #taiBtn,html.nx-embed #taiPop,html.nx-embed #taiPanel,html.nx-embed .tai-btn,html.nx-embed .tai-pop,html.nx-embed #pilotBanner,html.nx-embed .pilot-banner,html.nx-embed #tourBtn{display:none!important}'
+    + 'html.nx-embed.nx-full .page-head>div:first-child{display:block!important}'
     + 'html.nx-embed,html.nx-embed body{background:transparent!important;min-height:0!important}html.nx-embed .shell{display:block!important;min-height:0!important}html.nx-embed .main{margin:0!important;padding:0!important;min-height:0!important}'
     + 'html.nx-embed .content{padding:2px 2px 8px!important;max-width:none!important}html.nx-embed .page-head{margin:0 0 10px!important;min-height:0!important}html.nx-embed .grid.two{grid-template-columns:minmax(0,1fr)!important}';
   document.head.appendChild(st);
@@ -632,6 +634,8 @@ async function route() {
   if (typeof onboardingGate === 'function' && !S.me.mustChangePassword && await onboardingGate()) return;
   const { page, id, q } = parseHash();
   // v0.18.0: Settings and Problems are in Tarahum Nexus Settings now (the pages stay only for Nexus to show)
+  // v0.20.2: My performance and Performance records & appraisals open in Tarahum Nexus
+  if (!NX_EMBED && (page === 'performance' || page === 'appraisals')) { const qs = (location.hash.split('?')[1] || ''); location.href = '/nexus#' + page + (qs ? '/' + encodeURIComponent(qs) : ''); return; }
   if (!NX_EMBED && (page === 'settings' || page === 'problems')) { location.href = page === 'problems' ? '/nexus#settings/health' : '/nexus#settings'; return; }
   // v0.17.29: a fleet supervisor opens on the Fleet dashboard (as in the app); My dashboard stays in the menu
   const home = isOffice() ? 'overview' : S.me?.fleetRole === 'Supervisor' ? 'fleet' : 'me';
@@ -1715,7 +1719,7 @@ async function pageEmployees(el, _id, q) {
       ${field('Role', `<select name="role">${ROLES.filter((r) => r !== 'Developer' || isDev() || e.role === 'Developer').map((r) => opt(r, ROLE_LABEL[r], e.role)).join('')}</select>`)}
       ${field('Fleet (vans / pickups)', `<select name="fleetRole">${[['None', 'Not in the fleet'], ['Driver', 'Driver'], ['Helper', 'Helper'], ['Supervisor', 'Fleet supervisor']].map(([v, l]) => opt(v, l, e.fleetRole || 'None')).join('')}</select>`)}
       ${field('Manager (approves their top-ups)', `<select name="managerId" data-type="nullable"><option value="">— none —</option>${managers.filter((m) => m.id !== e.id).map((m) => opt(m.id, m.fullName, e.managerId)).join('')}</select>`)}
-      ${field(isNew ? 'First password (they change it on first login)' : 'Reset password (leave empty to keep)', '<input name="newPassword" data-type="nullable" type="text" autocomplete="off">')}
+      ${field(isNew ? 'First password – empty = TCF@ + first name (changed at first sign-in)' : 'Reset password (leave empty to keep)', `<div style="display:flex;gap:8px"><input name="newPassword" data-type="nullable" type="text" autocomplete="off" style="flex:1"><button type="button" class="sm" onclick="const f=this.closest('.form');const n=((f.querySelector('[name=fullName]')||{}).value||'').trim().split(/\\s+/)[0].replace(/[^A-Za-z\\u0600-\\u06FF]/g,'')||'Staff';this.previousElementSibling.value='TCF@'+n.charAt(0).toUpperCase()+n.slice(1).toLowerCase()">TCF@ + first name</button></div>`)}
       ${isAdmin() ? field('Fuel card', `<select name="cardId" data-type="nullable"><option value="">— no card —</option>${cards.filter((c) => c.isActive && (!c.assignedEmployeeId || c.assignedEmployeeId === e.id)).map((c) => opt(c.id, `${c.provider} ••${c.cardLast4}${c.label ? ' · ' + c.label : ''}`, myCard?.id)).join('')}</select>`) : ''}
       ${!isNew ? `<div class="field"><label>Staff agreement</label><div style="padding:8px 0">${e.signed ? '<span class="chip ok">Signed</span>' : '<span class="chip warn">Not signed yet</span>'}</div></div>` : ''}
       <label class="check full"><input type="checkbox" name="isDriver" ${e.isDriver ? 'checked' : ''}> Uses the app / drives for work</label>

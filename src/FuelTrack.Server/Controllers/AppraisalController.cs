@@ -48,9 +48,9 @@ public class AppraisalController(AppDbContext db, AiService ai, AuditService aud
     {
         var people = await MyPeople().AsNoTracking().OrderBy(e => e.FullName).Select(e => new { e.Id, e.FullName, e.EmployeeNo, e.Department, e.JobTitle }).ToListAsync(ct);
         var ids = people.Select(p => p.Id).ToList();
-        var last = (await db.PerformanceMonths.AsNoTracking().Where(m => ids.Contains(m.EmployeeId)).Select(m => new { m.EmployeeId, m.Month, m.Score }).ToListAsync(ct))
+        var last = (await db.PerformanceMonths.AsNoTracking().Where(m => ids.Contains(m.EmployeeId)).Select(m => new { m.EmployeeId, m.Month, m.Score, m.Role }).ToListAsync(ct))
             .GroupBy(m => m.EmployeeId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Month).ToList());
-        var apps = (await db.Appraisals.AsNoTracking().Where(a => ids.Contains(a.EmployeeId)).Select(a => new { a.EmployeeId, a.Id, a.Status, a.ToMonth, a.UpdatedUtc }).ToListAsync(ct))
+        var apps = (await db.Appraisals.AsNoTracking().Where(a => ids.Contains(a.EmployeeId)).Select(a => new { a.EmployeeId, a.Id, a.Status, a.FromMonth, a.ToMonth, a.UpdatedUtc, a.Overall }).ToListAsync(ct))
             .GroupBy(a => a.EmployeeId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.UpdatedUtc).First());
         return Ok(new
         {
@@ -60,9 +60,10 @@ public class AppraisalController(AppDbContext db, AiService ai, AuditService aud
             {
                 p.Id, name = p.FullName, no = p.EmployeeNo, p.Department, p.JobTitle,
                 months = last.TryGetValue(p.Id, out var l) ? l.Count : 0,
-                latest = l?.FirstOrDefault() is { } x ? new { x.Month, x.Score } : null,
+                latest = l?.FirstOrDefault(x => x.Score != null) is { } x ? new { x.Month, x.Score } : null,
+                role = l?.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.Role))?.Role is string rl ? rl.Split('·')[0].Trim() : null,
                 avg12 = l is null ? null : l.Take(12).Where(x => x.Score != null).Select(x => x.Score!.Value).DefaultIfEmpty(-1).Average() is var av && av >= 0 ? Math.Round(av) : (double?)null,
-                appraisal = apps.TryGetValue(p.Id, out var a) ? new { a.Id, a.Status, a.ToMonth } : null,
+                appraisal = apps.TryGetValue(p.Id, out var a) ? new { a.Id, a.Status, a.FromMonth, a.ToMonth, a.Overall } : null,
             }),
         });
     }
@@ -115,14 +116,16 @@ public class AppraisalController(AppDbContext db, AiService ai, AuditService aud
         var mgr = await db.Employees.AsNoTracking().Where(e => e.Id == a.ManagerId).Select(e => e.FullName).FirstOrDefaultAsync(ct);
         return Ok(new
         {
-            a.Id, a.Status, a.FromMonth, a.ToMonth, a.Overall, a.Strengths, a.Improvements, a.Goals, a.ManagerComments, a.UpdatedUtc, a.FinalUtc,
+            a.Id, a.Status, a.FromMonth, a.ToMonth, a.Overall, a.Strengths, a.Improvements, a.Goals, a.ManagerComments, a.UpdatedUtc, a.FinalUtc, a.Prepared,
+            auto = AutoScores(a.ScoresJson).ToDictionary(x => x.Key, x => new { stars = x.Value.Stars, basis = x.Value.Basis, based = x.Value.Evidence }),
             person = new { a.Employee!.Id, name = a.Employee.FullName, no = a.Employee.EmployeeNo, a.Employee.Department, a.Employee.JobTitle }, manager = mgr,
             scores = JsonDocument.Parse(a.ScoresJson).RootElement, ratings = JsonDocument.Parse(a.RatingsJson).RootElement,
             areas = Areas.Select(x => new { key = x.Key, en = x.En, ar = x.Ar, hint = x.Hint }),
         });
     }
 
-    public record Rating(int? Score, string? Comment);
+    /// <summary>One area: 1-5, the comment, whether the system scored it (Auto), whether the manager wrote the comment (Mine), the 0-100 basis.</summary>
+    public record Rating(int? Score, string? Comment, bool? Auto = null, bool? Mine = null, int? Basis = null);
     public record Save(Dictionary<string, Rating>? Ratings, string? Strengths, string? Improvements, string? Goals, string? ManagerComments);
     [HttpPut("{id:guid}")]
     public async Task<IActionResult> Update(Guid id, Save r, CancellationToken ct)
@@ -139,11 +142,17 @@ public class AppraisalController(AppDbContext db, AiService ai, AuditService aud
     {
         if (r.Ratings is not null)
         {
-            var clean = Areas.ToDictionary(x => x.Key, x => r.Ratings.TryGetValue(x.Key, out var v)
-                ? new Rating(v.Score is int s ? Math.Clamp(s, 1, 5) : null, Cut(v.Comment, 600)) : new Rating(null, null));
+            var before = JsonSerializer.Deserialize<Dictionary<string, Rating>>(a.RatingsJson, J) ?? new();
+            var clean = Areas.ToDictionary(x => x.Key, x =>
+            {
+                before.TryGetValue(x.Key, out var b);
+                if (!r.Ratings.TryGetValue(x.Key, out var v)) return b ?? new Rating(null, null);
+                var sc = v.Score is int s1 ? Math.Clamp(s1, 1, 5) : (int?)null;
+                return new Rating(sc, Cut(v.Comment, 600), v.Auto ?? (b?.Auto == true && b.Score == sc), v.Mine ?? b?.Mine, b?.Basis);
+            });
             a.RatingsJson = JsonSerializer.Serialize(clean, J);
-            var sc = clean.Values.Where(v => v.Score != null).Select(v => (decimal)v.Score!.Value).ToList();
-            a.Overall = sc.Count > 0 ? Math.Round(sc.Average(), 2) : null;
+            var scs = clean.Values.Where(v => v.Score != null).Select(v => (decimal)v.Score!.Value).ToList();
+            a.Overall = scs.Count > 0 ? Math.Round(scs.Average(), 2) : null;
         }
         if (r.Strengths is not null) a.Strengths = Cut(r.Strengths, 3000);
         if (r.Improvements is not null) a.Improvements = Cut(r.Improvements, 3000);
@@ -153,45 +162,133 @@ public class AppraisalController(AppDbContext db, AiService ai, AuditService aud
     }
     static string? Cut(string? s, int n) => s is null ? null : s.Trim().Length > n ? s.Trim()[..n] : s.Trim();
 
-    /// <summary>Tarahum AI writes the appraisal from the records (and the manager's notes so far); the manager reviews and changes it.</summary>
-    public record AiAsk(string? Notes, string? Lang);
-    [HttpPost("{id:guid}/ai")]
-    public async Task<IActionResult> Ai(Guid id, AiAsk r, CancellationToken ct)
+    // ------------------------------------------------------------------ v0.20.2 (asked by Faraz Moula, 1 Jan 2027): automatic
+    // scoring. The system scores each of the 5 areas from the monthly records of both apps (the parts of the score that belong to
+    // that area), and Tarahum AI writes comments that match each rating. The manager only checks and accepts; when he changes a
+    // rating, the comment is written again to fit (unless he wrote it himself).
+    static readonly (string Area, string[] Words)[] AreaWords =
+    {
+        ("quality", new[] { "care", "fuel", "driv", "fine", "accur", "complet", "inspect", "quality", "damage", "paper", "safe" }),
+        ("productivity", new[] { "collect", "served", "beneficiar", "effort", "loading", "work done", "stock", "piece", "donors added", "calls", "items", "target", "received", "check" }),
+        ("reliability", new[] { "time", "attend", "punctual", "response", "late", "absen", "same day", "ready", "area" }),
+        ("teamwork", new[] { "rating", "rated", "helper", "team", "donor", "communic", "helped" }),
+        ("initiative", new[] { "follow", "plan", "improv", "initiative", "idea", "learn" }),
+    };
+    public static int Stars(int basis) => basis >= 90 ? 5 : basis >= 80 ? 4 : basis >= 65 ? 3 : basis >= 50 ? 2 : 1;
+
+    /// <summary>The system's rating of each area from the monthly records: (1-5, the 0-100 it is based on, what it is based on).</summary>
+    public static Dictionary<string, (int? Stars, int? Basis, string Evidence)> AutoScores(string scoresJson)
+    {
+        using var d = JsonDocument.Parse(scoresJson);
+        var months = d.RootElement.EnumerateArray().ToList();
+        var overall = months.Where(m => m.TryGetProperty("score", out var s) && s.ValueKind == JsonValueKind.Number).Select(m => m.GetProperty("score").GetDouble()).ToList();
+        var outp = new Dictionary<string, (int?, int?, string)>();
+        foreach (var (area, words) in AreaWords)
+        {
+            var pts = new List<(string Label, double Points)>();
+            foreach (var m in months)
+                if (m.TryGetProperty("parts", out var parts) && parts.ValueKind == JsonValueKind.Array)
+                    foreach (var p in parts.EnumerateArray())
+                    {
+                        var label = p.TryGetProperty("label", out var l) ? l.GetString() ?? "" : "";
+                        if (!p.TryGetProperty("points", out var v) || v.ValueKind != JsonValueKind.Number) continue;
+                        if (words.Any(w => label.Contains(w, StringComparison.OrdinalIgnoreCase))) pts.Add((label, v.GetDouble()));
+                    }
+            if (pts.Count > 0)
+            {
+                var basis = (int)Math.Round(pts.Average(x => x.Points));
+                outp[area] = (Stars(basis), basis, string.Join("; ", pts.GroupBy(x => x.Label).Select(g => $"{g.Key} {Math.Round(g.Average(x => x.Points))}")));
+            }
+            else if (overall.Count > 0)
+            {
+                var basis = (int)Math.Round(overall.Average());
+                outp[area] = (Stars(basis), basis, $"overall monthly score {basis} (no separate figure for this area)");
+            }
+            else outp[area] = (null, null, "no records in this period");
+        }
+        return outp;
+    }
+
+    string Facts(Appraisal a) => $"Employee: {a.Employee!.FullName}, job title {a.Employee.JobTitle ?? "–"}, department {a.Employee.Department ?? "–"}. Period {a.FromMonth} to {a.ToMonth}.\n" +
+        "Monthly records from Tarahum Logistics and Tarahum BMS (score out of 100, the parts of the score, and the BMS work counts):\n" + (a.ScoresJson.Length > 20000 ? a.ScoresJson[..20000] : a.ScoresJson);
+    const string Tone = "Write like a fair, kind manager at Tarahum Charity Foundation (Dubai). Use ONLY the figures given; never invent numbers. No accusation. " +
+        "A comment MUST match its rating: 5 = excellent, 4 = good, 3 = satisfactory with room to grow, 2 = below expectations - say clearly what must improve, 1 = serious concern. " +
+        "Never praise an area rated 1-2 as strong, and never criticise an area rated 5.";
+
+    public record AutoAsk(string? Notes, string? Lang, bool? Rescore);
+    /// <summary>Scores every area from the records and lets Tarahum AI write the whole appraisal (it keeps what the manager wrote himself).</summary>
+    [HttpPost("{id:guid}/auto")]
+    public async Task<IActionResult> Auto(Guid id, AutoAsk r, CancellationToken ct)
     {
         var a = await db.Appraisals.Include(x => x.Employee).FirstOrDefaultAsync(x => x.Id == id, ct);
         if (a is null) return NotFound();
         if (!await MayAsync(a.EmployeeId, ct)) return Forbid();
+        if (a.Status == "Final") return BadRequest(new { message = "Reopen the appraisal to change it." });
         var ar = r.Lang == "ar";
-        var e = a.Employee!;
-        var prompt = new StringBuilder();
-        prompt.AppendLine("You help a manager at Tarahum Charity Foundation (Dubai) write a fair, specific staff appraisal. Use ONLY the figures below; never invent numbers.");
-        prompt.AppendLine($"Employee: {e.FullName}, job title {e.JobTitle ?? "–"}, department {e.Department ?? "–"}. Period {a.FromMonth} to {a.ToMonth}.");
-        prompt.AppendLine("Monthly records from Tarahum Logistics and Tarahum BMS (score out of 100, the parts of the score, and the BMS work counts):");
-        prompt.AppendLine(a.ScoresJson.Length > 20000 ? a.ScoresJson[..20000] : a.ScoresJson);
-        prompt.AppendLine("The manager's ratings and comments so far: " + a.RatingsJson);
-        if (!string.IsNullOrWhiteSpace(r.Notes)) prompt.AppendLine("The manager's own notes (take them into account): " + r.Notes.Trim());
-        prompt.AppendLine("Areas: " + string.Join("; ", Areas.Select(x => $"{x.Key} = {x.En} ({x.Hint})")));
-        prompt.AppendLine($"Write in {(ar ? "Arabic (UAE, professional)" : "clear professional English")}. Be balanced and kind, name real figures (months, scores, counts), no accusation. " +
-            "Suggest a 1-5 rating for each area where the figures support it (keep the manager's ratings if he gave them), with a one-line reason. " +
-            "strengths: 3-5 bullet lines. improvements: 2-4 bullet lines with how. goals: 3 SMART goals for the next period. summary: 2-3 sentences for the manager's comments.");
-        const string schema = """{"type":"object","properties":{"ratings":{"type":"object","properties":{"quality":{"type":"object","properties":{"score":{"type":"integer"},"comment":{"type":"string"}},"required":["score","comment"],"additionalProperties":false},"productivity":{"type":"object","properties":{"score":{"type":"integer"},"comment":{"type":"string"}},"required":["score","comment"],"additionalProperties":false},"reliability":{"type":"object","properties":{"score":{"type":"integer"},"comment":{"type":"string"}},"required":["score","comment"],"additionalProperties":false},"teamwork":{"type":"object","properties":{"score":{"type":"integer"},"comment":{"type":"string"}},"required":["score","comment"],"additionalProperties":false},"initiative":{"type":"object","properties":{"score":{"type":"integer"},"comment":{"type":"string"}},"required":["score","comment"],"additionalProperties":false}},"required":["quality","productivity","reliability","teamwork","initiative"],"additionalProperties":false},"strengths":{"type":"string"},"improvements":{"type":"string"},"goals":{"type":"string"},"summary":{"type":"string"}},"required":["ratings","strengths","improvements","goals","summary"],"additionalProperties":false}""";
-        var res = await ai.AskJsonAsync(prompt.ToString(), schema, ct);
-        if (res is not JsonElement j) return StatusCode(503, new { message = ar ? "تراحم AI غير متاح الآن. حاول بعد قليل." : "Tarahum AI is not available right now. Please try again in a moment." });
-        string S(string k) => j.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        var auto = AutoScores(a.ScoresJson);
         var old = JsonSerializer.Deserialize<Dictionary<string, Rating>>(a.RatingsJson, J) ?? new();
         var ratings = new Dictionary<string, Rating>();
         foreach (var x in Areas)
         {
             old.TryGetValue(x.Key, out var mine);
-            int? sc = null; string? cm = null;
-            if (j.TryGetProperty("ratings", out var rs) && rs.TryGetProperty(x.Key, out var one))
-            {
-                if (one.TryGetProperty("score", out var s) && s.ValueKind == JsonValueKind.Number) sc = Math.Clamp(s.GetInt32(), 1, 5);
-                if (one.TryGetProperty("comment", out var c)) cm = c.GetString();
-            }
-            ratings[x.Key] = new Rating(mine?.Score ?? sc, string.IsNullOrWhiteSpace(mine?.Comment) ? cm : mine!.Comment);
+            var (st, basis, _) = auto[x.Key];
+            // the manager's own rating stays unless he asks to score again
+            var keepMine = mine?.Score is not null && mine.Auto != true && r.Rescore != true;
+            ratings[x.Key] = new Rating(keepMine ? mine!.Score : st, mine?.Mine == true ? mine.Comment : null, !keepMine, mine?.Mine == true ? true : null, basis);
         }
-        return Ok(new { ratings, strengths = S("strengths"), improvements = S("improvements"), goals = S("goals"), summary = S("summary") });
+        var prompt = new StringBuilder(Tone + "\n" + Facts(a) + "\n");
+        prompt.AppendLine("The ratings are FIXED (do not change them). Write the comment for each area to explain exactly this rating from the figures:");
+        foreach (var x in Areas)
+            prompt.AppendLine($"- {x.Key} ({x.En}): rating {ratings[x.Key].Score?.ToString() ?? "none - no records"} / 5; based on {auto[x.Key].Evidence}" + (ratings[x.Key].Mine == true ? $"; the manager wrote his own comment: \"{ratings[x.Key].Comment}\" (return it unchanged)" : ""));
+        if (!string.IsNullOrWhiteSpace(r.Notes)) prompt.AppendLine("The manager's own notes (take them into account): " + r.Notes.Trim());
+        prompt.AppendLine($"Write in {(ar ? "Arabic (UAE, professional)" : "clear professional English")}. comments: one or two sentences each, naming real figures. " +
+            "strengths: 3-5 lines starting with '- '. improvements: 2-4 lines starting with '- ' with how. goals: 3 SMART goals for the next period, lines starting with '- '. summary: 2-3 sentences for the manager's comments.");
+        const string schema = """{"type":"object","properties":{"comments":{"type":"object","properties":{"quality":{"type":"string"},"productivity":{"type":"string"},"reliability":{"type":"string"},"teamwork":{"type":"string"},"initiative":{"type":"string"}},"required":["quality","productivity","reliability","teamwork","initiative"],"additionalProperties":false},"strengths":{"type":"string"},"improvements":{"type":"string"},"goals":{"type":"string"},"summary":{"type":"string"}},"required":["comments","strengths","improvements","goals","summary"],"additionalProperties":false}""";
+        var res = await ai.AskJsonAsync(prompt.ToString(), schema, ct);
+        if (res is not JsonElement j) return StatusCode(503, new { message = ar ? "تراحم AI غير متاح الآن. حاول بعد قليل." : "Tarahum AI is not available right now. Please try again in a moment." });
+        string S(string k) => j.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        foreach (var x in Areas)
+            if (ratings[x.Key].Mine != true && j.TryGetProperty("comments", out var cs) && cs.TryGetProperty(x.Key, out var c))
+                ratings[x.Key] = ratings[x.Key] with { Comment = c.GetString() };
+        a.RatingsJson = JsonSerializer.Serialize(ratings, J);
+        var sc = ratings.Values.Where(v => v.Score != null).Select(v => (decimal)v.Score!.Value).ToList();
+        a.Overall = sc.Count > 0 ? Math.Round(sc.Average(), 2) : null;
+        a.Strengths = S("strengths"); a.Improvements = S("improvements"); a.Goals = S("goals");
+        if (string.IsNullOrWhiteSpace(a.ManagerComments)) a.ManagerComments = S("summary");
+        a.Prepared = true; a.TranslationsJson = "{}"; a.UpdatedUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        return await Get(id, ct);
+    }
+
+    public record CommentAsk(string Area, int Score, string? Lang);
+    /// <summary>The manager changed a rating: Tarahum AI writes that area's comment again to match it.</summary>
+    [HttpPost("{id:guid}/comment")]
+    public async Task<IActionResult> Comment(Guid id, CommentAsk r, CancellationToken ct)
+    {
+        var a = await db.Appraisals.Include(x => x.Employee).FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (a is null) return NotFound();
+        if (!await MayAsync(a.EmployeeId, ct)) return Forbid();
+        var area = Areas.FirstOrDefault(x => x.Key == r.Area);
+        if (area.Key is null) return BadRequest();
+        var score = Math.Clamp(r.Score, 1, 5);
+        var auto = AutoScores(a.ScoresJson)[area.Key];
+        var prompt = $"{Tone}\n{Facts(a)}\nArea: {area.En} ({area.Hint}). The records give {auto.Basis?.ToString() ?? "no figure"}/100 ({auto.Evidence}). The manager rates it {score} / 5. " +
+            $"Write the comment (one or two sentences, real figures) that explains exactly this rating of {score}, in {(r.Lang == "ar" ? "Arabic (UAE, professional)" : "clear professional English")}.";
+        var res = await ai.AskJsonAsync(prompt, """{"type":"object","properties":{"comment":{"type":"string"}},"required":["comment"],"additionalProperties":false}""", ct);
+        if (res is not JsonElement j || !j.TryGetProperty("comment", out var c)) return StatusCode(503, new { message = "Tarahum AI is not available right now." });
+        return Ok(new { comment = c.GetString(), auto = Stars(auto.Basis ?? 0) == score && auto.Basis is not null });
+    }
+
+    [HttpPost("{id:guid}/reopen")]
+    public async Task<IActionResult> Reopen(Guid id, CancellationToken ct)
+    {
+        var a = await db.Appraisals.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (a is null) return NotFound();
+        if (!await MayAsync(a.EmployeeId, ct) && a.ManagerId != User.UserId()) return Forbid();
+        a.Status = "Draft"; a.FinalUtc = null; a.UpdatedUtc = DateTime.UtcNow;
+        audit.Log(User.UserId(), "AppraisalReopened", nameof(Appraisal), a.Id.ToString(), $"{a.FromMonth} – {a.ToMonth}");
+        await db.SaveChangesAsync(ct);
+        return Ok(new { a.Status });
     }
 
     [HttpPost("{id:guid}/final")]
@@ -212,7 +309,6 @@ public class AppraisalController(AppDbContext db, AiService ai, AuditService aud
         var a = await db.Appraisals.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (a is null) return NotFound();
         if (!await MayAsync(a.EmployeeId, ct)) return Forbid();
-        if (a.Status == "Final" && !User.IsSuper()) return BadRequest(new { message = "A final appraisal can only be removed by the super user." });
         db.Appraisals.Remove(a);
         audit.Log(User.UserId(), "AppraisalRemoved", nameof(Appraisal), id.ToString(), $"{a.FromMonth} – {a.ToMonth}");
         await db.SaveChangesAsync(ct);
@@ -227,7 +323,12 @@ public class AppraisalController(AppDbContext db, AiService ai, AuditService aud
         if (a is null) return NotFound();
         if (!await MayAsync(a.EmployeeId, ct) && a.ManagerId != User.UserId()) return Forbid();
         var mgr = await db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == a.ManagerId, ct);
-        var html = Render(a, mgr?.FullName, lang == "ar", env.WebRootPath);
+        var ar = lang == "ar";
+        a = await InLanguageAsync(a, ar ? "ar" : "en", ct);   // v0.20.2: the whole appraisal in the chosen language
+        var roles = await db.JobRoles.AsNoTracking().Where(r => r.NameAr != null).ToDictionaryAsync(r => r.Name, r => r.NameAr!, ct);
+        foreach (var (en, arName) in new[] { ("Driver", "سائق"), ("Helper", "مساعد"), ("Supervisor", "مشرف"), ("Manager", "مدير"), ("Staff", "موظف"), ("Warehouse stock-in", "استلام المستودع") }) roles.TryAdd(en, arName);
+        string Role(string? r) => !ar || string.IsNullOrWhiteSpace(r) ? r ?? "" : string.Join(" · ", r.Split('·').Select(x => x.Trim()).Select(x => roles.TryGetValue(x, out var t) ? t : x));
+        var html = Render(a, mgr?.FullName, ar, env.WebRootPath, Role);
         var name = $"Appraisal {a.Employee!.FullName} {a.FromMonth} to {a.ToMonth}".Replace('/', '-');
         if (format == "html") return Content(html, "text/html; charset=utf-8");
         var pdf = await PdfPrinter.HtmlToPdfAsync(html, null, ct);
@@ -235,10 +336,47 @@ public class AppraisalController(AppDbContext db, AiService ai, AuditService aud
         return File(pdf, "application/pdf", name + ".pdf");
     }
 
+    static bool IsArabic(string? t) { if (string.IsNullOrWhiteSpace(t)) return false; var letters = t.Count(char.IsLetter); return letters > 0 && t.Count(c => c >= '\u0600' && c <= '\u06FF') * 2 > letters; }
+    /// <summary>The appraisal with all its written text in one language: text written in the other language is translated by
+    /// Tarahum AI once and kept (made again only when the text changes).</summary>
+    async Task<Appraisal> InLanguageAsync(Appraisal a, string lang, CancellationToken ct)
+    {
+        var ratings = JsonSerializer.Deserialize<Dictionary<string, Rating>>(a.RatingsJson, J) ?? new();
+        var fields = new Dictionary<string, string?> { ["strengths"] = a.Strengths, ["improvements"] = a.Improvements, ["goals"] = a.Goals, ["managerComments"] = a.ManagerComments };
+        foreach (var (k, v) in ratings) fields["c_" + k] = v.Comment;
+        var need = fields.Where(f => !string.IsNullOrWhiteSpace(f.Value) && IsArabic(f.Value) != (lang == "ar")).ToDictionary(f => f.Key, f => f.Value!);
+        if (need.Count == 0) return a;
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(need)))).ToLowerInvariant()[..16];
+        var all = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(a.TranslationsJson ?? "{}", J) ?? new();
+        if (!(all.TryGetValue(lang, out var t) && t.TryGetValue("_hash", out var h) && h == hash))
+        {
+            var props = string.Join(",", need.Keys.Select(k => $"\"{k}\":{{\"type\":\"string\"}}"));
+            var schema = $"{{\"type\":\"object\",\"properties\":{{{props}}},\"required\":[{string.Join(",", need.Keys.Select(k => $"\"{k}\""))}],\"additionalProperties\":false}}";
+            var res = await ai.AskJsonAsync($"Translate each value of this staff appraisal into {(lang == "ar" ? "professional Arabic as used in the UAE (keep numbers, months and names)" : "clear professional English")}. " +
+                "Keep the meaning and the '- ' line starts exactly. Return the same keys.\n" + JsonSerializer.Serialize(need), schema, ct);
+            if (res is not JsonElement j) return a;   // the original text is shown if the AI is not available
+            t = need.Keys.ToDictionary(k => k, k => j.TryGetProperty(k, out var v) ? v.GetString() ?? need[k] : need[k]);
+            t["_hash"] = hash; all[lang] = t;
+            var row = await db.Appraisals.FirstAsync(x => x.Id == a.Id, ct);
+            row.TranslationsJson = JsonSerializer.Serialize(all, J);
+            await db.SaveChangesAsync(ct);
+        }
+        string? Pick(string k, string? v) => t!.TryGetValue(k, out var x) ? x : v;
+        var copy = new Appraisal
+        {
+            Id = a.Id, Employee = a.Employee, EmployeeId = a.EmployeeId, ManagerId = a.ManagerId, FromMonth = a.FromMonth, ToMonth = a.ToMonth, Status = a.Status, ScoresJson = a.ScoresJson,
+            Overall = a.Overall, FinalUtc = a.FinalUtc, Strengths = Pick("strengths", a.Strengths), Improvements = Pick("improvements", a.Improvements), Goals = Pick("goals", a.Goals),
+            ManagerComments = Pick("managerComments", a.ManagerComments),
+            RatingsJson = JsonSerializer.Serialize(ratings.ToDictionary(x => x.Key, x => x.Value with { Comment = Pick("c_" + x.Key, x.Value.Comment) }), J),
+        };
+        return copy;
+    }
+
     static string DataUri(string root, string rel, string type) { var p = Path.Combine(root, rel); return System.IO.File.Exists(p) ? $"data:{type};base64,{Convert.ToBase64String(System.IO.File.ReadAllBytes(p))}" : ""; }
 
-    public static string Render(Appraisal a, string? manager, bool ar, string webRoot)
+    public static string Render(Appraisal a, string? manager, bool ar, string webRoot, Func<string?, string>? role = null)
     {
+        role ??= (x => x ?? "");
         string L(string en, string arText) => ar ? arText : en;
         string E(string? t) => WebUtility.HtmlEncode(t ?? "");
         string Lines(string? t) => string.Join("", (t ?? "").Split('\n').Select(x => x.Trim().TrimStart('-', '•', '*').Trim()).Where(x => x.Length > 0).Select(x => $"<li>{E(x)}</li>"));
@@ -260,7 +398,7 @@ public class AppraisalController(AppDbContext db, AiService ai, AuditService aud
         var logo = DataUri(webRoot, "img/logo.png", "image/png");
         var emblem = DataUri(webRoot, "img/emblem.png", "image/png");
         var areaRows = string.Join("", Areas.Select(x => { ratings.TryGetValue(x.Key, out var v); return $"<tr><th>{E(ar ? x.Ar : x.En)}</th><td class=\"st\">{Stars(v?.Score)}</td><td>{E(v?.Comment)}</td></tr>"; }));
-        var monthRows = string.Join("", months.Select(m => $"<tr><td dir=\"ltr\">{E(m.Month)}</td><td>{(m.Score?.ToString() ?? "–")}</td><td>{E(m.Role)}</td><td>{F(m.Facts, "served")}</td><td>{F(m.Facts, "eligibilityChecks")}</td><td>{F(m.Facts, "registered")}</td></tr>"));
+        var monthRows = string.Join("", months.Select(m => $"<tr><td dir=\"ltr\">{E(m.Month)}</td><td>{(m.Score?.ToString() ?? "–")}</td><td>{E(role(m.Role))}</td><td>{F(m.Facts, "served")}</td><td>{F(m.Facts, "eligibilityChecks")}</td><td>{F(m.Facts, "registered")}</td></tr>"));
         return $$"""
 <!DOCTYPE html>
 <html lang="{{(ar ? "ar" : "en")}}" dir="{{(ar ? "rtl" : "ltr")}}" translate="no" class="notranslate">

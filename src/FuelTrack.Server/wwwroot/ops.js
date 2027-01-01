@@ -28,7 +28,8 @@ async function pageProblems(el, _id, q) {
   const sev = (p) => p.resolvedUtc ? `<span class="chip ok">${tr(p.autoResolved ? 'Fixed itself' : 'Resolved')}</span>` : p.severity === 'Error' ? `<span class="chip bad">${tr('Error')}</span>` : `<span class="chip warn">${tr('Warning')}</span>`;
   el.innerHTML = `<div class="page-head"><div><h1>${tr('Problems')}</h1><div class="muted">${tr('What failed or needs attention, so it is fixed the same day')}</div></div>
       <div class="spacer"></div><a class="btn" href="#/problems${all ? '' : '?all=1'}">${tr(all ? 'Open only' : 'Also resolved (30 days)')}</a>
-      ${rows.some((p) => !p.resolvedUtc) ? `<button id="pbAll">${tr('Mark all resolved')}</button>` : ''}</div>
+      ${rows.some((p) => !p.resolvedUtc) ? `<button class="primary" id="pbFix">✦ ${tr('Fix automatically')}</button><button id="pbAll">${tr('Mark all resolved')}</button>` : ''}<button id="pbRep">📋 ${tr('Report for Claude')}</button></div>
+    <div id="pbOut"></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th></th><th>${tr('Area')}</th><th>${tr('Problem')}</th><th class="num">${tr('Times')}</th><th>${tr('First')}</th><th>${tr('Last')}</th><th></th></tr></thead><tbody>
     ${rows.map((p) => `<tr class="${p.resolvedUtc ? 'muted' : ''}"><td>${sev(p)}</td><td>${esc(tr(p.area))}</td>
       <td><b>${esc(p.title)}</b>${p.detail ? `<div class="small muted" style="white-space:pre-wrap">${esc(p.detail)}</div>` : ''}${p.link ? (nxProblemTarget(p) ? `<div class="small"><a href="/nexus#settings/${nxProblemTarget(p)}" data-nxgo="${nxProblemTarget(p)}" target="_top">${tr('Open')} →</a></div>` : `<div class="small"><a href="${esc(NX_EMBED && p.link.startsWith('#') ? '/logistics/' + p.link : p.link)}"${NX_EMBED ? ' target="_blank"' : ''}>${tr('Open')} →</a></div>`) : ''}</td>
@@ -45,6 +46,23 @@ async function pageProblems(el, _id, q) {
       <div class="small muted">${tr('Since')} ${fmtDT(r.since)}</div>` : `<div class="empty">${tr('Nothing measured yet')}</div>`;
   }).catch(() => { $('#spdCard', el)?.remove(); });
   $$('[data-res]', el).forEach((b) => b.onclick = async () => { b.disabled = true; try { await api(`/api/problems/${b.dataset.res}/resolve`, { method: 'POST' }); route(); } catch (e) { fail(e); b.disabled = false; } });
+  // v0.20.2 (asked by Faraz Moula): Fix automatically - real fixes checked again, steps for what needs him, Tarahum AI's advice
+  const pf = $('#pbFix', el); if (pf) pf.onclick = async () => {
+    pf.disabled = true; $('#pbOut', el).innerHTML = `<div class="card"><span class="spin"></span> ${tr('Fixing what can be fixed, checking both apps again and asking Tarahum AI about the rest…')}</div>`;
+    try { const r = await api('/api/problems/auto-fix', { method: 'POST', body: { lang: LANG } }); pbShowFix(el, r); }
+    catch (e) { $('#pbOut', el).innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
+    pf.disabled = false;
+  };
+  $('#pbRep', el).onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const txt = await (await api('/api/problems/report', { raw: true })).text();
+      try { await navigator.clipboard.writeText(txt); } catch { }
+      saveBlob(new Blob([txt], { type: 'text/plain' }), `Tarahum problems report ${new Date().toISOString().slice(0, 10)}.txt`);
+      toast(tr('The report is copied and downloaded – paste it to Claude for a permanent fix.'), 'ok');
+    } catch (err) { toast(err.message, 'err'); }
+    b.disabled = false;
+  };
   const ra = $('#pbAll', el); if (ra) ra.onclick = async () => { if (!confirm(tr('Mark every open problem as resolved?'))) return; await api('/api/problems/resolve-all', { method: 'POST' }); route(); };
 }
 
@@ -358,3 +376,25 @@ async function pushSettingsCard(box) {
   $('#psSave', c).onclick = async () => { try { await api('/api/admin/push', { method: 'PUT', body: { teamId: $('#psTeam', c).value, keyId: $('#psKey', c).value, bundleId: $('#psBundle', c).value, sandbox: $('#psSandbox', c).checked, keyP8: $('#psP8', c).value || null } }); toast(tr('Saved'), 'ok'); route(); } catch (e) { fail(e); } };
   $('#psTest', c).onclick = async (e) => runBusy(e.currentTarget, async () => { const r = await api('/api/admin/push/test', { method: 'POST' }); toast(r.message, 'ok'); });
 }
+
+function pbShowFix(el, r) {
+  const S = { fixed: ['ok', '✓ ' + tr('Fixed')], fixing: ['info', '⏳ ' + tr('Being fixed now')], needs_you: ['warn', '👤 ' + tr('Needs you')], needs_dev: ['warn', '🛠 ' + tr('Needs a program change')], watch: ['info', '👁 ' + tr('Watched')], failed: ['bad', '⚠ ' + tr('Could not fix')] };
+  const list = r.results || [];
+  $('#pbOut', el).innerHTML = `<div class="card"><h3>✦ ${tr('Result')} – ${list.filter((x) => x.status === 'fixed').length} ${tr('of')} ${list.length} ${tr('fixed')}</h3>
+    ${list.map((x, i) => `<div class="pb-fix"><div><span class="chip ${S[x.status]?.[0] || ''}">${S[x.status]?.[1] || esc(x.status)}</span> <b>${esc(x.title)}</b></div>
+      <div class="small" style="margin-top:4px">${esc(x.what)}</div>
+      ${x.steps?.length ? `<ol class="small pb-steps">${x.steps.map((st) => `<li>${esc(st)}</li>`).join('')}</ol>` : ''}
+      ${x.advice ? `<div class="small pb-adv">✦ <b>${tr('Tarahum AI')}:</b> ${esc(x.advice)}</div>` : ''}
+      ${x.actions?.length ? `<div class="bar" style="margin-top:6px;flex-wrap:wrap;gap:6px">${x.actions.map((a, j) => `<button class="sm ${a.kind === 'backup-folder' ? 'primary' : ''}" data-pa="${i}:${j}">${esc(a.label)}</button>`).join('')}</div>` : ''}</div>`).join('') || `<div class="empty">${tr('No open problems.')}</div>`}</div>`;
+  $$('[data-pa]', el).forEach((b) => b.onclick = async () => {
+    const [i, j] = b.dataset.pa.split(':').map(Number); const a = list[i].actions[j];
+    b.disabled = true;
+    try {
+      if (a.kind === 'backup-folder') { const x = await api('/api/problems/backup-folder', { method: 'POST', body: { folder: a.value } }); toast(tr('Backup copies now go to') + ' ' + x.folder, 'ok'); route(); return; }
+      if (a.kind === 'dev') { await api('/api/dev/tasks', { method: 'POST', body: { task: a.value } }); b.textContent = '✓ ' + tr('Sent – follow it in Tarahum AI › 🛠'); return; }
+      if (a.kind === 'link') { window.top.location.href = a.value; return; }
+    } catch (e) { toast(e.message, 'err'); }
+    b.disabled = false;
+  });
+}
+(() => { const st = document.createElement('style'); st.textContent = '.pb-fix{border-top:1px solid var(--line);padding:10px 0}.pb-fix:first-of-type{border-top:0}.pb-steps{margin:6px 0;padding-inline-start:20px}.pb-adv{margin-top:6px;background:#f5f7ff;border-radius:10px;padding:8px 10px}'; document.head.appendChild(st); })();

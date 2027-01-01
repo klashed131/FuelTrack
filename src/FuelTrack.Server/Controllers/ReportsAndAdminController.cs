@@ -531,16 +531,17 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
             return StatusCode(403, new { message = "Only a developer (super user) can give developer access." });
         if (await db.Employees.AnyAsync(e => e.EmployeeNo == req.EmployeeNo.Trim(), ct))
             return Conflict(new { message = "Employee number already exists." });
-        if (string.IsNullOrWhiteSpace(req.NewPassword) || req.NewPassword.Length < 8)
-            return BadRequest(new { message = "Set a first password (at least 8 characters). The employee must change it on first login." });
+        // v0.20.2: the first password is TCF@ + first name unless one is typed; it must be changed at the first sign-in
+        var first = string.IsNullOrWhiteSpace(req.NewPassword) ? FirstPassword(req.FullName) : req.NewPassword;
+        if (first.Length < 8) return BadRequest(new { message = "A first password needs at least 8 characters. Leave it empty to use TCF@ + first name." });
         var e = new Employee();
         Apply(e, req);
-        e.PasswordHash = hasher.HashPassword(e, req.NewPassword);
+        e.PasswordHash = hasher.HashPassword(e, first);
         e.MustChangePassword = true;
         db.Employees.Add(e);
         audit.Log(User.UserId(), "EmployeeCreated", nameof(Employee), e.Id, e.EmployeeNo);
         await db.SaveChangesAsync(ct);
-        return Ok(new { e.Id });
+        return Ok(new { e.Id, firstPassword = first });
     }
 
     [HttpPut("employees/{id:guid}")]
@@ -578,11 +579,15 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
     /// </summary>
     /// <summary>A random first password, easy to read out and type (no 0/O or 1/l/I), e.g. "Tr-K7MX-4829". v0.13.2: replaces the
     /// old "Tarahum@" + first name rule, which anyone could guess once the code is public.</summary>
-    public static string FirstPassword()
+    public static string FirstPassword() => FirstPassword(null);
+    /// <summary>v0.20.2 (Faraz Moula's rule, 1 Jan 2027): every first or reset password is "TCF@" + the first name (e.g. TCF@Faraz).
+    /// It works only until the first sign-in, when the person must choose their own password.</summary>
+    public static string FirstPassword(string? fullName)
     {
-        const string letters = "ABCDEFGHJKMNPQRSTUVWXYZ", digits = "23456789";
-        string Pick(string set, int n) => new string(Enumerable.Range(0, n).Select(_ => set[System.Security.Cryptography.RandomNumberGenerator.GetInt32(set.Length)]).ToArray());
-        return $"Tr-{Pick(letters + digits, 4)}-{Pick(digits, 4)}";
+        var first = (fullName ?? "").Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        first = new string(first.Where(char.IsLetter).ToArray());
+        if (first.Length == 0) first = "Staff";
+        return "TCF@" + char.ToUpperInvariant(first[0]) + first[1..].ToLowerInvariant();
     }
 
     /// <summary>Staff who have not yet changed a first password made with the old rule ("Tarahum@" + first name).</summary>
@@ -613,7 +618,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
         var result = new List<object>();
         foreach (var e in list)
         {
-            var pw = FirstPassword();
+            var pw = FirstPassword(e.FullName);
             e.PasswordHash = hasher.HashPassword(e, pw);
             e.MustChangePassword = true;
             e.UpdatedUtc = DateTime.UtcNow;
@@ -644,7 +649,7 @@ public class AdminController(AppDbContext db, IPasswordHasher<Employee> hasher, 
             var name = System.Text.RegularExpressions.Regex.Replace(r.FullName.Trim(), @"\s+", " ");
             if (!existing.TryGetValue(no.ToUpperInvariant(), out var e))
             {
-                var pw = FirstPassword();
+                var pw = FirstPassword(name);
                 e = new Employee { EmployeeNo = no, FullName = name, Role = UserRole.Employee, IsActive = true, IsDriver = false, MustChangePassword = true };
                 e.PasswordHash = hasher.HashPassword(e, pw);
                 db.Employees.Add(e);

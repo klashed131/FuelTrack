@@ -1463,6 +1463,8 @@ public class Appraisal
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime? FinalUtc { get; set; }
+    public bool Prepared { get; set; }                  // v0.20.2: the system has scored it and Tarahum AI has written it
+    public string TranslationsJson { get; set; } = "{}"; // v0.20.2: the written text in the other language (for the PDF)
 }
 
 /// <summary>A developer job of Tarahum AI (super user): the steps it took, its answer and the code change it prepared.</summary>

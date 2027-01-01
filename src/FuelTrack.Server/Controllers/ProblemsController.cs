@@ -1,5 +1,6 @@
 // v0.15 (agreed with Faraz Moula, 24 Dec 2026): the Problems page - what failed, so it is fixed the same day.
 // (c) 2026 Faraz Moula. All rights reserved.
+using FuelTrack.Core.Domain;
 using FuelTrack.Server.Auth;
 using FuelTrack.Server.Data;
 using FuelTrack.Server.Services;
@@ -71,6 +72,36 @@ public class ProblemsController(AppDbContext db, ProblemLog problems) : Controll
         await db.SaveChangesAsync(ct);
         return Ok(new { ok = true });
     }
+
+    // v0.20.2 (asked by Faraz Moula): Fix automatically - real fixes, checked again; steps and one-click choices for what needs him;
+    // Tarahum AI's advice for the rest; and a full report to send for a permanent fix.
+    public record FixAsk(string? Lang);
+    [HttpPost("auto-fix")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> AutoFix(FixAsk r, [FromServices] ProblemFixer fixer, CancellationToken ct)
+    {
+        var results = await fixer.FixAllAsync(User.UserId(), r.Lang == "ar" ? "ar" : "en", ct);
+        return Ok(new { results, fixedCount = results.Count(x => x.Status == "fixed") });
+    }
+
+    public record FolderAsk(string Folder);
+    [HttpPost("backup-folder")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> BackupFolder(FolderAsk r, CancellationToken ct)
+    {
+        if (!ProblemFixer.CloudFolders().Contains(r.Folder, StringComparer.OrdinalIgnoreCase)) return BadRequest(new { message = "Choose one of the folders found on the server." });
+        var target = Path.Combine(r.Folder, "Tarahum Backups");
+        Directory.CreateDirectory(target);
+        var row = await db.AppSettings.FirstOrDefaultAsync(x => x.Key == BackupService.KeyCopyFolder, ct);
+        if (row is null) db.AppSettings.Add(new AppSetting { Key = BackupService.KeyCopyFolder, Value = target }); else row.Value = target;
+        await db.SaveChangesAsync(ct);
+        await problems.ResolveAsync("backup-offsite");
+        return Ok(new { folder = target });
+    }
+
+    [HttpGet("report")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> Report([FromServices] ProblemFixer fixer, CancellationToken ct) => Content(await fixer.ReportAsync(ct), "text/plain; charset=utf-8");
 
     /// <summary>The phone app reports its own problems (e.g. photos that fail to upload again and again).</summary>
     [HttpPost("client")]

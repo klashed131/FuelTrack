@@ -1,6 +1,6 @@
 // v0.16 (agreed with Faraz Moula, 25 Dec 2026): "My performance" for every role, the monthly leaderboard, About Tarahum
 // in Settings, and the Tarahum AI chat on every page. (c) 2026 Faraz Moula. All rights reserved.
-NAV.splice(NAV.findIndex((n) => n.id === 'me') + 1, 0, { id: 'performance', label: 'My performance' });
+NAV.splice(NAV.findIndex((n) => n.id === 'me') + 1, 0, { id: 'performance', label: 'My performance', inNexus: true });   // v0.20.2: in Tarahum Nexus
 ROUTES.performance = pagePerformance;
 ICON.performance = '<path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/>';
 
@@ -117,8 +117,8 @@ ROUTES.settings = async function pageSettingsAbout(el, id, q) {
 // ---------------------------------------------------------------- Tarahum AI chat (every page)
 const AI_SCREENS = {
   home: ['#/me', 'Start page'], trips: ['#/trips', 'My trips'], 'fuel-bills': ['#/bills', 'Fuel bills'], topups: ['#/topups', 'Top-up requests'],
-  allowance: ['#/allowance', 'Vehicle allowance'], statement: ['#/me', 'My fuel statement'], 'my-performance': ['#/performance', 'My performance'],
-  leaderboard: ['#/performance?t=top', 'Top of the month'], fleet: ['#/fleet', 'Fleet'], 'fleet-donors': ['#/fleet?t=donors', 'Donors'],
+  allowance: ['#/allowance', 'Vehicle allowance'], statement: ['#/me', 'My fuel statement'], 'my-performance': ['/nexus#performance', 'My performance'],
+  leaderboard: ['/nexus#performance/t%3Dtop', 'Top of the month'], fleet: ['#/fleet', 'Fleet'], 'fleet-donors': ['#/fleet?t=donors', 'Donors'],
   'fleet-drivers': ['#/fleet?t=drivers&v=perf', 'Drivers and helpers'], warehouse: ['#/fleet?t=warehouse', 'Warehouse'], car: ['#/cars', 'Cars'],
   help: ['#/me', 'Help'], settings: ['/nexus#settings', 'Nexus Settings'], problems: ['/nexus#settings/health', 'Nexus Settings – Health'], notifications: ['#/me', 'Notifications'],
   // v0.20.0: Tarahum BMS screens (the BMS page opens them; from Logistics they open BMS on that screen)
