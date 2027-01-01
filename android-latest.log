@@ -1,7 +1,7 @@
 == Flutter
 Flutter 3.50.4 • channel stable • https://github.com/flutter/flutter.git
-Framework • revision fd84ba6db8 (12 days ago) • 2026-12-18 15:50:26 -0800
-Engine • hash 6aa67838bbe1e919781ec2a6ce134be17d726f7e (revision 9cd60c2018) (15 days ago) • 2026-12-15 23:03:13.000Z
+Framework • revision fd84ba6db8 (2 weeks ago) • 2026-12-18 15:50:26 -0800
+Engine • hash 6aa67838bbe1e919781ec2a6ce134be17d726f7e (revision 9cd60c2018) (17 days ago) • 2026-12-15 23:03:13.000Z
 Tools • Dart 3.14.4 • DevTools 2.61.0
 == Create Android project files
 == Configure Android
@@ -302,7 +302,7 @@ warning • Unused import: 'package:ft_vision/ft_vision.dart'. Try removing the 
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:129:53 • deprecated_member_use
    info • 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss. Try replacing the use of the deprecated member with the replacement • lib/ui/trip_start_sheet.dart:185:28 • deprecated_member_use
 
-139 issues found. (ran in 9.1s)
+139 issues found. (ran in 11.9s)
 == Build
 Running Gradle task 'assembleRelease'...                        
 Loading package information...                                                  
@@ -432,7 +432,7 @@ Preparing "Install CMake 3.22.1 v.3.22.1".
 Installing CMake 3.22.1 in /usr/local/lib/android/sdk/cmake/3.22.1
 "Install CMake 3.22.1 v.3.22.1" complete.
 "Install CMake 3.22.1 v.3.22.1" finished.
-Running Gradle task 'assembleRelease'...                          337.8s
+Running Gradle task 'assembleRelease'...                          438.9s
 ✓ Built build/app/outputs/flutter-apk/app-release.apk (84.5MB)
--rw-r--r-- 1 runner runner 84530169 Dec 31 08:39 build/FuelTrack.apk
+-rw-r--r-- 1 runner runner 84530161 Jan  1 17:09 build/TarahumNexus.apk
 == BUILD OK
