@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares the generated Android project for FuelTrack (run in the cloud build after `flutter create`).
+# Prepares the generated Android project for Tarahum Nexus (run in the cloud build after `flutter create`).
 # (c) 2026 Faraz Moula. All rights reserved. Signed with the permanent key from GitHub secrets.
 set -euo pipefail
 A=android/app
@@ -50,7 +50,7 @@ perms = """
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 """
 m = re.sub(r'(<manifest[^>]*>)', r'\1' + perms, m, count=1)
-m = re.sub(r'android:label="[^"]*"', 'android:label="Tarahum Logistics"', m, count=1)
+m = re.sub(r'android:label="[^"]*"', 'android:label="Tarahum Nexus"', m, count=1)
 m = m.replace('android:icon="@mipmap/ic_launcher"',
               'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"\n        android:usesCleartextTraffic="true"', 1)
 # Scheduled notifications (idle alert) survive a phone restart

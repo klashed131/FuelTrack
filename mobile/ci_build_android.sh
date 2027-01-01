@@ -15,6 +15,6 @@ flutter analyze --no-fatal-infos --no-fatal-warnings || echo "!! analyzer report
 echo "== Build"
 # phones only (no emulator x86 code): smaller download
 flutter build apk --release --target-platform android-arm,android-arm64 --build-number "$BUILD_NUMBER"
-cp build/app/outputs/flutter-apk/app-release.apk build/FuelTrack.apk
-ls -la build/FuelTrack.apk
+cp build/app/outputs/flutter-apk/app-release.apk build/TarahumNexus.apk
+ls -la build/TarahumNexus.apk
 echo "== BUILD OK"

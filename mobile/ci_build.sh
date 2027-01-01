@@ -21,6 +21,6 @@ fi
 echo "== Package .ipa"
 rm -rf build/ipa && mkdir -p build/ipa/Payload
 cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
-(cd build/ipa && zip -qry ../FuelTrack.ipa Payload)
-ls -la build/FuelTrack.ipa
+(cd build/ipa && zip -qry ../TarahumNexus.ipa Payload)
+ls -la build/TarahumNexus.ipa
 echo "== BUILD OK"

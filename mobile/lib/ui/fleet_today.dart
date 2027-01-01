@@ -136,7 +136,7 @@ class _FleetTodayPageState extends State<FleetTodayPage> {
                   ]),
                   if (f.locationPermission == 'WhenInUse' || f.locationPermission == 'Denied') ...[
                     const SizedBox(height: 6),
-                    const Text('Set Location to "Always" for Tarahum Logistics, so recording carries on when the app is closed.',
+                    const Text('Set Location to "Always" for Tarahum Nexus, so recording carries on when the app is closed.',
                         style: TextStyle(fontSize: 12.5, color: Brand.warn, fontWeight: FontWeight.w600)),
                     TextButton.icon(onPressed: () => Geolocator.openAppSettings(), icon: const Icon(Icons.settings_outlined, size: 18), label: const Text('Open settings')),
                   ],

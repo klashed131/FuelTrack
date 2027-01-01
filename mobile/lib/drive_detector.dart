@@ -56,7 +56,7 @@ class DriveDetector extends ChangeNotifier {
           final last = DateTime.tryParse('${await LocalDb.get('drives_nudge') ?? ''}');
           if (last == null || now.difference(last).inMinutes >= 45) {
             await LocalDb.put('drives_nudge', now.toIso8601String());
-            await Notify.show(410, 'Driving for Tarahum?', 'If this drive is for Tarahum work, start the trip in Tarahum Logistics.');
+            await Notify.show(410, 'Driving for Tarahum?', 'If this drive is for Tarahum work, start the trip in Tarahum Nexus.');
           }
         }
         continue;

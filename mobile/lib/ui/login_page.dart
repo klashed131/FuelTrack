@@ -21,7 +21,7 @@ class _LoginPageState extends State<LoginPage> {
   final _user = TextEditingController();
   final _pass = TextEditingController();
   bool _busy = false;
-  bool _showServer = false;  // hidden: everyone uses tarahumdrive.com
+  bool _showServer = false;  // hidden: everyone uses tarahum-nexus.com
   bool _remember = true;
   String? _error;
 
@@ -90,7 +90,7 @@ class _LoginPageState extends State<LoginPage> {
                 Image.asset('assets/brand/logo_white.png', height: 54),
               ])),
               const SizedBox(height: 34),
-              const Text('FUELTRACK', style: TextStyle(color: Brand.gold2, fontWeight: FontWeight.w800, letterSpacing: 2.4, fontSize: 12)),
+              const Text('TARAHUM NEXUS', style: TextStyle(color: Brand.gold2, fontWeight: FontWeight.w800, letterSpacing: 2.4, fontSize: 12)),
               const SizedBox(height: 6),
               const Text('Fleet & Fuel Management', style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800, height: 1.15, letterSpacing: -.4)),
               const SizedBox(height: 6),
@@ -103,7 +103,7 @@ class _LoginPageState extends State<LoginPage> {
           const SizedBox(height: 16),
           if (_showServer) ...[
             TextField(controller: _server, keyboardType: TextInputType.url, autocorrect: false,
-                decoration: InputDecoration(labelText: tr('Server address'), hintText: tr('tarahumdrive.com'), prefixIcon: Icon(Icons.dns_outlined))),
+                decoration: InputDecoration(labelText: tr('Server address'), hintText: tr('tarahum-nexus.com'), prefixIcon: Icon(Icons.dns_outlined))),
             const SizedBox(height: 12),
           ],
           TextField(controller: _user, autocorrect: false, textCapitalization: TextCapitalization.characters, decoration: InputDecoration(labelText: tr('Username'), hintText: tr('Your employee ID, e.g. TCF007'), prefixIcon: Icon(Icons.person_outline))),

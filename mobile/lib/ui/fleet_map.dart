@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 't.dart';
 import 'theme.dart';
 import 'office_layer.dart';
+import '../api.dart';
 
 const _html = r'''<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
@@ -86,7 +87,7 @@ class _FleetRouteMapState extends State<FleetRouteMap> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFF0B1220))
       ..setNavigationDelegate(NavigationDelegate(onPageFinished: (_) { _ready = true; _push(); }))
-      ..loadHtmlString(_html, baseUrl: 'https://tarahumdrive.com/');
+      ..loadHtmlString(_html, baseUrl: '${Api.permanentUrl}/');
   }
 
   @override

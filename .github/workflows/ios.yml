@@ -1,5 +1,5 @@
-# Builds the FuelTrack iPhone app on a GitHub cloud Mac.
-# Result: a Release named "iPhone build N" with FuelTrack.ipa (install from Windows with Sideloadly).
+# Builds the Tarahum Nexus iPhone app on a GitHub cloud Mac.
+# Result: a Release named "iPhone build N" with TarahumNexus.ipa (install from Windows with Sideloadly).
 # The full build log is also saved to the "ci-logs" branch so problems can be diagnosed.
 name: iPhone app
 
@@ -42,14 +42,14 @@ jobs:
         working-directory: mobile
         run: bash ci_build.sh ${{ github.run_number }} 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
-      - name: Publish release (FuelTrack.ipa)
+      - name: Publish release (TarahumNexus.ipa)
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "ios-build-${{ github.run_number }}" mobile/build/FuelTrack.ipa downloads/*.bat \
-            --title "FuelTrack build ${{ github.run_number }} (iPhone app + Windows server files)" \
-            --notes "FuelTrack.ipa: install on the iPhone from Windows with Sideloadly. FuelTrack.apk (added a few minutes later): Android app, open this page on the phone and install it. FuelTrack-Upgrade-*.bat: run once on the server PC to install/upgrade. FuelTrack-Server-Control.bat: start / stop / restart the server and remote access. Commit ${{ github.sha }}." \
+          gh release create "ios-build-${{ github.run_number }}" mobile/build/TarahumNexus.ipa downloads/*.bat \
+            --title "Tarahum Nexus build ${{ github.run_number }} (iPhone app + Windows server files)" \
+            --notes "TarahumNexus.ipa: install on the iPhone from Windows with Sideloadly. TarahumNexus.apk (added a few minutes later): Android app, open this page on the phone and install it. FuelTrack-Upgrade-*.bat: run once on the server PC to install/upgrade. FuelTrack-Server-Control.bat: start / stop / restart the server and remote access. Commit ${{ github.sha }}." \
             --prerelease
 
       - name: Save build log

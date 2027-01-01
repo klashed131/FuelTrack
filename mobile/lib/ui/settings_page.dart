@@ -77,7 +77,7 @@ class _SettingsPageState extends State<SettingsPage> {
             const SizedBox(width: 12),
             const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Server', style: TextStyle(color: Brand.ink2, fontSize: 12)),
-              Text('tarahumdrive.com', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+              Text('tarahum-nexus.com', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
               Text('Tap to test the connection', style: TextStyle(color: Brand.ink2, fontSize: 12)),
             ])),
           ]),
@@ -129,7 +129,7 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: const Text('Renewed automatically by AltStore on the office Wi-Fi, or tap to open AltStore'),
               onTap: AppUpdate.openAltStore),
         const SizedBox(height: 30),
-        Text('Tarahum Logistics ${AppUpdate.I.label} · ${s.organization}\n$copyright\nDeveloped by $developer',
+        Text('Tarahum Nexus ${AppUpdate.I.label} · ${s.organization}\n$copyright\nDeveloped by $developer',
             textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontSize: 12, height: 1.5)),
       ]),
     );

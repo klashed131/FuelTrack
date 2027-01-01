@@ -210,7 +210,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
   Future<void> _mic() async {
     if (_listening) return _stopMic();
     if (_busy) return;
-    if (!await _rec.hasPermission()) { if (mounted) snack(context, 'Allow the microphone for Tarahum Logistics in the phone settings.', error: true); return; }
+    if (!await _rec.hasPermission()) { if (mounted) snack(context, 'Allow the microphone for Tarahum Nexus in the phone settings.', error: true); return; }
     await _tts.stop();
     final dir = await getTemporaryDirectory();
     final path = '${dir.path}/ask_${DateTime.now().millisecondsSinceEpoch}.wav';
@@ -806,7 +806,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
               ),
             ]),
             const SizedBox(height: 6),
-            Text('Tarahum Logistics · developed by Faraz Moula', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5)),
+            Text('Tarahum Nexus · developed by Faraz Moula', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5)),
           ]),
         )),
       ]),

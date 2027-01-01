@@ -1,5 +1,5 @@
-# Builds the FuelTrack Android app on a GitHub cloud machine.
-# Result: a Release named "FuelTrack Android build N" with FuelTrack.apk (install directly on the phone).
+# Builds the Tarahum Nexus Android app on a GitHub cloud machine.
+# Result: a Release named "Tarahum Nexus Android build N" with TarahumNexus.apk (install directly on the phone).
 # The full build log is also saved to the "ci-logs" branch (android-latest.log).
 name: Android app
 
@@ -38,17 +38,17 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: bash ci_build_android.sh ${{ github.run_number }} 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
-      - name: Publish release (FuelTrack.apk)
+      - name: Publish release (TarahumNexus.apk)
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "android-build-${{ github.run_number }}" mobile/build/FuelTrack.apk \
-            --title "FuelTrack Android build ${{ github.run_number }}" \
-            --notes "FuelTrack.apk: open this page on the Android phone, download FuelTrack.apk and install it (allow 'Install unknown apps' for the browser when asked). New builds install over the old one and keep the data. Commit ${{ github.sha }}." \
+          gh release create "android-build-${{ github.run_number }}" mobile/build/TarahumNexus.apk \
+            --title "Tarahum Nexus Android build ${{ github.run_number }}" \
+            --notes "TarahumNexus.apk: open this page on the Android phone, download TarahumNexus.apk and install it (allow 'Install unknown apps' for the browser when asked). New builds install over the old one and keep the data. Commit ${{ github.sha }}." \
             --prerelease
 
-      - name: Add FuelTrack.apk to the iPhone + server release of the same commit
+      - name: Add TarahumNexus.apk to the iPhone + server release of the same commit
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -57,9 +57,9 @@ jobs:
           for i in $(seq 1 40); do
             TAG=$(gh api "repos/${{ github.repository }}/releases?per_page=20" --jq '[.[] | select(.tag_name|startswith("ios-build-")) | select(.body|contains("${{ github.sha }}"))][0].tag_name // ""')
             if [ -n "$TAG" ]; then
-              gh release upload "$TAG" mobile/build/FuelTrack.apk --clobber -R "${{ github.repository }}"
-              gh release edit "$TAG" -R "${{ github.repository }}" --title "FuelTrack build $(echo $TAG | sed 's/ios-build-//') (iPhone + Android app + Windows server files)"
-              echo "Added FuelTrack.apk to $TAG"; exit 0
+              gh release upload "$TAG" mobile/build/TarahumNexus.apk --clobber -R "${{ github.repository }}"
+              gh release edit "$TAG" -R "${{ github.repository }}" --title "Tarahum Nexus build $(echo $TAG | sed 's/ios-build-//') (iPhone + Android app + Windows server files)"
+              echo "Added TarahumNexus.apk to $TAG"; exit 0
             fi
             sleep 30
           done

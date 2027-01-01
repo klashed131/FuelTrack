@@ -1,5 +1,5 @@
 // The full management portal inside the app (managers, procurement, finance, admin, super user):
-// same pages and permissions as tarahumdrive.com, signed in automatically with the app's sign-in.
+// same pages and permissions as tarahum-nexus.com/logistics, signed in automatically with the app's sign-in.
 // (c) 2026 Faraz Moula. All rights reserved.
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
@@ -82,7 +82,7 @@ class _PortalPageState extends State<PortalPage> {
         return r?.files.where((f) => f.path != null).map((f) => Uri.file(f.path!).toString()).toList() ?? <String>[];
       });
     }
-    _c.loadRequest(Uri.parse('$_base/#/login'));
+    _c.loadRequest(Uri.parse('$_base/logistics/#/login'));
   }
 
   /// v0.17.24: the supervisors' tabs reuse one portal page and only change the section (no new sign-in)
@@ -107,7 +107,7 @@ class _PortalPageState extends State<PortalPage> {
         localStorage.removeItem('ft_me');
         sessionStorage.setItem('ft_card_later', '1');
       } catch (e) {}
-      location.replace('/#/${widget.route}');
+      location.replace('/logistics/#/${widget.route}');
       location.reload();
     ''';
     try {
@@ -154,7 +154,7 @@ class _PortalPageState extends State<PortalPage> {
                     const SizedBox(height: 12),
                     const Text('The portal could not be opened. Check the internet connection and try again.', textAlign: TextAlign.center),
                     const SizedBox(height: 12),
-                    FilledButton(onPressed: () { setState(() => _error = null); _signedIn = false; _c.loadRequest(Uri.parse('$_base/#/login')); }, child: const Text('Try again')),
+                    FilledButton(onPressed: () { setState(() => _error = null); _signedIn = false; _c.loadRequest(Uri.parse('$_base/logistics/#/login')); }, child: const Text('Try again')),
                   ]),
                 ),
               )

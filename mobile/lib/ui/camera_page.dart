@@ -80,7 +80,7 @@ class _CameraPageState extends State<CameraPage> {
       setState(() => _cam = c);
     } on CameraException catch (e) {
       setState(() => _error = e.code == 'CameraAccessDenied'
-          ? (Platform.isAndroid ? 'Camera access is off. Open Settings → Apps → Tarahum Logistics → Permissions → Camera.' : 'Camera access is off. Open iPhone Settings → Tarahum Logistics → Camera.')
+          ? (Platform.isAndroid ? 'Camera access is off. Open Settings → Apps → Tarahum Nexus → Permissions → Camera.' : 'Camera access is off. Open iPhone Settings → Tarahum Nexus → Camera.')
           : 'Camera error: ${e.description}');
     }
   }

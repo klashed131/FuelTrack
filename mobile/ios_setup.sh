@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares the generated iOS project for Tarahum Logistics (run in the cloud build after `flutter create`).
+# Prepares the generated iOS project for Tarahum Nexus (run in the cloud build after `flutter create`).
 set -euo pipefail
 PL=ios/Runner/Info.plist
 pb() { /usr/libexec/PlistBuddy -c "$1" "$PL"; }
@@ -8,18 +8,18 @@ del() { /usr/libexec/PlistBuddy -c "Delete :$1" "$PL" 2>/dev/null || true; }
 for k in CFBundleDisplayName NSCameraUsageDescription NSLocationWhenInUseUsageDescription \
          NSLocationAlwaysAndWhenInUseUsageDescription NSLocationAlwaysUsageDescription UIBackgroundModes NSAppTransportSecurity NSLocalNetworkUsageDescription NSPhotoLibraryUsageDescription NSMicrophoneUsageDescription NSMotionUsageDescription; do del "$k"; done
 
-pb "Add :CFBundleDisplayName string Tarahum Logistics"
-pb "Add :NSCameraUsageDescription string 'Tarahum Logistics uses the camera to read your odometer and fuel receipts.'"
+pb "Add :CFBundleDisplayName string Tarahum Nexus"
+pb "Add :NSCameraUsageDescription string 'Tarahum Nexus uses the camera to read your odometer and fuel receipts.'"
 pb "Add :NSMicrophoneUsageDescription string 'Talk to Tarahum AI (live call or voice questions) and record short voice notes about donors or items.'"
-pb "Add :NSPhotoLibraryUsageDescription string 'Tarahum Logistics lets you choose a photo of a fuel invoice or your car registration card.'"
-pb "Add :NSLocationWhenInUseUsageDescription string 'Tarahum Logistics records the route of your work trips to calculate distance and fuel.'"
-pb "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Allow Always so Tarahum Logistics keeps recording while the phone is locked: during work trips, a collection day, or working hours while you have a Tarahum car (as your staff agreement says).'"
-pb "Add :NSLocationAlwaysUsageDescription string 'Tarahum Logistics records your route during work trips, collection days, and working hours while you have a Tarahum car.'"
-pb "Add :NSMotionUsageDescription string 'Tarahum Logistics uses motion (driving or not, no location) to remind you to record a Tarahum trip you forgot. It stays on your phone.'"
+pb "Add :NSPhotoLibraryUsageDescription string 'Tarahum Nexus lets you choose a photo of a fuel invoice or your car registration card.'"
+pb "Add :NSLocationWhenInUseUsageDescription string 'Tarahum Nexus records the route of your work trips to calculate distance and fuel.'"
+pb "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Allow Always so Tarahum Nexus keeps recording while the phone is locked: during work trips, a collection day, or working hours while you have a Tarahum car (as your staff agreement says).'"
+pb "Add :NSLocationAlwaysUsageDescription string 'Tarahum Nexus records your route during work trips, collection days, and working hours while you have a Tarahum car.'"
+pb "Add :NSMotionUsageDescription string 'Tarahum Nexus uses motion (driving or not, no location) to remind you to record a Tarahum trip you forgot. It stays on your phone.'"
 pb "Add :UIBackgroundModes array"
 pb "Add :UIBackgroundModes:0 string location"
 pb "Add :UIBackgroundModes:1 string fetch"
-pb "Add :NSLocalNetworkUsageDescription string 'Tarahum Logistics connects to your office Tarahum Logistics server on the local Wi-Fi to send trips and fuel bills.'"
+pb "Add :NSLocalNetworkUsageDescription string 'Tarahum Nexus connects to your office Tarahum Nexus server on the local Wi-Fi to send trips and fuel bills.'"
 # Office server is plain http on the local network
 pb "Add :NSAppTransportSecurity dict"
 pb "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true"

@@ -1,11 +1,11 @@
 # iPhone app builds on Codemagic (free: 500 Mac minutes a month on a personal account, about 50 builds).
 # Used while GitHub's Mac build minutes are used up. Same steps as .github/workflows/ios.yml.
 # After connecting this repository on codemagic.io, every push that changes the app (mobile/) builds by itself;
-# a build can also be started by hand with "Start new build". The FuelTrack.ipa is on the build page under Artifacts.
+# a build can also be started by hand with "Start new build". The TarahumNexus.ipa is on the build page under Artifacts.
 # (c) 2026 Faraz Moula. All rights reserved.
 workflows:
   iphone-app:
-    name: iPhone app (Tarahum Logistics)
+    name: iPhone app (Tarahum Nexus)
     instance_type: mac_mini_m2
     max_build_duration: 45
     environment:
@@ -32,5 +32,5 @@ workflows:
           # build numbers continue above the GitHub ones (last: 63)
           bash ci_build.sh $((300 + ${BUILD_NUMBER:-0}))
     artifacts:
-      - mobile/build/FuelTrack.ipa
+      - mobile/build/TarahumNexus.ipa
       - downloads/*.bat

@@ -36,7 +36,7 @@ class Notify {
   }
 
   static const _details = NotificationDetails(
-      android: AndroidNotificationDetails('fueltrack', 'Tarahum Logistics',
+      android: AndroidNotificationDetails('fueltrack', 'Tarahum Nexus',
           channelDescription: 'Approvals, top-ups, findings and trip alerts', importance: Importance.high, priority: Priority.high),
       iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true, interruptionLevel: InterruptionLevel.timeSensitive));
 
@@ -69,7 +69,7 @@ class Notify {
     await plugin.cancel(idleId);
     await plugin.zonedSchedule(
       idleId, tr('Still on your trip?'),
-      tr('You haven\'t moved for $minutes minutes. If you have arrived and finished, open Tarahum Logistics and stop the trip.'),
+      tr('You haven\'t moved for $minutes minutes. If you have arrived and finished, open Tarahum Nexus and stop the trip.'),
       tz.TZDateTime.now(tz.UTC).add(Duration(minutes: minutes)), _details,
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -84,7 +84,7 @@ class Notify {
     await plugin.cancel(tarahumId);
     await plugin.zonedSchedule(
       tarahumId, tr('Back at Tarahum?'),
-      tr('You have been at Tarahum for 10 minutes and your trip is still running. Open Tarahum Logistics and end the trip.'),
+      tr('You have been at Tarahum for 10 minutes and your trip is still running. Open Tarahum Nexus and end the trip.'),
       tz.TZDateTime.now(tz.UTC).add(const Duration(minutes: 10)), _details,
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -147,8 +147,8 @@ class TripService extends ChangeNotifier {
     if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
     if (p == LocationPermission.denied || p == LocationPermission.deniedForever) {
       return Platform.isAndroid
-          ? 'Tarahum Logistics needs location access to record trips. Open Settings → Apps → Tarahum Logistics → Permissions → Location → "Allow only while using the app".'
-          : 'Tarahum Logistics needs location access to record trips. Open Settings → Tarahum Logistics → Location → "Always".';
+          ? 'Tarahum Nexus needs location access to record trips. Open Settings → Apps → Tarahum Nexus → Permissions → Location → "Allow only while using the app".'
+          : 'Tarahum Nexus needs location access to record trips. Open Settings → Tarahum Nexus → Location → "Always".';
     }
     // Android keeps recording through the trip notification (foreground service), so "while using" is enough there.
     if (p == LocationPermission.whileInUse && Platform.isIOS) {
@@ -231,7 +231,7 @@ class TripService extends ChangeNotifier {
             distanceFilter: 15,
             intervalDuration: const Duration(seconds: 5),
             foregroundNotificationConfig: ForegroundNotificationConfig(
-              notificationTitle: tr('Tarahum Logistics is recording your trip'),
+              notificationTitle: tr('Tarahum Nexus is recording your trip'),
               notificationText: tr('Your route is recorded until you stop the trip.'),
               notificationIcon: const AndroidResource(name: 'ic_stat_fueltrack', defType: 'drawable'),
               enableWakeLock: true,

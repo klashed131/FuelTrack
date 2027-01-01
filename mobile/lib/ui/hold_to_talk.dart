@@ -54,7 +54,7 @@ class _HoldToTalkState extends State<HoldToTalk> {
   Future<void> _start() async {
     if (_sending || _recording) return;
     if (!await _rec.hasPermission()) {
-      if (mounted) snack(context, 'Allow the microphone for Tarahum Logistics in the phone settings.', error: true);
+      if (mounted) snack(context, 'Allow the microphone for Tarahum Nexus in the phone settings.', error: true);
       return;
     }
     final dir = await getTemporaryDirectory();

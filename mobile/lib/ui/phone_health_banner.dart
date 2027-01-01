@@ -58,7 +58,7 @@ class _PhoneHealthBannerState extends State<PhoneHealthBanner> with WidgetsBindi
       final p = await Geolocator.checkPermission();
       if (p == LocationPermission.denied || p == LocationPermission.deniedForever) {
         out.add(_Issue(Icons.location_off_outlined, Brand.bad, tr('Location is off for this app'),
-            tr('Trips and collections can\'t be recorded. Turn location on for Tarahum Logistics.'), action: tr('Settings'), onTap: () => Geolocator.openAppSettings()));
+            tr('Trips and collections can\'t be recorded. Turn location on for Tarahum Nexus.'), action: tr('Settings'), onTap: () => Geolocator.openAppSettings()));
       } else if (p == LocationPermission.whileInUse && Platform.isIOS) {
         out.add(_Issue(Icons.location_searching, Brand.warn, tr('Location: set it to "Always"'),
             tr('With "While using the app", the route stops when the phone is locked or the app is closed.'), action: tr('Settings'), onTap: () => Geolocator.openAppSettings()));

@@ -14,7 +14,7 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
-/// Talks to the Tarahum Logistics server. Tries each saved address (office Wi-Fi first, then internet)
+/// Talks to the Tarahum Nexus server (tarahum-nexus.com). Tries each saved address (office Wi-Fi first, then internet)
 /// and remembers the one that answers. Tokens are kept in the iPhone Keychain.
 class Api {
   // v0.13.52: readable after the first unlock, so the app can send the route when iOS wakes it in the background
@@ -30,7 +30,7 @@ class Api {
   /// One shared connection (kept alive between requests) with a short connect timeout,
   /// so an address that can't be reached (e.g. office Wi-Fi when you're outside) fails in seconds, not 45.
   static final http.Client _http = IOClient(HttpClient()
-    ..userAgent = Platform.isAndroid ? 'Mozilla/5.0 (Linux; Android) Tarahum Logistics/0.7' : 'Mozilla/5.0 (iPhone; CPU iPhone OS like Mac OS X) Tarahum Logistics/0.7'
+    ..userAgent = Platform.isAndroid ? 'Mozilla/5.0 (Linux; Android) Tarahum Nexus/0.21' : 'Mozilla/5.0 (iPhone; CPU iPhone OS like Mac OS X) Tarahum Nexus/0.21'
     ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 30));
 
@@ -54,7 +54,7 @@ class Api {
     baseUrl = await _store.read(key: 'baseUrl');
     final a = await _store.read(key: 'addresses');
     addresses = a == null ? [] : List<String>.from(jsonDecode(a));
-    // One address for everyone: move phones off old temporary links / office IPs to tarahumdrive.com
+    // One address for everyone: move phones off old temporary links / office IPs / tarahumdrive.com to tarahum-nexus.com (v0.21.0)
     if (baseUrl != permanentUrl) {
       baseUrl = permanentUrl;
       await _store.write(key: 'baseUrl', value: permanentUrl);
@@ -69,7 +69,9 @@ class Api {
   static (String?, String?) get tokens => (_access, _refresh);
 
   /// Permanent internet address of the office server (Cloudflare tunnel) - works from anywhere.
-  static const permanentUrl = 'https://tarahumdrive.com';
+  static const permanentUrl = 'https://tarahum-nexus.com';
+  /// v0.21.0: the old address still answers (same server) - kept as a second address so nothing breaks while Cloudflare moves over.
+  static const backupUrl = 'https://tarahumdrive.com';
 
   static String normalize(String url) {
     var u = url.trim();
@@ -86,7 +88,7 @@ class Api {
   }
 
   static Future<void> saveAddresses(List<String> list) async {
-    addresses = {permanentUrl, ...list.map(normalize).where(_keep)}.toList();
+    addresses = {permanentUrl, backupUrl, ...list.map(normalize).where(_keep)}.toList();
     await _store.write(key: 'addresses', value: jsonEncode(addresses));
   }
 
@@ -95,7 +97,7 @@ class Api {
 
   /// Finds a server address that answers (office first, then internet).
   static Future<bool> findServer() async {
-    final candidates = <String>{if (baseUrl != null) baseUrl!, ...addresses, permanentUrl}.toList();
+    final candidates = <String>{if (baseUrl != null) baseUrl!, ...addresses, permanentUrl, backupUrl}.toList();
     if (candidates.isEmpty) return false;
     // Try every address at the same time and use the first one that answers.
     final done = Completer<String?>();
@@ -137,7 +139,7 @@ class Api {
           .timeout(const Duration(seconds: 15));
     } on TimeoutException {
       throw ApiException('No answer from $url. Check that the server is running, the PC firewall allows port 5080, '
-          'your phone is on the office Wi-Fi, and Settings → Tarahum Logistics → Local Network is on.');
+          'your phone is on the office Wi-Fi, and Settings → Tarahum Nexus → Local Network is on.');
     } on Exception catch (e) {
       if (e is SocketException || e is http.ClientException) {
         throw ApiException('Could not connect to $url. Check the address, that the server is running, and that your phone is on the office Wi-Fi.');
