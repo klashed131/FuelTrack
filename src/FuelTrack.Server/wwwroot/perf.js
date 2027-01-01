@@ -633,7 +633,7 @@ if (typeof NX_EMBED !== 'undefined' && NX_EMBED === 'ai') {
   let last = '';
   const tell = () => {
     let r = null;
-    SEL.forEach((s) => document.querySelectorAll(s).forEach((el) => {
+    SEL.forEach((s) => document.querySelectorAll(s + ', ' + s + ' *').forEach((el) => {   // every part (the questions beside the button too)
       const b = el.getBoundingClientRect(); if (b.width < 2 || b.height < 2 || getComputedStyle(el).display === 'none') return;
       r = r ? { l: Math.min(r.l, b.left), t: Math.min(r.t, b.top), r: Math.max(r.r, b.right), b: Math.max(r.b, b.bottom) } : { l: b.left, t: b.top, r: b.right, b: b.bottom };
     }));

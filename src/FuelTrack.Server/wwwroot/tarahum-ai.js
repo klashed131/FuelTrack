@@ -74,7 +74,7 @@
     if (d.t === 'tai-ready') { ready = true; send(); }
     else if (d.t === 'tai-box') {
       if (!d.r) { frame.style.clipPath = 'inset(100%)'; return; }
-      const W = innerWidth, H = innerHeight, pad = 8;
+      const W = frame.clientWidth || document.documentElement.clientWidth, H = frame.clientHeight || document.documentElement.clientHeight, pad = 12;   // the layer's own size (not counting a scrollbar)
       const t = Math.max(0, d.r.t - pad), l = Math.max(0, d.r.l - pad), r = Math.max(0, W - d.r.r - pad), b = Math.max(0, H - d.r.b - pad);
       frame.style.clipPath = `inset(${t}px ${r}px ${b}px ${l}px)`;
     } else if (d.t === 'tai-go' && isBms) openBms(d.view);
