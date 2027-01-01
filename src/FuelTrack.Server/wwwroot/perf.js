@@ -121,6 +121,10 @@ const AI_SCREENS = {
   leaderboard: ['#/performance?t=top', 'Top of the month'], fleet: ['#/fleet', 'Fleet'], 'fleet-donors': ['#/fleet?t=donors', 'Donors'],
   'fleet-drivers': ['#/fleet?t=drivers&v=perf', 'Drivers and helpers'], warehouse: ['#/fleet?t=warehouse', 'Warehouse'], car: ['#/cars', 'Cars'],
   help: ['#/me', 'Help'], settings: ['/nexus#settings', 'Nexus Settings'], problems: ['/nexus#settings/health', 'Nexus Settings – Health'], notifications: ['#/me', 'Notifications'],
+  // v0.20.0: Tarahum BMS screens (the BMS page opens them; from Logistics they open BMS on that screen)
+  'bms-dashboard': ['/bms/?open=dashboard', 'BMS overview'], 'bms-households': ['/bms/?open=households', 'BMS beneficiaries'], 'bms-new': ['/bms/?open=new', 'Register beneficiary'],
+  'bms-distribution': ['/bms/?open=distribution', 'Distribution desk'], 'bms-records': ['/bms/?open=records', 'Distribution records'],
+  'bms-eligibilityChecks': ['/bms/?open=eligibilityChecks', 'Eligibility check records'], 'bms-reports': ['/bms/?open=reports', 'BMS reports'], 'bms-completeness': ['/bms/?open=completeness', 'Data completeness'],
 };
 const AI_CHAT = { history: [] };
 // ---------------------------------------------------------------- v0.17.16 (agreed with Faraz Moula, 27 Dec 2026)
@@ -145,8 +149,8 @@ const TAI_ICON = {
   copy: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
 };
 function aiSavePref() { try { localStorage.setItem('ft_ai_pref', JSON.stringify(AI_PREF)); } catch { } }
-function aiPage() { return (location.hash || '#/').slice(2) || 'home'; }
-function aiRecord() { return S.aiRecord && S.aiRecord.page === aiPage().split('?')[0] ? S.aiRecord.key : null; }
+function aiPage() { if (window.__taiHost) return window.__taiHost.page || 'nexus'; return (location.hash || '#/').slice(2) || 'home'; }
+function aiRecord() { if (window.__taiHost) return window.__taiHost.text ? 'screen:' + window.__taiHost.title + '\n' + window.__taiHost.text : null; return S.aiRecord && S.aiRecord.page === aiPage().split('?')[0] ? S.aiRecord.key : null; }
 function mountTarahumAi() {
   if (!S.access || !S.me || $('#taiBtn')) return;
   const b = document.createElement('button');
@@ -177,12 +181,12 @@ function openTarahumAi(ask) {
     p = document.createElement('div');
     p.id = 'taiPanel'; p.className = 'tai-panel';
     p.innerHTML = `<div class="tai-h"><i class="tai-aurora"></i>${taiLogo('lg')}<div class="tai-ht"><b>${tr('Tarahum AI')}</b><span class="small" id="taiSub"><i class="tai-live"></i>${tr('Ask anything')}</span></div>
-        <div class="tai-hb"><button class="tai-ib" id="taiSet" title="${esc(tr('Voice'))}">${TAI_ICON.set}</button><button class="tai-ib" id="taiNew" title="${esc(tr('New chat'))}">${TAI_ICON.neu}</button><button class="tai-ib" id="taiMin" title="${esc(tr('Minimize'))}">${TAI_ICON.min}</button><button class="tai-ib" id="taiMax" title="${esc(tr('Maximize'))}">${TAI_ICON.max}</button><button class="tai-ib" id="taiX" aria-label="Close">${TAI_ICON.x}</button></div></div>
+        <div class="tai-hb">${aiIsDev() ? `<button class="tai-ib tai-dev" id="taiDev" title="${esc(tr('Developer mode'))}">🛠</button>` : ''}<button class="tai-ib" id="taiSet" title="${esc(tr('Voice'))}">${TAI_ICON.set}</button><button class="tai-ib" id="taiNew" title="${esc(tr('New chat'))}">${TAI_ICON.neu}</button><button class="tai-ib" id="taiMin" title="${esc(tr('Minimize'))}">${TAI_ICON.min}</button><button class="tai-ib" id="taiMax" title="${esc(tr('Maximize'))}">${TAI_ICON.max}</button><button class="tai-ib" id="taiX" aria-label="Close">${TAI_ICON.x}</button></div></div>
       <div class="tai-set" id="taiSetBox" hidden></div>
       <div class="tai-msgs" id="taiMsgs"></div>
       <form class="tai-in" id="taiForm"><button type="button" class="tai-mic live" id="taiLive2" title="${esc(tr('Live voice call'))}">${TAI_ICON.live}</button><button type="button" class="tai-mic" id="taiMic" title="${esc(tr('Speak'))}">${TAI_ICON.mic}</button><button type="button" class="tai-mic" id="taiAtt" title="${esc(tr('Attach a photo or PDF'))}" aria-label="${esc(tr('Attach a photo or PDF'))}">📎</button><input type="file" id="taiFile" accept="image/*,application/pdf" multiple hidden>
         <div class="tai-files" id="taiFiles" hidden></div><textarea id="taiQ" rows="1" placeholder="${esc(tr('Type or speak your question…'))}"></textarea><button class="tai-send" type="submit" title="${esc(tr('Send'))}">${TAI_ICON.send}</button></form>
-      <div class="tai-foot">${tr('Tarahum Logistics · developed by Faraz Moula')}</div>`;
+      <div class="tai-foot">${window.__taiHost?.app === 'bms' ? tr('Tarahum BMS · developed by Faraz Moula') : window.__taiHost ? tr('Tarahum Nexus · developed by Faraz Moula') : tr('Tarahum Logistics · developed by Faraz Moula')}</div>`;
     document.body.appendChild(p);
     $('#taiX').onclick = () => { p.classList.remove('open'); aiStopSpeak(); setTimeout(aiBubbles, 400); };
     $('#taiNew').onclick = () => { AI_CHAT.history = []; AI_CHAT.introduced = false; aiStopSpeak(); drawAi(); };
@@ -193,6 +197,7 @@ function openTarahumAi(ask) {
     $('#taiMin').onclick = (e) => { e.stopPropagation(); p.classList.toggle('min'); $('#taiMin').title = tr(p.classList.contains('min') ? 'Open' : 'Minimize'); };
     $('.tai-h', p).addEventListener('click', (e) => { if (p.classList.contains('min') && !e.target.closest('.tai-ib')) { p.classList.remove('min'); $('#taiMin').title = tr('Minimize'); } });
     $('#taiSet').onclick = () => aiSettings();
+    if ($('#taiDev')) $('#taiDev').onclick = (e) => { e.stopPropagation(); AI_CHAT.dev = !AI_CHAT.dev; $('#taiDev').classList.toggle('on', AI_CHAT.dev); $('#taiSub').innerHTML = AI_CHAT.dev ? '🛠 ' + tr('Developer mode – I work on the code of both apps') : `<i class="tai-live"></i>${tr('Ask anything')}`; };
     $('#taiMsgs').addEventListener('mousedown', () => aiSettings(false)); $('#taiQ').addEventListener('focus', () => aiSettings(false));
     $('#taiMic').onclick = () => aiMic();
     $('#taiLive2').onclick = () => aiLive();
@@ -230,12 +235,16 @@ function drawAi(busy = false) {
       ${m.notify ? aiNotifyHtml(m.notify, i) : ''}
       ${m.work ? aiWorkHtml(m.work) : ''}${m.reminder ? aiReminderHtml(m.reminder) : ''}${m.donors ? aiDonorsHtml(m.donors, i) : ''}${m.file ? aiFileHtml(m.file, i) : ''}
       ${m.actions?.length ? aiActionsHtml(m.actions, i) : ''}
+      ${m.dev ? devHtml(m, i) : ''}
       ${m.screens?.length ? `<div class="tai-acts">${m.screens.filter((s) => AI_SCREENS[s]).map((s) => `<a class="tai-go" href="${AI_SCREENS[s][0]}">${esc(tr(AI_SCREENS[s][1]))} →</a>`).join('')}</div>` : ''}
       ${m.followUps?.length && i === AI_CHAT.history.length - 1 ? `<div class="tai-acts">${m.followUps.map((f) => `<button class="tai-chip" dir="auto" data-q="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}</div></div>`).join('')
     + (busy ? `<div class="tai-m ai in">${taiLogo('sm busy')}<div class="tai-mc"><div class="tai-b tai-typing"><span class="tai-dots"><i></i><i></i><i></i></span> <span class="small muted">${esc(busy === 'voice' ? tr('Listening to your voice…') : tr('Thinking…'))}</span></div></div></div>` : '');
   AI_CHAT.history.forEach((m) => { m.fresh = false; });
   $$('[data-q]', box).forEach((b) => b.onclick = () => sendAi(b.dataset.q));
   $$('[data-aiact]', box).forEach((b) => b.onclick = () => aiDoAction(b));
+  $$('[data-devdiff]', box).forEach((b) => b.onclick = () => devDiff(AI_CHAT.history[+b.dataset.devdiff]));
+  $$('[data-devapply]', box).forEach((b) => b.onclick = () => devApply(AI_CHAT.history[+b.dataset.devapply], b));
+  $$('[data-devundo]', box).forEach((b) => b.onclick = () => devUndo(AI_CHAT.history[+b.dataset.devundo], b));
   $$('[data-say]', box).forEach((b) => b.onclick = () => aiSpeak(AI_CHAT.history[+b.dataset.say].text, false, null, b));
   $$('[data-copy]', box).forEach((b) => b.onclick = () => { navigator.clipboard?.writeText(AI_CHAT.history[+b.dataset.copy].text); toast(tr('Copied'), 'ok'); });
   $$('[data-tsort]', box).forEach((th) => th.onclick = () => { const m = AI_CHAT.history[+th.dataset.m]; const c = +th.dataset.tsort; m.sort = { c, d: m.sort?.c === c ? !m.sort.d : true }; drawAi(); });
@@ -359,6 +368,7 @@ function fmtAi(t) {
     .replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m.replace(/\n/g, '')}</ul>`).replace(/\n/g, '<br>');
 }
 async function sendAi(text, viaVoice = false, voiceLang = null) {
+  if (AI_CHAT.dev && aiIsDev()) return devSend(text);   // v0.20.0: developer mode (super user)
   const last = [...AI_CHAT.history].reverse().find((x) => x.role === 'ai' && !x.readNote);
   if (last && AI_READ_RE.test(text)) {
     AI_CHAT.history.push({ role: 'me', text, voice: viaVoice, fresh: true });
@@ -597,3 +607,99 @@ async function aiDoAction(b) {
     a.done = true; toast(tr('Done'), 'ok'); drawAi();
   } catch (e) { toast(e.message, 'bad'); b.disabled = false; }
 }
+
+// ---- v0.20.0 (asked by Faraz Moula, 1 Jan 2027): this same Tarahum AI over Tarahum BMS and Tarahum Nexus.
+// The page around sends which screen is open and what it shows; this window tells it which part the chat uses,
+// so only that part takes clicks. Links to screens open them in the page around.
+if (typeof NX_EMBED !== 'undefined' && NX_EMBED === 'ai') {
+  const HOST = window.__taiHost = { app: NX_Q.get('app') || 'nexus', page: NX_Q.get('app') === 'bms' ? 'bms:dashboard' : 'nexus', title: '', text: '' };
+  window.addEventListener('message', (e) => {
+    if (e.origin !== location.origin || !e.data) return;
+    if (e.data.t === 'tai-outside') { const p = $('#taiPanel'); if (p && p.classList.contains('open') && !p.classList.contains('min')) { p.classList.remove('open'); aiStopSpeak(); setTimeout(aiBubbles, 400); } return; }
+    if (e.data.t !== 'tai-page') return;
+    const moved = HOST.page !== e.data.page;
+    HOST.page = e.data.page || HOST.page; HOST.title = e.data.title || ''; HOST.text = e.data.text || '';
+    if (moved) { AI_CHAT.startersFor = null; $('#taiPop')?.remove(); setTimeout(aiBubbles, 600); }
+    if (e.data.open) openTarahumAi(e.data.ask);
+  });
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href]'); if (!a) return;
+    const href = a.getAttribute('href') || ''; e.preventDefault();
+    const m = href.match(/^\/bms\/\?open=([A-Za-z]+)/);
+    if (m && HOST.app === 'bms') parent.postMessage({ t: 'tai-go', view: m[1] }, location.origin);
+    else top.location.href = href.startsWith('#/') ? '/logistics/' + href : href;
+  }, true);
+  const SEL = ['#taiBtn', '#taiPop', '#taiPanel.open', '#taiLiveOv', '.modal-back', '.doc-view', '#toasts > *'];
+  let last = '';
+  const tell = () => {
+    let r = null;
+    SEL.forEach((s) => document.querySelectorAll(s).forEach((el) => {
+      const b = el.getBoundingClientRect(); if (b.width < 2 || b.height < 2 || getComputedStyle(el).display === 'none') return;
+      r = r ? { l: Math.min(r.l, b.left), t: Math.min(r.t, b.top), r: Math.max(r.r, b.right), b: Math.max(r.b, b.bottom) } : { l: b.left, t: b.top, r: b.right, b: b.bottom };
+    }));
+    const k = JSON.stringify(r); if (k === last) return; last = k;
+    parent.postMessage({ t: 'tai-box', r }, location.origin);
+  };
+  setInterval(tell, 200);
+  new MutationObserver(tell).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+  window.addEventListener('resize', tell);
+  parent.postMessage({ t: 'tai-ready' }, location.origin);
+}
+
+// ---- v0.20.0 (asked by Faraz Moula, 1 Jan 2027): developer mode - the developer Tarahum AI for the super user.
+// It investigates and changes the code of both apps; its steps show live; nothing goes live until he presses Apply.
+function aiIsDev() { return !!(S.me && (S.me.isSuperUser || S.me.role === 'Developer' || (S.me.employeeNo || '').toLowerCase() === 'admin')); }
+const DEV_ICON = { list: '📂', read: '📄', search: '🔎', sql: '🗃', logs: '📜', health: '🩺', edit: '✏️', write: '📝', test: '🧪' };
+async function devSend(text) {
+  text = (text || '').trim(); if (!text) return;
+  const before = AI_CHAT.history.filter((x) => x.devTalk).slice(-6).map((x) => (x.role === 'me' ? 'Super user: ' : 'You: ') + (x.text || '').slice(0, 3000));
+  AI_CHAT.history.push({ role: 'me', text, fresh: true, devTalk: true });
+  const m = { role: 'ai', text: '🛠 ' + tr('Working on it…'), fresh: true, devTalk: true, dev: { status: 'Working', steps: [] } };
+  AI_CHAT.history.push(m); drawAi();
+  try { const r = await api('/api/dev/tasks', { method: 'POST', body: { task: text, before } }); m.dev.id = r.id; devPoll(m); }
+  catch (e) { m.text = e.message; m.dev = null; drawAi(); }
+}
+async function devPoll(m) {
+  let last = '';
+  for (;;) {
+    let t; try { t = await api(`/api/dev/tasks/${m.dev.id}`); } catch { await new Promise((r) => setTimeout(r, 4000)); continue; }
+    const key = t.status + t.steps.length + (t.answer || '').length;
+    if (key !== last) {
+      last = key; m.dev = { ...m.dev, ...t };
+      m.text = t.answer || ('🛠 ' + (t.steps.length ? (t.steps[t.steps.length - 1].say || tr('Working on it…')) : tr('Working on it…')));
+      if (AI_CHAT.history.includes(m)) drawAi();
+    }
+    if (!['Working', 'Applying'].includes(t.status)) return;
+    await new Promise((r) => setTimeout(r, t.status === 'Applying' ? 6000 : 2000));
+  }
+}
+function devHtml(m, i) {
+  const d = m.dev; if (!d) return '';
+  const st = { Working: ['🛠', tr('Working')], Done: ['✓', tr('Done')], Failed: ['⚠', tr('Stopped')], Applying: ['⏳', tr('Installing…')], Applied: ['✅', tr('Installed and running')], RolledBack: ['↩', tr('Put back – the change did not start, the earlier version runs')], Undone: ['↩', tr('Undone')] }[d.status] || ['', d.status];
+  const steps = (d.steps || []);
+  return `<div class="tai-dev-box"><div class="tai-dev-st"><b>${st[0]} ${esc(st[1])}</b> <span class="small muted">· ${steps.length} ${tr('steps')}</span></div>
+    ${steps.length ? `<details ${d.status === 'Working' ? 'open' : ''}><summary class="small">${tr('What I did')}</summary><ol class="tai-dev-steps">${steps.slice(-40).map((s) => `<li title="${esc((s.result || '').slice(0, 400))}">${DEV_ICON[s.tool] || '•'} ${esc(s.say || s.tool)} <span class="muted small">${esc(s.args || '')}</span></li>`).join('')}</ol></details>` : ''}
+    ${d.changes?.length ? `<div class="small" style="margin-top:6px"><b>${tr('Changes')}:</b> ${d.changes.map((c) => `<code>${esc(c.app === 'bms' ? 'BMS' : 'Logistics')}: ${esc(c.path)}</code>`).join(' ')}</div>` : ''}
+    ${d.testLog ? `<div class="small ${d.tested ? 'ok-t' : 'bad-t'}" style="margin-top:4px;white-space:pre-wrap">${d.tested ? '🧪 ' : '⚠ '}${esc(d.testLog)}</div>` : ''}
+    <div class="tai-acts">${d.diff ? `<button class="tai-chip" data-devdiff="${i}">${tr('Show the changes')}</button>` : ''}
+      ${d.canApply ? `<button class="tai-chip act" data-devapply="${i}">⚡ ${tr('Apply – install it')}</button>` : ''}
+      ${['Applied', 'Applying'].includes(d.status) ? `<button class="tai-chip" data-devundo="${i}">↩ ${tr('Undo')}</button>` : ''}</div>
+    ${d.applyMsg ? `<div class="small muted" style="white-space:pre-wrap;margin-top:4px">${esc(d.applyMsg)}</div>` : ''}</div>`;
+}
+function devDiff(m) {
+  const lines = (m.dev.diff || '').split('\n').map((l) => `<span class="${l.startsWith('+') && !l.startsWith('+++') ? 'dv-add' : l.startsWith('-') && !l.startsWith('---') ? 'dv-del' : l.startsWith('@@') || l.startsWith('---') || l.startsWith('+++') ? 'dv-h' : ''}">${esc(l)}</span>`).join('\n');
+  modal(tr('The changes'), `<pre class="dv-diff">${lines}</pre>`, [{ label: tr('Close') }], { wide: true });
+}
+async function devApply(m, b) {
+  if (!confirm(tr('Install this change now?') + '\n\n' + (m.dev.changes || []).map((c) => (c.app === 'bms' ? 'BMS: ' : 'Logistics: ') + c.path).join('\n') + '\n\n' + tr('A backup is kept and the app goes back by itself if it does not start.'))) return;
+  b.disabled = true;
+  try { const r = await api(`/api/dev/tasks/${m.dev.id}/apply`, { method: 'POST' }); m.dev.applyMsg = r.message; m.dev.status = r.status; m.dev.canApply = false; drawAi(); if (r.status === 'Applying') devPoll(m); }
+  catch (e) { toast(e.message, 'err'); b.disabled = false; }
+}
+async function devUndo(m, b) {
+  if (!confirm(tr('Put back the files from before this change?'))) return;
+  b.disabled = true;
+  try { const r = await api(`/api/dev/tasks/${m.dev.id}/undo`, { method: 'POST' }); m.dev.applyMsg = r.message; m.dev.status = 'Undone'; drawAi(); }
+  catch (e) { toast(e.message, 'err'); b.disabled = false; }
+}
+(() => { const st = document.createElement('style'); st.textContent = '.tai-ib.tai-dev.on{background:#c9a36a!important;color:#fff!important}.tai-dev-box{margin-top:8px;border:1px solid #e3e6ef;border-radius:12px;padding:8px 10px;background:#fbfbfd}.tai-dev-steps{margin:4px 0;padding-inline-start:20px;max-height:220px;overflow:auto;font-size:12.5px}.tai-dev-steps li{margin:2px 0}.ok-t{color:#065f46}.bad-t{color:#b91c1c}.dv-diff{font:12px/1.45 Consolas,monospace;max-height:70vh;overflow:auto;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:10px;white-space:pre}.dv-add{color:#86efac}.dv-del{color:#fca5a5}.dv-h{color:#93c5fd}'; document.head.appendChild(st); })();

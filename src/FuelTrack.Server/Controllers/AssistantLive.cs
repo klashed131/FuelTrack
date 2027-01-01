@@ -287,7 +287,7 @@ public partial class AssistantController
                 new JsonObject
                 {
                     ["name"] = "open_screen",
-                    ["description"] = "Offer a button on the call screen that opens a screen of the app. Screens: " + string.Join(" | ", Screens),
+                    ["description"] = "Offer a button on the call screen that opens a screen of the app. Screens: " + string.Join(" | ", Screens.Concat(BmsScreens)),
                     ["parameters"] = new JsonObject { ["type"] = "OBJECT", ["properties"] = new JsonObject { ["screen"] = new JsonObject { ["type"] = "STRING", ["description"] = "the screen key (the word before the colon)" } }, ["required"] = new JsonArray("screen") },
                 },
                 new JsonObject
@@ -411,7 +411,7 @@ public partial class AssistantController
             if (name == "open_screen")
             {
                 var key = (S("screen") ?? "").Split(':')[0].Trim();
-                var hit = Screens.FirstOrDefault(x => x.StartsWith(key + ":"));
+                var hit = Screens.Concat(BmsScreens).FirstOrDefault(x => x.StartsWith(key + ":"));
                 if (hit is null) return (new JsonObject { ["result"] = "There is no such screen." }, null);
                 return (new JsonObject { ["result"] = "A button to open it is on the screen now." }, new JsonObject { ["screen"] = new JsonObject { ["key"] = key, ["label"] = hit.Split(':', 2)[1].Trim() } });
             }

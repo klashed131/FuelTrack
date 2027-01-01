@@ -64,6 +64,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<PushDevice> PushDevices => Set<PushDevice>();
     public DbSet<TrackerPoint> TrackerPoints => Set<TrackerPoint>();
     public DbSet<TrackerImport> TrackerImports => Set<TrackerImport>();
+    public DbSet<BmsDayActivity> BmsDayActivities => Set<BmsDayActivity>();   // v0.20.0
+    public DbSet<PerformanceMonth> PerformanceMonths => Set<PerformanceMonth>();
+    public DbSet<Appraisal> Appraisals => Set<Appraisal>();
+    public DbSet<DevTask> DevTasks => Set<DevTask>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -209,6 +213,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Status).HasMaxLength(20); e.Property(x => x.FineNo).HasMaxLength(60); e.Property(x => x.PlateText).HasMaxLength(40); e.Property(x => x.Source).HasMaxLength(60); });
         b.Entity<FleetHelperRating>(e => { e.HasIndex(x => new { x.HelperId, x.DayId }); e.HasIndex(x => new { x.HelperId, x.Month }); e.Property(x => x.Month).HasMaxLength(7); e.Property(x => x.Source).HasMaxLength(20); });
         b.Entity<FalconLive>(e => { e.HasKey(x => x.Imei); e.Property(x => x.Imei).HasMaxLength(30); });
+        b.Entity<BmsDayActivity>(e => { e.HasIndex(x => new { x.BmsUserId, x.Name, x.Date, x.Legacy }).IsUnique(); e.HasIndex(x => new { x.EmployeeId, x.Date }); e.Property(x => x.Name).HasMaxLength(150); });
+        b.Entity<PerformanceMonth>(e => { e.HasIndex(x => new { x.EmployeeId, x.Month }).IsUnique(); e.Property(x => x.Month).HasMaxLength(7); e.Property(x => x.Role).HasMaxLength(60); });
+        b.Entity<Appraisal>(e => { e.HasIndex(x => x.EmployeeId); e.HasIndex(x => x.ManagerId); e.Property(x => x.FromMonth).HasMaxLength(7); e.Property(x => x.ToMonth).HasMaxLength(7); e.Property(x => x.Status).HasMaxLength(12); e.Property(x => x.Overall).HasPrecision(4, 2); e.HasOne(x => x.Employee).WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict); });
+        b.Entity<DevTask>(e => { e.HasIndex(x => x.CreatedUtc); e.Property(x => x.Status).HasMaxLength(16); e.Property(x => x.AppliedRef).HasMaxLength(60); });
         b.Entity<WarehouseTally>(e => { e.HasIndex(x => new { x.StaffName, x.Date }).IsUnique(); e.HasIndex(x => x.EmployeeId); e.Property(x => x.StaffName).HasMaxLength(100); e.Property(x => x.StaffUser).HasMaxLength(100); });
         b.Entity<FalconStop>(e => { e.HasIndex(x => new { x.Imei, x.ArrivalUtc }).IsUnique(); e.HasIndex(x => x.DayId); e.Property(x => x.Imei).HasMaxLength(30); e.Property(x => x.Kind).HasMaxLength(20); });
         b.Entity<FalconViolation>(e => { e.HasIndex(x => new { x.Plate, x.Utc, x.Kind }).IsUnique(); e.HasIndex(x => new { x.DriverId, x.Utc }); e.Property(x => x.Plate).HasMaxLength(30); e.Property(x => x.Kind).HasMaxLength(40); });

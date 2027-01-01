@@ -1906,6 +1906,17 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
         return await Gemini();
     }
 
+    /// <summary>v0.20.0: a JSON answer from the strongest model (Claude when its key is set, else Gemini Pro first) - used by
+    /// the appraisal writer and the developer Tarahum AI.</summary>
+    public async Task<JsonElement?> AskJsonAsync(string prompt, string schemaJson, CancellationToken ct = default)
+    {
+        proFirst = true;
+        try { return await AskAsync(prompt, Schema(schemaJson), false, ct, Array.Empty<(byte[] Data, string Mime)>(), false); }
+        finally { proFirst = false; }
+    }
+    private static readonly AsyncLocal<bool> proFirstFlag = new();
+    private bool proFirst { get => proFirstFlag.Value; set => proFirstFlag.Value = value; }
+
     /// <summary>v0.15.9: why the last Claude request failed, in plain words (shown by Test Tarahum AI).</summary>
     public static string? LastClaudeError { get; private set; }
     private static DateTime claudePausedUntil;
@@ -1976,6 +1987,7 @@ public class AiService(AppDbContext db, IHttpClientFactory httpFactory, ILogger<
             // receipts, odometer and pricing keep the strongest models: the camera uses them only as a last resort
             list = robo.Concat(rotated).Concat(list.Where(m => !pool.Contains(m))).Distinct().ToList();
         }
+        if (proFirst) list = list.Where(m => m.Contains("pro") && !m.Contains("vision")).Concat(list.Where(m => !m.Contains("pro"))).ToList();   // v0.20.0: hard jobs - the strongest model first
         int status = 0; string err = "no Gemini model answered";
         var tries = 0;
         foreach (var model in list)

@@ -109,6 +109,12 @@ public class WorkService(AppDbContext db)
             outp[(g.Key, "stock_same_day")] = Math.Round(100m * same / g.Count());
         }
         foreach (var k in outp.Keys.Where(k => k.Item2 == "stock_pieces").ToList()) if (outp[k] > 0) outp[(k.Item1, "stock_days")] = 1;
+        // v0.20.0 (asked by Faraz Moula): beneficiaries served and eligibility checks come straight from Tarahum BMS (linked in Nexus)
+        foreach (var x in await db.BmsDayActivities.AsNoTracking().Where(x => x.EmployeeId == emp && x.Date >= fd && x.Date <= td).ToListAsync(ct))
+        {
+            outp[(x.Date, "beneficiaries")] = outp.GetValueOrDefault((x.Date, "beneficiaries")) + x.Served;
+            outp[(x.Date, "eligibility_checks")] = outp.GetValueOrDefault((x.Date, "eligibility_checks")) + x.Checks;
+        }
         return outp;
     }
 
@@ -121,6 +127,7 @@ public class WorkService(AppDbContext db)
             var rej = logs.TryGetValue((d, "calls_rejected"), out var r) ? r.Value : 0;
             return logs.TryGetValue((d, "calls"), out var c) ? c.Value : acc + rej;
         }
+        if (key is "beneficiaries" or "eligibility_checks" && auto.TryGetValue((d, key), out var bms)) return bms;   // v0.20.0: BMS figures win
         if (logs.TryGetValue((d, key), out var l)) return l.Value;
         return auto.TryGetValue((d, key), out var v) ? v : null;
     }

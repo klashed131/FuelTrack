@@ -1405,3 +1405,80 @@ public class WarehouseTally
     public int AddedPieces { get; set; }
     public DateTime UpdatedUtc { get; set; }
 }
+
+// ---------------------------------------------------------------- v0.20.0 (asked by Faraz Moula, 1 Jan 2027)
+/// <summary>The work one BMS person did on one day, read from Tarahum BMS (counts only). Legacy = from the old system's
+/// imported visits (by staff name).</summary>
+public class BmsDayActivity
+{
+    public long Id { get; set; }
+    public int? BmsUserId { get; set; }
+    public string Name { get; set; } = "";
+    public Guid? EmployeeId { get; set; }
+    public DateOnly Date { get; set; }
+    public bool Legacy { get; set; }
+    public int Served { get; set; }
+    public int ServedFurniture { get; set; }
+    public int ServedClothing { get; set; }
+    public int ServedFood { get; set; }
+    public int Checks { get; set; }
+    public int Registered { get; set; }
+    public int Cancelled { get; set; }
+    public int Seconds { get; set; }
+    public int Timed { get; set; }
+    public DateTime UpdatedUtc { get; set; }
+}
+
+/// <summary>One person's performance record of one month (kept; the running month is refreshed every day).</summary>
+public class PerformanceMonth
+{
+    public long Id { get; set; }
+    public Guid EmployeeId { get; set; }
+    public string Month { get; set; } = "";        // yyyy-MM
+    public int? Score { get; set; }
+    public string Role { get; set; } = "";
+    public string PartsJson { get; set; } = "[]";   // the parts of the score (label, points, weight)
+    public string FactsJson { get; set; } = "{}";   // key figures of the month from both apps
+    public bool Final { get; set; }
+    public DateTime ComputedUtc { get; set; }
+}
+
+/// <summary>An appraisal a manager writes for one person, with Tarahum AI's help; printed as a Tarahum PDF for HR.</summary>
+public class Appraisal
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid EmployeeId { get; set; }
+    public Employee? Employee { get; set; }
+    public Guid ManagerId { get; set; }
+    public string FromMonth { get; set; } = "";     // yyyy-MM
+    public string ToMonth { get; set; } = "";
+    public string Status { get; set; } = "Draft";   // Draft | Final
+    public string ScoresJson { get; set; } = "[]";  // monthly scores of the period (kept as they were)
+    public string RatingsJson { get; set; } = "{}"; // the manager's 1-5 rating and comment for each of the 5 areas
+    public decimal? Overall { get; set; }
+    public string? Strengths { get; set; }
+    public string? Improvements { get; set; }
+    public string? Goals { get; set; }
+    public string? ManagerComments { get; set; }
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? FinalUtc { get; set; }
+}
+
+/// <summary>A developer job of Tarahum AI (super user): the steps it took, its answer and the code change it prepared.</summary>
+public class DevTask
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ById { get; set; }
+    public string Task { get; set; } = "";
+    public string Status { get; set; } = "Working";   // Working | Done | Failed | Applying | Applied | RolledBack | Undone
+    public string StepsJson { get; set; } = "[]";
+    public string? Answer { get; set; }
+    public string ChangesJson { get; set; } = "[]";   // edits: app, path, old, new / content
+    public string? Diff { get; set; }
+    public bool Tested { get; set; }
+    public string? TestLog { get; set; }
+    public string? AppliedRef { get; set; }
+    public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
+}

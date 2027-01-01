@@ -53,7 +53,8 @@ public class NexusHomeController(AppDbContext db, AuditService audit, Microsoft.
         var logDev = (me.Role is UserRole.Developer || me.IsSuperUser) && log;
         var logAdmin = logDev || me.Role is UserRole.Admin;
         var logOffice = logAdmin || me.Role is UserRole.Manager or UserRole.Finance or UserRole.Procurement or UserRole.ProcurementManager;
-        return Ok(new { name = me.FullName, admin = Boss(me) || rr.Full, apps, settings, health, rights = new { logistics = log, logDev, logAdmin = logAdmin && log, logOffice = logOffice && log, bms } });
+        var appraise = log && (await db.Employees.AnyAsync(x => x.ManagerId == me.Id && x.IsActive, ct) || me.IsSuperUser || me.Role is UserRole.Admin or UserRole.Developer or UserRole.Finance or UserRole.Procurement or UserRole.ProcurementManager or UserRole.Manager);   // v0.20.0
+        return Ok(new { name = me.FullName, admin = Boss(me) || rr.Full, appraise, apps, settings, health, rights = new { logistics = log, logDev, logAdmin = logAdmin && log, logOffice = logOffice && log, bms } });
     }
 
     // ------------------------------------------------------------------ v0.19.0 (asked by Faraz Moula, 1 Jan 2027): one staff list

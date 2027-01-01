@@ -4,7 +4,15 @@
 // settings cards (and the Problems page) itself: ?nxembed=settings&sec=ai,pilot  - nothing else around them.
 const NX_Q = new URLSearchParams(location.search);
 const NX_EMBED = NX_Q.get('nxembed') || '';
-if (NX_EMBED) {
+// v0.20.0 (asked by Faraz Moula): ?nxembed=ai is Tarahum AI alone - exactly the Logistics assistant - shown over Tarahum BMS and
+// Tarahum Nexus (the page around it shows only the part of this window the chat uses)
+if (NX_EMBED === 'ai') {
+  document.documentElement.classList.add('nx-ai-host');
+  const st = document.createElement('style');
+  st.textContent = 'html.nx-ai-host,html.nx-ai-host body{background:transparent!important;min-height:0!important;overflow:hidden!important}'
+    + 'html.nx-ai-host #app{visibility:hidden!important}html.nx-ai-host #taiBtn,html.nx-ai-host #taiPop,html.nx-ai-host #taiPanel,html.nx-ai-host #taiLiveOv,html.nx-ai-host .modal-back,html.nx-ai-host #toasts,html.nx-ai-host .doc-view{visibility:visible!important}';
+  document.head.appendChild(st);
+} else if (NX_EMBED) {
   document.documentElement.classList.add('nx-embed');
   const st = document.createElement('style');
   st.textContent = 'html.nx-embed .side,html.nx-embed .side-shade,html.nx-embed .topbar,html.nx-embed .app-foot,html.nx-embed .page-head>div:first-child,html.nx-embed #probBanner,html.nx-embed .nexus-home,html.nx-embed .print-only,html.nx-embed #taiBtn,html.nx-embed #taiPop,html.nx-embed #taiPanel,html.nx-embed .tai-btn,html.nx-embed .tai-pop,html.nx-embed #pilotBanner,html.nx-embed .pilot-banner,html.nx-embed #tourBtn{display:none!important}'
@@ -609,7 +617,7 @@ function parseHash() {
 }
 
 async function route() {
-  if (S.access && !window.__tlpf) { window.__tlpf = 1; setTimeout(prefetchPages, 2000); }   // v0.17.86
+  if (S.access && !window.__tlpf && NX_EMBED !== 'ai') { window.__tlpf = 1; setTimeout(prefetchPages, 2000); }   // v0.17.86
   if (S.access && !window.__nxs) { window.__nxs = 1; api(`/api/nexus-home/session?remember=${localStorage.getItem('ft_remember') !== '0'}`, { method: 'POST' }).catch(() => {}); }   // v0.17.88: BMS through Nexus without a second sign-in
   // Signed in without the profile (e.g. opened from the phone app, which hands over only the sign-in): load it.
   if (S.access && !S.me) {
@@ -620,6 +628,7 @@ async function route() {
   }
   if (!S.access || !S.me) return renderLogin();
   // First sign-in: agreement, then car registration (onboarding.js)
+  if (NX_EMBED === 'ai') { $('#app').innerHTML = '<div id="content"></div>'; if (typeof afterRender === 'function') afterRender(); return; }   // v0.20.0: only Tarahum AI
   if (typeof onboardingGate === 'function' && !S.me.mustChangePassword && await onboardingGate()) return;
   const { page, id, q } = parseHash();
   // v0.18.0: Settings and Problems are in Tarahum Nexus Settings now (the pages stay only for Nexus to show)
@@ -662,6 +671,7 @@ async function loadBranding() {
 
 function renderLogin() {
   // v0.19.0 (asked by Faraz Moula): one sign-in - Tarahum Nexus only (the phone apps keep their own sign-in with the same account)
+  if (NX_EMBED === 'ai') { app.innerHTML = ''; return; }
   if (NX_EMBED) { app.innerHTML = '<div class="notice" style="margin:16px">Signed out – refresh Tarahum Nexus.</div>'; return; }
   location.replace('/nexus' + (location.pathname.startsWith('/logistics') ? '?next=/logistics/' : ''));
   return;

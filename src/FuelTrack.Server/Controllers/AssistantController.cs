@@ -55,7 +55,7 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
         if (superUser) context += "\n" + await DevContextAsync(ct);
         var anyone = CanNotifyAnyone(me);
         var office = me.FleetRole == FleetRole.Supervisor || User.IsAdmin() || User.Role() == UserRole.Manager;
-        var a = await ai.ChatAsync(context, history, question.Trim(), ar, Screens, ct, await PageContextAsync(r.Page, r.Record, ct), AssistantReports.Kinds, anyone, files.ToArray(), office);
+        var a = await ai.ChatAsync(context, history, question.Trim(), ar, Screens.Concat(BmsScreens).ToArray(), ct, await PageContextAsync(r.Page, r.Record, ct), AssistantReports.Kinds, anyone, files.ToArray(), office);
         if (a is null) return Ok(new { answer = ar ? "تراحم AI غير متاح الآن. حاول بعد قليل." : "Tarahum AI is not available right now. Please try again in a moment.", followUps = Array.Empty<string>(), screens = Array.Empty<string>() });
         // v0.17.16: the report is made from the real data (only what this person may see); the notification is a draft until Send
         AssistantReports.Table? table = null;
@@ -222,6 +222,7 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
     async Task<string?> PageContextAsync(string? page, string? record, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(page)) return null;
+        if (page.Trim().StartsWith("bms", StringComparison.OrdinalIgnoreCase) || page.Trim().StartsWith("nexus", StringComparison.OrdinalIgnoreCase)) return await HostPageAsync(page.Trim(), record, ct);   // v0.20.0
         var sb = new StringBuilder($"The person is on the portal/app page \"{page.Trim()}\". ");
         try
         {
@@ -270,6 +271,7 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
         sb.AppendLine("SUPER USER MODE. You are talking to the super user and developer of the Tarahum software (Tarahum Nexus, Tarahum Logistics, Tarahum BMS).");
         sb.AppendLine("Be a full assistant for him: answer any question he asks (general knowledge, writing, code, planning, anything), and be his developer helper: check the problems below, explain the likely cause in plain words, and give exact steps to fix them (which screen, which button, which upgrade).");
         sb.AppendLine("You cannot change anything yourself. When one of these actions would help, put it at the very end of your answer on its own line, exactly like this, and he decides: [ACTION:check_now] (run the health check of both apps now), [ACTION:resolve:<problem code>] (mark one problem resolved; the code is the first column), [ACTION:resolve_all] (mark all open problems resolved). Suggest an action only when it really helps. Never say an action was done.");
+        sb.AppendLine("For any change to the code, a bug to fix or a feature to build in either app, tell him to switch on 🛠 Developer mode (the 🛠 button at the top of this chat) and ask there: the developer Tarahum AI then reads and changes the code of both apps, test-builds it, and installs it only after he presses Apply.");
         sb.AppendLine($"Tarahum Logistics version: {typeof(AssistantController).Assembly.GetName().Version}.");
         var open = await db.SystemProblems.AsNoTracking().Where(p => p.ResolvedUtc == null).OrderByDescending(p => p.Severity == "Error").ThenByDescending(p => p.LastUtc).Take(25).ToListAsync(ct);
         sb.AppendLine(open.Count == 0 ? "Open problems: none." : "Open problems (code | severity | area | title | detail | times | last seen, Dubai time):");
@@ -422,6 +424,7 @@ public partial class AssistantController(AppDbContext db, AiService ai, FuelStat
 
     static List<string> PageStarters(string? page, bool ar)
     {
+        if (HostStarters((page ?? "").Trim(), ar) is { } hs) return hs;   // v0.20.0: BMS and Nexus pages
         var p = (page ?? "").Trim().TrimStart('#', '/').ToLowerInvariant();
         var tab = p.Contains("t=") ? p[(p.IndexOf("t=") + 2)..].Split('&')[0] : "";
         var root = p.Split('?', '/')[0];

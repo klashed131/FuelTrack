@@ -68,6 +68,9 @@ builder.Services.AddHostedService<StockCodeBackfill>();   // v0.17.71
 builder.Services.AddScoped<SpeedService>();   // v0.15.7
 builder.Services.AddHostedService<SpeedLimitFiller>();
 builder.Services.AddHostedService<WorkReminders>();   // v0.17.32
+builder.Services.AddHostedService<PerformanceRecords>();   // v0.20.0: performance from both apps, every month
+builder.Services.AddSingleton<DevAgent>();   // v0.20.0: developer Tarahum AI (super user)
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DevAgent>());
 builder.Services.AddHttpClient("falcon");
 builder.Services.AddSingleton<FalconSync>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FalconSync>());   // v0.17.49: Falcon GPS tracker

@@ -395,7 +395,10 @@ if ($success) {
     Write-Host "    Backup of the previous version: $bk" -ForegroundColor Green
     Write-Host "    To go back: run 'FuelTrack Go Back' on the desktop" -ForegroundColor Green
     Write-Host "  =============================================" -ForegroundColor Green
-    Start-Process "http://localhost:$Port/"
+    if ($env:FT_UNATTENDED -ne '1') { Start-Process "http://localhost:$Port/" }
 }
+# v0.20.0: a change made by the developer Tarahum AI runs this without anyone at the screen - it writes the result and closes
+if ($env:FT_RESULT) { try { Set-Content -Path $env:FT_RESULT -Value ($(if ($success) { 'ok' } else { 'failed' }) + "`n" + $LogFile) -Encoding UTF8 } catch { } }
+if ($env:FT_UNATTENDED -eq '1') { exit 0 }
 Write-Host ""
 Read-Host "  Press Enter to close"
