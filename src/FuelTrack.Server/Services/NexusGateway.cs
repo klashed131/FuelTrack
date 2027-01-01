@@ -19,6 +19,11 @@ public static class NexusAccess
     public static readonly string[] BmsRoles = { "none", "staff", "admin", "super" };
 
     public static readonly string[] Sections = { "furniture", "clothing", "food" };
+    /// <summary>v0.17.92: extra rights inside Tarahum Logistics, given per group or person in Nexus → Access rights.</summary>
+    public static readonly (string Key, string Name, string NameAr)[] Perms =
+    {
+        ("vehicle3d", "Make and remake vehicle 3D models (Tripo3D)", "إنشاء وإعادة إنشاء نماذج المركبات ثلاثية الأبعاد (Tripo3D)"),
+    };
     /// <summary>A group. Built-in groups (drivers, helpers, supervisors, managers) take their people from the employee records.</summary>
     public class Group
     {
@@ -29,6 +34,7 @@ public static class NexusAccess
         public string Bms { get; set; } = "none";
         public List<string>? Sections { get; set; }      // BMS sections; null = all
         public bool Warehouse { get; set; }              // BMS Warehouse stock-in staff
+        public List<string> Perms { get; set; } = new();  // Logistics extra rights (v0.17.92)
     }
     public class Person
     {
@@ -38,9 +44,10 @@ public static class NexusAccess
         public List<string>? Sections { get; set; }
         public bool? Warehouse { get; set; }
         public bool? Full { get; set; }                  // full access to everything (Nexus); default only the System Administrator
+        public Dictionary<string, bool> Perms { get; set; } = new();   // his own yes/no for an extra right (else from groups)
     }
     public class Model { public List<Group> Groups { get; set; } = new(); public Dictionary<string, Person> People { get; set; } = new(); }
-    public record Rights(bool Logistics, string Bms, List<string> Sections, bool Warehouse, bool Full);
+    public record Rights(bool Logistics, string Bms, List<string> Sections, bool Warehouse, bool Full, List<string>? Perms = null);
 
     public static readonly (string Key, string Name)[] Builtins = { ("drivers", "Drivers"), ("helpers", "Helpers"), ("supervisors", "Supervisors"), ("managers", "Managers") };
     public static bool InBuiltin(string b, Employee e) => b switch
@@ -78,14 +85,19 @@ public static class NexusAccess
         if (!e.IsActive) return new(false, "none", new(), false, false);
         m.People.TryGetValue(e.Id.ToString(), out var p);
         var full = p?.Full ?? IsSystemAdmin(e);
-        if (full) return new(true, "super", Sections.ToList(), true, true);
+        if (full) return new(true, "super", Sections.ToList(), true, true, Perms.Select(x => x.Key).ToList());
         var groups = m.Groups.Where(g => g.Builtin is string b ? InBuiltin(b, e) : p?.Groups.Contains(g.Id) == true).ToList();
         var log = p?.Logistics ?? (groups.Count > 0 ? groups.Any(g => g.Logistics) : true);
         var bms = p?.Bms is string pb && BmsRoles.Contains(pb) ? pb : groups.Select(g => g.Bms).OrderByDescending(r => Array.IndexOf(BmsRoles, r)).FirstOrDefault() ?? "none";
         var secs = p?.Sections ?? (groups.Any(g => g.Bms != "none" && g.Sections is null) || !groups.Any(g => g.Sections is not null) ? Sections.ToList() : groups.Where(g => g.Sections is not null).SelectMany(g => g.Sections!).Distinct().ToList());
         var wh = p?.Warehouse ?? groups.Any(g => g.Warehouse);
-        return new(log, bms, secs.Where(x => Sections.Contains(x)).ToList(), wh, false);
+        var perms = Perms.Select(x => x.Key).Where(k => p?.Perms.TryGetValue(k, out var own) == true ? own : groups.Any(g => g.Perms.Contains(k))).ToList();
+        return new(log, bms, secs.Where(x => Sections.Contains(x)).ToList(), wh, false, perms);
     }
+
+    /// <summary>May this person use an extra Logistics right (v0.17.92)?</summary>
+    public static async Task<bool> CanAsync(AppDbContext db, Employee e, string perm, CancellationToken ct) =>
+        Of(await LoadAsync(db, ct), e).Perms?.Contains(perm) == true;
 
     public static async Task<string> SecretAsync(AppDbContext db, string key, CancellationToken ct)
     {

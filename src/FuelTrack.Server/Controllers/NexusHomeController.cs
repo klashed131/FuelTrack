@@ -70,7 +70,7 @@ public class NexusHomeController(AppDbContext db, AuditService audit) : Controll
                     eff = r,
                 };
             }),
-            bmsRoles = NexusAccess.BmsRoles, sections = NexusAccess.Sections,
+            bmsRoles = NexusAccess.BmsRoles, sections = NexusAccess.Sections, perms = NexusAccess.Perms.Select(x => new { key = x.Key, name = x.Name, nameAr = x.NameAr }),
             logisticsRoles = Enum.GetNames<UserRole>(), fleetRoles = Enum.GetNames<FleetRole>(),
         });
     }
@@ -87,10 +87,11 @@ public class NexusHomeController(AppDbContext db, AuditService audit) : Controll
         {
             Groups = (r.Groups ?? new()).Where(g => !string.IsNullOrWhiteSpace(g.Name)).Select(g => new NexusAccess.Group
             { Id = string.IsNullOrWhiteSpace(g.Id) ? Guid.NewGuid().ToString("N")[..8] : g.Id, Name = g.Name.Trim(), Builtin = NexusAccess.Builtins.Any(b => b.Key == g.Builtin) ? g.Builtin : null,
-              Logistics = g.Logistics, Bms = Bms(g.Bms), Sections = Secs(g.Sections), Warehouse = g.Warehouse }).ToList(),
+              Logistics = g.Logistics, Bms = Bms(g.Bms), Sections = Secs(g.Sections), Warehouse = g.Warehouse, Perms = (g.Perms ?? new()).Where(k => NexusAccess.Perms.Any(x => x.Key == k)).Distinct().ToList() }).ToList(),
             People = (r.People ?? new()).Where(x => Guid.TryParse(x.Key, out _)).ToDictionary(x => x.Key, x => new NexusAccess.Person
             { Groups = x.Value.Groups ?? new(), Logistics = x.Value.Logistics, Bms = x.Value.Bms is string b && NexusAccess.BmsRoles.Contains(b) ? b : null,
-              Sections = Secs(x.Value.Sections), Warehouse = x.Value.Warehouse, Full = x.Value.Full }),
+              Sections = Secs(x.Value.Sections), Warehouse = x.Value.Warehouse, Full = x.Value.Full,
+              Perms = (x.Value.Perms ?? new()).Where(k => NexusAccess.Perms.Any(z => z.Key == k.Key)).ToDictionary(k => k.Key, k => k.Value) }),
         };
         // the person saving can never take full access away from himself
         if (m.People.TryGetValue(me.Id.ToString(), out var mine) && mine.Full == false && NexusAccess.Of(await NexusAccess.LoadAsync(db, ct), me).Full) mine.Full = null;

@@ -95,7 +95,7 @@ const AR = { 'Sign in': 'تسجيل الدخول', 'Employee number': 'الرق�
   'Uses own car for work': 'يستخدم سيارته للعمل', 'Role': 'الدور', 'Fleet job': 'عمل الأسطول', 'Automatic': 'تلقائي', 'Chosen': 'مختارة', 'Members by their job': 'الأعضاء حسب عملهم',
   'Drivers': 'السائقون', 'Helpers': 'المساعدون', 'Supervisors': 'المشرفون', 'Managers': 'المدراء', 'Tarahum Logistics': 'تراحم اللوجستيات', 'Tarahum BMS': 'نظام تراحم للمستفيدين',
   'Built-in groups follow each person\'s job (driver, helper, supervisor, manager). Chosen groups you fill yourself. A person\'s own setting wins over his groups.': 'المجموعات الأساسية تتبع عمل كل شخص (سائق، مساعد، مشرف، مدير). المجموعات المختارة تملؤها بنفسك. إعداد الشخص الخاص يتقدم على مجموعاته.',
-  'Only the System Administrator has full access unless you give it to someone.': 'مدير النظام وحده لديه صلاحية كاملة ما لم تمنحها لشخص آخر.', 'his own': 'خاص به', 'You': 'أنت' };
+  'Only the System Administrator has full access unless you give it to someone.': 'مدير النظام وحده لديه صلاحية كاملة ما لم تمنحها لشخص آخر.', 'Extra rights (Logistics)': 'صلاحيات إضافية (اللوجستيات)', 'Click: from groups → yes → no': 'انقر: من المجموعات ← نعم ← لا', 'his own': 'خاص به', 'You': 'أنت' };
 const tr = (t) => (LANG === 'ar' && AR[t]) || t;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
@@ -167,19 +167,20 @@ async function access() {
   const d = await api('/api/nexus-home/access');
   let dev = sessionStorage.getItem('nx-dev') === '1';
   const groups = d.groups.map((g) => ({ ...g }));
-  const own = {}, lg = {}; d.people.forEach((p) => { own[p.id] = { groups: [...(p.own.groups || [])], logistics: p.own.logistics ?? null, bms: p.own.bms ?? null, sections: p.own.sections ?? null, warehouse: p.own.warehouse ?? null, full: p.own.full ?? null }; lg[p.id] = { ...p.lg }; });
+  const own = {}, lg = {}; d.people.forEach((p) => { own[p.id] = { groups: [...(p.own.groups || [])], logistics: p.own.logistics ?? null, bms: p.own.bms ?? null, sections: p.own.sections ?? null, warehouse: p.own.warehouse ?? null, full: p.own.full ?? null, perms: { ...(p.own.perms || {}) } }; lg[p.id] = { ...p.lg }; });
   const lgChanged = {};
   const B = d.bmsRoles;
   const effective = (p) => {
     const x = own[p.id];
     const full = x.full ?? p.systemAdmin;
-    if (full) return { log: true, bms: 'super', secs: [...d.sections], wh: true, full: true };
+    if (full) return { log: true, bms: 'super', secs: [...d.sections], wh: true, full: true, perms: d.perms.map((z) => z.key) };
     const gs = groups.filter((g) => (g.builtin ? p.auto.includes(g.id) : x.groups.includes(g.id)));
     const log = x.logistics ?? (gs.length ? gs.some((g) => g.logistics) : true);
     const bms = x.bms || gs.map((g) => g.bms).sort((a, b) => B.indexOf(b) - B.indexOf(a))[0] || 'none';
     const secs = x.sections ?? (gs.some((g) => g.bms !== 'none' && !g.sections) || !gs.some((g) => g.sections) ? [...d.sections] : [...new Set(gs.flatMap((g) => g.sections || []))]);
     const wh = x.warehouse ?? gs.some((g) => g.warehouse);
-    return { log, bms, secs, wh, full: false };
+    const perms = d.perms.map((z) => z.key).filter((k) => (k in x.perms ? x.perms[k] : gs.some((g) => (g.perms || []).includes(k))));
+    return { log, bms, secs, wh, full: false, perms };
   };
   const sel = (opts, v, attr, inherit) => `<select ${attr}>${inherit ? `<option value="">${tr('From groups')}</option>` : ''}${opts.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   const yesNo = [['1', tr('Yes')], ['0', tr('No')]];
@@ -190,6 +191,7 @@ async function access() {
       <td>${sel(B.map((r) => [r, tr(r)]), g.bms, `data-gb="${i}"`)}</td>
       <td>${d.sections.map((x) => `<span class="chip sec ${!g.sections || g.sections.includes(x) ? 'on' : ''}" data-gs="${i}" data-x="${x}">${tr(x)}</span>`).join('')}</td>
       <td><label><input type="checkbox" data-gw="${i}" ${g.warehouse ? 'checked' : ''}> ${tr('Warehouse stock-in')}</label></td>
+      <td>${d.perms.map((z) => `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-gp="${i}" data-k="${z.key}" ${(g.perms || []).includes(z.key) ? 'checked' : ''}> ${esc(LANG === 'ar' ? z.nameAr : z.name)}</label>`).join('')}</td>
       <td>${g.builtin ? `<span class="chip auto">${tr('Automatic')}</span>` : `<button data-gx="${i}">${tr('Remove')}</button>`}</td></tr>`;
     const pRow = (p) => {
       const x = own[p.id], L = lg[p.id], e = effective(p);
@@ -200,11 +202,11 @@ async function access() {
         ? `<div class="cell"><label><input type="checkbox" data-pl="${p.id}" ${e.log ? 'checked' : ''}> ${tr('Logistics')}</label>
             ${d.logisticsRoles.map((r) => `<label><input type="radio" name="lr-${p.id}" data-lr="${p.id}" value="${r}" ${L.role === r ? 'checked' : ''} ${p.me ? 'disabled' : ''}> ${esc(r)}</label>`).join('')}
             ${d.fleetRoles.map((r) => `<label><input type="radio" name="fr-${p.id}" data-fr="${p.id}" value="${r}" ${L.fleetRole === r ? 'checked' : ''}> ${tr('Fleet job')}: ${esc(r)}</label>`).join('')}
-            <label><input type="checkbox" data-ls="${p.id}" ${L.super ? 'checked' : ''} ${p.me ? 'disabled' : ''}> ${tr('Super user')}</label><label><input type="checkbox" data-li="${p.id}" ${L.inspector ? 'checked' : ''}> ${tr('Vehicle inspector')}</label><label><input type="checkbox" data-lc="${p.id}" ${L.carForWork ? 'checked' : ''}> ${tr('Uses own car for work')}</label></div>`
+            <label><input type="checkbox" data-ls="${p.id}" ${L.super ? 'checked' : ''} ${p.me ? 'disabled' : ''}> ${tr('Super user')}</label><label><input type="checkbox" data-li="${p.id}" ${L.inspector ? 'checked' : ''}> ${tr('Vehicle inspector')}</label><label><input type="checkbox" data-lc="${p.id}" ${L.carForWork ? 'checked' : ''}> ${tr('Uses own car for work')}</label>${d.perms.map((z) => `<label><input type="checkbox" data-pp="${p.id}" data-k="${z.key}" ${e.perms.includes(z.key) ? 'checked' : ''}> ${esc(LANG === 'ar' ? z.nameAr : z.name)}</label>`).join('')}</div>`
         : `<div class="cell">${sel(yesNo, x.logistics == null ? '' : x.logistics ? '1' : '0', `data-pls="${p.id}"`, true)}
             <label>${tr('Role')} ${sel(d.logisticsRoles.map((r) => [r, r]), L.role, `data-lr2="${p.id}" ${p.me ? 'disabled' : ''}`)}</label>
             <label>${tr('Fleet job')} ${sel(d.fleetRoles.map((r) => [r, r]), L.fleetRole, `data-fr2="${p.id}"`)}</label>
-            <label><input type="checkbox" data-ls="${p.id}" ${L.super ? 'checked' : ''} ${p.me ? 'disabled' : ''}> ${tr('Super user')}</label><label><input type="checkbox" data-li="${p.id}" ${L.inspector ? 'checked' : ''}> ${tr('Vehicle inspector')}</label></div>`;
+            <label><input type="checkbox" data-ls="${p.id}" ${L.super ? 'checked' : ''} ${p.me ? 'disabled' : ''}> ${tr('Super user')}</label><label><input type="checkbox" data-li="${p.id}" ${L.inspector ? 'checked' : ''}> ${tr('Vehicle inspector')}</label><div>${d.perms.map((z) => { const st = z.key in x.perms ? (x.perms[z.key] ? 'yes' : 'no') : 'groups'; return `<span class="chip ${e.perms.includes(z.key) ? 'on' : ''}" data-pp2="${p.id}" data-k="${z.key}" title="${tr('Click: from groups → yes → no')}">${e.perms.includes(z.key) ? '✓' : '✗'} ${esc(LANG === 'ar' ? z.nameAr : z.name)}${st === 'groups' ? ` · ${tr('From groups')}` : ''}</span>`; }).join('')}</div></div>`;
       const bmsCell = dev
         ? `<div class="cell">${B.map((r) => `<label><input type="radio" name="br-${p.id}" data-pb="${p.id}" value="${r}" ${e.bms === r ? 'checked' : ''}> ${tr(r)}</label>`).join('')}
             ${d.sections.map((z) => `<label><input type="checkbox" data-ps="${p.id}" data-x="${z}" ${e.secs.includes(z) ? 'checked' : ''}> ${tr(z)}</label>`).join('')}
@@ -213,13 +215,13 @@ async function access() {
             <div>${d.sections.map((z) => `<span class="chip sec ${e.secs.includes(z) ? 'on' : ''}" data-ps2="${p.id}" data-x="${z}">${tr(z)}</span>`).join('')}</div>
             <label><input type="checkbox" data-pw="${p.id}" ${e.wh ? 'checked' : ''}> ${tr('Warehouse stock-in')}</label></div>`;
       return `<tr><td><b>${esc(p.name)}</b>${p.me ? ` <span class="pill">${tr('You')}</span>` : ''}<div class="mut small">${esc(p.no)} · ${esc(L.fleetRole !== 'None' ? L.fleetRole : L.role)}</div></td><td style="max-width:260px">${groupsCell}</td><td>${lgCell}</td><td>${bmsCell}</td>
-        <td class="eff">${tr('Logistics')}: <span class="${e.log ? 'y' : 'n'}">${e.log ? '✓' : '✗'}</span><br>BMS: <span class="${e.bms !== 'none' ? 'y' : 'n'}">${tr(e.bms)}</span>${e.bms !== 'none' ? `<br><span class="small">${e.secs.map(tr).join(', ')}${e.wh ? ` · ${tr('Warehouse stock-in')}` : ''}</span>` : ''}</td></tr>`;
+        <td class="eff">${tr('Logistics')}: <span class="${e.log ? 'y' : 'n'}">${e.log ? '✓' : '✗'}</span><br>BMS: <span class="${e.bms !== 'none' ? 'y' : 'n'}">${tr(e.bms)}</span>${e.bms !== 'none' ? `<br><span class="small">${e.secs.map(tr).join(', ')}${e.wh ? ` · ${tr('Warehouse stock-in')}` : ''}</span>` : ''}${e.perms.length ? `<br><span class="small">${e.perms.map((k) => esc((d.perms.find((z) => z.key === k) || {})[LANG === 'ar' ? 'nameAr' : 'name'] || k)).join(', ')}</span>` : ''}</td></tr>`;
     };
     $('#m').innerHTML = `<div class="bar"><a class="btn" href="#">← ${tr('Back')}</a><h1 style="margin:0;font-size:28px">${tr('Access rights')}</h1><span style="flex:1"></span>
         <label class="small" style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="dev" ${dev ? 'checked' : ''}> ${tr('Developer mode')}</label><button class="primary" id="save">${tr('Save')}</button></div>
       <div class="mut small" style="margin-top:8px">${tr('Built-in groups follow each person\'s job (driver, helper, supervisor, manager). Chosen groups you fill yourself. A person\'s own setting wins over his groups.')} ${tr('Only the System Administrator has full access unless you give it to someone.')}</div>
       <div class="card"><div class="bar"><h3>${tr('Groups')}</h3><span style="flex:1"></span><button id="addG">+ ${tr('Add group')}</button></div>
-        <table><thead><tr><th>${tr('Group name')}</th><th>${tr('Logistics')}</th><th>BMS</th><th>${tr('Sections')}</th><th>${tr('Warehouse stock-in')}</th><th></th></tr></thead><tbody>${groups.map(gRow).join('')}</tbody></table></div>
+        <table><thead><tr><th>${tr('Group name')}</th><th>${tr('Logistics')}</th><th>BMS</th><th>${tr('Sections')}</th><th>${tr('Warehouse stock-in')}</th><th>${tr('Extra rights (Logistics)')}</th><th></th></tr></thead><tbody>${groups.map(gRow).join('')}</tbody></table></div>
       <div class="card"><div class="bar"><h3>${tr('People')}</h3><span style="flex:1"></span><input class="s" id="nxQ" placeholder="${tr('Search')}" value="${esc(s)}"></div>
         <table><thead><tr><th>${tr('Person')}</th><th>${tr('Groups')}</th><th>${tr('Tarahum Logistics')}</th><th>${tr('Tarahum BMS')}</th><th>${tr('Opens')}</th></tr></thead><tbody>
         ${d.people.filter((p) => !s || p.name.toLowerCase().includes(s) || String(p.no).toLowerCase().includes(s)).map(pRow).join('')}</tbody></table></div>`;
@@ -230,7 +232,7 @@ async function access() {
   const wire = () => {
     $('#dev').onchange = (e) => { dev = e.target.checked; sessionStorage.setItem('nx-dev', dev ? '1' : '0'); draw(); };
     $('#nxQ').oninput = () => { const pos = $('#nxQ').selectionStart; draw(); $('#nxQ').focus(); $('#nxQ').setSelectionRange(pos, pos); };
-    $('#addG').onclick = () => { groups.push({ id: Math.random().toString(36).slice(2, 10), name: LANG === 'ar' ? 'مجموعة جديدة' : 'New group', builtin: null, logistics: true, bms: 'none', sections: null, warehouse: false }); draw(); };
+    $('#addG').onclick = () => { groups.push({ id: Math.random().toString(36).slice(2, 10), name: LANG === 'ar' ? 'مجموعة جديدة' : 'New group', builtin: null, logistics: true, bms: 'none', sections: null, warehouse: false, perms: [] }); draw(); };
     $$('[data-gn]').forEach((i) => i.onchange = () => { groups[+i.dataset.gn].name = i.value; draw(); });
     $$('[data-gl]').forEach((i) => i.onchange = () => { groups[+i.dataset.gl].logistics = i.checked; draw(); });
     $$('[data-gb]').forEach((i) => i.onchange = () => { groups[+i.dataset.gb].bms = i.value; draw(); });
@@ -245,6 +247,9 @@ async function access() {
     $$('[data-pb]').forEach((i) => i.onchange = () => { own[i.dataset.pb].bms = i.value; draw(); });
     $$('[data-ps],[data-ps2]').forEach((c) => { const id = c.dataset.ps || c.dataset.ps2; const ev = c.dataset.ps ? 'onchange' : 'onclick'; c[ev] = () => { const e = effective(P(id)); const cur = e.secs; own[id].sections = cur.includes(c.dataset.x) ? cur.filter((z) => z !== c.dataset.x) : [...cur, c.dataset.x]; draw(); }; });
     $$('[data-pw]').forEach((i) => i.onchange = () => { own[i.dataset.pw].warehouse = i.checked; draw(); });
+    $$('[data-gp]').forEach((i) => i.onchange = () => { const g = groups[+i.dataset.gp]; g.perms = g.perms || []; g.perms = i.checked ? [...new Set([...g.perms, i.dataset.k])] : g.perms.filter((k) => k !== i.dataset.k); draw(); });
+    $$('[data-pp]').forEach((i) => i.onchange = () => { own[i.dataset.pp].perms[i.dataset.k] = i.checked; draw(); });
+    $$('[data-pp2]').forEach((c) => c.onclick = () => { const m = own[c.dataset.pp2].perms, k = c.dataset.k; if (!(k in m)) m[k] = true; else if (m[k]) m[k] = false; else delete m[k]; draw(); });
     $$('[data-lr]').forEach((i) => i.onchange = () => { lgSet(i.dataset.lr, 'role', i.value); draw(); });
     $$('[data-lr2]').forEach((i) => i.onchange = () => { lgSet(i.dataset.lr2, 'role', i.value); draw(); });
     $$('[data-fr]').forEach((i) => i.onchange = () => { lgSet(i.dataset.fr, 'fleetRole', i.value); draw(); });
@@ -254,7 +259,7 @@ async function access() {
     $$('[data-lc]').forEach((i) => i.onchange = () => { lgSet(i.dataset.lc, 'carForWork', i.checked); draw(); });
     $('#save').onclick = async (e) => {
       const b = e.currentTarget; b.disabled = true;
-      const people = {}; Object.entries(own).forEach(([id, x]) => { if (x.groups.length || x.logistics != null || x.bms || x.sections || x.warehouse != null || x.full != null) people[id] = x; });
+      const people = {}; Object.entries(own).forEach(([id, x]) => { if (x.groups.length || x.logistics != null || x.bms || x.sections || x.warehouse != null || x.full != null || Object.keys(x.perms || {}).length) people[id] = x; });
       try {
         const r = await api('/api/nexus-home/access', { method: 'PUT', body: { groups, people, logistics: lgChanged } });
         b.textContent = '✓ ' + tr('Saved'); setTimeout(() => { b.textContent = tr('Save'); b.disabled = false; }, 1600);
