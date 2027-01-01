@@ -71,8 +71,13 @@ public class ProblemLog
 /// <summary>Hourly health check: disk space, database size (SQL Express stops at 10 GB), last backup, off-site copy.</summary>
 public class HealthMonitor(IServiceScopeFactory scopes, ProblemLog problems, IConfiguration config, ILogger<HealthMonitor> log) : BackgroundService
 {
+    /// <summary>v0.18.0: for "Check now" in Tarahum Nexus Settings.</summary>
+    public static HealthMonitor? Current { get; private set; }
+    public Task CheckNowAsync(CancellationToken ct) => CheckAsync(ct);
+
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
+        Current = this;
         await Task.Delay(TimeSpan.FromMinutes(3), stop);
         while (!stop.IsCancellationRequested)
         {
@@ -86,6 +91,8 @@ public class HealthMonitor(IServiceScopeFactory scopes, ProblemLog problems, ICo
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        // 0) v0.18.0 (Tarahum Nexus Settings, asked by Faraz Moula): Tarahum BMS is checked here too, every hour
+        try { await CheckBmsAsync(db, ct); } catch (Exception ex) { log.LogDebug(ex, "BMS check"); }
         // 1) disk space where photos are kept
         var root = config["Storage:Root"] ?? @"C:\FuelTrackData";
         try
@@ -166,5 +173,44 @@ public class HealthMonitor(IServiceScopeFactory scopes, ProblemLog problems, ICo
             }
         }
         else foreach (var k in openStuck) await problems.ResolveAsync(k);
+    }
+
+    private async Task CheckBmsAsync(AppDbContext db, CancellationToken ct)
+    {
+        const string link = "/nexus#settings/health";
+        var (code, body) = await NexusGateway.BmsCallAsync(db, HttpMethod.Get, "/api/nexus/health", null, ct);
+        if (code != 200)
+        {
+            await problems.ReportAsync("bms-down", "Tarahum BMS", code == 0 ? "Tarahum BMS is not answering" : $"Tarahum BMS refused the health check ({code})",
+                code == 0 ? $"{body}. Is BMS running on the BMS computer? Start it with BMS_Server_Control or restart the computer." : NexusGateway.BmsMessage(body), link, "Error");
+            return;
+        }
+        await problems.ResolveAsync("bms-down");
+        using var d = System.Text.Json.JsonDocument.Parse(body);
+        var r = d.RootElement; var h = r.GetProperty("health");
+        if (h.GetProperty("database").GetString() != "connected")
+            await problems.ReportAsync("bms-db", "Tarahum BMS", "Tarahum BMS cannot open its database", "Restart BMS. If it stays, run a BMS upgrade file (it checks and repairs).", link, "Error");
+        else await problems.ResolveAsync("bms-db");
+        var freeGb = h.GetProperty("free_bytes").GetDouble() / 1024 / 1024 / 1024;
+        if (h.GetProperty("low_disk").GetBoolean())
+            await problems.ReportAsync("bms-disk", "Tarahum BMS", $"Only {freeGb:0.0} GB free on the BMS computer", "Photos, signatures and backups need space.", link, "Error");
+        else await problems.ResolveAsync("bms-disk");
+        DateTime? last = null;
+        foreach (var b in h.GetProperty("backups").EnumerateArray())
+            if (DateTime.TryParse(b.GetProperty("at").GetString(), null, System.Globalization.DateTimeStyles.RoundtripKind, out var t) && (last is null || t > last)) last = t.ToUniversalTime();
+        if (last is null || DateTime.UtcNow - last > TimeSpan.FromHours(36))
+            await problems.ReportAsync("bms-backup-old", "Tarahum BMS", last is null ? "Tarahum BMS has no backup yet" : $"Last Tarahum BMS backup was {last.Value.AddHours(4):dd MMM HH:mm}",
+                "Open Nexus Settings → Health & backups → BMS Maintenance and run a backup.", link, "Error");
+        else await problems.ResolveAsync("bms-backup-old");
+        var integ = r.GetProperty("integrity");
+        var changed = integ.GetProperty("changed").GetInt32();
+        if (changed > 0)
+            await problems.ReportAsync("bms-files", "Tarahum BMS", $"{changed} Tarahum BMS program file{(changed == 1 ? " is" : "s are")} different from the installed version",
+                "Run the latest BMS upgrade file again - it puts the right files back.", link);
+        else await problems.ResolveAsync("bms-files");
+        var ai = r.GetProperty("ai");
+        if (ai.GetProperty("enabled").GetBoolean() && !ai.GetProperty("has_key").GetBoolean() && !ai.GetProperty("has_gemini").GetBoolean())
+            await problems.ReportAsync("bms-ai-key", "Tarahum BMS", "Tarahum BMS has no Tarahum AI key", "Open Nexus Settings → Tarahum AI and press Make a new key (it is put into BMS by itself).", link);
+        else await problems.ResolveAsync("bms-ai-key");
     }
 }

@@ -563,6 +563,13 @@ public class FleetRecordsController(AppDbContext db, FileStorage files, AuditSer
         AiService.RetryClaudeNow();
         audit.Log(User.UserId(), "AiSettingsSaved", "Settings", null, "AI service settings changed");
         await db.SaveChangesAsync(ct);
-        return NoContent();
+        // v0.18.0 (Tarahum Nexus Settings): the same Google key is used by Tarahum BMS - saved there too
+        string? bms = null;
+        if (!string.IsNullOrWhiteSpace(r.GeminiApiKey) || r.ClearGemini == true)
+        {
+            var (code, body) = await NexusGateway.BmsCallAsync(db, HttpMethod.Post, "/api/nexus/sync", new { gemini = r.ClearGemini == true ? "-" : r.GeminiApiKey!.Trim() }, ct);
+            bms = code == 200 ? "saved" : (code == 0 ? "Tarahum BMS could not be reached: " + body : NexusGateway.BmsMessage(body));
+        }
+        return Ok(new { ok = true, bms });
     }
 }

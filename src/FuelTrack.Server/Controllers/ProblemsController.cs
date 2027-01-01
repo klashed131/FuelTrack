@@ -33,6 +33,16 @@ public class ProblemsController(AppDbContext db, ProblemLog problems) : Controll
     [Authorize(Policy = Policies.AdminOnly)]
     public IActionResult Speed() => Ok(SpeedStats.Top());
 
+    /// <summary>v0.18.0: Tarahum Nexus Settings - run the hourly check (both apps) now.</summary>
+    [HttpPost("check-now")]
+    [Authorize(Policy = Policies.AdminOnly)]
+    public async Task<IActionResult> CheckNow(CancellationToken ct)
+    {
+        if (HealthMonitor.Current is null) return StatusCode(503, new { message = "The health check is starting - try again in a minute." });
+        await HealthMonitor.Current.CheckNowAsync(ct);
+        return Ok(new { ok = true });
+    }
+
     [HttpGet("summary")]
     public async Task<IActionResult> Summary(CancellationToken ct)
     {

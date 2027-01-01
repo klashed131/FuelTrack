@@ -42,7 +42,17 @@ public class NexusHomeController(AppDbContext db, AuditService audit) : Controll
         if (log) apps.Add(new { key = "logistics", name = "Tarahum Logistics", nameAr = "تراحم اللوجستيات", url = "/logistics/", color = "#2563eb", note = "Fleet, donors, fuel, warehouse, performance" });
         if (bms != "none") apps.Add(new { key = "bms", name = "Tarahum BMS", nameAr = "نظام تراحم للمستفيدين", url = "/bms/", color = "#059669", note = $"Beneficiaries and distribution ({bms})" });
         apps.Add(new { key = "studio", name = "Tarahum Studio", nameAr = "تراحم ستوديو", url = (string?)null, color = "#7c3aed", note = "Coming soon" });
-        return Ok(new { name = me.FullName, admin = Boss(me) || rr.Full, apps });
+        // v0.18.0: Tarahum Nexus Settings (the "settings" right; the System Administrator has it) and its red alert
+        var settings = rr.Perms?.Contains("settings") == true;
+        object? health = null;
+        if (settings)
+        {
+            var open = await db.SystemProblems.AsNoTracking().Where(p => p.ResolvedUtc == null).Select(p => p.Severity).ToListAsync(ct);
+            health = new { open = open.Count, errors = open.Count(x => x == "Error") };
+        }
+        var logDev = me.Role is UserRole.Developer || me.IsSuperUser;
+        var logAdmin = logDev || me.Role is UserRole.Admin;
+        return Ok(new { name = me.FullName, admin = Boss(me) || rr.Full, apps, settings, health, rights = new { logistics = log, logDev, logAdmin, bms } });
     }
 
     // ------------------------------------------------------------------ access rights (super users and admins)

@@ -14,11 +14,11 @@ async function pageProblems(el, _id, q) {
       ${rows.some((p) => !p.resolvedUtc) ? `<button id="pbAll">${tr('Mark all resolved')}</button>` : ''}</div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th></th><th>${tr('Area')}</th><th>${tr('Problem')}</th><th class="num">${tr('Times')}</th><th>${tr('First')}</th><th>${tr('Last')}</th><th></th></tr></thead><tbody>
     ${rows.map((p) => `<tr class="${p.resolvedUtc ? 'muted' : ''}"><td>${sev(p)}</td><td>${esc(tr(p.area))}</td>
-      <td><b>${esc(p.title)}</b>${p.detail ? `<div class="small muted" style="white-space:pre-wrap">${esc(p.detail)}</div>` : ''}${p.link ? `<div class="small"><a href="${esc(p.link)}">${tr('Open')} →</a></div>` : ''}</td>
+      <td><b>${esc(p.title)}</b>${p.detail ? `<div class="small muted" style="white-space:pre-wrap">${esc(p.detail)}</div>` : ''}${p.link ? `<div class="small"><a href="${esc(p.link === '#/settings' ? '/nexus#settings' : (NX_EMBED && p.link.startsWith('#') ? '/logistics/' + p.link : p.link))}"${p.link.startsWith('/') || p.link === '#/settings' ? ' target="_top"' : (NX_EMBED ? ' target="_blank"' : '')}>${tr('Open')} →</a></div>` : ''}</td>
       <td class="num">${n0(p.count)}</td><td class="small">${fmtDT(p.firstUtc)}</td><td class="small">${fmtDT(p.lastUtc)}</td>
       <td>${p.resolvedUtc ? '' : `<button class="sm" data-res="${p.id}">${tr('Resolved')}</button>`}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">${tr('No problems. Everything is working.')}</td></tr>`}
     </tbody></table></div></div>
-    <div class="small muted">${tr('Checked every hour: disk space, database size, daily backup and its off-site copy, trips that could not be calculated, pool cars driven with nobody holding them, Tarahum AI and push. Many problems mark themselves fixed when the cause is gone.')}</div>`;
+    <div class="small muted">${tr('Checked every hour: disk space, database size, daily backup and its off-site copy, trips that could not be calculated, pool cars driven with nobody holding them, Tarahum AI and push. Tarahum BMS too: running, database, disk space, backups, program files and its Tarahum AI key. Many problems mark themselves fixed when the cause is gone.')}</div>`;
   // v0.17.29: speed check - the slowest screens since the service started
   el.insertAdjacentHTML('beforeend', `<div class="card" id="spdCard"><h3>${tr('Speed check')}</h3><div class="small muted">${tr('How long each screen takes to answer since the service started. Green is under 1 s.')}</div><div id="spdBox"><span class="spin"></span></div></div>`);
   api('/api/problems/speed').then((r) => {
@@ -41,8 +41,8 @@ async function refreshProblemBadge() {
     let ban = $('#probBanner');
     const page = parseHash().page;
     if (r.errors > 0 && page !== 'problems') {
-      if (!ban) { ban = document.createElement('a'); ban.id = 'probBanner'; ban.className = 'prob-banner'; ban.href = '#/problems'; $('.content')?.prepend(ban); }
-      ban.textContent = `⚠ ${r.errors} ${tr(r.errors === 1 ? 'problem needs attention' : 'problems need attention')} – ${tr('open Problems')}`;
+      if (!ban) { ban = document.createElement('a'); ban.id = 'probBanner'; ban.className = 'prob-banner'; ban.href = '/nexus#settings/health'; ban.target = '_top'; $('.content')?.prepend(ban); }
+      ban.textContent = `⚠ ${r.errors} ${tr(r.errors === 1 ? 'problem needs attention' : 'problems need attention')} – ${tr('open Nexus Settings')}`;
     } else if (ban) ban.remove();
   } catch { /* ignore */ }
 }

@@ -49,7 +49,10 @@ public class NexusController(AppDbContext db, AiService ai, AuditService audit) 
         await Set(KeyMade, DateTime.UtcNow.ToString("o"), ct);
         audit.Log(User.UserId(), "NexusBmsKeyMade", "AppSetting", null, "A new Tarahum BMS link key was made (the old one stopped working).");
         await db.SaveChangesAsync(ct);
-        return Ok(new { key });
+        // v0.18.0: the new key is put into BMS by itself (no copying); if BMS can't be reached it is shown to copy by hand
+        var (code, body) = await NexusGateway.BmsCallAsync(db, HttpMethod.Post, "/api/nexus/sync", new { key }, ct);
+        var sent = code == 200;
+        return Ok(new { key = sent ? null : key, sentToBms = sent, bmsMessage = sent ? null : (code == 0 ? "Tarahum BMS could not be reached: " + body : NexusGateway.BmsMessage(body)) });
     }
 
     public record ReadIdIn(string Image);

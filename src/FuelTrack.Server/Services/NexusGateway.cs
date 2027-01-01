@@ -23,6 +23,7 @@ public static class NexusAccess
     public static readonly (string Key, string Name, string NameAr)[] Perms =
     {
         ("vehicle3d", "Make and remake vehicle 3D models (Tripo3D)", "إنشاء وإعادة إنشاء نماذج المركبات ثلاثية الأبعاد (Tripo3D)"),
+        ("settings", "Open Tarahum Nexus Settings (settings of all the software, health checks, backups)", "فتح إعدادات تراحم نكسس (إعدادات جميع البرامج، فحوصات السلامة، النسخ الاحتياطية)"),
     };
     /// <summary>A group. Built-in groups (drivers, helpers, supervisors, managers) take their people from the employee records.</summary>
     public class Group
@@ -195,6 +196,36 @@ public static class NexusGateway
         var e = await db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct);
         emps[id] = (e, DateTime.UtcNow); return e;
     }
+
+    /// <summary>v0.18.0 (Tarahum Nexus Settings): Logistics talks to BMS itself - the hourly health check and the shared keys.
+    /// Signed with the Nexus key like the Nexus sign-in, as "Tarahum Nexus" with super-user rights; BMS accepts it only on its
+    /// /api/nexus/health and /api/nexus/sync addresses.</summary>
+    public static async Task<(int Code, string Body)> BmsCallAsync(AppDbContext db, HttpMethod method, string path, object? body, CancellationToken ct)
+    {
+        try
+        {
+            var k = await KeysAsync(db, ct);
+            var req = new HttpRequestMessage(method, k.BmsUrl + path);
+            if (body is not null) req.Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+            var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+            var name = Convert.ToBase64String(Encoding.UTF8.GetBytes("Tarahum Nexus"));
+            req.Headers.TryAddWithoutValidation("X-Nexus-User", "nexus-settings");
+            req.Headers.TryAddWithoutValidation("X-Nexus-Name", name);
+            req.Headers.TryAddWithoutValidation("X-Nexus-Role", "super");
+            req.Headers.TryAddWithoutValidation("X-Nexus-Ts", ts);
+            req.Headers.TryAddWithoutValidation("X-Nexus-Sig", NexusAccess.Hmac(k.Sso, $"nexus-settings|{name}|super|{ts}"));
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(TimeSpan.FromSeconds(20));
+            using var resp = await Http.SendAsync(req, cts.Token);
+            return ((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(cts.Token));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested) { return (0, ex.GetBaseException().Message); }
+    }
+    /// <summary>The message of a BMS answer (its "error" field), for showing to the person.</summary>
+    public static string BmsMessage(string body)
+    {
+        try { using var d = System.Text.Json.JsonDocument.Parse(body); if (d.RootElement.TryGetProperty("error", out var e)) return e.GetString() ?? body; } catch { }
+        return body.Length > 200 ? body[..200] : body;
+    }
     /// <summary>After Access rights are saved, the gateway reads them again at once.</summary>
     public static void Forget() { keys = null; emps.Clear(); }
 
@@ -252,6 +283,8 @@ public static class NexusGateway
             foreach (var h in resp.Headers.Concat(resp.Content.Headers))
             {
                 if (h.Key.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase) || (rewrite && h.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))) continue;
+                // v0.18.0: BMS may be shown inside Tarahum Nexus Settings (same address only - never by another site)
+                if (h.Key.Equals("X-Frame-Options", StringComparison.OrdinalIgnoreCase)) { ctx.Response.Headers[h.Key] = "SAMEORIGIN"; continue; }
                 if (h.Key.Equals("Location", StringComparison.OrdinalIgnoreCase)) { ctx.Response.Headers[h.Key] = h.Value.Select(v => v.StartsWith("/") && !v.StartsWith("/bms") ? "/bms" + v : v).ToArray(); continue; }
                 ctx.Response.Headers[h.Key] = h.Value.ToArray();
             }

@@ -120,7 +120,7 @@ const AI_SCREENS = {
   allowance: ['#/allowance', 'Vehicle allowance'], statement: ['#/me', 'My fuel statement'], 'my-performance': ['#/performance', 'My performance'],
   leaderboard: ['#/performance?t=top', 'Top of the month'], fleet: ['#/fleet', 'Fleet'], 'fleet-donors': ['#/fleet?t=donors', 'Donors'],
   'fleet-drivers': ['#/fleet?t=drivers&v=perf', 'Drivers and helpers'], warehouse: ['#/fleet?t=warehouse', 'Warehouse'], car: ['#/cars', 'Cars'],
-  help: ['#/me', 'Help'], settings: ['#/settings', 'Settings'], problems: ['#/problems', 'Problems'], notifications: ['#/me', 'Notifications'],
+  help: ['#/me', 'Help'], settings: ['/nexus#settings', 'Nexus Settings'], problems: ['/nexus#settings/health', 'Nexus Settings – Health'], notifications: ['#/me', 'Notifications'],
 };
 const AI_CHAT = { history: [] };
 // ---------------------------------------------------------------- v0.17.16 (agreed with Faraz Moula, 27 Dec 2026)
@@ -571,6 +571,6 @@ window.addEventListener('message', (e) => {
       if (!$('#taiPanel')?.classList.contains('open')) $('#taiBtn')?.click();
       drawAi();
     }
-    if (m.open && AI_SCREENS[m.open]) location.hash = AI_SCREENS[m.open][0];
+    if (m.open && AI_SCREENS[m.open]) { const to = AI_SCREENS[m.open][0]; if (to.startsWith('/')) location.href = to; else location.hash = to; }
   }
 });

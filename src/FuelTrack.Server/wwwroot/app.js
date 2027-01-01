@@ -1,5 +1,19 @@
 /* FuelTrack dashboard — plain JavaScript, no build step. Served by the FuelTrack server from wwwroot. */
 'use strict';
+// v0.18.0 (asked by Faraz Moula, 1 Jan 2027): every setting lives in Tarahum Nexus Settings. Nexus shows the Logistics
+// settings cards (and the Problems page) itself: ?nxembed=settings&sec=ai,pilot  - nothing else around them.
+const NX_Q = new URLSearchParams(location.search);
+const NX_EMBED = NX_Q.get('nxembed') || '';
+if (NX_EMBED) {
+  document.documentElement.classList.add('nx-embed');
+  const st = document.createElement('style');
+  st.textContent = 'html.nx-embed .side,html.nx-embed .side-shade,html.nx-embed .topbar,html.nx-embed .app-foot,html.nx-embed .page-head>div:first-child,html.nx-embed #probBanner,html.nx-embed .nexus-home,html.nx-embed .print-only,html.nx-embed #taiBtn,html.nx-embed #taiPop,html.nx-embed #taiPanel,html.nx-embed .tai-btn,html.nx-embed .tai-pop,html.nx-embed #pilotBanner,html.nx-embed .pilot-banner,html.nx-embed #tourBtn{display:none!important}'
+    + 'html.nx-embed,html.nx-embed body{background:transparent!important;min-height:0!important}html.nx-embed .shell{display:block!important;min-height:0!important}html.nx-embed .main{margin:0!important;padding:0!important;min-height:0!important}'
+    + 'html.nx-embed .content{padding:2px 2px 8px!important;max-width:none!important}html.nx-embed .page-head{margin:0 0 10px!important;min-height:0!important}html.nx-embed .grid.two{grid-template-columns:minmax(0,1fr)!important}';
+  document.head.appendChild(st);
+  const tell = () => { try { const c = document.getElementById('content'); parent.postMessage({ nxh: Math.ceil(c ? c.getBoundingClientRect().bottom + window.scrollY + 12 : document.documentElement.scrollHeight), nxid: NX_Q.get('nxid') || '' }, location.origin); } catch { /* ignore */ } };
+  new ResizeObserver(tell).observe(document.documentElement); setInterval(tell, 1500);
+}
 
 // =====================================================================
 // Core: state, API, formatting, UI helpers
@@ -573,10 +587,10 @@ const NAV = [
   { id: 'cars', label: 'Cars', roles: SETUP },
   { id: 'cards', label: 'Fuel cards', roles: SETUP },
   { id: 'prices', label: 'Fuel prices', roles: SETUP },
-  { id: 'settings', label: 'Settings', roles: ['Developer'] },
+  { id: 'settings', label: 'Settings', roles: ['Developer'], inNexus: true },   // v0.18.0: in Tarahum Nexus Settings
   { id: 'cleanup', label: 'Clean data', roles: ['Developer'] },
   { id: 'records', label: 'All records', show: () => isDev() },   // v0.17.55: super user - find, change or delete any record
-  { id: 'problems', label: 'Problems', roles: ['Admin', 'Developer'] },
+  { id: 'problems', label: 'Problems', roles: ['Admin', 'Developer'], inNexus: true },
 ];
 
 // =====================================================================
@@ -608,6 +622,8 @@ async function route() {
   // First sign-in: agreement, then car registration (onboarding.js)
   if (typeof onboardingGate === 'function' && !S.me.mustChangePassword && await onboardingGate()) return;
   const { page, id, q } = parseHash();
+  // v0.18.0: Settings and Problems are in Tarahum Nexus Settings now (the pages stay only for Nexus to show)
+  if (!NX_EMBED && (page === 'settings' || page === 'problems')) { location.href = page === 'problems' ? '/nexus#settings/health' : '/nexus#settings'; return; }
   // v0.17.29: a fleet supervisor opens on the Fleet dashboard (as in the app); My dashboard stays in the menu
   const home = isOffice() ? 'overview' : S.me?.fleetRole === 'Supervisor' ? 'fleet' : 'me';
   const fn = ROUTES[page];
@@ -618,6 +634,16 @@ async function route() {
   content.innerHTML = '<div class="loading"><span class="spin"></span> Loading…</div>';
   try { await fn(content, id, q); } catch (e) { content.innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
   if (typeof afterRender === 'function') afterRender();
+  if (NX_EMBED) nxEmbedShow(content);
+}
+function nxEmbedShow(content) {
+  const want = (NX_Q.get('sec') || '').split(',').filter(Boolean);
+  if (NX_EMBED !== 'settings' || !want.length) return;
+  // every settings card, also those added later (App downloads, About Tarahum): only the asked ones are shown
+  const ids = { appFiles: 'apps', aboutCard: 'abouttarahum' };
+  const apply = () => $$('.card', content).forEach((c) => { if (c.parentElement.closest('.card')) return; const k = c.dataset.sec || ids[c.id] || ''; c.style.display = want.includes(k) ? '' : 'none'; });
+  apply();
+  if (!content.__nxObs) { content.__nxObs = new MutationObserver(() => apply()); content.__nxObs.observe(content, { childList: true, subtree: true }); }
 }
 window.addEventListener('hashchange', route);
 
@@ -695,7 +721,7 @@ function changePassword(forced = false) {
 }
 
 function renderShell(active) {
-  const allowed = (n) => n.show ? n.show() : (!n.roles || isRole(...n.roles) || (isDev() && n.roles.some((r) => SETUP.includes(r) || r === 'Developer')));
+  const allowed = (n) => n.inNexus ? false : n.show ? n.show() : (!n.roles || isRole(...n.roles) || (isDev() && n.roles.some((r) => SETUP.includes(r) || r === 'Developer')));
   const supFirst = S.me?.fleetRole === 'Supervisor' && !isOffice();   // v0.17.29: Fleet first in the menu for a supervisor
   const nav = (supFirst ? [NAV.find((n) => n.id === 'fleet'), ...NAV.filter((n) => n.id !== 'fleet')] : NAV).filter(allowed).map((n) => n.section
     ? `<div class="nav-section">${n.section}</div>`
@@ -1683,7 +1709,7 @@ async function pageEmployees(el, _id, q) {
       ${isDev() ? `<label class="check full"><input type="checkbox" name="isSuperUser" ${e.isSuperUser ? 'checked' : ''}> Super user (developer access: settings, branding, system) — keeps the role above for approvals</label>` : ''}
       ${field(tr('Driving licence valid until'), `<input type="date" name="licenceExpiry" value="${e.licenceExpiry || ''}">`)}
       <label class="check full"><input type="checkbox" name="isVehicleInspector" ${e.isVehicleInspector ? 'checked' : ''}> ${tr('Vehicle inspector (weekly inspections and checklist)')}</label>
-      <div class="full small muted" style="margin:-4px 0 4px 28px">👥 ${tr('Primary inspector, secondary inspector and head of supervisors are chosen in')} <a href="#/settings" onclick="document.querySelector('.modal-back')?.remove()">${tr('Settings → Fleet roles')}</a>.</div>
+      <div class="full small muted" style="margin:-4px 0 4px 28px">👥 ${tr('Primary inspector, secondary inspector and head of supervisors are chosen in')} <a href="/nexus#settings/people" target="_top">${tr('Settings → Fleet roles')}</a>.</div>
       <label class="check full"><input type="checkbox" name="isActive" ${e.isActive ? 'checked' : ''}> Active</label></div>
       ${isAdmin() ? '' : '<div class="notice warn" style="margin-top:14px">Only the Admin account can change employee details. Sign in as admin to edit.</div>'}`,
     isAdmin() && ((e.role !== 'Developer' && !e.isSuperUser) || isDev()) ? [{ label: 'Cancel' }, { label: 'Save', cls: 'primary', onClick: async (m, close) => {
@@ -2094,7 +2120,7 @@ async function pageSettings(el) {
   el.innerHTML = `
     <div class="page-head"><div><h1>Settings</h1><div class="muted">Limits used for findings and top-up checks</div></div></div>
     <div class="grid two">
-      <div class="card"><h2>Checks &amp; limits</h2><div class="form" id="sf">
+      <div class="card" data-sec="checks"><h2>Checks &amp; limits</h2><div class="form" id="sf">
         ${num('odometerGpsTolerancePct', 'Odometer vs GPS difference allowed', 1, '%')}
         ${num('spendVarianceThresholdPct', 'Bills vs trips difference before justification', 1, '%')}
         ${num('idleAlertMinutes', 'Idle alert after', 1, 'minutes')}
@@ -2116,14 +2142,14 @@ async function pageSettings(el) {
         <div class="full">${isDev() ? '<button class="primary" id="save">Save settings</button>' : '<span class="muted">Only the developer can change settings.</span>'}</div>
       </div></div>
       <div>
-        ${isDev() ? `<div class="card"><h2>Branding</h2>
+        ${isDev() ? `<div class="card" data-sec="branding"><h2>Branding</h2>
           <div class="brand-preview">${brandLogo('preview-logo') || '<div class="no-logo">No logo yet</div>'}<div><b>${esc(S.brand.organizationName)}</b><div class="small muted">${esc(S.brand.copyright)}</div></div></div>
           <div class="form" id="bf" style="margin-top:12px">
             ${field('Organisation name', `<input name="organizationName" value="${esc(S.brand.organizationName)}">`, 'full')}
             <div class="field full"><span>Logo (PNG with transparent background works best)</span><input type="file" id="logo" accept=".png,.jpg,.jpeg,.svg,.webp"></div>
             <div class="full"><button class="primary" id="saveBrand">Save branding</button></div></div>
           <p class="small muted" style="margin-top:10px">Shown on the login page, the dashboard and printed reports. The developer credit (${DEVELOPER}) is part of the software.</p></div>` : ''}
-        ${bk ? `<div class="card"><h2>Daily backup</h2>
+        ${bk ? `<div class="card" data-sec="backup"><h2>Daily backup</h2>
           <p class="muted">The database is backed up every night at 02:00 (the last 14 days are kept). Set a copy folder on another drive, a file server or a OneDrive folder so a copy is kept off this PC — photos and receipts are copied there too.</p>
           <dl class="kv small"><dt>Last backup</dt><dd>${bk.lastOkUtc ? fmtDT(bk.lastOkUtc) : '<span class="chip warn">not yet</span>'}</dd>
             <dt>Result</dt><dd>${bk.lastResult ? esc(bk.lastResult) : '—'}</dd><dt>Saved in</dt><dd>${esc(bk.folder)}</dd></dl>
@@ -2132,7 +2158,7 @@ async function pageSettings(el) {
             <div class="full small muted">${tr('Choose a folder inside OneDrive or Google Drive on the server PC: the drive app then uploads each night\'s copy (database and photos) to the cloud. If the folder is missing, it shows on the Problems page.')}</div>
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button id="bkSave">Save folder</button><button class="primary" id="bkRun">Back up now</button></div></div>
           ${bk.files.length ? `<details style="margin-top:10px"><summary class="small">Backup files (${bk.files.length})</summary><ul class="small">${bk.files.map((f) => `<li>${esc(f.name)} · ${f.sizeMb} MB</li>`).join('')}</ul></details>` : ''}</div>` : ''}
-        ${isAdmin() ? `<div class="card"><h2>🏢 ${tr('Tarahum office location')}</h2>
+        ${isAdmin() ? `<div class="card" data-sec="office"><h2>🏢 ${tr('Tarahum office location')}</h2>
           <p class="muted small">${tr('Shown on every map. A car or van within the radius is at the office (trips start and end there, unloading is noticed, stops there are not counted).')}</p>
           <div id="offMap" style="height:220px;border-radius:12px;margin:8px 0"></div>
           <div class="form" id="off">
@@ -2141,14 +2167,14 @@ async function pageSettings(el) {
             ${field('Or type the coordinates (lat, lng)', '<input id="offLL" placeholder="25.23, 55.56">')}
             <div class="full small muted" id="offState">…</div>
             <div class="full"><button class="primary" id="offSave">${tr('Save office location')}</button></div></div></div>` : ''}
-        ${isAdmin() ? `<div class="card"><h2>👥 ${tr('Fleet roles')}</h2>
+        ${isAdmin() ? `<div class="card" data-sec="fleetroles"><h2>👥 ${tr('Fleet roles')}</h2>
           <p class="muted small">${tr('The primary vehicle inspector gets all vehicle work (inspections, checklists, papers, renewals, oil and service, bills, ENOC and fines) - only he is reminded and scored on it. The secondary inspector only confirms (2nd signature). The head of supervisors gets late tasks first and a summary every Thursday.')}</p>
           <div class="form" id="frForm"><span class="spin"></span></div></div>` : ''}
-        ${isAdmin() ? `<div class="card" id="wrCard"><h2>🧩 ${tr('Job roles and KPIs')}</h2><div id="wrBody"><span class="spin"></span></div></div>` : ''}
-        ${isAdmin() ? `<div class="card" id="fcCard"><h2>📡 ${tr('Falcon GPS tracker')}</h2><div id="fcBody"><span class="spin"></span></div></div>` : ''}
-        ${isDev() ? `<div class="card" id="pilotCard"><h2>🧪 ${tr('Pilot mode')}</h2><div id="pilotBody"><span class="spin"></span></div></div>` : ''}
-        ${isDev() ? `<div class="card" id="nxCard"><h2>🔗 ${tr('Tarahum BMS link')}</h2><div id="nxBody"><span class="spin"></span></div></div>` : ''}
-        ${isAdmin() ? `<div class="card"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
+        ${isAdmin() ? `<div class="card" id="wrCard" data-sec="jobroles"><h2>🧩 ${tr('Job roles and KPIs')}</h2><div id="wrBody"><span class="spin"></span></div></div>` : ''}
+        ${isAdmin() ? `<div class="card" id="fcCard" data-sec="falcon"><h2>📡 ${tr('Falcon GPS tracker')}</h2><div id="fcBody"><span class="spin"></span></div></div>` : ''}
+        ${isDev() ? `<div class="card" id="pilotCard" data-sec="pilot"><h2>🧪 ${tr('Pilot mode')}</h2><div id="pilotBody"><span class="spin"></span></div></div>` : ''}
+        ${isDev() ? `<div class="card" id="nxCard" data-sec="bmslink"><h2>🔗 ${tr('Tarahum BMS link')}</h2><div id="nxBody"><span class="spin"></span></div></div>` : ''}
+        ${isAdmin() ? `<div class="card" data-sec="ai"><h2><span class="ai-chip big">✦ Tarahum AI</span> ${tr('settings')}</h2>
           <p class="muted small">Used for item photos, reading vehicle documents, market values, translating notes and turning voice notes into text. Keys stay on this server and are never sent to the phones. Without them the app still works, and the office fills those details in by hand.</p>
           <div class="form" id="aif">
             ${field('Google Gemini API key (free — photos, voice notes, documents, translation)', '<input name="geminiApiKey" type="text" class="secret" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore id="aiK4">', 'full')}
@@ -2168,10 +2194,10 @@ async function pageSettings(el) {
             <div class="full" style="display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="aiSave">Save AI settings</button><button id="aiTest">Test Tarahum AI</button><button id="aiTripoTest">${tr('Test the Tripo3D key')}</button></div>
             <div class="full small" id="aiTestOut"></div>
             <div class="full small" id="voiceState"></div></div></div>` : ''}
-        ${isDev() && demo.exists ? `<div class="card"><h2>Sample data</h2>
+        ${isDev() && demo.exists ? `<div class="card" data-sec="sample"><h2>Sample data</h2>
           <p class="muted">Sample staff, cars, trips and bills from testing are still in the system. Remove them before real use. Your real staff and data are not touched.</p>
           <button class="danger" id="demoDel">Remove sample data</button></div>` : ''}
-        <div class="card"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.7</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
+        <div class="card" data-sec="about"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.7</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
       </div>
     </div>`;
   api('/api/health').then((h) => ($('#health').textContent = `OK · server v${h.version}`)).catch(() => ($('#health').textContent = 'not reachable'));
@@ -2264,7 +2290,13 @@ async function pageSettings(el) {
       body.valuePercent = body.valuePercent ? Number(body.valuePercent) : undefined;
       for (const [k, n] of [['#aiK1', 'anthropicApiKey'], ['#aiK2', 'openAiApiKey'], ['#aiK3', 'googleMapsApiKey'], ['#aiK4', 'geminiApiKey'], ['#aiK5', 'tomTomApiKey'], ['#aiK6', 'tripo3dApiKey']]) if (!$(k).dataset.typed) delete body[n];
       if (body.geminiApiKey && (body.geminiApiKey.trim().length < 30 || /\s/.test(body.geminiApiKey.trim()))) { toast(tr('That does not look like a Gemini key (too short or has spaces). Copy it again from aistudio.google.com.'), 'bad'); return; }
-      try { await api('/api/fleet/ai-settings', { method: 'PUT', body }); toast('Saved', 'ok'); route(); } catch (e) { fail(e); }
+      try {
+        const x = await api('/api/fleet/ai-settings', { method: 'PUT', body });
+        // v0.18.0: the same Google key is saved in Tarahum BMS too
+        if (x && x.bms && x.bms !== 'saved') toast(`${tr('Saved here. Tarahum BMS could not take the key')}: ${x.bms}`, 'bad');
+        else toast(x && x.bms === 'saved' ? tr('Saved – also in Tarahum BMS') : tr('Saved'), 'ok');
+        route();
+      } catch (e) { fail(e); }
     };
     // v0.17.81: asks Tripo3D directly whether the saved key is accepted, and shows its exact answer
     if ($('#aiTripoTest')) $('#aiTripoTest').onclick = (e) => runBusy(e.currentTarget, async () => {
@@ -2736,11 +2768,14 @@ async function nexusCard(box) {
       <button id="nxNew" class="${r.hasKey ? '' : 'primary'}">${r.hasKey ? tr('Make a new key (the old one stops)') : tr('Make the link key')}</button></div>
     <div id="nxShow" style="margin-top:10px"></div>`;
   $('#nxNew', box).onclick = (e) => runBusy(e.currentTarget, async () => {
-    if (r.hasKey && !confirm(tr('Make a new key? BMS stops reading IDs with AI until the new key is pasted there.'))) return;
+    if (r.hasKey && !confirm(tr('Make a new key? The old key stops working. The new key is put into Tarahum BMS by itself.'))) return;
     const x = await api('/api/nexus/link/new', { method: 'POST' });
-    $('#nxShow', box).innerHTML = `<div class="notice"><b>${tr('Copy this key now – it is shown only once:')}</b>
+    // v0.18.0: the key goes into BMS by itself; only if BMS can't be reached is it shown to copy by hand
+    if (x.sentToBms) { $('#nxShow', box).innerHTML = `<div class="notice ok">✓ ${tr('New link key made and saved in Tarahum BMS. Nothing to copy.')}</div>`; return; }
+    $('#nxShow', box).innerHTML = `<div class="notice warn">${esc(x.bmsMessage || '')}</div>`;
+    $('#nxShow', box).innerHTML += `<div class="notice"><b>${tr('Copy this key now – it is shown only once:')}</b>
       <div class="row" style="gap:8px;margin-top:6px"><input id="nxKey" value="${esc(x.key)}" readonly style="font-family:monospace" data-nomic><button id="nxCopy">${tr('Copy')}</button></div>
-      <div class="small muted" style="margin-top:6px">${tr('Paste it in BMS → Settings → Tarahum AI, with this address:')} <b>${esc(location.origin)}</b></div></div>`;
+      <div class="small muted" style="margin-top:6px">${tr('Paste it in Nexus Settings → Tarahum AI, in the Tarahum BMS card, with this address:')} <b>${esc(location.origin)}</b></div></div>`;
     $('#nxCopy', box).onclick = async () => { try { await navigator.clipboard.writeText(x.key); toast(tr('Copied'), 'ok'); } catch { $('#nxKey', box).select(); } };
   });
 }
@@ -2775,7 +2810,7 @@ async function pilotCard(box) {
     <div class="small" style="margin:8px 0 4px;font-weight:700">${tr('Pilot users')}</div>
     <div id="pilotUsers" style="max-height:220px;overflow:auto;border:1px solid var(--line,#e5e7eb);border-radius:10px;padding:8px">${people.filter((e) => e.isActive !== false).map((e) => `<label style="display:flex;gap:8px;align-items:center;padding:3px 0"><input type="checkbox" value="${e.id}" ${p.users.includes(e.id) || e.id === S.me?.id ? 'checked' : ''} style="width:auto"> ${esc(e.fullName)}</label>`).join('')}</div>
     <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap">${on ? `<button class="primary" id="pilotSave">${tr('Save pilot users')}</button><button class="danger" id="pilotOff">${tr('Switch off and REMOVE all pilot work')}</button>` : `<button class="primary" id="pilotOn">${tr('Switch pilot mode ON')}</button>`}</div>
-    <p class="small muted">${tr('Tarahum BMS follows this switch within a minute. Pick the BMS pilot users in BMS Settings.')}</p>`;
+    <p class="small muted">${tr('Tarahum BMS follows this switch within a minute. Pick the BMS pilot users in the BMS card beside this one.')}</p>`;
   const users = () => [...box.querySelectorAll('#pilotUsers input:checked')].map((c) => c.value);
   const onBtn = box.querySelector('#pilotOn'), save = box.querySelector('#pilotSave'), off = box.querySelector('#pilotOff');
   if (onBtn) onBtn.onclick = (e) => runBusy(e.currentTarget, async () => { await api('/api/pilot/on', { method: 'POST', body: { users: users() } }); toast(tr('Pilot mode is ON'), 'ok'); pilotCard(box); pilotBanner(); });
