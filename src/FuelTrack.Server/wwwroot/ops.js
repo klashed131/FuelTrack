@@ -5,6 +5,23 @@
 // =====================================================================
 // Problems
 // =====================================================================
+// v0.18.1: "Open" on a problem goes to the right card in Tarahum Nexus Settings (the settings pages are there now)
+function nxProblemTarget(p) {
+  const k = p.key || '', l = p.link || '';
+  if (!(l === '#/settings' || l === '#/problems' || l.startsWith('/nexus#settings'))) return null;
+  if (/^ai-|^live-voice/.test(k)) return 'ai/ai';
+  if (/^backup-/.test(k)) return 'health/backup';
+  if (k === 'bms-ai-key') return 'ai/bmslink';
+  if (k === 'bms-backup-old') return 'health/maintenance';
+  if (/^bms-/.test(k)) return 'health/operations';
+  return 'health';
+}
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[data-nxgo]');
+  if (!a || window.top === window) return;
+  e.preventDefault();
+  try { window.top.location.hash = '#settings/' + a.dataset.nxgo; } catch { window.top.location.href = a.href; }
+});
 async function pageProblems(el, _id, q) {
   const all = q.get('all') === '1';
   const rows = await api(`/api/problems${all ? '?all=true' : ''}`);
@@ -14,7 +31,7 @@ async function pageProblems(el, _id, q) {
       ${rows.some((p) => !p.resolvedUtc) ? `<button id="pbAll">${tr('Mark all resolved')}</button>` : ''}</div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th></th><th>${tr('Area')}</th><th>${tr('Problem')}</th><th class="num">${tr('Times')}</th><th>${tr('First')}</th><th>${tr('Last')}</th><th></th></tr></thead><tbody>
     ${rows.map((p) => `<tr class="${p.resolvedUtc ? 'muted' : ''}"><td>${sev(p)}</td><td>${esc(tr(p.area))}</td>
-      <td><b>${esc(p.title)}</b>${p.detail ? `<div class="small muted" style="white-space:pre-wrap">${esc(p.detail)}</div>` : ''}${p.link ? `<div class="small"><a href="${esc(p.link === '#/settings' ? '/nexus#settings' : (NX_EMBED && p.link.startsWith('#') ? '/logistics/' + p.link : p.link))}"${p.link.startsWith('/') || p.link === '#/settings' ? ' target="_top"' : (NX_EMBED ? ' target="_blank"' : '')}>${tr('Open')} →</a></div>` : ''}</td>
+      <td><b>${esc(p.title)}</b>${p.detail ? `<div class="small muted" style="white-space:pre-wrap">${esc(p.detail)}</div>` : ''}${p.link ? (nxProblemTarget(p) ? `<div class="small"><a href="/nexus#settings/${nxProblemTarget(p)}" data-nxgo="${nxProblemTarget(p)}" target="_top">${tr('Open')} →</a></div>` : `<div class="small"><a href="${esc(NX_EMBED && p.link.startsWith('#') ? '/logistics/' + p.link : p.link)}"${NX_EMBED ? ' target="_blank"' : ''}>${tr('Open')} →</a></div>`) : ''}</td>
       <td class="num">${n0(p.count)}</td><td class="small">${fmtDT(p.firstUtc)}</td><td class="small">${fmtDT(p.lastUtc)}</td>
       <td>${p.resolvedUtc ? '' : `<button class="sm" data-res="${p.id}">${tr('Resolved')}</button>`}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">${tr('No problems. Everything is working.')}</td></tr>`}
     </tbody></table></div></div>

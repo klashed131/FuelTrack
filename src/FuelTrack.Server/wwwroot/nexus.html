@@ -168,6 +168,8 @@ button,.btn{border-color:#dfe3ee;background:#fff;color:var(--ink)}button.primary
 .nxs-card{background:rgba(255,255,255,.9);border:1px solid #e6e9f2;border-radius:20px;overflow:hidden;box-shadow:0 20px 44px -36px rgba(49,60,111,.55);animation:nxrise .6s both}
 .nxs-ch{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid #eef0f6;background:linear-gradient(180deg,#fff,#fbfbfd)}.nxs-ch b{font-size:15.5px}
 .nxs-ch .app{margin-inline-start:auto;font-size:11.5px;font-weight:700;border-radius:999px;padding:3px 10px;white-space:nowrap}.nxs-ch .app.log{background:#eaf1ff;color:#2f6fe4}.nxs-ch .app.bms{background:#e7f7f1;color:#0f8a6b}.nxs-ch .app.both{background:#f4efe6;color:#8b6b3e}
+.nxs-card.flash{animation:nxflash 2.4s ease}@keyframes nxflash{0%,100%{box-shadow:0 20px 44px -36px rgba(49,60,111,.55)}15%,55%{box-shadow:0 0 0 3px #c9a36a,0 20px 44px -30px rgba(201,163,106,.8)}}
+.nxs-card{scroll-margin-top:90px}
 .nxs-card iframe{display:block;width:100%;height:320px;border:0;background:transparent}
 @media(max-width:900px){.nxs{grid-template-columns:minmax(0,1fr)}.nxs-menu{position:static;flex-direction:row;flex-wrap:wrap;padding:10px}.nxs-menu .nxs-h{display:none}.nxs-menu a{padding:8px 10px;font-size:13.5px}.nxs-menu a.acc{margin-top:0;border-top:0}.nxs-cards.two{grid-template-columns:minmax(0,1fr)}.nxs-head{flex-direction:column}.nxs-head h1{font-size:23px}}
 </style>
@@ -268,7 +270,7 @@ async function home() {
   $('#out').hidden = false;
   $('#who').innerHTML = `<span class="av">${esc(r.name.split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase())}</span>${esc(r.name)}`;
   if (location.hash === '#access' && r.admin) return access();
-  if (location.hash.startsWith('#settings') && r.settings) return settingsView(r, location.hash.split('/')[1] || 'health');
+  if (location.hash.startsWith('#settings') && r.settings) return settingsView(r, location.hash.split('/')[1] || 'health', location.hash.split('/')[2] || '');
   $('#m').innerHTML = `<div class="hello"><h1>${tr('Good day')}, ${esc(r.name.split(' ')[0])}</h1><div class="mut">${tr('Your apps')}</div></div>
     ${q.get('denied') === 'bms' ? `<div class="notice">${tr('You do not have access to Tarahum BMS. Ask the administrator.')}</div>` : ''}
     ${r.settings && r.health && r.health.open ? `<a class="nx-alert ${r.health.errors ? 'bad' : ''}" href="#settings/health"><span>⚠</span><b>${r.health.open} ${tr(r.health.open === 1 ? 'problem needs attention' : 'problems need attention')}</b><span class="mut">${r.health.errors ? `${r.health.errors} ${tr('serious')} · ` : ''}${tr('Open Settings → Health')}</span><i>→</i></a>` : ''}
@@ -322,7 +324,16 @@ window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data || !e.data.nxid) return;
   const f = document.getElementById(e.data.nxid); if (f && e.data.nxh > 40) { const h = Math.min(e.data.nxh + 4, 8000) + 'px'; if (f.style.height !== h) f.style.height = h; }
 });
-async function settingsView(r, topic) {
+// v0.18.1: "Open" on a problem brings the right card into view and lights it up
+function nxFocus(k) {
+  if (!k) return;
+  const c = document.querySelector(`.nxs-card[data-k="${k}"]`); if (!c) return;
+  const go = () => c.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  go(); setTimeout(go, 900); setTimeout(go, 2200);
+  c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash');
+}
+async function settingsView(r, topic, focus = '') {
+  window.__nxTopic = topic;
   if (!TOPICS.some((t) => t.k === topic)) topic = 'health';
   const rt = r.rights || {};
   const T = TOPICS.find((t) => t.k === topic);
@@ -335,13 +346,20 @@ async function settingsView(r, topic) {
     <section class="nxs-body"><div class="nxs-head"><div><h1>${T.i} ${esc(name(T))}</h1><div class="mut">${esc(tr(T.d))}</div></div>
       ${topic === 'health' && rt.logAdmin ? `<button class="primary" id="nxCheck">↻ ${tr('Check both apps now')}</button>` : ''}</div>
       <div class="nxs-cards ${topic === 'pilot' ? 'two' : ''}">${cards.length ? cards.map((c) => { const id = 'nxf' + (++nxFrames);
-        return `<div class="nxs-card"><div class="nxs-ch"><b>${esc(LANG === 'ar' ? c.ar : c.title)}</b><span class="app ${c.app === 'Tarahum BMS' ? 'bms' : c.app === 'Tarahum Logistics' ? 'log' : 'both'}">${esc(tr(c.app))}</span></div>
+        const k = (c.src.match(/[?&]sec=([a-z]+)/) || c.src.match(/nxembed=([a-z]+)/) || [])[1] || '';
+        return `<div class="nxs-card" data-k="${k}"><div class="nxs-ch"><b>${esc(LANG === 'ar' ? c.ar : c.title)}</b><span class="app ${c.app === 'Tarahum BMS' ? 'bms' : c.app === 'Tarahum Logistics' ? 'log' : 'both'}">${esc(tr(c.app))}</span></div>
           <iframe id="${id}" src="${c.src.replace('?', `?nxid=${id}&`)}" loading="lazy" title="${esc(c.title)}"></iframe></div>`; }).join('')
         : `<div class="notice">${tr('You do not have the rights for these settings in the apps. Ask the System Administrator (Access rights).')}</div>`}</div></section></div>`;
+  nxFocus(focus);
   const b = $('#nxCheck');
   if (b) b.onclick = async () => { b.disabled = true; b.textContent = tr('Checking…'); try { await api('/api/problems/check-now', { method: 'POST' }); location.reload(); } catch (e) { alert(e.message); b.disabled = false; b.textContent = '↻ ' + tr('Check both apps now'); } };
 }
-window.addEventListener('hashchange', () => { if (store().getItem('ft_access')) home().catch(() => {}); });
+window.addEventListener('hashchange', () => {
+  // same Settings topic: only bring the card into view (the cards are not loaded again)
+  const h = location.hash.split('/');
+  if (h[0] === '#settings' && document.querySelector('.nxs') && (h[1] || 'health') === window.__nxTopic) { nxFocus(h[2] || ''); return; }
+  if (store().getItem('ft_access')) home().catch(() => {});
+});
 
 async function access() {
   const d = await api('/api/nexus-home/access');
