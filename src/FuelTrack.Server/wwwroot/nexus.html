@@ -242,6 +242,31 @@ table.nxa-t select{font:inherit;font-size:12.5px;border:1px solid #d7dcea;border
 .nxa-chips .chip{cursor:pointer;margin:2px}.nxa-copy{display:flex;gap:6px;margin-bottom:6px}.nxa-copy select{flex:1;max-width:none}
 .nxa-link{border:0;background:none;color:#313c6f;font-weight:700;padding:6px 0;text-align:start;white-space:normal}.nxa-inl{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px}
 @media (max-width:900px){.nxa-detail{grid-template-columns:1fr}.nxs-open iframe.nxs-fixed{height:calc(100vh - 150px)}}
+
+/* v0.22.1 Nexus Server monitor - dark control room */
+.nxsv{margin:-10px -20px 0;border-radius:24px;background:radial-gradient(1100px 520px at 75% -10%,#1e3a8a66,transparent),radial-gradient(800px 460px at 0% 100%,#0e749055,transparent),#070b1a;color:#e2e8f0;min-height:calc(100vh - 120px);padding:22px 26px 30px}
+.nxsv .mut{color:#94a3b8}.nxsv h1{margin:6px 0 2px;font-size:28px;letter-spacing:-.02em;color:#f8fafc}.nxsv-top{display:flex;align-items:center;gap:10px}
+.nxsv-back{color:#94a3b8;text-decoration:none;font-weight:600;font-size:13.5px}.nxsv-btn{background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:10px;padding:7px 12px;font-weight:700;cursor:pointer}
+.nxsv-pill{font-size:12px;font-weight:800;border-radius:999px;padding:4px 10px}.nxsv-pill.warn{background:#78350f;color:#fde68a}
+.nxsv-alert{margin-top:12px;background:#7f1d1d99;border:1px solid #ef4444;color:#fecaca;border-radius:12px;padding:10px 14px;font-weight:700}
+.nxsv-hero{display:flex;align-items:center;gap:24px;margin:18px 0}
+.nxsv .core{width:156px;height:156px;flex:none;border-radius:50%;display:grid;place-items:center;position:relative;--g:#22c55e;background:radial-gradient(circle,color-mix(in srgb,var(--g) 22%,transparent),transparent 66%);border:2px solid color-mix(in srgb,var(--g) 60%,transparent);box-shadow:0 0 44px color-mix(in srgb,var(--g) 40%,transparent),inset 0 0 30px color-mix(in srgb,var(--g) 25%,transparent)}
+.nxsv .core.warn{--g:#f59e0b}.nxsv .core.bad{--g:#ef4444}.nxsv .core::before{content:'';position:absolute;inset:-13px;border-radius:50%;border:1px dashed #38bdf866;animation:nxspin 14s linear infinite}
+.nxsv .core::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:2px solid transparent;border-top-color:var(--g);animation:nxspin 3s linear infinite}
+@keyframes nxspin{to{transform:rotate(360deg)}}.nxsv .core b{display:block;text-align:center;font-size:36px;color:var(--g)}.nxsv .core small{display:block;font-size:10.5px;letter-spacing:.12em;text-align:center;color:color-mix(in srgb,var(--g) 70%,#fff)}
+.nxsv .kpis{flex:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.nxsv .k{background:#0f172acc;border:1px solid #1e293b;border-radius:14px;padding:12px 14px}.nxsv .k .l{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#94a3b8}.nxsv .k .v{font-size:22px;font-weight:800;margin-top:2px}
+.nxsv-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.nxsv-part{background:linear-gradient(160deg,#0f172a,#0b1224);border:1px solid #1e293b;border-radius:16px;padding:14px;position:relative;overflow:hidden}
+.nxsv-part::after{content:'';position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,transparent,var(--c,#22c55e),transparent)}
+.nxsv-part.ok{--c:#22c55e}.nxsv-part.warn{--c:#f59e0b}.nxsv-part.bad{--c:#ef4444;border-color:#7f1d1d}
+.nxsv-part b{font-size:14.5px;color:#f1f5f9}.nxsv-part .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--c);box-shadow:0 0 10px var(--c);margin-inline-end:7px;animation:nxpulse 2s ease-in-out infinite}
+@keyframes nxpulse{50%{opacity:.45}}.nxsv .m{display:flex;justify-content:space-between;font-size:12.5px;color:#94a3b8;margin-top:7px}.nxsv .m b{color:#e2e8f0;font-size:12.5px}
+.nxsv-part .note{margin-top:8px;font-size:12px;color:#fcd34d}.nxsv svg.sp{width:100%;height:34px;margin-top:6px;display:block}
+.nxsv-row{display:grid;grid-template-columns:1.35fr 1fr;gap:12px;margin-top:12px}.nxsv-card{background:#0f172acc;border:1px solid #1e293b;border-radius:16px;padding:14px}
+.nxsv-ev{max-height:360px;overflow:auto;margin-top:6px}.nxsv-ev .ev{display:flex;gap:10px;font-size:12.8px;padding:8px 0;border-bottom:1px solid #1e293b}.nxsv-ev .t{color:#64748b;min-width:108px}
+.nxsv-ev .ev.ok b{color:#4ade80}.nxsv-ev .ev.warn b{color:#fbbf24}.nxsv-ev .ev.bad b{color:#f87171}.nxsv-ev .ev.info b{color:#7dd3fc}
+.nxsv .bar{height:6px;background:#1e293b;border-radius:6px;margin-top:5px;overflow:hidden}.nxsv .bar i{display:block;height:100%;border-radius:6px}
+@media(max-width:1000px){.nxsv-hero{flex-direction:column;align-items:stretch}.nxsv .kpis{grid-template-columns:repeat(2,1fr)}.nxsv-grid{grid-template-columns:repeat(2,1fr)}.nxsv-row{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -255,6 +280,7 @@ table.nxa-t select{font:inherit;font-size:12.5px;border:1px solid #d7dcea;border
 const LANG = localStorage.getItem('ft_lang') === 'ar' ? 'ar' : 'en';
 document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr'; document.documentElement.lang = LANG;
 const AR = {
+ 'Open the live monitor': 'فتح المراقبة المباشرة', 'Nexus Server – live monitor and auto-fix': 'خادم نكسس – المراقبة المباشرة والإصلاح التلقائي', 'Every part checked every 30 seconds, repaired by itself': 'كل جزء يُفحص كل 30 ثانية ويُصلح تلقائياً', 'Live health of the server, fixed by itself': 'سلامة الخادم مباشرة، ويُصلح نفسه',
  '3D models': 'النماذج ثلاثية الأبعاد', 'Nexus Settings': 'إعدادات نكسس',
  'Opened': 'مفتوح',
  'History': 'السجل',
@@ -428,6 +454,7 @@ const GL = {"logistics": "<g class=\"g-log\"><path d=\"M6 14h22v16H6z\"/><path d
 const COL = { logistics:'#2f6fe4', bms:'#10a37f', studio:'#9b5de5', access:'#b8894e', settings:'#313c6f' };
 GL.myperf = '<g class="g-set"><path d="M24 6l5 11 12 1-9 8 3 12-11-6-11 6 3-12-9-8 12-1z"/></g>';
 GL.appraise = '<g class="g-set"><path d="M10 38V22M20 38V14M30 38V26M40 38V10"/><path d="M8 40h34"/></g>';   // v0.20.0
+GL.server = '<g class="g-set"><circle cx="24" cy="24" r="5"/><path d="M14 14a14 14 0 0 0 0 20M34 14a14 14 0 0 1 0 20M8 8a22 22 0 0 0 0 32M40 8a22 22 0 0 1 0 32"/></g>';
 GL.settings = '<g class="g-set"><circle cx="24" cy="24" r="6"/><path d="M24 6v5M24 37v5M6 24h5M37 24h5M11.3 11.3l3.5 3.5M33.2 33.2l3.5 3.5M11.3 36.7l3.5-3.5M33.2 14.8l3.5-3.5"/></g>';
 const ICO = (k) => `<svg class="ic" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${GL[k] || ''}</svg>`;
 
@@ -483,6 +510,7 @@ async function home() {
   if (location.hash === '#password') return passwordView(false);
   $('#who').innerHTML = `<span class="av">${esc(r.name.split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase())}</span>${esc(r.name)}`;
   if (location.hash === '#access') { location.replace('#settings/access'); return; }
+  if (location.hash.startsWith('#server') && r.admin) return serverView(r);   // v0.22.1: the Nexus Server monitor
   if (location.hash.startsWith('#settings')) return settingsView(r, location.hash.split('/')[1] || '', location.hash.split('/')[2] || '');
   if (/^#(performance|appraisals)\b/.test(location.hash)) return perfView(location.hash.slice(1).split('/')[0], location.hash.split('/').slice(1).join('/'));   // v0.20.2
   $('#m').innerHTML = `<div class="hello"><h1>${tr('Good day')}, ${esc(r.name.split(' ')[0])}</h1><div class="mut">${tr('Your apps')}</div><button class="nx-topbtn" id="nxTopBtn" hidden>🏆 <span></span></button></div>
@@ -491,7 +519,8 @@ async function home() {
     <div class="tiles">${r.apps.map((a) => `<a class="tile ${a.url ? '' : 'off'}" style="--c:${COL[a.key] || a.color}" ${a.url ? `href="${a.url}"` : ''}><div class="top"><span class="emb"></span><div class="ico">${ICO(a.key)}</div>${a.url ? '' : `<span class="tag">${tr('Coming soon')}</span>`}</div><div class="body"><b>${esc(LANG === 'ar' ? a.nameAr : a.name)}</b><span class="mut">${esc(a.url ? a.note : tr('Coming soon'))}</span>${a.url ? `<span class="go">${tr('Open')} <i>→</i></span>` : ''}</div></a>`).join('')}
       ${(r.rights || {}).logistics ? `<a class="tile" style="--c:#2f9e8f" href="#performance"><div class="top"><span class="emb"></span><div class="ico">${ICO('myperf')}</div></div><div class="body"><b>${tr('My performance')}</b><span class="mut">${tr('Your score this month, tips and the top of the month')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}
       ${r.appraise ? `<a class="tile" style="--c:${COL.access}" href="#appraisals"><div class="top"><span class="emb"></span><div class="ico">${ICO('appraise')}</div></div><div class="body"><b>${tr('Performance & appraisals')}</b><span class="mut">${tr('Monthly records of your people from both apps, and appraisals with Tarahum AI')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}
-      ${r.admin || TOPICS.some((t) => settingsCards(t.k, r.rights || {}, r).length) ? `<a class="tile" style="--c:${COL.settings}" href="#settings"><div class="top"><span class="emb"></span><div class="ico">${ICO('settings')}</div>${r.health && r.health.open ? `<span class="tag bad">${r.health.open}</span>` : ''}</div><div class="body"><b>${tr('Settings')}</b><span class="mut">${tr('Settings of all Tarahum software in one place, health checks and backups')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}</div>`;
+      ${r.admin || TOPICS.some((t) => settingsCards(t.k, r.rights || {}, r).length) ? `<a class="tile" style="--c:${COL.settings}" href="#settings"><div class="top"><span class="emb"></span><div class="ico">${ICO('settings')}</div>${r.health && r.health.open ? `<span class="tag bad">${r.health.open}</span>` : ''}</div><div class="body"><b>${tr('Settings')}</b><span class="mut">${tr('Settings of all Tarahum software in one place, health checks and backups')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}      ${r.admin ? `<a class="tile" style="--c:#0ea5e9" href="#server"><div class="top"><span class="emb"></span><div class="ico">${ICO('server')}</div></div><div class="body"><b>Nexus Server</b><span class="mut">${tr('Live health of the server, fixed by itself')}</span><span class="go">${tr('Open')} <i>→</i></span></div></a>` : ''}
+</div>`;
   nxTop(false).catch(() => {});   // v0.20.0: top performers of the month
 }
 
@@ -518,6 +547,7 @@ function settingsCards(topic, rt, r) {
   const S = r.settings;
   switch (topic) {
     case 'health': return S ? [
+      ...N('server', 'Nexus Server – live monitor and auto-fix', 'خادم نكسس – المراقبة المباشرة والإصلاح التلقائي', !!r.admin),
       ...(rt.logAdmin ? [{ app: 'Both apps', src: '/logistics/?nxembed=problems#/problems', title: 'Problems – both apps, checked every hour', ar: 'المشكلات – كلا البرنامجين، تُفحص كل ساعة' }] : []),
       ...B('', 'BMS system health and verified recovery backups', 'سلامة نظام BMS والنسخ الاحتياطية المتحقق منها', 'operations'),
       ...B('', 'BMS Maintenance Centre – checks, backups, upgrade history', 'مركز صيانة BMS – الفحوصات والنسخ وسجل الترقيات', 'maintenance'),
@@ -623,6 +653,7 @@ async function settingsView(r, topic, focus = '') {
 }
 // v0.21.9: a short line under each Settings tile (until its live status arrives)
 const NXS_DESC = {
+  server: 'Every part checked every 30 seconds, repaired by itself',
   problems: 'Problems found in both apps, checked every hour', 'bms-operations': 'System health and verified recovery backups', 'bms-maintenance': 'Checks, backups and upgrade history',
   backup: 'Daily backup of Tarahum Logistics', storage: 'Complete BMS backup and recovery', 'lg-employees': 'Sign-in, password and job of every staff member',
   bmsstaff: 'Staff who had only a BMS account', fleetroles: 'Drivers, helpers and supervisors', jobroles: 'Job roles and what is measured', warehouse: 'Who may add items to the stock',
@@ -633,6 +664,53 @@ const NXS_DESC = {
   'lg-cleanup': 'Clean old or wrong data', 'lg-records': 'Find, change or delete any record', 'bms-import': 'Bring in old Excel records', 'bms-archives': 'Super User archive',
   match: 'BMS and Logistics compared', delete: 'Delete or revert BMS records', branding: 'Logo, name and about', apps: 'iPhone and Android app files for staff',
 };
+
+// v0.22.1 (agreed with Faraz Moula, 2 Jan 2027): the Nexus Server monitor - the watchdog on the server computer, live.
+let nxsvTimer = null;
+async function serverView(r) {
+  clearInterval(nxsvTimer);
+  $('#m').innerHTML = `<div class="nxsv"><div class="nxsv-in"><div class="mut">${tr('Loading…')}</div></div></div>`;
+  const NAMES = { logistics: 'Tarahum Logistics', bms: 'Tarahum BMS', sql: 'Database (SQL Server)', website: 'Website (tarahum-nexus.com)', https: 'Tablet HTTPS (BMS)', backup: 'Backups' };
+  const ago = (iso) => { const s = (Date.now() - new Date(iso).getTime()) / 1000; return s < 60 ? Math.max(1, Math.round(s)) + ' ' + tr('s ago') : s < 3600 ? Math.round(s / 60) + ' ' + tr('min ago') : s < 86400 ? Math.round(s / 3600) + ' ' + tr('h ago') : Math.round(s / 86400) + ' ' + tr('days ago'); };
+  const spark = (hist, k, col) => { const v = hist.slice(-72).map((h) => h[k]).filter((x) => x != null); if (v.length < 2) return '<svg class="sp"></svg>'; const mx = Math.max(...v, 1), mn = Math.min(...v, 0), n = v.length;
+    return `<svg class="sp" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${v.map((x, i) => (i / (n - 1) * 100).toFixed(1) + ',' + (28 - (x - mn) / Math.max(1, mx - mn) * 24).toFixed(1)).join(' ')}"/></svg>`; };
+  const draw = async () => {
+    let d; try { d = await api('/api/nexus-server/status'); } catch (e) { $('.nxsv-in').innerHTML = `<div class="nxsv-card">⚠ ${esc(e.message)}</div>`; return; }
+    if (!d.installed) { $('.nxsv-in').innerHTML = `<a class="nxsv-back" href="#">← ${tr('Home')}</a><h1>🛰 Nexus Server</h1><div class="nxsv-card">${tr('The Nexus Server is not installed on the server computer yet. Run Tarahum_Nexus_Server_Setup.bat on it (as administrator).')}</div>`; return; }
+    const s = d.status, P = s.parts || {}, sys = s.system || {}, H = d.history || [], E = (d.events || []).slice().reverse();
+    const sc = s.score ?? 0, down = Object.values(P).some((p) => !p.ok && p.note !== 'stopped on purpose' && p.note !== 'no internet on this computer'), tone = d.stale ? 'bad' : sc >= 90 && !down ? 'ok' : sc >= 60 ? 'warn' : 'bad';
+    const bk = P.backup || {}; const lastBk = [bk.logistics_h, bk.bms_h].filter((x) => x != null);
+    const card = (k) => { const p = P[k]; if (!p) return ''; const st = p.note === 'stopped on purpose' ? 'warn' : p.ok ? 'ok' : 'bad';
+      const rows = k === 'backup' ? [[tr('Logistics'), bk.logistics_h != null ? bk.logistics_h + ' ' + tr('h ago') : '—'], ['BMS', bk.bms_h != null ? bk.bms_h + ' ' + tr('h ago') : '—']]
+        : k === 'sql' ? [[tr('Service'), tr(p.service || '—')], [tr('Memory'), p.mem_mb != null ? p.mem_mb + ' MB' : '—']]
+        : k === 'https' ? [[tr('Port 443'), p.ok ? tr('answering') : tr('not answering')], ['', '']]
+        : [[k === 'website' ? tr('From outside') : tr('Response'), p.ms != null ? p.ms + ' ms' : '—'], [k === 'bms' && p.db_mb != null ? tr('Database') : tr('Memory'), k === 'bms' && p.db_mb != null ? p.db_mb + ' MB' : p.mem_mb != null ? p.mem_mb + ' MB' : '—']];
+      return `<div class="nxsv-part ${st}"><b><span class="dot"></span>${esc(tr(NAMES[k] || p.name))}</b>
+        ${rows.map(([a, b]) => a ? `<div class="m"><span>${esc(a)}</span><b>${esc(String(b))}</b></div>` : '').join('')}
+        ${p.note ? `<div class="note">${esc(tr(p.note))}</div>` : ''}${['logistics', 'bms', 'website'].includes(k) ? spark(H, k + '_ms', st === 'ok' ? '#38bdf8' : '#fbbf24') : ''}</div>`; };
+    const lvl = { problem: 'warn', failed: 'bad', fixed: 'ok', ok: 'ok', summary: 'info', info: 'info' };
+    $('.nxsv-in').innerHTML = `<div class="nxsv-top"><a class="nxsv-back" href="#">← ${tr('Home')}</a><span style="flex:1"></span>
+        ${s.paused ? `<span class="nxsv-pill warn">⏸ ${tr('Repairs paused until')} ${esc(new Date(s.paused).toLocaleTimeString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { hour: '2-digit', minute: '2-digit' }))}</span><button class="nxsv-btn" data-pause="0">▶ ${tr('Resume repairs')}</button>`
+          : `<button class="nxsv-btn" data-pause="60" title="${esc(tr('For maintenance work by hand'))}">⏸ ${tr('Pause repairs 1 hour')}</button>`}</div>
+      <h1>🛰 Nexus Server</h1><div class="mut">${tr('Live')} · ${tr('checked every')} ${s.every || 30} ${tr('seconds')} · ${tr('last check')} ${esc(ago(s.at))}</div>
+      ${d.stale ? `<div class="nxsv-alert">⚠ ${tr('The Nexus Server has not reported for')} ${esc(ago(s.at).replace(' ' + tr('ago'), ''))}. ${tr('Check the server computer.')}</div>` : ''}
+      <div class="nxsv-hero"><div class="core ${tone}"><div><b>${d.stale ? '—' : sc + '%'}</b><small>${esc(tr(d.stale ? 'NO SIGNAL' : tone === 'ok' ? 'ALL SYSTEMS OK' : tone === 'warn' ? 'NEEDS ATTENTION' : 'PROBLEM'))}</small></div></div>
+        <div class="kpis"><div class="k"><div class="l">${tr('Computer running')}</div><div class="v">${sys.uptime_h != null ? (sys.uptime_h >= 24 ? Math.floor(sys.uptime_h / 24) + ' d ' + Math.round(sys.uptime_h % 24) + ' h' : sys.uptime_h + ' h') : '—'}</div></div>
+          <div class="k"><div class="l">${tr('Fixed by itself (7 days)')}</div><div class="v">${s.fixes_week ?? 0}</div></div>
+          <div class="k"><div class="l">${tr('Disk free')}</div><div class="v">${sys.disk_free_gb != null ? sys.disk_free_gb + ' GB' : '—'}</div></div>
+          <div class="k"><div class="l">${tr('Last backup')}</div><div class="v">${lastBk.length ? Math.max(...lastBk) + ' h' : '—'}</div></div></div></div>
+      <div class="nxsv-grid">${['logistics', 'bms', 'sql', 'website', 'https', 'backup'].map(card).join('')}</div>
+      <div class="nxsv-row"><div class="nxsv-card"><b>${tr('Timeline')}</b><div class="nxsv-ev">${E.length ? E.map((e) => `<div class="ev ${lvl[e.level] || 'info'}"><span class="t">${esc(new Date(e.at).toLocaleString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span><span><b>${esc(e.title)}</b>${e.text ? ` <span class="mut">${esc(e.text)}</span>` : ''}</span></div>`).join('') : `<div class="mut">${tr('Nothing yet.')}</div>`}</div></div>
+        <div class="nxsv-card"><b>${tr('This computer')}</b>
+          ${[[tr('CPU'), sys.cpu != null ? sys.cpu + '%' : '—', sys.cpu], [tr('Memory'), sys.mem_used_gb != null ? sys.mem_used_gb + ' / ' + sys.mem_total_gb + ' GB' : '—', sys.mem_total_gb ? sys.mem_used_gb / sys.mem_total_gb * 100 : null], [tr('Disk C:'), sys.disk_free_gb != null ? sys.disk_free_gb + ' GB ' + tr('free') : '—', sys.disk_total_gb ? 100 - sys.disk_free_gb / sys.disk_total_gb * 100 : null]]
+            .map(([a, b, pct]) => `<div class="m"><span>${esc(a)}</span><b>${esc(b)}</b></div>${pct != null ? `<div class="bar"><i style="width:${Math.min(100, Math.round(pct))}%;background:${pct > 90 ? '#f87171' : pct > 75 ? '#fbbf24' : '#38bdf8'}"></i></div>` : ''}`).join('')}
+          <div class="m" style="margin-top:12px"><span>${tr('Health, last days')}</span></div>${spark(H, 'score', '#4ade80')}
+          <div class="mut small" style="margin-top:10px">${tr('Repairs allowed')}: ${[s.allow?.restart && tr('restart a stopped part'), s.allow?.backup && tr('overdue backup'), s.allow?.disk && tr('clear old logs'), s.allow?.night_restart && tr('night restart (last resort)')].filter(Boolean).join(' · ')}</div></div></div>`;
+    $$('[data-pause]').forEach((b) => b.onclick = async () => { b.disabled = true; try { await api('/api/nexus-server/pause', { method: 'POST', body: { minutes: +b.dataset.pause } }); } catch (e) { alert(e.message); } draw(); });
+  };
+  await draw();
+  nxsvTimer = setInterval(() => { if (!document.querySelector('.nxsv')) { clearInterval(nxsvTimer); return; } draw().catch(() => {}); }, 10000);
+}
 
 // v0.19.0 (asked by Faraz Moula): one sign-in - the password is set and changed here, for every Tarahum app
 $('#pw').onclick = () => passwordView(false);
@@ -657,6 +735,9 @@ function passwordView(forced) {
   };
 }
 const NATIVE = {
+  async server(el) {   // v0.22.1: the Nexus Server monitor has its own full page
+    el.innerHTML = `<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><span style="font-size:34px">🛰</span><div style="flex:1;min-width:220px"><b>${tr('Nexus Server – live monitor and auto-fix')}</b><div class="mut small">${tr('Every part checked every 30 seconds, repaired by itself')}</div></div><a class="btn primary" href="#server">${tr('Open the live monitor')} →</a></div>`;
+  },
   // staff who had only a BMS account: link them to the same person, or make their Nexus account
   async bmsstaff(el) {
     const d = await api('/api/nexus-home/bms-staff');
@@ -704,6 +785,7 @@ window.addEventListener('hashchange', () => {
     window.__nxaDirty = null;
   }
   nxaLast = location.hash;
+  if (!location.hash.startsWith('#server')) clearInterval(nxsvTimer);
   // same Settings topic: only bring the card into view (the cards are not loaded again)
   const h = location.hash.split('/');
   if (h[0] === '#settings' && document.querySelector('.nxs') && (h[1] || 'health') === window.__nxTopic) { nxFocus(h[2] || ''); return; }

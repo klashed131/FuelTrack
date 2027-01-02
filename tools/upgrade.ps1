@@ -99,6 +99,9 @@ function Install-AppFiles([string]$from) {
 
 $rollbackPossible = $false
 $success = $false
+# v0.22.1: the Tarahum Nexus Server does not repair anything while this upgrade runs (it stops and starts the server itself)
+$NexusHome = 'C:\TarahumNexus\Server'; $NexusOn = Test-Path (Join-Path $NexusHome 'installed.txt')
+if ($NexusOn) { try { Set-Content -LiteralPath (Join-Path $NexusHome 'pause') -Value (Get-Date).AddMinutes(45).ToString('yyyy-MM-ddTHH:mm:ss') } catch { } }
 try {
     Write-Host ""
     Write-Host "  =============================================" -ForegroundColor White
@@ -340,7 +343,11 @@ try {
     } catch { Warn "Tarahum Nexus address: $($_.Exception.Message)" }
 
     # Server Control window (start / stop / restart / remote access) + desktop shortcut
-    try {
+    # v0.22.1: not with the Tarahum Nexus Server - it runs and watches everything (no second control, no duplicate server)
+    if ($NexusOn) {
+        foreach ($old in @((Join-Path ([Environment]::GetFolderPath('Desktop')) 'FuelTrack Server Control.lnk'), (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'FuelTrack Server Control.lnk'))) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+        Ok 'Tarahum Nexus Server runs the server (no separate Server Control)'
+    } else { try {
         $ctl = Join-Path $Root 'FuelTrack Server Control.bat'
         $hdr = Get-Content -Raw (Join-Path $Src 'tools\control-header.bat')
         $ps  = Get-Content -Raw (Join-Path $Src 'tools\server-control.ps1')
@@ -351,7 +358,7 @@ try {
         $s.IconLocation = "$env:SystemRoot\System32\imageres.dll,109"
         $s.Save()
         Ok 'Desktop shortcut: FuelTrack Server Control'
-    } catch { Warn "Could not create the Server Control shortcut: $($_.Exception.Message)" }
+    } catch { Warn "Could not create the Server Control shortcut: $($_.Exception.Message)" } }
     # v0.17.64: "FuelTrack Go Back" puts back the version from before an upgrade
     try {
         $gb = Join-Path $Root 'FuelTrack Go Back.bat'
@@ -385,6 +392,7 @@ catch {
 }
 finally {
     if (Test-Path $Work) { Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($NexusOn) { Remove-Item -LiteralPath (Join-Path $NexusHome 'pause') -Force -ErrorAction SilentlyContinue }
 }
 
 if ($success) {

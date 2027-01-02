@@ -1,0 +1,239 @@
+# Tarahum Nexus Server - setup (agreed with Faraz Moula, 2 Jan 2027). (c) Faraz Moula. All rights reserved.
+# One server for everything: Tarahum Logistics, Tarahum BMS, the database and the website on this computer, watched and repaired
+# by the Nexus Server. Nothing is changed until every check passes and "YES" is typed. If a final check fails, everything is put back.
+param([string]$Payload)
+$ErrorActionPreference = 'Stop'
+$NX = 'C:\TarahumNexus'; $SRV = Join-Path $NX 'Server'; $NEWBMS = Join-Path $NX 'BMS'
+$LogSvc = 'FuelTrack Server'; $TunSvc = 'FuelTrackRemoteAccess'; $BmsTask = 'Tarahum BMS AutoStart'; $HttpsTask = 'Tarahum BMS Local HTTPS'; $WdTask = 'Tarahum Nexus Server'
+$Stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+New-Item -ItemType Directory -Force -Path $NX | Out-Null
+$LogFile = Join-Path $NX "Nexus_Server_Setup_$Stamp.log"
+function Log($t) { Add-Content -LiteralPath $LogFile -Value ("{0:HH:mm:ss} {1}" -f (Get-Date), $t) }
+function Ok($t) { Write-Host "  OK    $t" -ForegroundColor Green; Log "OK $t" }
+function Info($t) { Write-Host "  ..    $t" -ForegroundColor Gray; Log "INFO $t" }
+function Warn($t) { Write-Host "  WARN  $t" -ForegroundColor Yellow; Log "WARN $t" }
+function Bad($t) { Write-Host "  STOP  $t" -ForegroundColor Red; Log "STOP $t"; $script:Blocks++ }
+function Head($t) { Write-Host ""; Write-Host $t -ForegroundColor Cyan; Log "== $t" }
+function HttpCode($u, $t = 10) { try { (Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec $t).StatusCode } catch { try { [int]$_.Exception.Response.StatusCode } catch { 0 } } }
+function BmsUp { try { $r = Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/server/health' -TimeoutSec 3; return ($r.application -eq 'tarahum-bms' -and -not $r.stopping) } catch { return $false } }
+function Listeners($port) { @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Where-Object { [int]$_.OwningProcess -gt 4 } | Select-Object -ExpandProperty OwningProcess -Unique) }
+function Cmdline($procId) { (Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue).CommandLine }
+function WaitFor([scriptblock]$test, [int]$sec) { $end = (Get-Date).AddSeconds($sec); while ((Get-Date) -lt $end) { try { if (& $test) { return $true } } catch { }; Start-Sleep -Seconds 2 }; return $false }
+function DbCounts($py, $dir) {
+    $code = "import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);r=c.execute('PRAGMA quick_check').fetchone()[0];h=c.execute('SELECT COUNT(*) FROM households').fetchone()[0];s=c.execute('SELECT COUNT(*) FROM submissions').fetchone()[0];print(r,h,s)"
+    $out = & $py -B -c $code (Join-Path $dir 'server_data\tarahum.db') 2>&1
+    return ([string]$out).Trim()
+}
+$script:Blocks = 0
+
+Write-Host "==========================================================" -ForegroundColor Cyan
+Write-Host "  TARAHUM NEXUS SERVER - SETUP" -ForegroundColor Cyan
+Write-Host "  Step 1: check everything (nothing is changed)" -ForegroundColor Cyan
+Write-Host "==========================================================" -ForegroundColor Cyan
+
+# ------------------------------------------------------------------ 1. checks only
+Head '1. Checking this computer (nothing is changed)'
+$id = [Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Bad 'Run this file as administrator.' } else { Ok 'Running as administrator' }
+
+# Tarahum Logistics
+$svc = Get-CimInstance Win32_Service -Filter "Name='$LogSvc'" -ErrorAction SilentlyContinue
+$LogRoot = $null
+if (-not $svc) { Bad "Tarahum Logistics service ($LogSvc) is not installed on this computer." }
+else {
+    $exe = ($svc.PathName -replace '^"([^"]+)".*$', '$1').Trim('"')
+    $LogRoot = Split-Path -Parent (Split-Path -Parent $exe); if (-not (Test-Path (Join-Path $LogRoot 'version.txt'))) { $LogRoot = Split-Path -Parent $exe }
+    if ($svc.State -ne 'Running') { Bad "Tarahum Logistics service is $($svc.State) - start it first." } else { Ok "Tarahum Logistics service is running ($LogRoot)" }
+    $ver = try { (Get-Content (Join-Path $LogRoot 'version.txt') -ErrorAction Stop | Select-Object -First 1).Trim() } catch { '' }
+    if (-not $ver -or [version]($ver -replace '[^\d.]', '') -lt [version]'0.22.1') { Bad "Tarahum Logistics is version '$ver' - run Tarahum_Logistics_Upgrade_0.22.1.bat (or newer) first." } else { Ok "Tarahum Logistics version $ver" }
+}
+if ((HttpCode 'http://127.0.0.1:5080/api/health') -eq 200) { Ok 'Tarahum Logistics answers (port 5080)' } else { Bad 'Tarahum Logistics does not answer on port 5080.' }
+$l5080 = Listeners 5080
+if ($l5080.Count -gt 1) { Bad "More than one program uses port 5080 (PIDs $($l5080 -join ', '))." } elseif ($l5080.Count -eq 1) { Ok 'Port 5080: one program only' }
+
+# Tarahum BMS - where it is
+$cands = @()
+$cands += $NEWBMS
+foreach ($u in Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue) { $cands += (Join-Path $u.FullName 'Desktop\Tarahum_Donation'); $cands += (Join-Path $u.FullName 'OneDrive\Desktop\Tarahum_Donation') }
+$found = @($cands | Select-Object -Unique | Where-Object { Test-Path (Join-Path $_ 'server.py') -PathType Leaf } | Where-Object { Test-Path (Join-Path $_ 'server_data\tarahum.db') -PathType Leaf })
+$Moved = $false; $OldBms = $null
+if ($found.Count -eq 0) { Bad 'Tarahum BMS folder (with server.py and its database) was not found.' }
+elseif ($found -contains $NEWBMS -and $found.Count -gt 1) { Bad "Tarahum BMS is in two places ($($found -join ' and ')). Nothing can be decided safely - ask for help." }
+elseif ($found -contains $NEWBMS) { $Moved = $true; $OldBms = $NEWBMS; Ok "Tarahum BMS is already in $NEWBMS" }
+else { $OldBms = $found[0]; Ok "Tarahum BMS found: $OldBms (it will move to $NEWBMS)" }
+$Py = $null
+if ($OldBms) {
+    $Py = Join-Path $OldBms '.venv\Scripts\python.exe'
+    if (-not (Test-Path $Py)) { Bad "BMS Python was not found ($Py)." } else { Ok 'BMS Python found' }
+    try { $build = (Get-Content (Join-Path $OldBms 'BMS_Release_Manifest.json') -Raw | ConvertFrom-Json).build_id } catch { $build = '' }
+    $cn = [int](([regex]::Match([string]$build, 'C(\d+)$')).Groups[1].Value + '0') / 10
+    if ($cn -lt 79) { Bad "Tarahum BMS is '$build' - run Tarahum_BMS_Upgrade_C79.bat (or newer) first (it knows the new folder)." } else { Ok "Tarahum BMS build $build" }
+    if (BmsUp) { Ok 'Tarahum BMS answers (port 8765)' } else { Bad 'Tarahum BMS does not answer on port 8765 - start it first.' }
+    $l8765 = Listeners 8765
+    if ($l8765.Count -ne 1) { Bad "Port 8765 should have exactly one program, it has $($l8765.Count)." }
+    else { $cl = Cmdline $l8765[0]; if ($cl -and $cl -notlike "*$OldBms*" -and $cl -notlike '*python*') { Bad "Port 8765 is used by another program: $cl" } else { Ok 'Port 8765: one program only (Tarahum BMS)' } }
+    $dups = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'server\.py|Tarahum_Desktop' -and $_.Name -match 'python' })
+    $desk = @($dups | Where-Object { $_.CommandLine -match 'Tarahum_Desktop' })
+    if ($desk.Count) { Warn "The old BMS desktop control window is open ($($desk.Count)) - it will be closed (no duplicate servers)." } else { Ok 'No old BMS desktop window running' }
+    $task = Get-ScheduledTask -TaskName $BmsTask -ErrorAction SilentlyContinue
+    if (-not $task) { Bad "The BMS start task '$BmsTask' is not installed." } else {
+        $arg = ($task.Actions | Select-Object -First 1).Arguments
+        if ($arg -like "*$OldBms*") { Ok "BMS start task points to $OldBms" } else { Bad "The BMS start task points somewhere else: $arg" }
+    }
+    if ($Py -and (Test-Path $Py)) {
+        $cnt = DbCounts $Py $OldBms
+        if ($cnt -match '^ok (\d+) (\d+)$') { $BeforeCounts = $cnt; Ok "BMS database is healthy: $($Matches[1]) households, $($Matches[2]) distributions" } else { Bad "BMS database check failed: $cnt" }
+    }
+    $size = [math]::Round(((Get-ChildItem $OldBms -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1GB, 2)
+    $free = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
+    if (-not $Moved -and $free -lt ($size * 2 + 2)) { Bad "Not enough disk space: $free GB free, $([math]::Round($size*2+2,1)) GB needed." } else { Ok "Disk space: $free GB free (BMS folder $size GB)" }
+}
+if (Get-ScheduledTask -TaskName $HttpsTask -ErrorAction SilentlyContinue) { Ok 'Tablet HTTPS task is installed (not changed - it does not depend on the BMS folder)' } else { Warn 'Tablet HTTPS task not found - the monitor will show it as not answering.' }
+$tun = Get-Service -Name $TunSvc -ErrorAction SilentlyContinue
+if ($tun -and $tun.Status -eq 'Running') { Ok 'Website tunnel service is running' } elseif ($tun) { Warn 'Website tunnel service is not running.' } else { Warn 'Website tunnel service not found.' }
+$sql = Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'MSSQL*' } | Sort-Object { $_.Name -notlike '*SQLEXPRESS*' } | Select-Object -First 1
+if ($sql -and $sql.Status -eq 'Running') { Ok "Database service $($sql.Name) is running" } else { Bad 'The SQL Server database service is not running.' }
+$busy = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'Upgrade|Go_Back' -and $_.ProcessId -ne $PID -and $_.Name -match 'cmd|powershell|python' })
+if ($busy.Count) { Bad 'An upgrade window is open - finish it first.' } else { Ok 'No upgrade running' }
+if (Get-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue) { Info 'The Nexus Server is already installed - it will be updated.' }
+
+if ($script:Blocks -gt 0) {
+    Write-Host ""; Write-Host "  $($script:Blocks) problem(s) above must be solved first. NOTHING was changed." -ForegroundColor Red
+    Write-Host "  Report: $LogFile"; exit 1
+}
+Write-Host ""
+Write-Host "  All checks passed. The setup will now:" -ForegroundColor Green
+if (-not $Moved) { Write-Host "   - stop Tarahum BMS for about 1-3 minutes, copy it to $NEWBMS and start it from there" }
+Write-Host "   - keep the old BMS folder as a backup copy (renamed, not deleted)"
+Write-Host "   - remove the old control windows and shortcuts (no duplicate servers)"
+Write-Host "   - install the Nexus Server (watching and repairing every 30 seconds)"
+Write-Host "   - check everything again; if anything fails, put everything back"
+Write-Host ""
+$yes = Read-Host '  Type YES to continue (anything else cancels)'
+if ($yes -cne 'YES') { Write-Host '  Cancelled. Nothing was changed.'; exit 1 }
+
+# ------------------------------------------------------------------ 2. the change (with rollback)
+$done = @{}
+function Rollback($why) {
+    Head "Something did not pass: $why"
+    Write-Host '  Putting everything back...' -ForegroundColor Yellow
+    try { if (Get-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue; if ($done.wdNew) { Unregister-ScheduledTask -TaskName $WdTask -Confirm:$false } } } catch { }
+    if ($done.moved) {
+        try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $NEWBMS 'BMS_Server_Control.ps1') -Action Stop -InstallDir $NEWBMS | Out-Null } catch { }
+        WaitFor { (Listeners 8765).Count -eq 0 } 60 | Out-Null
+        if ($done.renamed) { try { Rename-Item -LiteralPath $done.renamed -NewName (Split-Path $OldBms -Leaf); Ok 'Old BMS folder name restored' } catch { Warn "Rename back failed: $($_.Exception.Message)" } }
+        try { $a = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $OldBms 'AutoStart\Run_Installed_Server.ps1') + '"'); Set-ScheduledTask -TaskName $BmsTask -Action $a | Out-Null; Ok 'BMS start task points to the old folder again' } catch { Warn "Start task: $($_.Exception.Message)" }
+        try { Rename-Item -LiteralPath $NEWBMS -NewName ("BMS_not_used_$Stamp") -ErrorAction Stop } catch { }
+    }
+    try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $OldBms 'BMS_Server_Control.ps1') -Action Start -InstallDir $OldBms | Out-Null } catch { }
+    if (WaitFor { BmsUp } 120) { Ok 'Tarahum BMS runs from its old folder again' } else { Warn 'Tarahum BMS did not answer yet - restart the computer if it stays down.' }
+    foreach ($m in $done.shortcuts) { try { Move-Item -LiteralPath $m.to -Destination $m.from -Force } catch { } }
+    Write-Host ""; Write-Host "  Everything was put back. Report: $LogFile" -ForegroundColor Yellow
+    exit 1
+}
+
+try {
+    if (-not $Moved) {
+        Head '2. Moving Tarahum BMS'
+        foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'Tarahum_Desktop' -and $_.Name -match 'python' })) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; Info "Old BMS desktop window closed (PID $($p.ProcessId))" }
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $OldBms 'BMS_Server_Control.ps1') -Action Stop -InstallDir $OldBms
+        if (-not (WaitFor { (Listeners 8765).Count -eq 0 -and -not (BmsUp) } 90)) { throw 'Tarahum BMS did not stop.' }
+        Ok 'Tarahum BMS stopped'
+        $done.moved = $true
+        & robocopy.exe $OldBms $NEWBMS /E /COPY:DAT /DCOPY:T /R:2 /W:2 /NFL /NDL /NP /NJH | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "Copy failed (robocopy $LASTEXITCODE)." }
+        $a = @(Get-ChildItem $OldBms -Recurse -File -Force).Count; $b = @(Get-ChildItem $NEWBMS -Recurse -File -Force).Count
+        $h1 = (Get-FileHash (Join-Path $OldBms 'server_data\tarahum.db')).Hash; $h2 = (Get-FileHash (Join-Path $NEWBMS 'server_data\tarahum.db')).Hash
+        if ($a -ne $b -or $h1 -ne $h2) { throw "The copy is not complete ($a / $b files, database same: $($h1 -eq $h2))." }
+        Ok "Copied: $b files, database identical"
+        foreach ($f in @('startup-config.json', 'autostart-config.json')) {
+            $path = Join-Path $NEWBMS "AutoStart\$f"; if (-not (Test-Path $path)) { continue }
+            $j = Get-Content $path -Raw | ConvertFrom-Json
+            $j.InstallDir = $NEWBMS
+            if ($j.PythonExe) { $j.PythonExe = ([string]$j.PythonExe).Replace($OldBms, $NEWBMS) }
+            if ($j.PSObject.Properties['PythonUserSite'] -and $j.PythonUserSite) { $j.PythonUserSite = ([string]$j.PythonUserSite).Replace($OldBms, $NEWBMS) }
+            ($j | ConvertTo-Json) | Set-Content -LiteralPath $path -Encoding UTF8
+        }
+        Remove-Item -LiteralPath (Join-Path $NEWBMS 'server_data\server_stop_requested') -Force -ErrorAction SilentlyContinue
+        $act = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $NEWBMS 'AutoStart\Run_Installed_Server.ps1') + '"')
+        Set-ScheduledTask -TaskName $BmsTask -Action $act | Out-Null
+        Ok "BMS start task now runs $NEWBMS"
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $NEWBMS 'BMS_Server_Control.ps1') -Action Start -InstallDir $NEWBMS
+        if (-not (WaitFor { BmsUp } 150)) { throw 'Tarahum BMS did not start from the new folder.' }
+        $l = Listeners 8765; $cl = if ($l.Count -eq 1) { Cmdline $l[0] } else { '' }
+        $after = DbCounts (Join-Path $NEWBMS '.venv\Scripts\python.exe') $NEWBMS
+        if ($after -ne $BeforeCounts) { throw "Database counts differ after the move ($BeforeCounts / $after)." }
+        Ok "Tarahum BMS runs from $NEWBMS - same households and distributions ($after)"
+        $newName = "Tarahum_Donation_OLD_COPY_not_used_$Stamp"
+        try { Rename-Item -LiteralPath $OldBms -NewName $newName -ErrorAction Stop; $done.renamed = Join-Path (Split-Path $OldBms) $newName; Ok "Old folder kept as a backup: $newName" }
+        catch { Warn "The old folder could not be renamed (a file is open): $($_.Exception.Message). It is not used any more." }
+    }
+
+    Head '3. Removing the old control windows and shortcuts (no duplicates)'
+    $keep = Join-Path $NX "Old_Shortcuts_$Stamp"; $done.shortcuts = @()
+    $desks = @((Join-Path $env:PUBLIC 'Desktop')) + @(Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'Desktop'; Join-Path $_.FullName 'OneDrive\Desktop' })
+    $wsh = New-Object -ComObject WScript.Shell
+    foreach ($d in $desks) {
+        if (-not (Test-Path $d)) { continue }
+        foreach ($f in Get-ChildItem $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.lnk', '.bat', '.cmd', '.url' }) {
+            $target = ''; if ($f.Extension -eq '.lnk') { try { $target = $wsh.CreateShortcut($f.FullName).TargetPath + ' ' + $wsh.CreateShortcut($f.FullName).Arguments } catch { } }
+            if ($f.Name -match 'FuelTrack Server Control|BMS.*Server Control|Tarahum_Desktop|Donation Management Server|Tarahum BMS Server' -or ($OldBms -and $target -like "*$OldBms*" -and $target -match 'Tarahum_Desktop|Server_Control|server\.py')) {
+                New-Item -ItemType Directory -Force -Path $keep | Out-Null
+                $to = Join-Path $keep ($f.Name); Move-Item -LiteralPath $f.FullName -Destination $to -Force
+                $done.shortcuts += @{ from = $f.FullName; to = $to }; Info "Old shortcut moved away: $($f.Name)"
+            }
+        }
+    }
+    Ok "Old shortcuts: $($done.shortcuts.Count) moved to $keep"
+    & sc.exe config $LogSvc DisplayName= "Tarahum Nexus - Logistics" | Out-Null
+    if ($tun) { & sc.exe config $TunSvc DisplayName= "Tarahum Nexus - Website" | Out-Null }
+    Ok 'Windows services named Tarahum Nexus - Logistics / Website'
+
+    Head '4. Installing the Nexus Server'
+    New-Item -ItemType Directory -Force -Path $SRV, (Join-Path $SRV 'state'), (Join-Path $SRV 'logs') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Payload 'nexus_server.py') -Destination (Join-Path $SRV 'nexus_server.py') -Force
+    $keyFile = Join-Path $SRV 'key.txt'
+    if (-not (Test-Path $keyFile)) { $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); [IO.File]::WriteAllText($keyFile, (-join ($bytes | ForEach-Object { $_.ToString('x2') }))) }
+    & icacls.exe $SRV /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /Q | Out-Null   # SYSTEM and Administrators only
+    $bdir = try { ((Get-Content (Join-Path $LogRoot 'app\appsettings.json') -Raw -ErrorAction Stop | ConvertFrom-Json).Backup.Folder) } catch { $null }
+    $cfg = [ordered]@{ logistics_url = 'http://127.0.0.1:5080'; logistics_service = $LogSvc; bms_url = 'http://127.0.0.1:8765'; bms_task = $BmsTask; bms_dir = $NEWBMS
+        tunnel_service = $TunSvc; site = 'https://tarahum-nexus.com'; https_task = $HttpsTask; sql_service = $sql.Name
+        logistics_backup_dir = $(if ($bdir) { Join-Path $bdir 'daily' } else { Join-Path $LogRoot 'backups\daily' }); logistics_logs = @((Join-Path $LogRoot 'logs'))
+        allow = [ordered]@{ restart = $true; backup = $true; disk = $true; night_restart = $true }; check_seconds = 30; summary_hour = 8 }
+    ($cfg | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath (Join-Path $SRV 'config.json') -Encoding UTF8
+    $wpy = Join-Path $NEWBMS '.venv\Scripts\python.exe'
+    if (Get-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $WdTask -Confirm:$false } else { $done.wdNew = $true }
+    $done.wdNew = $true
+    $act = New-ScheduledTaskAction -Execute $wpy -Argument ('-B "' + (Join-Path $SRV 'nexus_server.py') + '"') -WorkingDirectory $SRV
+    $trg = New-ScheduledTaskTrigger -AtStartup
+    $pri = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $set = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    Register-ScheduledTask -TaskName $WdTask -Action $act -Trigger $trg -Principal $pri -Settings $set -Description 'Tarahum Nexus Server - watches and repairs Tarahum Logistics, Tarahum BMS, the database and the website.' -Force | Out-Null
+    Start-ScheduledTask -TaskName $WdTask
+    $st = Join-Path $SRV 'state\status.json'
+    if (-not (WaitFor { (Test-Path $st) -and ((Get-Date) - (Get-Item $st).LastWriteTime).TotalSeconds -lt 60 } 120)) { throw 'The Nexus Server did not start (no status written).' }
+    Ok 'Nexus Server is running (checks every 30 seconds)'
+    Set-Content -LiteralPath (Join-Path $SRV 'installed.txt') -Value "Installed $(Get-Date -Format o). BMS: $NEWBMS"
+
+    Head '5. Final checks'
+    if ((HttpCode 'http://127.0.0.1:5080/api/health') -ne 200) { throw 'Tarahum Logistics does not answer.' } else { Ok 'Tarahum Logistics answers' }
+    if (-not (BmsUp)) { throw 'Tarahum BMS does not answer.' } else { Ok 'Tarahum BMS answers' }
+    if ((Listeners 8765).Count -ne 1) { throw 'Port 8765 should have exactly one program.' } else { Ok 'One BMS server only (no duplicate)' }
+    if ((Listeners 5080).Count -ne 1) { throw 'Port 5080 should have exactly one program.' } else { Ok 'One Logistics server only (no duplicate)' }
+    $s = Get-Content $st -Raw | ConvertFrom-Json
+    if (-not $s.parts.logistics.ok -or -not $s.parts.bms.ok) { throw 'The Nexus Server does not see Logistics and BMS working.' } else { Ok "Nexus Server sees everything: health $($s.score)%" }
+    $k = (Get-Content $keyFile -Raw).Trim()
+    try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:5080/api/nexus-server/event' -ContentType 'application/json' -Body (@{ key = $k; level = 'info'; part = 'server'; title = 'Nexus Server installed' } | ConvertTo-Json) -TimeoutSec 15 | Out-Null; Ok 'Nexus Server can send alerts to Tarahum Nexus' }
+    catch { throw "Tarahum Logistics does not accept the Nexus Server alerts: $($_.Exception.Message)" }
+    if ((HttpCode 'https://tarahum-nexus.com/api/health' 20) -eq 200) { Ok 'Website https://tarahum-nexus.com answers from the internet' } else { Warn 'The website did not answer from here (internet?). The Nexus Server will keep checking.' }
+}
+catch { Rollback $_.Exception.Message }
+
+try { $desk = [Environment]::GetFolderPath('CommonDesktopDirectory'); Set-Content -Path (Join-Path $desk 'Tarahum Nexus Server.url') -Value "[InternetShortcut]`r`nURL=https://tarahum-nexus.com/nexus#server`r`n" -Encoding ASCII } catch { }
+Write-Host ""
+Write-Host "==========================================================" -ForegroundColor Green
+Write-Host "  DONE. One Tarahum Nexus Server runs everything." -ForegroundColor Green
+Write-Host "  Monitor: https://tarahum-nexus.com/nexus#server (desktop shortcut 'Tarahum Nexus Server')" -ForegroundColor Green
+Write-Host "  Report: $LogFile" -ForegroundColor Green
+Write-Host "==========================================================" -ForegroundColor Green
+exit 0
