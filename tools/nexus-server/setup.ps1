@@ -27,7 +27,7 @@ function DbCounts($py, $dir) {
 $script:Blocks = 0
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  TARAHUM NEXUS SERVER - SETUP" -ForegroundColor Cyan
+Write-Host "  TARAHUM NEXUS SERVER - SETUP  VERSION 2" -ForegroundColor Cyan
 Write-Host "  Step 1: check everything (nothing is changed)" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
