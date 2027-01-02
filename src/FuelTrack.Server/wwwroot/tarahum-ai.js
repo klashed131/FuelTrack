@@ -66,6 +66,8 @@
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;color-scheme:normal;z-index:2147483000;clip-path:inset(100%);pointer-events:auto';
     frame.setAttribute('allowtransparency', 'true');
     document.body.appendChild(frame);
+    // v0.21.4 (asked 2 Jan 2027): room at the bottom of the page so the Tarahum AI button never covers the last buttons or text
+    if (!document.getElementById('txRoom')) { const st = document.createElement('style'); st.id = 'txRoom'; st.textContent = 'html body{padding-bottom:max(96px,env(safe-area-inset-bottom))!important}'; document.head.appendChild(st); }
   }
   function unmount() { if (frame) { frame.remove(); frame = null; ready = false; lastKey = ''; } }
   window.addEventListener('message', (e) => {

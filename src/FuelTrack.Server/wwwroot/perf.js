@@ -164,6 +164,8 @@ async function aiBubbles() {
   const page = aiPage(), key = page.split('&')[0];
   $('#taiPop')?.remove();
   if (!$('#taiBtn') || $('#taiPanel')?.classList.contains('open') || (AI_CHAT.hidPop || {})[key]) return;
+  // v0.21.4 (asked 2 Jan 2027): the questions cover the page - shown once per page per visit, and they fade away by themselves
+  try { if (sessionStorage.getItem('tai-pop:' + key)) return; sessionStorage.setItem('tai-pop:' + key, '1'); } catch { }
   AI_CHAT.popFor = key;
   let q = (AI_CHAT.pageStarters || {})[key];
   if (!q) { try { q = await api(`/api/assistant/starters?lang=${LANG}&page=${encodeURIComponent(page)}`); } catch { return; } (AI_CHAT.pageStarters ||= {})[key] = q; }
@@ -173,6 +175,7 @@ async function aiBubbles() {
   document.body.appendChild(pop);
   $('.tai-pop-x', pop).onclick = () => { (AI_CHAT.hidPop ||= {})[key] = true; pop.classList.add('out'); setTimeout(() => pop.remove(), 250); };
   $$('[data-q]', pop).forEach((x) => x.onclick = () => { pop.remove(); openTarahumAi(x.dataset.q); });
+  setTimeout(() => { if (pop.isConnected && !pop.matches(':hover')) { pop.classList.add('out'); setTimeout(() => pop.remove(), 250); } }, 7000);
 }
 function openTarahumAi(ask) {
   let p = $('#taiPanel');
