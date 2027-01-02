@@ -557,6 +557,7 @@ async function getPeople() {
 // Icons
 // =====================================================================
 const ICON = {
+  warehouse: '<path d="M3 21V9l9-6 9 6v12"/><path d="M7 21v-8h10v8M7 17h10"/>',
   reports: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   overview: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>',
   me: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
@@ -590,6 +591,7 @@ const NAV = [
   { id: 'topups', label: 'Top-up requests' },
   { id: 'findings', label: 'Findings' },
   { id: 'reports', label: 'Reports' },
+  { id: 'warehouse', label: 'Warehouse', show: () => isFleetOffice() },   // v0.21.6 (asked 2 Jan 2027): its own page in the side menu, before Fleet
   { id: 'fleet', label: 'Fleet', show: () => isFleetOffice() || ['Driver', 'Helper'].includes(S.me?.fleetRole) },
   { section: 'Setup', roles: SETUP, inNexus: true },   // v0.19.0: Setup is in Tarahum Nexus Settings
   { id: 'places', label: 'Places', roles: OFFICE, inNexus: true },
@@ -608,7 +610,7 @@ const NAV = [
 // =====================================================================
 const ROUTES = {
   me: pageMe, work: (el) => pageWork(el), overview: pageOverview, driver: pageDriver, trips: pageTrips, trip: pageTrip, bills: pageBills, topups: pageTopUps,
-  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings, cleanup: pageCleanup, problems: pageProblems, records: (el) => pageRecords(el),
+  findings: pageFindings, reports: pageReports, places: pagePlaces, fleet: pageFleet, warehouse: pageWarehouse, fleetday: pageFleetDay, fleetvehicle: pageFleetVehicle, employees: pageEmployees, cars: pageCars, cards: pageCards, prices: pagePrices, settings: pageSettings, cleanup: pageCleanup, problems: pageProblems, records: (el) => pageRecords(el),
 };
 
 function parseHash() {

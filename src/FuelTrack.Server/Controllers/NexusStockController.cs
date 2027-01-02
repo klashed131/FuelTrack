@@ -509,7 +509,7 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
             // the warehouse is told: these were never checked in when they arrived
             var rules = await new SettingsService(db).GetAsync();
             foreach (var who in new[] { rules.WarehouseReceiverId, rules.WarehouseBackupId }.OfType<Guid>().Distinct())
-                audit.Notify(who, null, $"Not checked in: {newIn.Count} item(s) handed out by BMS", $"BMS distribution #{r.SubmissionId} gave out {string.Join(", ", newIn.Select(x => $"{x.Count} × {x.Category}"))} that were never received in the warehouse. Check how they arrived.", "#/fleet?t=warehouse&v=out");
+                audit.Notify(who, null, $"Not checked in: {newIn.Count} item(s) handed out by BMS", $"BMS distribution #{r.SubmissionId} gave out {string.Join(", ", newIn.Select(x => $"{x.Count} × {x.Category}"))} that were never received in the warehouse. Check how they arrived.", "#/warehouse?v=out");
         }
         audit.Log(null, "BmsStockOut", nameof(FleetItem), null, $"BMS distribution #{r.SubmissionId} to household {r.HouseholdNo}: {picksIn.Count} piece(s), {newIn.Count} not checked in before{(problems.Count > 0 ? " - " + string.Join("; ", problems) : "")}");
         await db.SaveChangesAsync(ct);

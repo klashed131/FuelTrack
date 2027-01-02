@@ -119,7 +119,7 @@ const AI_SCREENS = {
   home: ['#/me', 'Start page'], trips: ['#/trips', 'My trips'], 'fuel-bills': ['#/bills', 'Fuel bills'], topups: ['#/topups', 'Top-up requests'],
   allowance: ['#/allowance', 'Vehicle allowance'], statement: ['#/me', 'My fuel statement'], 'my-performance': ['/nexus#performance', 'My performance'],
   leaderboard: ['/nexus#performance/t%3Dtop', 'Top of the month'], fleet: ['#/fleet', 'Fleet'], 'fleet-donors': ['#/fleet?t=donors', 'Donors'],
-  'fleet-drivers': ['#/fleet?t=drivers&v=perf', 'Drivers and helpers'], warehouse: ['#/fleet?t=warehouse', 'Warehouse'], car: ['#/cars', 'Cars'],
+  'fleet-drivers': ['#/fleet?t=drivers&v=perf', 'Drivers and helpers'], warehouse: ['#/warehouse', 'Warehouse'], car: ['#/cars', 'Cars'],
   help: ['#/me', 'Help'], settings: ['/nexus#settings', 'Nexus Settings'], problems: ['/nexus#settings/health', 'Nexus Settings – Health'], notifications: ['#/me', 'Notifications'],
   // v0.20.0: Tarahum BMS screens (the BMS page opens them; from Logistics they open BMS on that screen)
   'bms-dashboard': ['/bms/?open=dashboard', 'BMS overview'], 'bms-households': ['/bms/?open=households', 'BMS beneficiaries'], 'bms-new': ['/bms/?open=new', 'Register beneficiary'],

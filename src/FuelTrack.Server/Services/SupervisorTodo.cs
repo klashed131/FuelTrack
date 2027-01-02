@@ -272,7 +272,7 @@ public class SupervisorTodo(IServiceScopeFactory scopes, ILogger<SupervisorTodo>
                                    select new { j.Date, i.Count }).ToListAsync(ct);
                 var receivers = new[] { rules.WarehouseReceiverId, rules.WarehouseBackupId }.OfType<Guid>().Distinct().ToList();
                 if (receivers.Count == 0) receivers = sups.ToList();   // nobody chosen yet: every supervisor
-                const string link = "#/fleet?t=warehouse&v=receive";
+                const string link = "#/warehouse?v=receive";
                 async Task Once(string key, Func<Task> send)
                 {
                     if (await db.AppSettings.AnyAsync(x => x.Key == key, ct)) return;

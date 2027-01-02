@@ -365,7 +365,7 @@ public class FleetController(AppDbContext db, FileStorage files, AuditService au
             if (needs - untestedN > 0 || (needs > 0 && untestedN == 0)) what.Add($"{needs} item(s) not checked by the driver");
             if (untestedN > 0) what.Add($"{untestedN} electrical item(s) to test (works / not working)");
             foreach (var sid in supIds) audit.Notify(sid, null, $"Van {vehN}: items to check at the office",
-                $"{drvN} ended the day. {string.Join(" and ", what)}. Check them when the van is unloaded.", "#/fleet?t=warehouse&v=receive");
+                $"{drvN} ended the day. {string.Join(" and ", what)}. Check them when the van is unloaded.", "#/warehouse?v=receive");
         }
         if (await fleet.OpenUnloadAsync(day.Id, ct) is { } ou) await fleet.FinishUnloadAsync(day, ou, ct);   // v0.14.4
         var r = System.Text.Json.JsonSerializer.Deserialize<EndDayRequest>(data, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;

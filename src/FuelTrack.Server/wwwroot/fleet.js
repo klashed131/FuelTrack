@@ -33,7 +33,7 @@ const dubaiToday = () => new Date(Date.now() + 4 * 3600000).toISOString().slice(
 function fleetTabs() {
   const office = isFleetOffice();
   return office
-    ? [['dashboard', 'Dashboard'], ['todo', 'To-do'], ['today', 'Today'], ['drivers', 'Drivers'], ['schedule', 'Donors'], ['warehouse', 'Warehouse'], ['reports', 'Reports'], ['vehicles', 'Vehicles & costs'], ['care', 'Vehicle care']]
+    ? [['dashboard', 'Dashboard'], ['todo', 'To-do'], ['today', 'Today'], ['drivers', 'Drivers'], ['schedule', 'Donors'], ['reports', 'Reports'], ['vehicles', 'Vehicles & costs'], ['care', 'Vehicle care']]
     : S.me?.isVehicleInspector && !['Driver', 'Helper'].includes(S.me?.fleetRole) ? [['care', 'Vehicle care']]
     : [['schedule', 'My schedule'], ['days', 'My working days'], ...(S.me?.isVehicleInspector ? [['care', 'Vehicle care']] : [])];
 }
@@ -43,12 +43,21 @@ function fleetHeadHtml(tab) {
 }
 function wireFleetTabs(el) { $$('.fx-tabs [data-t]', el).forEach((b) => b.onclick = () => (location.hash = b.dataset.t === 'care' ? '#/care' : '#/fleet?t=' + b.dataset.t)); if (typeof todoBadge === 'function') todoBadge(); try { const bar = $('.fx-tabs', el), on = $('.fx-tabs .on', el); if (bar && on) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2; } catch { } }   // v0.17.24: the open tab stays in view on phones
 
+/** v0.21.6 (asked 2 Jan 2027): Warehouse is its own page in the side menu (it was a Fleet tab) */
+async function pageWarehouse(el, _id, q) {
+  if (!isFleetOffice()) { location.hash = '#/fleet'; return; }
+  el.classList.add('fx');
+  el.innerHTML = `<div class="fx-head"><div class="fx-title"><h1>${tr('Warehouse')}</h1></div></div><div id="ftab"></div>`;
+  return fleetWarehouse($('#ftab', el), q);
+}
+
 async function pageFleet(el, _id, q) {
   const office = isFleetOffice();
   let tab = q.get('t') || (office ? 'dashboard' : fleetTabs()[0][0]);
   if (tab === 'live') tab = 'today';
   if (tab === 'costs') tab = 'vehicles';
   if (tab === 'care') { location.hash = '#/care'; return; }
+  if (tab === 'warehouse') { q.delete('t'); location.hash = '#/warehouse' + (q.toString() ? '?' + q.toString() : ''); return; }   // v0.21.6: old links
   el.classList.add('fx');
   el.innerHTML = `${fleetHeadHtml(tab)}
     <div id="ftab"></div>`;

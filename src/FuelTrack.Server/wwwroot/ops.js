@@ -91,7 +91,7 @@ async function fleetWarehouse(box, q) {
   const date = q.get('date') || '';   // v0.17.31: no date = everything still waiting, oldest first
   box.innerHTML = `<div class="fx-tabs sub" style="margin-bottom:12px">${[['receive', 'Receiving'], ['stock', 'Stock'], ['in', 'Stock in'], ['out', 'Given out'], ['flow', 'Received vs donated']].map(([k, l]) =>
     `<button class="${k === view ? 'on' : ''}" data-wv="${k}">${tr(l)}</button>`).join('')}</div><div id="whBody"><div class="loading"><span class="spin"></span></div></div>`;
-  $$('[data-wv]', box).forEach((b) => b.onclick = () => (location.hash = `#/fleet?t=warehouse&v=${b.dataset.wv}`));
+  $$('[data-wv]', box).forEach((b) => b.onclick = () => (location.hash = `#/warehouse?v=${b.dataset.wv}`));
   const body = $('#whBody', box);
   if (view === 'receive') return whReceive(body, date);
   if (view === 'in') return whStockIn(body);
@@ -116,9 +116,9 @@ async function whReceive(body, date) {
           <button class="sm" data-rc="${i.id}" data-s="Damaged">${tr('Damaged')}</button>${i.receiveStatus ? ` <button class="ghost sm" data-rc="${i.id}" data-s="Undo">↺</button>` : ''}${r.canDelete && (!i.receiveStatus || i.receiveStatus === 'Missing') ? ` <button class="ghost sm" data-del="${i.id}" title="${esc(tr('Delete'))}" aria-label="${esc(tr('Delete'))}">🗑</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`).join('')
     || `<div class="card empty">${tr(r.pending ? 'Everything collected has been received. Nothing is waiting.' : 'No collected items on this date.')}</div>`}`;
   loadPhotos(body); wireGallery(body);
-  if ($('#whDate', body)) $('#whDate', body).onchange = (e) => (location.hash = `#/fleet?t=warehouse&v=receive&date=${e.target.value}`);
-  $('#whPend', body).onclick = () => (location.hash = '#/fleet?t=warehouse&v=receive');
-  $('#whOne', body).onclick = () => (location.hash = `#/fleet?t=warehouse&v=receive&date=${dubaiToday()}`);
+  if ($('#whDate', body)) $('#whDate', body).onchange = (e) => (location.hash = `#/warehouse?v=receive&date=${e.target.value}`);
+  $('#whPend', body).onclick = () => (location.hash = '#/warehouse?v=receive');
+  $('#whOne', body).onclick = () => (location.hash = `#/warehouse?v=receive&date=${dubaiToday()}`);
   // v0.17.31: delete items that never arrived (reason + typed DELETE; a copy is kept)
   const del = (ids, what) => modal(tr('Delete items'), `<p>${esc(what)}</p><p class="small muted">${tr('Only items that did not arrive. They are removed from the day, the reports and the value. A copy is kept and the delete is in the audit log.')}</p>
       <div class="form">${field(tr('Why are they deleted?'), '<textarea name="reason" rows="2"></textarea>', 'full')}${field(tr('Type DELETE to confirm'), '<input name="confirm" autocomplete="off">', 'full')}</div>`,
@@ -172,8 +172,8 @@ async function whStock(body, status, q) {
   };
   paint();
   $('#whQ', body).oninput = paint;
-  $('#whCat', body).onchange = (e) => (location.hash = `#/fleet?t=warehouse&v=${status === 'InStock' ? 'stock' : 'out'}${e.target.value ? '&cat=' + encodeURIComponent(e.target.value) : ''}${q.get('sec') ? '&sec=' + q.get('sec') : ''}`);
-  $('#whSec', body).onchange = (e) => (location.hash = `#/fleet?t=warehouse&v=${status === 'InStock' ? 'stock' : 'out'}${e.target.value ? '&sec=' + e.target.value : ''}`);
+  $('#whCat', body).onchange = (e) => (location.hash = `#/warehouse?v=${status === 'InStock' ? 'stock' : 'out'}${e.target.value ? '&cat=' + encodeURIComponent(e.target.value) : ''}${q.get('sec') ? '&sec=' + q.get('sec') : ''}`);
+  $('#whSec', body).onchange = (e) => (location.hash = `#/warehouse?v=${status === 'InStock' ? 'stock' : 'out'}${e.target.value ? '&sec=' + e.target.value : ''}`);
   // v0.17.71: warehouse stock-in by staff (Tarahum BMS → Warehouse stock-in) - counts in their performance
   if (status === 'InStock') Promise.all([api('/api/warehouse/stock/warehouse-staff'), api('/api/warehouse/stock/warehouse-links').catch(() => ({ staff: [], employees: [] }))]).then(([w, l]) => {
     if ((!w.rows || !w.rows.length) && !(l.staff || []).length) return;
@@ -242,7 +242,7 @@ async function whStockIn(body) {
     fd.append('count', String(n)); fd.append('pieces', el('pieces').value === 'each' ? String(Math.min(n, 200)) : '1');
     const r = await api('/api/warehouse/stock/in', { method: 'POST', form: fd });
     toast(`${tr('Added to stock')}: ${n} × ${el('category').value}`, 'ok');
-    location.hash = '#/fleet?t=warehouse&v=stock';
+    location.hash = '#/warehouse?v=stock';
   });
 }
 
@@ -265,7 +265,7 @@ async function whFlow(body, q) {
       <tbody>${r.bySource.map((x) => `<tr><td>${esc(x.source)} ${x.stockIn ? `<span class="chip">${tr('Stock in')}</span>` : ''}</td><td>${n0(x.received)}</td><td>${n0(x.donated)}</td></tr>`).join('') || `<tr><td colspan="3" class="empty">—</td></tr>`}</tbody></table></div></div>
     <div class="card"><h3 style="margin-top:0">${tr('Longest in stock')}</h3><div class="table-wrap"><table><thead><tr><th>${tr('Item')}</th><th>${tr('Days')}</th><th>${tr('Donor / source')}</th><th>${tr('Place')}</th></tr></thead>
       <tbody>${r.oldest.map((x) => `<tr><td>${n0(x.count)} × ${esc(x.category)}<div class="small muted">${esc(x.description || '')}</div></td><td>${n0(x.days)}</td><td>${esc(x.donor || '')}</td><td>${esc(x.place || '—')}</td></tr>`).join('') || `<tr><td colspan="4" class="empty">—</td></tr>`}</tbody></table></div></div>`;
-  $('#flGo', body).onclick = () => (location.hash = `#/fleet?t=warehouse&v=flow&from=${$('#flF', body).value}&to=${$('#flT', body).value}`);
+  $('#flGo', body).onclick = () => (location.hash = `#/warehouse?v=flow&from=${$('#flF', body).value}&to=${$('#flT', body).value}`);
 }
 
 // =====================================================================
