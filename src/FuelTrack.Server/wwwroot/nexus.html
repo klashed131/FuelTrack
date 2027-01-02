@@ -343,7 +343,9 @@ async function nxTop(force, month) {
       ${d.months && d.months.length > 1 ? `<select id="nxTopM">${d.months.map((m) => `<option value="${m}" ${m === d.month ? 'selected' : ''}>${esc(nxMonthName(m))}</option>`).join('')}</select>` : ''}</div>
     <div class="nx-top-grid">${d.sections.map((s, si) => `<div class="nx-top-sec" style="animation-delay:${si * 0.06}s"><div class="nx-top-st">${esc(tr(s.name))} <span class="mut">· ${s.people}</span></div>
       ${s.top.map((p) => `<div class="nx-top-p p${p.pos} ${p.me ? 'me' : ''}"><span class="md">${NX_MEDAL[p.pos - 1]}</span><span class="nm"><b>${esc(p.name)}</b>${p.jobTitle ? `<small>${esc(p.jobTitle)}</small>` : ''}</span><span class="sc">${p.score}</span></div>`).join('')}</div>`).join('')}</div>
-    ${d.sections.some((s) => s.top.some((p) => p.me)) ? `<div class="nx-top-you">🎉 ${tr('You are in the top of the month – congratulations!')}</div>` : ''}</div>`;
+    ${(() => { const s = d.sections.find((x) => x.top.some((p) => p.me)); if (!s) return ''; const pos = s.top.find((p) => p.me).pos;   // v0.21.8: says which place and where
+      const txt = LANG === 'ar' ? `أنت في المركز ${['الأول', 'الثاني', 'الثالث'][pos - 1]} في ${tr(s.name)} هذا الشهر – ${pos === 1 ? 'تهانينا!' : 'أحسنت!'}` : `You are ${['1st', '2nd', '3rd'][pos - 1]} in ${tr(s.name)} this month – ${pos === 1 ? 'congratulations!' : 'well done!'}`;
+      return `<div class="nx-top-you">${pos === 1 ? '🎉' : '👏'} ${esc(txt)}</div>`; })()}</div>`;
   document.body.appendChild(ov);
   const close = () => { ov.classList.add('out'); setTimeout(() => ov.remove(), 250); };
   $('.nx-top-x', ov).onclick = close; ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });

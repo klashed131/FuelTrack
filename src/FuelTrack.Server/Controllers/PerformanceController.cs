@@ -576,9 +576,9 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         if (!name.Contains("Faraz", StringComparison.OrdinalIgnoreCase) || IsSystemLogin(e)) return false;
         return !await db.Employees.AsNoTracking().AnyAsync(x => x.IsActive && x.FullName == ManagerName, ct);
     }
-    const string ManagerName = "FARAZ MOULA BUX";
+    public const string ManagerName = "FARAZ MOULA BUX";
     /// <summary>v0.21.7 (asked 2 Jan 2027): the Developer and System Administrator logins are left out of every performance list.</summary>
-    static bool IsSystemLogin(Employee e) => !string.Equals((e.FullName ?? "").Trim(), ManagerName, StringComparison.OrdinalIgnoreCase)
+    public static bool IsSystemLogin(Employee e) => !string.Equals((e.FullName ?? "").Trim(), ManagerName, StringComparison.OrdinalIgnoreCase)
         && (e.Role == UserRole.Developer || string.Equals((e.FullName ?? "").Trim(), "System Administrator", StringComparison.OrdinalIgnoreCase)
             || new[] { "admin", "dev", "developer" }.Contains((e.EmployeeNo ?? "").Trim().ToLowerInvariant()));
     private async Task<HashSet<Guid>> SystemLoginsAsync(CancellationToken ct) =>

@@ -154,13 +154,19 @@ public class NexusHomeController(AppDbContext db, AuditService audit, Microsoft.
         var rows = await (from m in db.PerformanceMonths.AsNoTracking()
                           join e in db.Employees.AsNoTracking() on m.EmployeeId equals e.Id
                           where m.Month == pick && m.Score != null && e.IsActive
-                          select new { e.Id, e.FullName, e.JobTitle, m.Role, m.Score }).ToListAsync(ct);
+                          select new { e, m.Role, m.Score }).ToListAsync(ct);
+        // v0.21.8 (asked 2 Jan 2027): the Developer / System Administrator logins are not listed, and the manager is FARAZ MOULA BUX only
+        // (his Developer login "Faraz Moula" was saved as a manager too, so he showed twice)
+        var hasMgr = rows.Any(r => string.Equals((r.e.FullName ?? "").Trim(), PerformanceController.ManagerName, StringComparison.OrdinalIgnoreCase));
+        var rows2 = rows.Where(r => !PerformanceController.IsSystemLogin(r.e))
+            .Where(r => !hasMgr || !(r.Role ?? "").StartsWith("Manager") || string.Equals((r.e.FullName ?? "").Trim(), PerformanceController.ManagerName, StringComparison.OrdinalIgnoreCase))
+            .Select(r => new { r.e.Id, r.e.FullName, r.e.JobTitle, r.Role, r.Score }).ToList();
         static string Sec(string role)
         {
             var r = (role ?? "").Split('·')[0].Trim();
             return r switch { "Driver" => "Drivers", "Helper" => "Helpers", "Supervisor" => "Supervisors", "Manager" => "Managers", "Staff" => "Office staff", "" => "Other", _ => r };
         }
-        var sections = rows.GroupBy(r => Sec(r.Role)).Select(g => new
+        var sections = rows2.GroupBy(r => Sec(r.Role)).Select(g => new
         {
             name = g.Key, people = g.Count(),
             top = g.OrderByDescending(x => x.Score).ThenBy(x => x.FullName).Take(3).Select((x, i) => new { pos = i + 1, name = x.FullName, x.JobTitle, x.Score, me = x.Id == User.UserId() }),
