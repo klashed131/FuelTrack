@@ -67,7 +67,7 @@ if ($OldBms) {
     if (-not (Test-Path $Py)) { Bad "BMS Python was not found ($Py)." } else { Ok 'BMS Python found' }
     try { $build = (Get-Content (Join-Path $OldBms 'BMS_Release_Manifest.json') -Raw | ConvertFrom-Json).build_id } catch { $build = '' }
     $cn = [int](([regex]::Match([string]$build, 'C(\d+)$')).Groups[1].Value + '0') / 10
-    if ($cn -lt 79) { Bad "Tarahum BMS is '$build' - run Tarahum_BMS_Upgrade_C79.bat (or newer) first (it knows the new folder)." } else { Ok "Tarahum BMS build $build" }
+    if ($cn -lt 80) { Bad "Tarahum BMS is '$build' - run Tarahum_BMS_Upgrade_C80.bat (or newer) first (it knows the new folder)." } else { Ok "Tarahum BMS build $build" }
     if (BmsUp) { Ok 'Tarahum BMS answers (port 8765)' } else { Bad 'Tarahum BMS does not answer on port 8765 - start it first.' }
     $l8765 = Listeners 8765
     if ($l8765.Count -ne 1) { Bad "Port 8765 should have exactly one program, it has $($l8765.Count)." }
@@ -127,6 +127,7 @@ function Rollback($why) {
     }
     try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $OldBms 'BMS_Server_Control.ps1') -Action Start -InstallDir $OldBms | Out-Null } catch { }
     if (WaitFor { BmsUp } 120) { Ok 'Tarahum BMS runs from its old folder again' } else { Warn 'Tarahum BMS did not answer yet - restart the computer if it stays down.' }
+    if ($done.https) { try { Copy-Item -LiteralPath $done.https -Destination (Join-Path $env:ProgramData 'Tarahum_BMS_HTTPS\state.json') -Force; Ok 'Tablet HTTPS settings put back' } catch { } }
     foreach ($m in $done.shortcuts) { try { Move-Item -LiteralPath $m.to -Destination $m.from -Force } catch { } }
     Write-Host ""; Write-Host "  Everything was put back. Report: $LogFile" -ForegroundColor Yellow
     exit 1
@@ -164,6 +165,20 @@ try {
         $after = DbCounts (Join-Path $NEWBMS '.venv\Scripts\python.exe') $NEWBMS
         if ($after -ne $BeforeCounts) { throw "Database counts differ after the move ($BeforeCounts / $after)." }
         Ok "Tarahum BMS runs from $NEWBMS - same households and distributions ($after)"
+        $photoTest = & (Join-Path $NEWBMS '.venv\Scripts\python.exe') -B (Join-Path $Payload 'photo_check.py') $NEWBMS 2>&1
+        if ("$photoTest".Trim() -match '^(\d+) 0$') { Ok "Handover photos: all $($Matches[1]) open from the new folder" } else { throw "Some handover photos would not open from the new folder ($photoTest)." }
+        # the tablet HTTPS settings remember the BMS folder (used only when HTTPS is repaired or its address is updated)
+        $hs = Join-Path $env:ProgramData 'Tarahum_BMS_HTTPS\state.json'
+        if (Test-Path -LiteralPath $hs) {
+            try {
+                $hj = Get-Content -LiteralPath $hs -Raw | ConvertFrom-Json
+                if ($hj.BMSFolder -and $hj.BMSFolder -ne $NEWBMS) {
+                    Copy-Item -LiteralPath $hs -Destination "$hs.before_nexus_$Stamp" -Force; $done.https = "$hs.before_nexus_$Stamp"
+                    $hj.BMSFolder = $NEWBMS; ($hj | ConvertTo-Json -Depth 12) | Set-Content -LiteralPath $hs -Encoding UTF8
+                    Ok 'Tablet HTTPS settings now point to the new BMS folder'
+                } else { Ok 'Tablet HTTPS settings already correct' }
+            } catch { Warn "Tablet HTTPS settings could not be updated: $($_.Exception.Message) (tablets still work; only 'Repair HTTPS' would ask for the folder)" }
+        }
         $newName = "Tarahum_Donation_OLD_COPY_not_used_$Stamp"
         try { Rename-Item -LiteralPath $OldBms -NewName $newName -ErrorAction Stop; $done.renamed = Join-Path (Split-Path $OldBms) $newName; Ok "Old folder kept as a backup: $newName" }
         catch { Warn "The old folder could not be renamed (a file is open): $($_.Exception.Message). It is not used any more." }
