@@ -207,6 +207,41 @@ button,.btn{border-color:#dfe3ee;background:#fff;color:var(--ink)}button.primary
 .nx-top-p .sc{font-weight:800;font-size:18px;color:#313c6f;direction:ltr}
 .nx-top-you{margin-top:16px;text-align:center;font-weight:700;color:#065f46;background:#ecfdf5;border-radius:14px;padding:10px}
 @media(max-width:560px){.nx-top{padding:20px 16px}.nx-top-h h2{font-size:21px}.nx-top-cup{font-size:36px}}
+
+/* v0.21.9 Settings tiles + one open setting, Access rights table */
+.nxs-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.nxs-tile{background:#fff;border:1px solid #e6e9f2;border-top:4px solid var(--ac);border-radius:16px;padding:15px 16px;display:flex;flex-direction:column;gap:7px;min-height:128px;box-shadow:0 14px 30px -28px rgba(49,60,111,.6);transition:box-shadow .2s,transform .2s}
+.nxs-tile:hover{box-shadow:0 18px 34px -24px rgba(49,60,111,.6);transform:translateY(-1px)}
+.nxs-tile.on{outline:2px solid var(--ac);outline-offset:1px}
+.nxs-tile b{font-size:15px;line-height:1.3}.nxs-tile .st{font-size:12.8px;line-height:1.35}.nxs-tile .st.ok{color:#15803d;font-weight:700}.nxs-tile .st.warn{color:#b45309;font-weight:700}
+.nxs-tile .row{display:flex;align-items:center;gap:8px;margin-top:auto}.nxs-tile .app{font-size:11.5px;font-weight:700;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.nxs-tile .app.log{background:#eaf1ff;color:#2f6fe4}.nxs-tile .app.bms{background:#e7f7f1;color:#0f8a6b}.nxs-tile .app.both{background:#f4efe6;color:#8b6b3e}.nxs-tile .app.studio{background:#f3ecfd;color:#7c3aed}
+.nxs-tile button{padding:7px 16px;border-radius:10px;font-weight:700}
+#nxsPanel{margin-top:18px;scroll-margin-top:84px}
+.nxs-open .nxs-ch .nxs-x{margin-inline-start:6px}.nxs-open .nxs-ch .nxs-new{margin-inline-start:6px;text-decoration:none;font-weight:800;color:#64748b;padding:4px 8px;border-radius:8px}
+.nxs-open iframe.nxs-fixed{display:block;width:100%;height:calc(100vh - 190px);min-height:520px;border:0;background:#fff}
+.nxa .nxs-head{align-items:center}.nxa-save{display:flex;align-items:center;gap:8px}.nxa-save #nxaDirty{color:#b45309;font-weight:700;white-space:nowrap}.nxa-save .ok{color:#15803d}
+.nxa-tabs{display:flex;gap:6px;margin:4px 0 14px;border-bottom:1px solid #e6e9f2}.nxa-tabs button{border:0;background:none;padding:10px 14px;font-weight:700;color:#64748b;border-bottom:3px solid transparent;border-radius:0}
+.nxa-tabs button.on{color:#313c6f;border-bottom-color:#313c6f}
+.nxa-bar{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}.nxa-bar input.s{width:260px}
+.nxa-tw{max-height:calc(100vh - 290px);overflow:auto;border:1px solid #e6e9f2;border-radius:14px;background:#fff}
+table.nxa-t{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;background:#fff}
+table.nxa-t th{position:sticky;top:0;z-index:2;background:#f8fafc;text-align:start;padding:9px 6px;font-size:10.5px;letter-spacing:.03em;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e6e9f2;line-height:1.25}
+table.nxa-t td{padding:8px 6px;border-bottom:1px solid #f1f5f9;vertical-align:middle}table.nxa-t .c{text-align:center}
+table.nxa-t td.nxa-p{min-width:150px;max-width:230px}table.nxa-t tr{background:#fff}table.nxa-t tr.chg{background:#fffbeb}table.nxa-t tr.full{background:#f5f3ff}
+table.nxa-t select{font:inherit;font-size:12.5px;border:1px solid #d7dcea;border-radius:8px;padding:4px 6px;max-width:130px}
+.nxa-g{max-width:210px}.nxa-g .chip{font-size:11px;margin:1px}.nxa-all{color:#6d28d9;font-weight:700}
+.nxa-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b;vertical-align:middle}
+.nxa-sw{position:relative;width:36px;height:21px;border-radius:999px;border:0;background:#cbd5e1;padding:0;cursor:pointer;transition:background .15s;vertical-align:middle}
+.nxa-sw::after{content:'';position:absolute;top:3px;inset-inline-start:3px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:inset-inline-start .15s}
+.nxa-sw.on{background:#16a34a}.nxa-sw.on::after{inset-inline-start:18px}.nxa-sw:disabled{opacity:.4;cursor:not-allowed}
+.nxa-more{border:1px solid #d7dcea;background:#fff;border-radius:8px;padding:2px 10px;font-weight:800}.nxa-more.on{background:#313c6f;color:#fff}
+.nxa-det td{background:#f8fafc}.nxa-detail{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;padding:6px 4px;white-space:normal;max-width:calc(100vw - 420px)}.nxa-perm span{min-width:0;overflow-wrap:anywhere}
+.nxa-detail h4{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#64748b}
+.nxa-perm{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:6px;font-size:12.5px}
+.nxa-chips .chip{cursor:pointer;margin:2px}.nxa-copy{display:flex;gap:6px;margin-bottom:6px}.nxa-copy select{flex:1;max-width:none}
+.nxa-link{border:0;background:none;color:#313c6f;font-weight:700;padding:6px 0;text-align:start;white-space:normal}.nxa-inl{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px}
+@media (max-width:900px){.nxa-detail{grid-template-columns:1fr}.nxs-open iframe.nxs-fixed{height:calc(100vh - 150px)}}
 </style>
 </head>
 <body>
@@ -220,6 +255,82 @@ button,.btn{border-color:#dfe3ee;background:#fff;color:var(--ink)}button.primary
 const LANG = localStorage.getItem('ft_lang') === 'ar' ? 'ar' : 'en';
 document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr'; document.documentElement.lang = LANG;
 const AR = {
+ '3D models': 'النماذج ثلاثية الأبعاد', 'Nexus Settings': 'إعدادات نكسس',
+ 'Opened': 'مفتوح',
+ 'History': 'السجل',
+ 'Search name or number': 'ابحث بالاسم أو الرقم',
+ 'Everyone': 'الجميع',
+ 'BMS users': 'مستخدمو BMS',
+ 'Not saved': 'غير محفوظ',
+ 'Inspector': 'فاحص',
+ 'Warehouse': 'المستودع',
+ 'Extra rights': 'صلاحيات إضافية',
+ 'Undo': 'تراجع',
+ 'Saving…': 'جارٍ الحفظ…',
+ 'All saved': 'كل شيء محفوظ',
+ 'changes not saved': 'تغييرات غير محفوظة',
+ 'No one found.': 'لم يُعثر على أحد.',
+ 'Members': 'الأعضاء',
+ 'When': 'متى',
+ 'Changed by': 'غيّره',
+ 'What changed': 'ما الذي تغيّر',
+ 'Copy rights from a person': 'نسخ الصلاحيات من شخص',
+ 'Choose a person': 'اختر شخصاً',
+ 'Copy': 'نسخ',
+ 'More': 'المزيد',
+ 'Furniture': 'الأثاث',
+ 'Clothing': 'الملابس',
+ 'Food': 'الغذاء',
+ 'Use the groups only (remove own settings)': 'استخدام المجموعات فقط (إزالة الإعدادات الخاصة)',
+ 'Groups, Logistics and BMS rights, sections and extra rights are copied. Nothing is saved until you press Save.': 'تُنسخ المجموعات وصلاحيات اللوجستيات وBMS والأقسام والصلاحيات الإضافية. لا يُحفظ شيء حتى تضغط حفظ.',
+ 'Undo every change that is not saved?': 'التراجع عن كل التغييرات غير المحفوظة؟',
+ 'Remove this group? Its members keep their own settings.': 'حذف هذه المجموعة؟ يحتفظ أعضاؤها بإعداداتهم الخاصة.',
+ 'Remove this person\'s own settings and use only the groups?': 'إزالة الإعدادات الخاصة بهذا الشخص واستخدام المجموعات فقط؟',
+ 'Note: built-in groups follow the job, so they are not copied. Set the fleet job if needed.': 'ملاحظة: المجموعات المدمجة تتبع الوظيفة ولا تُنسخ. حدّد وظيفة الأسطول عند الحاجة.',
+ 'Access rights has changes that are not saved. Leave without saving?': 'في صلاحيات الوصول تغييرات غير محفوظة. هل تغادر دون حفظ؟',
+ 'No changes recorded yet. From now on every saved change is kept here.': 'لا توجد تغييرات مسجلة بعد. من الآن تُحفظ هنا كل التغييرات.',
+ 'What each person can open in every Tarahum app. Only the System Administrator has full access unless you give it to someone.': 'ما يمكن لكل شخص فتحه في جميع برامج تراحم. لا يملك الصلاحية الكاملة إلا مدير النظام ما لم تمنحها لأحد.',
+ 'Built-in groups follow each person\'s job (driver, helper, supervisor, manager). Chosen groups you fill yourself on the People tab (⋯). A person\'s own setting wins over his groups.': 'المجموعات المدمجة تتبع وظيفة كل شخص (سائق، مساعد، مشرف، مدير). المجموعات المختارة تملؤها بنفسك من تبويب الأشخاص (⋯). الإعداد الخاص بالشخص يتقدم على مجموعاته.',
+ 'Saved in both apps': 'يُحفظ في البرنامجين',
+ 'Problems found in both apps, checked every hour': 'المشكلات في البرنامجين، تُفحص كل ساعة',
+ 'System health and verified recovery backups': 'سلامة النظام والنسخ الاحتياطية المتحقق منها',
+ 'Checks, backups and upgrade history': 'الفحوصات والنسخ وسجل الترقيات',
+ 'Daily backup of Tarahum Logistics': 'النسخ الاحتياطي اليومي للوجستيات',
+ 'Complete BMS backup and recovery': 'نسخة BMS الكاملة والاستعادة',
+ 'Sign-in, password and job of every staff member': 'الدخول وكلمة المرور ووظيفة كل موظف',
+ 'Staff who had only a BMS account': 'موظفون لديهم حساب BMS فقط',
+ 'Drivers, helpers and supervisors': 'السائقون والمساعدون والمشرفون',
+ 'Job roles and what is measured': 'الأدوار الوظيفية وما يُقاس',
+ 'Who may add items to the stock': 'من يمكنه إضافة الأصناف إلى المخزون',
+ 'Staff who serve on behalf of others': 'موظفون يخدمون نيابة عن غيرهم',
+ 'Donated items and the fields of each form': 'الأصناف المتبرع بها وحقول كل نموذج',
+ 'Service times and the Emirates ID warning': 'أوقات الخدمة وتنبيه الهوية',
+ 'How many tokens each day': 'عدد الأرقام كل يوم',
+ 'Cars and fleet vehicles': 'السيارات ومركبات الأسطول',
+ 'The car-use agreement staff sign': 'اتفاقية استخدام السيارة التي يوقعها الموظفون',
+ 'ENOC fuel cards': 'بطاقات وقود إينوك',
+ 'Fuel prices each month': 'أسعار الوقود كل شهر',
+ 'Trip checks and limits': 'فحوصات الرحلات والحدود',
+ 'Falcon GPS tracker connection': 'ربط جهاز تتبع فالكون',
+ 'Known places (donors, office, stations)': 'الأماكن المعروفة (المتبرعون، المكتب، المحطات)',
+ 'Where the Tarahum office is': 'موقع مكتب تراحم',
+ 'Tablets and computers connected to BMS': 'الأجهزة اللوحية والحواسيب المتصلة بـ BMS',
+ 'One Google key for both apps': 'مفتاح Google واحد للبرنامجين',
+ 'Link between Tarahum Logistics and Tarahum BMS': 'الربط بين تراحم اللوجستيات وتراحم BMS',
+ 'Pilot users and changes': 'مستخدمو التجربة والتغييرات',
+ 'Clean old or wrong data': 'تنظيف البيانات القديمة أو الخاطئة',
+ 'Find, change or delete any record': 'البحث عن أي سجل أو تغييره أو حذفه',
+ 'Bring in old Excel records': 'استيراد سجلات Excel القديمة',
+ 'Super User archive': 'أرشيف المستخدم الأعلى',
+ 'BMS and Logistics compared': 'مقارنة BMS واللوجستيات',
+ 'Delete or revert BMS records': 'حذف سجلات BMS أو التراجع عنها',
+ 'Logo, name and about': 'الشعار والاسم ومعلومات البرنامج',
+ 'iPhone and Android app files for staff': 'ملفات تطبيق آيفون وأندرويد للموظفين',
+ 'No open problems': 'لا توجد مشكلات مفتوحة',
+ 'Not connected': 'غير متصل',
+ 'No backup yet': 'لا توجد نسخة احتياطية بعد',
+ 'No agreement yet': 'لا توجد اتفاقية بعد',
+ 'No prices yet': 'لا توجد أسعار بعد',
  'Choose your own password': 'اختر كلمة المرور الخاصة بك', 'Change my password': 'تغيير كلمة المرور',
  'For your safety, set your own password before you continue. It is the one password for every Tarahum app.': 'لسلامتك، اختر كلمة مرورك قبل المتابعة. إنها كلمة مرور واحدة لجميع برامج تراحم.',
  'One password for every Tarahum app.': 'كلمة مرور واحدة لجميع برامج تراحم.', 'First password (from the administrator)': 'كلمة المرور الأولى (من المسؤول)', 'Current password': 'كلمة المرور الحالية',
@@ -445,11 +556,12 @@ function settingsCards(topic, rt, r) {
 let nxFrames = 0;
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data || !e.data.nxid) return;
-  const f = document.getElementById(e.data.nxid); if (f && e.data.nxh > 40) { const h = Math.min(e.data.nxh + 4, 8000) + 'px'; if (f.style.height !== h) f.style.height = h; }
+  const f = document.getElementById(e.data.nxid); if (f && !f.dataset.fixed && e.data.nxh > 40) { const h = Math.min(e.data.nxh + 4, 8000) + 'px'; if (f.style.height !== h) f.style.height = h; }
 });
 // v0.18.1: "Open" on a problem brings the right card into view and lights it up
 function nxFocus(k) {
   if (!k) return;
+  if (typeof window.__nxsOpen === 'function' && document.querySelector(`.nxs-tile[data-k="${k}"]`)) { window.__nxsOpen(k); return; }
   const c = document.querySelector(`.nxs-card[data-k="${k}"]`); if (!c) return;
   const go = () => c.scrollIntoView({ behavior: 'smooth', block: 'start' });
   go(); setTimeout(go, 900); setTimeout(go, 2200);
@@ -471,23 +583,56 @@ async function settingsView(r, topic, focus = '') {
   const T = TOPICS.find((t) => t.k === topic);
   const cards = settingsCards(topic, rt, r);
   const name = (t) => LANG === 'ar' ? t.ar : t.n;
+  // v0.21.9 (agreed with Faraz Moula, 2 Jan 2027): tiles with a status line; one setting opens at a time, full height, with its
+  // own scroll - never cut, and its pop-up windows open where you can see them. Only the open setting is loaded (faster).
+  const seen = {};
+  cards.forEach((c) => { let k = c.k || (c.src && (c.src.match(/[?&]sec=([a-z]+)/) || c.src.match(/nxembed=([a-z]+)/) || [])[1]) || c.native || 'x'; if (seen[k]) k += '-' + (++seen[k]); else seen[k] = 1; c.key = k; });
+  const appCls = (c) => c.app === 'Tarahum BMS' ? 'bms' : c.app === 'Tarahum Logistics' ? 'log' : c.app === 'Tarahum Studio' ? 'studio' : 'both';
+  const appCol = (c) => c.app === 'Tarahum BMS' ? COL.bms : c.app === 'Tarahum Logistics' ? COL.logistics : c.app === 'Tarahum Studio' ? COL.studio : COL.access;
   $('#m').innerHTML = `<div class="nxs">
     <nav class="nxs-menu"><a class="nxs-back" href="#">← ${tr('Home')}</a><div class="nxs-h">${tr('Settings')}</div>
       ${TOPICS.filter((t) => settingsCards(t.k, r.rights || {}, r).length).map((t) => `<a href="#settings/${t.k}" class="${t.k === topic ? 'on' : ''}"><span class="i">${t.i}</span><span>${esc(name(t))}</span>${t.k === 'health' && r.health && r.health.open ? `<em class="${r.health.errors ? 'bad' : ''}">${r.health.open}</em>` : ''}</a>`).join('')}
       ${r.admin ? `<a href="#settings/access" class="acc ${topic === 'access' ? 'on' : ''}"><span class="i">🔐</span><span>${tr('Access rights')}</span></a>` : ''}</nav>
     <section class="nxs-body"><div class="nxs-head"><div><h1>${T.i} ${esc(name(T))}</h1><div class="mut">${esc(tr(T.d))}</div></div>
       ${topic === 'health' && rt.logAdmin ? `<button class="primary" id="nxCheck">↻ ${tr('Check both apps now')}</button>` : ''}</div>
-      <div class="nxs-cards ${topic === 'pilot' ? 'two' : ''}">${cards.length ? cards.map((c) => { const id = 'nxf' + (++nxFrames);
-        const k = c.k || (c.src && (c.src.match(/[?&]sec=([a-z]+)/) || c.src.match(/nxembed=([a-z]+)/) || [])[1]) || '';
-        const ac = c.app === 'Tarahum BMS' ? COL.bms : c.app === 'Tarahum Logistics' ? COL.logistics : c.app === 'Tarahum Studio' ? COL.studio : COL.access;
-        return `<div class="nxs-card" data-k="${k}" style="--ac:${ac}"><div class="nxs-ch"><b>${esc(LANG === 'ar' ? c.ar : c.title)}</b><span class="app ${c.app === 'Tarahum BMS' ? 'bms' : c.app === 'Tarahum Logistics' ? 'log' : c.app === 'Tarahum Studio' ? 'studio' : 'both'}">${esc(tr(c.app))}</span></div>
-          ${c.native ? `<div class="nxs-native" data-native="${c.native}"><span class="mut">${tr('Loading…')}</span></div>` : `<iframe id="${id}" src="${c.src.replace('?', `?nxid=${id}&`)}" loading="lazy" title="${esc(c.title)}"></iframe>`}</div>`; }).join('')
-        : `<div class="notice">${tr('You do not have the rights for these settings in the apps. Ask the System Administrator (Access rights).')}</div>`}</div></section></div>`;
-  $$('.nxs-native').forEach((el) => { if (NATIVE[el.dataset.native]) NATIVE[el.dataset.native](el, r).catch((e) => { el.innerHTML = `<div class="notice">${esc(e.message)}</div>`; }); });
-  nxFocus(focus);
+      ${cards.length ? `<div class="nxs-tiles">${cards.map((c) => `<div class="nxs-tile" data-k="${c.key}" style="--ac:${appCol(c)}"><b>${esc(LANG === 'ar' ? c.ar : c.title)}</b>
+          <span class="st mut" data-st="${c.key}">${esc(tr(NXS_DESC[c.key.replace(/-\d+$/, '')] || (c.app === 'Tarahum BMS' ? 'Tarahum BMS settings' : c.app === 'Tarahum Logistics' ? 'Tarahum Logistics settings' : 'Saved in both apps')))}</span>
+          <div class="row"><span class="app ${appCls(c)}">${esc(tr(c.app))}</span><span style="flex:1"></span><button type="button" data-open="${c.key}">${tr('Open')}</button></div></div>`).join('')}</div>
+        <div id="nxsPanel"></div>`
+        : `<div class="notice">${tr('You do not have the rights for these settings in the apps. Ask the System Administrator (Access rights).')}</div>`}</section></div>`;
+  const open = (k) => {
+    const c = cards.find((x) => x.key === k); const box = $('#nxsPanel'); if (!c || !box) return;
+    $$('.nxs-tile').forEach((t) => t.classList.toggle('on', t.dataset.k === k));
+    $$('[data-open]').forEach((b) => { b.textContent = b.dataset.open === k ? tr('Opened') : tr('Open'); b.classList.toggle('primary', b.dataset.open === k); });
+    const id = 'nxf' + (++nxFrames);
+    box.innerHTML = `<div class="nxs-card nxs-open" data-k="${k}" style="--ac:${appCol(c)}"><div class="nxs-ch"><b>${esc(LANG === 'ar' ? c.ar : c.title)}</b><span class="app ${appCls(c)}">${esc(tr(c.app))}</span>
+        <button type="button" class="nxs-x" id="nxsClose">✕ ${tr('Close')}</button></div>
+      ${c.native ? `<div class="nxs-native" data-native="${c.native}"><span class="mut">${tr('Loading…')}</span></div>` : `<iframe id="${id}" data-fixed="1" class="nxs-fixed" src="${c.src.replace('?', `?nxid=${id}&`)}" title="${esc(c.title)}"></iframe>`}</div>`;
+    const nat = $('.nxs-native', box); if (nat && NATIVE[nat.dataset.native]) NATIVE[nat.dataset.native](nat, r).catch((e) => { nat.innerHTML = `<div class="notice">${esc(e.message)}</div>`; });
+    $('#nxsClose').onclick = () => { box.innerHTML = ''; $$('.nxs-tile').forEach((t) => t.classList.remove('on')); $$('[data-open]').forEach((b) => { b.textContent = tr('Open'); b.classList.remove('primary'); }); if (location.hash.split('/')[2]) history.replaceState(null, '', '#settings/' + topic); };
+    if (location.hash.split('/')[2] !== k) history.replaceState(null, '', `#settings/${topic}/${k}`);
+    setTimeout(() => box.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  };
+  window.__nxsOpen = open;
+  $$('[data-open]').forEach((b) => b.onclick = () => open(b.dataset.open));
+  $$('.nxs-tile').forEach((t) => t.ondblclick = () => open(t.dataset.k));
+  if (focus && cards.some((c) => c.key === focus)) open(focus); else if (cards.length === 1) open(cards[0].key);
+  api('/api/nexus-home/settings-status').then((st) => { Object.entries(st || {}).forEach(([k, v]) => { const el = document.querySelector(`[data-st="${k}"]`); if (!el) return; const [tone, txt] = String(v).split('|'); el.textContent = tr(txt); el.className = 'st ' + (tone === 'ok' ? 'ok' : tone === 'warn' ? 'warn' : 'mut'); }); }).catch(() => {});
   const b = $('#nxCheck');
   if (b) b.onclick = async () => { b.disabled = true; b.textContent = tr('Checking…'); try { await api('/api/problems/check-now', { method: 'POST' }); location.reload(); } catch (e) { alert(e.message); b.disabled = false; b.textContent = '↻ ' + tr('Check both apps now'); } };
 }
+// v0.21.9: a short line under each Settings tile (until its live status arrives)
+const NXS_DESC = {
+  problems: 'Problems found in both apps, checked every hour', 'bms-operations': 'System health and verified recovery backups', 'bms-maintenance': 'Checks, backups and upgrade history',
+  backup: 'Daily backup of Tarahum Logistics', storage: 'Complete BMS backup and recovery', 'lg-employees': 'Sign-in, password and job of every staff member',
+  bmsstaff: 'Staff who had only a BMS account', fleetroles: 'Drivers, helpers and supervisors', jobroles: 'Job roles and what is measured', warehouse: 'Who may add items to the stock',
+  'bms-delegateStaff': 'Staff who serve on behalf of others', 'bms-catalog': 'Donated items and the fields of each form', rules: 'Service times and the Emirates ID warning', tokens: 'How many tokens each day',
+  'lg-cars': 'Cars and fleet vehicles', 'lg-agreements': 'The car-use agreement staff sign', 'lg-cards': 'ENOC fuel cards', 'lg-prices': 'Fuel prices each month', checks: 'Trip checks and limits', falcon: 'Falcon GPS tracker connection',
+  'lg-places': 'Known places (donors, office, stations)', office: 'Where the Tarahum office is', 'bms-devices': 'Tablets and computers connected to BMS',
+  ai: 'One Google key for both apps', bmslink: 'Link between Tarahum Logistics and Tarahum BMS', pilot: 'Pilot users and changes',
+  'lg-cleanup': 'Clean old or wrong data', 'lg-records': 'Find, change or delete any record', 'bms-import': 'Bring in old Excel records', 'bms-archives': 'Super User archive',
+  match: 'BMS and Logistics compared', delete: 'Delete or revert BMS records', branding: 'Logo, name and about', apps: 'iPhone and Android app files for staff',
+};
 
 // v0.19.0 (asked by Faraz Moula): one sign-in - the password is set and changed here, for every Tarahum app
 $('#pw').onclick = () => passwordView(false);
@@ -551,118 +696,236 @@ const NATIVE = {
     };
   },
 };
+let nxaLast = location.hash;
 window.addEventListener('hashchange', () => {
+  // v0.21.9: leaving Access rights with changes that are not saved asks first
+  if (typeof window.__nxaDirty === 'function' && nxaLast.startsWith('#settings/access') && !location.hash.startsWith('#settings/access') && document.querySelector('.nxa') && window.__nxaDirty()) {
+    if (!confirm(tr('Access rights has changes that are not saved. Leave without saving?'))) { history.replaceState(null, '', nxaLast); return; }
+    window.__nxaDirty = null;
+  }
+  nxaLast = location.hash;
   // same Settings topic: only bring the card into view (the cards are not loaded again)
   const h = location.hash.split('/');
   if (h[0] === '#settings' && document.querySelector('.nxs') && (h[1] || 'health') === window.__nxTopic) { nxFocus(h[2] || ''); return; }
   if (store().getItem('ft_access')) home().catch(() => {});
 });
 
+// v0.21.9 (agreed with Faraz Moula, 2 Jan 2027): Access rights - one clean table of switches (People), Groups on their own tab,
+// History of changes, and "copy rights from a person". Only the changed row is drawn again (no jumping), unsaved changes are
+// counted and kept from being lost. The rules are the same as before: a person's own setting wins over his groups.
 async function access(host = $('#m')) {
   const d = await api('/api/nexus-home/access');
-  let dev = sessionStorage.getItem('nx-dev') === '1';
-  const groups = d.groups.map((g) => ({ ...g }));
-  const own = {}, lg = {}; d.people.forEach((p) => { own[p.id] = { groups: [...(p.own.groups || [])], logistics: p.own.logistics ?? null, bms: p.own.bms ?? null, sections: p.own.sections ?? null, warehouse: p.own.warehouse ?? null, full: p.own.full ?? null, perms: { ...(p.own.perms || {}) } }; lg[p.id] = { ...p.lg }; });
-  const lgChanged = {};
-  const B = d.bmsRoles;
-  const effective = (p) => {
-    const x = own[p.id];
-    const full = x.full ?? p.systemAdmin;
-    if (full) return { log: true, bms: 'super', secs: [...d.sections], wh: true, full: true, perms: d.perms.map((z) => z.key) };
-    const gs = groups.filter((g) => (g.builtin ? p.auto.includes(g.id) : x.groups.includes(g.id)));
+  const B = d.bmsRoles, SECS = d.sections, PERMS = d.perms;
+  let groups = d.groups.map((g) => ({ ...g, sections: g.sections ? [...g.sections] : null, perms: [...(g.perms || [])] }));
+  const ownOf = (p) => ({ groups: [...(p.own.groups || [])], logistics: p.own.logistics ?? null, bms: p.own.bms ?? null, sections: p.own.sections ? [...p.own.sections] : null, warehouse: p.own.warehouse ?? null, full: p.own.full ?? null, perms: { ...(p.own.perms || {}) } });
+  let own = {}, lg = {};
+  d.people.forEach((p) => { own[p.id] = ownOf(p); lg[p.id] = { ...p.lg }; });
+  const orig = JSON.stringify({ groups, own, lg });
+  const start = JSON.parse(orig);
+  let lgChanged = {};
+  let tab = 'people', q = '', gf = '', openRow = '';
+  const P = (id) => d.people.find((p) => p.id === id);
+  const effWith = (p, ownM, grps) => {
+    const x = ownM[p.id]; const full = x.full ?? p.systemAdmin;
+    if (full) return { log: true, bms: 'super', secs: [...SECS], wh: true, full: true, perms: PERMS.map((z) => z.key) };
+    const gs = grps.filter((g) => (g.builtin ? p.auto.includes(g.id) : x.groups.includes(g.id)));
     const log = x.logistics ?? (gs.length ? gs.some((g) => g.logistics) : true);
     const bms = x.bms || gs.map((g) => g.bms).sort((a, b) => B.indexOf(b) - B.indexOf(a))[0] || 'none';
-    const secs = x.sections ?? (gs.some((g) => g.bms !== 'none' && !g.sections) || !gs.some((g) => g.sections) ? [...d.sections] : [...new Set(gs.flatMap((g) => g.sections || []))]);
+    const secs = x.sections ?? (gs.some((g) => g.bms !== 'none' && !g.sections) || !gs.some((g) => g.sections) ? [...SECS] : [...new Set(gs.flatMap((g) => g.sections || []))]);
     const wh = x.warehouse ?? gs.some((g) => g.warehouse);
-    const perms = d.perms.map((z) => z.key).filter((k) => (k in x.perms ? x.perms[k] : gs.some((g) => (g.perms || []).includes(k))));
+    const perms = PERMS.map((z) => z.key).filter((k) => (k in x.perms ? x.perms[k] : gs.some((g) => (g.perms || []).includes(k))));
     return { log, bms, secs, wh, full: false, perms };
   };
-  const sel = (opts, v, attr, inherit) => `<select ${attr}>${inherit ? `<option value="">${tr('From groups')}</option>` : ''}${opts.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-  const yesNo = [['1', tr('Yes')], ['0', tr('No')]];
-  const draw = () => {
-    const s = ($('#nxQ')?.value || '').toLowerCase();
-    const gRow = (g, i) => `<tr><td>${g.builtin ? `<b>${esc(tr(g.name))}</b><div class="small mut">${tr('Members by their job')}</div>` : `<input class="s" data-gn="${i}" value="${esc(g.name)}" style="width:100%">`}</td>
-      <td><label><input type="checkbox" data-gl="${i}" ${g.logistics ? 'checked' : ''}> ${tr('Logistics')}</label></td>
-      <td>${sel(B.map((r) => [r, tr(r)]), g.bms, `data-gb="${i}"`)}</td>
-      <td>${d.sections.map((x) => `<span class="chip sec ${!g.sections || g.sections.includes(x) ? 'on' : ''}" data-gs="${i}" data-x="${x}">${tr(x)}</span>`).join('')}</td>
-      <td><label><input type="checkbox" data-gw="${i}" ${g.warehouse ? 'checked' : ''}> ${tr('Warehouse stock-in')}</label></td>
-      <td>${d.perms.map((z) => `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-gp="${i}" data-k="${z.key}" ${(g.perms || []).includes(z.key) ? 'checked' : ''}> ${esc(LANG === 'ar' ? z.nameAr : z.name)}</label>`).join('')}</td>
-      <td>${g.builtin ? `<span class="chip auto">${tr('Automatic')}</span>` : `<button data-gx="${i}">${tr('Remove')}</button>`}</td></tr>`;
-    const pRow = (p) => {
-      const x = own[p.id], L = lg[p.id], e = effective(p);
-      const fullCell = `<label><input type="checkbox" data-pf="${p.id}" ${e.full ? 'checked' : ''} ${p.me && e.full ? 'disabled' : ''}> <b>${tr('Full access')}</b></label><div class="small mut">${tr('Everything in every app')}</div>`;
-      if (e.full) return `<tr class="full"><td><b>${esc(p.name)}</b>${p.me ? ` <span class="pill">${tr('You')}</span>` : ''}<div class="mut small">${esc(p.no)}</div></td><td colspan="3">${fullCell}</td><td class="eff"><span class="y">✓ ${tr('Everything in every app')}</span></td></tr>`;
-      const groupsCell = `<div class="grp">${tr('Groups')}</div>${groups.map((g) => g.builtin ? (p.auto.includes(g.id) ? `<span class="chip auto">✓ ${esc(tr(g.name))}</span>` : '') : `<span class="chip ${x.groups.includes(g.id) ? 'on' : ''}" data-pg="${p.id}" data-g="${g.id}">${x.groups.includes(g.id) ? '✓ ' : ''}${esc(g.name)}</span>`).join('')}<div style="margin-top:8px">${fullCell}</div>`;
-      const lgCell = dev
-        ? `<div class="cell"><label><input type="checkbox" data-pl="${p.id}" ${e.log ? 'checked' : ''}> ${tr('Logistics')}</label>
-            ${d.logisticsRoles.map((r) => `<label><input type="radio" name="lr-${p.id}" data-lr="${p.id}" value="${r}" ${L.role === r ? 'checked' : ''} ${p.me ? 'disabled' : ''}> ${esc(r)}</label>`).join('')}
-            ${d.fleetRoles.map((r) => `<label><input type="radio" name="fr-${p.id}" data-fr="${p.id}" value="${r}" ${L.fleetRole === r ? 'checked' : ''}> ${tr('Fleet job')}: ${esc(r)}</label>`).join('')}
-            <label><input type="checkbox" data-ls="${p.id}" ${L.super ? 'checked' : ''} ${p.me ? 'disabled' : ''}> ${tr('Super user')}</label><label><input type="checkbox" data-li="${p.id}" ${L.inspector ? 'checked' : ''}> ${tr('Vehicle inspector')}</label><label><input type="checkbox" data-lc="${p.id}" ${L.carForWork ? 'checked' : ''}> ${tr('Uses own car for work')}</label>${d.perms.map((z) => `<label><input type="checkbox" data-pp="${p.id}" data-k="${z.key}" ${e.perms.includes(z.key) ? 'checked' : ''}> ${esc(LANG === 'ar' ? z.nameAr : z.name)}</label>`).join('')}</div>`
-        : `<div class="cell">${sel(yesNo, x.logistics == null ? '' : x.logistics ? '1' : '0', `data-pls="${p.id}"`, true)}
-            <label>${tr('Role')} ${sel(d.logisticsRoles.map((r) => [r, r]), L.role, `data-lr2="${p.id}" ${p.me ? 'disabled' : ''}`)}</label>
-            <label>${tr('Fleet job')} ${sel(d.fleetRoles.map((r) => [r, r]), L.fleetRole, `data-fr2="${p.id}"`)}</label>
-            <label><input type="checkbox" data-ls="${p.id}" ${L.super ? 'checked' : ''} ${p.me ? 'disabled' : ''}> ${tr('Super user')}</label><label><input type="checkbox" data-li="${p.id}" ${L.inspector ? 'checked' : ''}> ${tr('Vehicle inspector')}</label><div>${d.perms.map((z) => { const st = z.key in x.perms ? (x.perms[z.key] ? 'yes' : 'no') : 'groups'; return `<span class="chip ${e.perms.includes(z.key) ? 'on' : ''}" data-pp2="${p.id}" data-k="${z.key}" title="${tr('Click: from groups → yes → no')}">${e.perms.includes(z.key) ? '✓' : '✗'} ${esc(LANG === 'ar' ? z.nameAr : z.name)}${st === 'groups' ? ` · ${tr('From groups')}` : ''}</span>`; }).join('')}</div></div>`;
-      const bmsCell = dev
-        ? `<div class="cell">${B.map((r) => `<label><input type="radio" name="br-${p.id}" data-pb="${p.id}" value="${r}" ${e.bms === r ? 'checked' : ''}> ${tr(r)}</label>`).join('')}
-            ${d.sections.map((z) => `<label><input type="checkbox" data-ps="${p.id}" data-x="${z}" ${e.secs.includes(z) ? 'checked' : ''}> ${tr(z)}</label>`).join('')}
-            <label><input type="checkbox" data-pw="${p.id}" ${e.wh ? 'checked' : ''}> ${tr('Warehouse stock-in')}</label></div>`
-        : `<div class="cell">${sel(B.map((r) => [r, tr(r)]), x.bms || '', `data-pbs="${p.id}"`, true)}
-            <div>${d.sections.map((z) => `<span class="chip sec ${e.secs.includes(z) ? 'on' : ''}" data-ps2="${p.id}" data-x="${z}">${tr(z)}</span>`).join('')}</div>
-            <label><input type="checkbox" data-pw="${p.id}" ${e.wh ? 'checked' : ''}> ${tr('Warehouse stock-in')}</label></div>`;
-      return `<tr><td><b>${esc(p.name)}</b>${p.me ? ` <span class="pill">${tr('You')}</span>` : ''}<div class="mut small">${esc(p.no)} · ${esc(L.fleetRole !== 'None' ? L.fleetRole : L.role)}</div></td><td style="max-width:260px">${groupsCell}</td><td>${lgCell}</td><td>${bmsCell}</td>
-        <td class="eff">${tr('Logistics')}: <span class="${e.log ? 'y' : 'n'}">${e.log ? '✓' : '✗'}</span><br>BMS: <span class="${e.bms !== 'none' ? 'y' : 'n'}">${tr(e.bms)}</span>${e.bms !== 'none' ? `<br><span class="small">${e.secs.map(tr).join(', ')}${e.wh ? ` · ${tr('Warehouse stock-in')}` : ''}</span>` : ''}${e.perms.length ? `<br><span class="small">${e.perms.map((k) => esc((d.perms.find((z) => z.key === k) || {})[LANG === 'ar' ? 'nameAr' : 'name'] || k)).join(', ')}</span>` : ''}</td></tr>`;
-    };
-    host.innerHTML = `<div class="bar"><h1 style="margin:0;font-size:28px">🔐 ${tr('Access rights')}</h1><span style="flex:1"></span>
-        <label class="small" style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="dev" ${dev ? 'checked' : ''}> ${tr('Developer mode')}</label><button class="primary" id="save">${tr('Save')}</button></div>
-      <div class="mut small" style="margin-top:8px">${tr('Built-in groups follow each person\'s job (driver, helper, supervisor, manager). Chosen groups you fill yourself. A person\'s own setting wins over his groups.')} ${tr('Only the System Administrator has full access unless you give it to someone.')}</div>
-      <div class="card"><div class="bar"><h3>${tr('Groups')}</h3><span style="flex:1"></span><button id="addG">+ ${tr('Add group')}</button></div>
-        <div class="tablewrap"><table><thead><tr><th>${tr('Group name')}</th><th>${tr('Logistics')}</th><th>BMS</th><th>${tr('Sections')}</th><th>${tr('Warehouse stock-in')}</th><th>${tr('Extra rights (Logistics)')}</th><th></th></tr></thead><tbody>${groups.map(gRow).join('')}</tbody></table></div></div>
-      <div class="card"><div class="bar"><h3>${tr('People')}</h3><span style="flex:1"></span><input class="s" id="nxQ" placeholder="${tr('Search')}" value="${esc(s)}"></div>
-        <div class="tablewrap"><table><thead><tr><th>${tr('Person')}</th><th>${tr('Groups')}</th><th>${tr('Tarahum Logistics')}</th><th>${tr('Tarahum BMS')}</th><th>${tr('Opens')}</th></tr></thead><tbody>
-        ${d.people.filter((p) => !s || p.name.toLowerCase().includes(s) || String(p.no).toLowerCase().includes(s)).map(pRow).join('')}</tbody></table></div></div>`;
-    wire();
+  const eff = (p) => effWith(p, own, groups);
+  const personChanged = (id) => JSON.stringify(own[id]) !== JSON.stringify(start.own[id]) || JSON.stringify(lg[id]) !== JSON.stringify(start.lg[id]);
+  const groupsChanged = () => JSON.stringify(groups) !== JSON.stringify(start.groups);
+  const dirtyCount = () => d.people.filter((p) => personChanged(p.id)).length + (groupsChanged() ? 1 : 0);
+  const SW = (on, act, id, extra = '', dis = false) => `<button type="button" class="nxa-sw ${on ? 'on' : ''}" data-a="${act}" data-id="${id}" ${extra} ${dis ? 'disabled' : ''} role="switch" aria-checked="${on}"></button>`;
+  const opt = (list, v) => list.map(([k, l]) => `<option value="${esc(k)}" ${String(v) === String(k) ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const gName = (g) => tr(g.name);
+  const permName = (z) => LANG === 'ar' ? z.nameAr : z.name;
+  const permShort = (z) => ({ vehicle3d: tr('3D models'), settings: tr('Nexus Settings') })[z.key] || permName(z).split(' (')[0];
+  // ---------------------------------------------------------------- people table
+  const row = (p) => {
+    const x = own[p.id], L = lg[p.id], e = eff(p), ch = personChanged(p.id);
+    const gl = groups.filter((g) => g.builtin ? p.auto.includes(g.id) : x.groups.includes(g.id)).map((g) => esc(gName(g))).join(', ');
+    const grp = '';
+    const name = `<td class="nxa-p"><b>${esc(p.name)}</b>${p.me ? ` <span class="pill">${tr('You')}</span>` : ''}${ch ? ' <span class="nxa-dot" title="' + esc(tr('Not saved')) + '"></span>' : ''}<div class="mut small">${esc(p.no)}${gl ? ' · ' + gl : ''}</div></td>`;
+    const more = `<td class="nxa-m"><button type="button" class="nxa-more ${openRow === p.id ? 'on' : ''}" data-a="more" data-id="${p.id}" title="${esc(tr('More'))}">⋯</button></td>`;
+    const fullSw = `<td class="c">${SW(e.full, 'full', p.id, '', p.me && e.full)}</td>`;
+    const main = e.full
+      ? `<tr data-row="${p.id}" class="full ${ch ? 'chg' : ''}">${name}<td colspan="${4 + SECS.length}" class="nxa-all">✓ ${tr('Everything in every app')}</td>${fullSw}${more}</tr>`
+      : `<tr data-row="${p.id}" class="${ch ? 'chg' : ''}">${name}${grp}
+        <td class="c">${SW(e.log, 'log', p.id)}</td>
+        <td><select data-a="fleet" data-id="${p.id}">${opt(d.fleetRoles.map((r) => [r, tr(r)]), L.fleetRole)}</select></td>
+        <td><select data-a="bms" data-id="${p.id}">${opt(B.map((r) => [r, tr(r)]), e.bms)}</select></td>
+        ${SECS.map((z) => `<td class="c">${SW(e.bms !== 'none' && e.secs.includes(z), 'sec', p.id, `data-x="${z}"`, e.bms === 'none')}</td>`).join('')}
+        <td class="c">${SW(e.wh, 'wh', p.id)}</td>
+        ${fullSw}${more}</tr>`;
+    const others = d.people.filter((o) => o.id !== p.id).sort((a, b) => a.name.localeCompare(b.name));
+    const detail = openRow !== p.id ? '' : `<tr class="nxa-det" data-det="${p.id}"><td colspan="${7 + SECS.length}"><div class="nxa-detail">
+        <div><h4>Tarahum Logistics</h4>
+          <div class="nxa-perm"><span>${tr('Role')}</span><select data-a="role" data-id="${p.id}" ${p.me ? 'disabled' : ''}>${opt(d.logisticsRoles.map((r) => [r, tr(r)]), L.role)}</select></div>
+          <div class="nxa-perm"><span>${tr('Super user')}</span>${SW(L.super, 'super', p.id, '', p.me)}</div>
+          <div class="nxa-perm"><span>${tr('Vehicle inspector')}</span>${SW(L.inspector, 'insp', p.id)}</div>
+          <div class="nxa-perm"><span>${tr('Uses own car for work')}</span>${SW(L.carForWork, 'car', p.id)}</div>
+          <h4 style="margin-top:12px">${tr('Extra rights (Logistics)')}</h4>${PERMS.map((z) => { const st = z.key in x.perms ? (x.perms[z.key] ? 'yes' : 'no') : 'grp';
+          return `<div class="nxa-perm"><span>${esc(permName(z))}</span><select data-a="perm" data-id="${p.id}" data-k="${z.key}">${opt([['grp', tr('From groups') + (e.perms.includes(z.key) && st === 'grp' ? ' (✓)' : st === 'grp' ? ' (✗)' : '')], ['yes', tr('Yes')], ['no', tr('No')]], st)}</select></div>`; }).join('')}</div>
+        <div><h4>${tr('Groups')}</h4><div class="nxa-chips">${groups.map((g) => g.builtin ? (p.auto.includes(g.id) ? `<span class="chip auto" title="${esc(tr('Members by their job'))}">✓ ${esc(gName(g))}</span>` : '') : `<span class="chip ${x.groups.includes(g.id) ? 'on' : ''}" data-a="grp" data-id="${p.id}" data-g="${g.id}">${x.groups.includes(g.id) ? '✓ ' : '+ '}${esc(gName(g))}</span>`).join('')}</div>
+</div>
+        <div><h4>${tr('Copy rights from a person')}</h4><div class="nxa-copy"><select data-copy="${p.id}"><option value="">${tr('Choose a person')}</option>${others.map((o) => `<option value="${o.id}">${esc(o.name)} · ${esc(o.no)}</option>`).join('')}</select><button type="button" data-a="copy" data-id="${p.id}">${tr('Copy')}</button></div>
+          <div class="mut small">${tr('Groups, Logistics and BMS rights, sections and extra rights are copied. Nothing is saved until you press Save.')}</div>
+          <button type="button" class="nxa-link" data-a="reset" data-id="${p.id}">↺ ${tr('Use the groups only (remove own settings)')}</button></div>
+      </div></td></tr>`;
+    return main + detail;
   };
-  const P = (id) => d.people.find((p) => p.id === id);
+  const shown = () => d.people.filter((p) => {
+    if (q && !(p.name.toLowerCase().includes(q) || String(p.no).toLowerCase().includes(q))) return false;
+    if (!gf) return true;
+    if (gf === '*changed') return personChanged(p.id);
+    if (gf === '*full') return eff(p).full;
+    if (gf === '*bms') return eff(p).bms !== 'none';
+    const g = groups.find((z) => z.id === gf); return g && (g.builtin ? p.auto.includes(g.id) : own[p.id].groups.includes(g.id));
+  });
+  const peopleHtml = () => `<div class="nxa-bar"><input class="s" id="nxaQ" placeholder="${esc(tr('Search name or number'))}" value="${esc(q)}">
+      <select id="nxaF"><option value="">${tr('Everyone')} (${d.people.length})</option>${groups.map((g) => `<option value="${g.id}" ${gf === g.id ? 'selected' : ''}>${esc(gName(g))}</option>`).join('')}
+        <option value="*bms" ${gf === '*bms' ? 'selected' : ''}>${tr('BMS users')}</option><option value="*full" ${gf === '*full' ? 'selected' : ''}>${tr('Full access')}</option><option value="*changed" ${gf === '*changed' ? 'selected' : ''}>${tr('Not saved')}</option></select>
+      <span class="mut small" id="nxaCount"></span></div>
+    <div class="tablewrap nxa-tw"><table class="nxa-t"><thead><tr><th>${tr('Person')}</th><th class="c">${tr('Logistics')}</th><th>${tr('Fleet job')}</th><th>BMS</th>
+      ${SECS.map((z) => `<th class="c">${tr(z.charAt(0).toUpperCase() + z.slice(1))}</th>`).join('')}<th class="c">${tr('Warehouse')}</th><th class="c">${tr('Full access')}</th><th class="c" title="${esc(tr('More'))}">⋯</th></tr></thead>
+      <tbody id="nxaBody"></tbody></table></div>`;
+  const fillPeople = () => { const list = shown(); $('#nxaBody').innerHTML = list.map(row).join('') || `<tr><td colspan="${7 + SECS.length}" class="mut">${tr('No one found.')}</td></tr>`; $('#nxaCount').textContent = list.length + ' / ' + d.people.length; };
+  const redrawRow = (id) => {
+    const tr0 = $(`tr[data-row="${id}"]`); if (!tr0) return fillPeople();
+    const det = $(`tr[data-det="${id}"]`); if (det) det.remove();
+    const tmp = document.createElement('tbody'); tmp.innerHTML = row(P(id)); const nodes = [...tmp.children];
+    tr0.replaceWith(...nodes); bar();
+  };
+  // ---------------------------------------------------------------- groups tab
+  const groupsHtml = () => `<div class="mut small" style="margin-bottom:10px">${tr('Built-in groups follow each person\'s job (driver, helper, supervisor, manager). Chosen groups you fill yourself on the People tab (⋯). A person\'s own setting wins over his groups.')}</div>
+    <div class="nxa-bar"><span style="flex:1"></span><button type="button" id="nxaAddG">+ ${tr('Add group')}</button></div>
+    <div class="tablewrap"><table class="nxa-t"><thead><tr><th>${tr('Group name')}</th><th class="c">${tr('Members')}</th><th class="c">${tr('Logistics')}</th><th>BMS</th>${SECS.map((z) => `<th class="c">${tr(z.charAt(0).toUpperCase() + z.slice(1))}</th>`).join('')}<th class="c">${tr('Warehouse')}</th>${PERMS.map((z) => `<th class="c" title="${esc(permName(z))}">${esc(permShort(z))}</th>`).join('')}<th></th></tr></thead><tbody>
+    ${groups.map((g, i) => { const n = d.people.filter((p) => g.builtin ? p.auto.includes(g.id) : own[p.id].groups.includes(g.id)).length;
+      return `<tr><td>${g.builtin ? `<b>${esc(gName(g))}</b><div class="small mut">${tr('Members by their job')}</div>` : `<input class="s" data-gn="${i}" value="${esc(g.name)}" style="width:100%">`}</td><td class="c">${n}</td>
+      <td class="c">${SW(g.logistics, 'glog', i)}</td><td><select data-a="gbms" data-id="${i}">${opt(B.map((r) => [r, tr(r)]), g.bms)}</select></td>
+      ${SECS.map((z) => `<td class="c">${SW(g.bms !== 'none' && (!g.sections || g.sections.includes(z)), 'gsec', i, `data-x="${z}"`, g.bms === 'none')}</td>`).join('')}
+      <td class="c">${SW(g.warehouse, 'gwh', i)}</td>${PERMS.map((z) => `<td class="c">${SW((g.perms || []).includes(z.key), 'gperm', i, `data-k="${z.key}"`)}</td>`).join('')}
+      <td>${g.builtin ? `<span class="chip auto">${tr('Automatic')}</span>` : `<button type="button" data-a="gdel" data-id="${i}">${tr('Remove')}</button>`}</td></tr>`; }).join('')}</tbody></table></div>`;
+  // ---------------------------------------------------------------- history tab
+  const historyHtml = async () => {
+    let h; try { h = await api('/api/nexus-home/access/history'); } catch (e) { return `<div class="notice">${esc(e.message)}</div>`; }
+    const rows = h.rows || [];
+    return rows.length ? `<div class="tablewrap"><table class="nxa-t"><thead><tr><th>${tr('When')}</th><th>${tr('Changed by')}</th><th>${tr('Person')}</th><th>${tr('What changed')}</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td class="small">${esc(new Date(r.utc).toLocaleString(LANG === 'ar' ? 'ar-AE' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}</td><td>${esc(r.by || '—')}</td><td><b>${esc(r.person || '—')}</b></td><td class="small">${esc(r.what || '')}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="notice">${tr('No changes recorded yet. From now on every saved change is kept here.')}</div>`;
+  };
+  // ---------------------------------------------------------------- page
+  const bar = () => {
+    const n = dirtyCount(), s = $('#nxaSave'), u = $('#nxaUndo'), c = $('#nxaDirty');
+    if (c) c.innerHTML = n ? `● ${n} ${tr(n === 1 ? 'change not saved' : 'changes not saved')}` : `<span class="ok">✓ ${tr('All saved')}</span>`;
+    if (s) s.disabled = !n; if (u) u.disabled = !n;
+  };
+  const draw = async () => {
+    host.innerHTML = `<div class="nxa"><div class="nxs-head"><div><h1>🔐 ${tr('Access rights')}</h1><div class="mut">${tr('What each person can open in every Tarahum app. Only the System Administrator has full access unless you give it to someone.')}</div></div>
+        <div class="nxa-save"><span id="nxaDirty" class="small"></span><button type="button" id="nxaUndo">↺ ${tr('Undo')}</button><button type="button" class="primary" id="nxaSave">${tr('Save')}</button></div></div>
+      <div class="nxa-tabs">${[['people', '👥 ' + tr('People')], ['groups', '🧩 ' + tr('Groups')], ['history', '🕘 ' + tr('History')]].map(([k, l]) => `<button type="button" data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="nxa-body" id="nxaBodyWrap">${tab === 'people' ? peopleHtml() : tab === 'groups' ? groupsHtml() : `<div class="mut">${tr('Loading…')}</div>`}</div></div>`;
+    if (tab === 'people') fillPeople();
+    if (tab === 'history') $('#nxaBodyWrap').innerHTML = await historyHtml();
+    bar(); wire();
+  };
   const lgSet = (id, k, v) => { lg[id][k] = v; lgChanged[id] = { ...(lgChanged[id] || {}), [k]: v }; };
+  const describe = () => {   // what changed, in words - kept in History
+    const out = [];
+    for (const p of d.people) {
+      if (!personChanged(p.id)) continue;
+      const a = effWith(p, start.own, start.groups), b = eff(p), L0 = start.lg[p.id], L1 = lg[p.id], w = [];
+      if (a.full !== b.full) w.push(b.full ? 'full access given' : 'full access taken away');
+      if (!b.full) {
+        if (a.log !== b.log) w.push('Logistics ' + (b.log ? 'on' : 'off'));
+        if (a.bms !== b.bms) w.push(`BMS ${a.bms} → ${b.bms}`);
+        const add = b.secs.filter((z) => !a.secs.includes(z)), rem = a.secs.filter((z) => !b.secs.includes(z));
+        if (b.bms !== 'none' && (add.length || rem.length)) w.push('sections ' + [...add.map((z) => '+' + z), ...rem.map((z) => '-' + z)].join(' '));
+        if (a.wh !== b.wh) w.push('warehouse stock-in ' + (b.wh ? 'on' : 'off'));
+        const pa = b.perms.filter((k) => !a.perms.includes(k)), pr = a.perms.filter((k) => !b.perms.includes(k));
+        if (pa.length || pr.length) w.push('extra rights ' + [...pa.map((k) => '+' + k), ...pr.map((k) => '-' + k)].join(' '));
+      }
+      for (const [k, l] of [['role', 'role'], ['fleetRole', 'fleet job']]) if (L0[k] !== L1[k]) w.push(`${l} ${L0[k]} → ${L1[k]}`);
+      for (const [k, l] of [['super', 'super user'], ['inspector', 'vehicle inspector'], ['carForWork', 'own car for work']]) if (L0[k] !== L1[k]) w.push(`${l} ${L1[k] ? 'on' : 'off'}`);
+      const g0 = start.own[p.id].groups, g1 = own[p.id].groups, gn = (id) => (groups.find((g) => g.id === id) || start.groups.find((g) => g.id === id) || { name: id }).name;
+      const ga = g1.filter((g) => !g0.includes(g)), gr = g0.filter((g) => !g1.includes(g));
+      if (ga.length || gr.length) w.push('groups ' + [...ga.map((g) => '+' + gn(g)), ...gr.map((g) => '-' + gn(g))].join(' '));
+      out.push({ id: p.id, what: w.join(', ') || 'own settings changed' });
+    }
+    if (groupsChanged()) out.push({ id: '', what: 'groups changed: ' + groups.map((g) => g.name).join(', ') });
+    return out;
+  };
   const wire = () => {
-    $('#dev').onchange = (e) => { dev = e.target.checked; sessionStorage.setItem('nx-dev', dev ? '1' : '0'); draw(); };
-    $('#nxQ').oninput = () => { const pos = $('#nxQ').selectionStart; draw(); $('#nxQ').focus(); $('#nxQ').setSelectionRange(pos, pos); };
-    $('#addG').onclick = () => { groups.push({ id: Math.random().toString(36).slice(2, 10), name: LANG === 'ar' ? 'مجموعة جديدة' : 'New group', builtin: null, logistics: true, bms: 'none', sections: null, warehouse: false, perms: [] }); draw(); };
-    $$('[data-gn]').forEach((i) => i.onchange = () => { groups[+i.dataset.gn].name = i.value; draw(); });
-    $$('[data-gl]').forEach((i) => i.onchange = () => { groups[+i.dataset.gl].logistics = i.checked; draw(); });
-    $$('[data-gb]').forEach((i) => i.onchange = () => { groups[+i.dataset.gb].bms = i.value; draw(); });
-    $$('[data-gw]').forEach((i) => i.onchange = () => { groups[+i.dataset.gw].warehouse = i.checked; draw(); });
-    $$('[data-gs]').forEach((c) => c.onclick = () => { const g = groups[+c.dataset.gs]; const cur = g.sections || [...d.sections]; g.sections = cur.includes(c.dataset.x) ? cur.filter((z) => z !== c.dataset.x) : [...cur, c.dataset.x]; if (g.sections.length === d.sections.length) g.sections = null; draw(); });
-    $$('[data-gx]').forEach((b) => b.onclick = () => { const g = groups.splice(+b.dataset.gx, 1)[0]; Object.values(own).forEach((x) => { x.groups = x.groups.filter((id) => id !== g.id); }); draw(); });
-    $$('[data-pg]').forEach((c) => c.onclick = () => { const x = own[c.dataset.pg]; x.groups = x.groups.includes(c.dataset.g) ? x.groups.filter((g) => g !== c.dataset.g) : [...x.groups, c.dataset.g]; draw(); });
-    $$('[data-pf]').forEach((i) => i.onchange = () => { own[i.dataset.pf].full = i.checked ? true : (P(i.dataset.pf).systemAdmin ? false : null); draw(); });
-    $$('[data-pls]').forEach((i) => i.onchange = () => { own[i.dataset.pls].logistics = i.value === '' ? null : i.value === '1'; draw(); });
-    $$('[data-pl]').forEach((i) => i.onchange = () => { own[i.dataset.pl].logistics = i.checked; draw(); });
-    $$('[data-pbs]').forEach((i) => i.onchange = () => { own[i.dataset.pbs].bms = i.value || null; draw(); });
-    $$('[data-pb]').forEach((i) => i.onchange = () => { own[i.dataset.pb].bms = i.value; draw(); });
-    $$('[data-ps],[data-ps2]').forEach((c) => { const id = c.dataset.ps || c.dataset.ps2; const ev = c.dataset.ps ? 'onchange' : 'onclick'; c[ev] = () => { const e = effective(P(id)); const cur = e.secs; own[id].sections = cur.includes(c.dataset.x) ? cur.filter((z) => z !== c.dataset.x) : [...cur, c.dataset.x]; draw(); }; });
-    $$('[data-pw]').forEach((i) => i.onchange = () => { own[i.dataset.pw].warehouse = i.checked; draw(); });
-    $$('[data-gp]').forEach((i) => i.onchange = () => { const g = groups[+i.dataset.gp]; g.perms = g.perms || []; g.perms = i.checked ? [...new Set([...g.perms, i.dataset.k])] : g.perms.filter((k) => k !== i.dataset.k); draw(); });
-    $$('[data-pp]').forEach((i) => i.onchange = () => { own[i.dataset.pp].perms[i.dataset.k] = i.checked; draw(); });
-    $$('[data-pp2]').forEach((c) => c.onclick = () => { const m = own[c.dataset.pp2].perms, k = c.dataset.k; if (!(k in m)) m[k] = true; else if (m[k]) m[k] = false; else delete m[k]; draw(); });
-    $$('[data-lr]').forEach((i) => i.onchange = () => { lgSet(i.dataset.lr, 'role', i.value); draw(); });
-    $$('[data-lr2]').forEach((i) => i.onchange = () => { lgSet(i.dataset.lr2, 'role', i.value); draw(); });
-    $$('[data-fr]').forEach((i) => i.onchange = () => { lgSet(i.dataset.fr, 'fleetRole', i.value); draw(); });
-    $$('[data-fr2]').forEach((i) => i.onchange = () => { lgSet(i.dataset.fr2, 'fleetRole', i.value); draw(); });
-    $$('[data-ls]').forEach((i) => i.onchange = () => { lgSet(i.dataset.ls, 'super', i.checked); draw(); });
-    $$('[data-li]').forEach((i) => i.onchange = () => { lgSet(i.dataset.li, 'inspector', i.checked); draw(); });
-    $$('[data-lc]').forEach((i) => i.onchange = () => { lgSet(i.dataset.lc, 'carForWork', i.checked); draw(); });
-    $('#save').onclick = async (e) => {
-      const b = e.currentTarget; b.disabled = true;
+    $$('.nxa-tabs [data-tab]').forEach((b) => b.onclick = () => { tab = b.dataset.tab; draw(); });
+    const qi = $('#nxaQ'); if (qi) qi.oninput = () => { q = qi.value.toLowerCase().trim(); fillPeople(); };
+    const fi = $('#nxaF'); if (fi) fi.onchange = () => { gf = fi.value; fillPeople(); };
+    $('#nxaUndo').onclick = () => { if (!confirm(tr('Undo every change that is not saved?'))) return; const o = JSON.parse(orig); groups = o.groups; own = o.own; lg = o.lg; lgChanged = {}; draw(); };
+    $('#nxaSave').onclick = async (ev) => {
+      const b = ev.currentTarget; b.disabled = true; b.textContent = tr('Saving…');
       const people = {}; Object.entries(own).forEach(([id, x]) => { if (x.groups.length || x.logistics != null || x.bms || x.sections || x.warehouse != null || x.full != null || Object.keys(x.perms || {}).length) people[id] = x; });
       try {
-        const r = await api('/api/nexus-home/access', { method: 'PUT', body: { groups, people, logistics: lgChanged } });
-        b.textContent = '✓ ' + tr('Saved'); setTimeout(() => { b.textContent = tr('Save'); b.disabled = false; }, 1600);
-      } catch (x) { alert(x.message); b.disabled = false; }
+        await api('/api/nexus-home/access', { method: 'PUT', body: { groups, people, logistics: lgChanged, changes: describe() } });
+        b.textContent = '✓ ' + tr('Saved'); window.__nxaDirty = false;
+        setTimeout(() => access(host).catch(() => {}), 900);
+      } catch (x) { alert(x.message); b.disabled = false; b.textContent = tr('Save'); }
     };
+    const body = $('#nxaBodyWrap'); if (!body) return;
+    body.onclick = (ev) => {
+      const t = ev.target.closest('[data-a]'); if (!t || t.tagName === 'SELECT' || t.disabled) return;
+      const a = t.dataset.a, id = t.dataset.id;
+      if (['glog', 'gwh', 'gsec', 'gperm', 'gdel'].includes(a)) {   // groups tab
+        const g = groups[+id]; if (!g) return;
+        if (a === 'glog') g.logistics = !g.logistics;
+        if (a === 'gwh') g.warehouse = !g.warehouse;
+        if (a === 'gsec') { const cur = g.sections || [...SECS]; g.sections = cur.includes(t.dataset.x) ? cur.filter((z) => z !== t.dataset.x) : [...cur, t.dataset.x]; if (g.sections.length === SECS.length) g.sections = null; }
+        if (a === 'gperm') { g.perms = (g.perms || []).includes(t.dataset.k) ? g.perms.filter((k) => k !== t.dataset.k) : [...(g.perms || []), t.dataset.k]; }
+        if (a === 'gdel') { if (!confirm(tr('Remove this group? Its members keep their own settings.'))) return; const gone = groups.splice(+id, 1)[0]; Object.values(own).forEach((x) => { x.groups = x.groups.filter((z) => z !== gone.id); }); }
+        const y = window.scrollY; draw().then(() => window.scrollTo(0, y)); return;
+      }
+      const p = P(id); if (!p) return; const x = own[id], e = eff(p);
+      if (a === 'more') { const prev = openRow; openRow = openRow === id ? '' : id; if (prev && prev !== id) redrawRow(prev); redrawRow(id); return; }
+      if (a === 'full') x.full = !e.full ? true : (p.systemAdmin ? false : null);
+      if (a === 'log') x.logistics = !e.log;
+      if (a === 'wh') x.warehouse = !e.wh;
+      if (a === 'sec') { const cur = e.secs; x.sections = cur.includes(t.dataset.x) ? cur.filter((z) => z !== t.dataset.x) : [...cur, t.dataset.x]; }
+      if (a === 'allperm') { const all = e.perms.length === PERMS.length; PERMS.forEach((z) => { x.perms[z.key] = !all; }); }
+      if (a === 'insp') lgSet(id, 'inspector', !lg[id].inspector);
+      if (a === 'super') lgSet(id, 'super', !lg[id].super);
+      if (a === 'car') lgSet(id, 'carForWork', !lg[id].carForWork);
+      if (a === 'grp') { const g = t.dataset.g; x.groups = x.groups.includes(g) ? x.groups.filter((z) => z !== g) : [...x.groups, g]; }
+      if (a === 'reset') { if (!confirm(tr('Remove this person\'s own settings and use only the groups?'))) return; own[id] = { groups: x.groups, logistics: null, bms: null, sections: null, warehouse: null, full: p.systemAdmin ? x.full : null, perms: {} }; }
+      if (a === 'copy') {
+        const src = $(`[data-copy="${id}"]`).value; if (!src) return; const s = own[src], SL = lg[src];
+        own[id] = JSON.parse(JSON.stringify(s)); if (!p.systemAdmin) own[id].full = s.full === true ? true : null;
+        for (const k of ['fleetRole', 'inspector', 'carForWork']) lgSet(id, k, SL[k]);
+        if (!p.me) { lgSet(id, 'role', SL.role); lgSet(id, 'super', SL.super); }
+        if (P(src).auto.length && !P(src).auto.every((g) => p.auto.includes(g))) alert(tr('Note: built-in groups follow the job, so they are not copied. Set the fleet job if needed.'));
+      }
+      redrawRow(id);
+    };
+    body.onchange = (ev) => {
+      const t = ev.target; const a = t.dataset.a, id = t.dataset.id;
+      if (t.dataset.gn != null) { groups[+t.dataset.gn].name = t.value; bar(); return; }
+      if (a === 'gbms') { groups[+id].bms = t.value; const y = window.scrollY; draw().then(() => window.scrollTo(0, y)); return; }
+      if (!a || !P(id)) return;
+      if (a === 'role') lgSet(id, 'role', t.value);
+      if (a === 'fleet') lgSet(id, 'fleetRole', t.value);
+      if (a === 'bms') own[id].bms = t.value;
+      if (a === 'perm') { if (t.value === 'grp') delete own[id].perms[t.dataset.k]; else own[id].perms[t.dataset.k] = t.value === 'yes'; }
+      redrawRow(id);
+    };
+    const add = $('#nxaAddG'); if (add) add.onclick = () => { groups.push({ id: Math.random().toString(36).slice(2, 10), name: LANG === 'ar' ? 'مجموعة جديدة' : 'New group', builtin: null, logistics: true, bms: 'none', sections: null, warehouse: false, perms: [] }); draw(); };
   };
-  draw();
+  // nothing unsaved is lost: leaving the page or the tab asks first
+  window.__nxaDirty = () => dirtyCount() > 0;
+  await draw();
 }
+window.addEventListener('beforeunload', (e) => { if (typeof window.__nxaDirty === 'function' && document.querySelector('.nxa') && window.__nxaDirty()) { e.preventDefault(); e.returnValue = ''; } });
 
 (async () => { if (store().getItem('ft_access')) { try { await home(); } catch { login(); } } else login(); })();
 </script>

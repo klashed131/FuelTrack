@@ -204,8 +204,58 @@ public class NexusHomeController(AppDbContext db, AuditService audit, Microsoft.
         });
     }
 
+    /// <summary>v0.21.9 (agreed 2 Jan 2027): one status line for each Settings tile (numbers only, nothing private).</summary>
+    [Authorize, HttpGet("settings-status")]
+    public async Task<IActionResult> SettingsStatus(CancellationToken ct)
+    {
+        var st = new Dictionary<string, string>();
+        async Task<string?> Set(string k) => (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == k, ct))?.Value;
+        static string Ago(DateTime u) { var m = (DateTime.UtcNow - u).TotalMinutes; return m < 2 ? "just now" : m < 90 ? $"{(int)m} min ago" : m < 48 * 60 ? $"{(int)(m / 60)} h ago" : $"{(int)(m / 1440)} days ago"; }
+        try
+        {
+            var open = await db.SystemProblems.AsNoTracking().CountAsync(x => x.ResolvedUtc == null, ct);
+            st["problems"] = open == 0 ? "ok|No open problems" : $"warn|{open} open problem(s)";
+            st["lg-employees"] = $"|{await db.Employees.AsNoTracking().CountAsync(e => e.IsActive, ct)} active staff";
+            st["lg-cars"] = $"|{await db.Vehicles.AsNoTracking().CountAsync(ct)} cars · {await db.FleetVehicles.AsNoTracking().CountAsync(ct)} fleet vehicles";
+            var ver = await db.AgreementVersions.AsNoTracking().OrderByDescending(v => v.VersionNo).Select(v => (int?)v.VersionNo).FirstOrDefaultAsync(ct);
+            st["lg-agreements"] = ver is null ? "warn|No agreement yet" : $"|Version {ver} · {await db.AgreementSignatures.AsNoTracking().CountAsync(ct)} signatures";
+            st["lg-cards"] = $"|{await db.FuelCards.AsNoTracking().CountAsync(c => c.IsActive, ct)} active fuel cards";
+            var pm = await db.FuelPrices.AsNoTracking().OrderByDescending(x => x.Month).Select(x => (DateOnly?)x.Month).FirstOrDefaultAsync(ct);
+            var thisMonth = new DateOnly(DateTime.UtcNow.AddHours(4).Year, DateTime.UtcNow.AddHours(4).Month, 1);
+            st["lg-prices"] = pm is null ? "warn|No prices yet" : pm >= thisMonth ? $"ok|{pm:MMMM yyyy} · up to date" : $"warn|Last: {pm:MMMM yyyy}";
+            st["lg-places"] = $"|{await db.Places.AsNoTracking().CountAsync(p => p.IsActive, ct)} places";
+            st["jobroles"] = $"|{await db.JobRoles.AsNoTracking().CountAsync(r => r.IsActive, ct)} job roles";
+            var fok = await Set(FalconSync.KeyLastOk);
+            st["falcon"] = DateTime.TryParse(fok, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var fu)
+                ? ((DateTime.UtcNow - fu).TotalHours < 3 ? $"ok|● Connected · synced {Ago(fu)}" : $"warn|Last sync {Ago(fu)}") : "|Not connected";
+            var bk = await Set(BackupService.KeyLastUtc);
+            st["backup"] = DateTime.TryParse(bk, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var bu)
+                ? ((DateTime.UtcNow - bu).TotalHours < 30 ? $"ok|Last backup {Ago(bu)}" : $"warn|Last backup {Ago(bu)}") : "warn|No backup yet";
+        }
+        catch (Exception) when (!ct.IsCancellationRequested) { }
+        return Ok(st);
+    }
+
+    /// <summary>v0.21.9: Access rights → History - who changed whose rights, when, and what.</summary>
+    [Authorize, HttpGet("access/history")]
+    public async Task<IActionResult> AccessHistory(CancellationToken ct)
+    {
+        var me = await MeAsync(ct); if (me is null || !Boss(me)) return Forbid();
+        var rows = await db.AuditLogs.AsNoTracking().Where(a => a.Action == "AccessChange" || a.Action == "NexusAccess").OrderByDescending(a => a.Id).Take(400).ToListAsync(ct);
+        var ids = rows.Select(a => a.ActorId).Concat(rows.Select(a => Guid.TryParse(a.EntityId, out var g) ? g : (Guid?)null)).Where(g => g != null).Select(g => g!.Value).Distinct().ToList();
+        var names = await db.Employees.AsNoTracking().Where(e => ids.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FullName, ct);
+        string? N(Guid? g) => g is Guid x && names.TryGetValue(x, out var n) ? n : null;
+        return Ok(new { rows = rows.Where(a => a.Action == "AccessChange" || !rows.Any(b => b.Action == "AccessChange" && Math.Abs((b.Utc - a.Utc).TotalSeconds) < 5)).Select(a => new
+        {
+            utc = DateTime.SpecifyKind(a.Utc, DateTimeKind.Utc), by = N(a.ActorId),
+            person = a.Action == "AccessChange" ? (N(Guid.TryParse(a.EntityId, out var g) ? g : null) ?? (string.IsNullOrEmpty(a.EntityId) ? "Groups" : null)) : "—",
+            what = a.Details,
+        }) });
+    }
+
     public record LgIn(string? Role, bool? Super, string? FleetRole, bool? Inspector, bool? CarForWork);
-    public record AccessIn(List<NexusAccess.Group> Groups, Dictionary<string, NexusAccess.Person> People, Dictionary<string, LgIn>? Logistics);
+    public record ChangeIn(string? Id, string? What);
+    public record AccessIn(List<NexusAccess.Group> Groups, Dictionary<string, NexusAccess.Person> People, Dictionary<string, LgIn>? Logistics, List<ChangeIn>? Changes = null);
     [Authorize, HttpPut("access")]
     public async Task<IActionResult> SaveAccess([FromBody] AccessIn r, CancellationToken ct)
     {
@@ -241,6 +291,10 @@ public class NexusHomeController(AppDbContext db, AuditService audit, Microsoft.
         await db.SaveChangesAsync(ct); NexusGateway.Forget();
         PerfCache.Drop();
         audit.Log(me.Id, "NexusAccess", "Nexus", null, $"Access rights saved: {m.Groups.Count} groups, {m.People.Count} people with own settings, {changed} Logistics changes");
+        // v0.21.9 (asked 2 Jan 2027): what changed for each person is kept - Access rights → History
+        foreach (var c in (r.Changes ?? new()).Take(300))
+            if (!string.IsNullOrWhiteSpace(c.What)) audit.Log(me.Id, "AccessChange", "Employee", Guid.TryParse(c.Id, out var pid) ? pid : null, c.What.Trim()[..Math.Min(c.What.Trim().Length, 600)]);
+        await db.SaveChangesAsync(ct);
         return Ok(new { ok = true, changed });
     }
 }
