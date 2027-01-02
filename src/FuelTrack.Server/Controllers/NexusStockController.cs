@@ -701,9 +701,9 @@ public class NexusStockController(AppDbContext db, AiService ai, AuditService au
     {
         if (!await KeyOk(ct)) return NoKey();
         var ids = (r.Ids ?? new()).Take(60).ToList(); var since = DateTime.UtcNow.AddHours(-24);
-        var items = await db.FleetItems.Where(i => ids.Contains(i.Id) && i.AddedSource == "Handover" && i.StockStatus == "InStock" && i.CreatedUtc >= since && i.BmsSubmissionId == null).ToListAsync(ct);
+        var items = await db.FleetItems.Where(i => ids.Contains(i.Id) && (i.AddedSource == "Handover" || i.AddedSource == "Warehouse") && i.StockStatus == "InStock" && i.CreatedUtc >= since && i.BmsSubmissionId == null).ToListAsync(ct);
         db.FleetItems.RemoveRange(items);
-        if (items.Count > 0) audit.Log(null, "HandoverStockUndo", nameof(FleetItem), null, $"{items.Count} piece(s) taken off: their BMS handover photo was deleted");
+        if (items.Count > 0) audit.Log(null, "HandoverStockUndo", nameof(FleetItem), null, $"{items.Count} piece(s) taken off in Tarahum BMS (handover photo deleted or warehouse capture removed)");
         await db.SaveChangesAsync(ct);
         return Ok(new { ok = true, removed = items.Count });
     }
