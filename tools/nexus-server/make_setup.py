@@ -3,7 +3,7 @@ import base64, io, zipfile, pathlib, sys
 here = pathlib.Path(__file__).parent
 buf = io.BytesIO()
 with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
-    for f in ('setup.ps1', 'nexus_server.py', 'photo_check.py'):
+    for f in ('setup.ps1', 'nexus_server.py', 'photo_check.py', 'path_fix.py'):
         z.write(here / f, f)
 payload = base64.b64encode(buf.getvalue()).decode()
 head = r'''@echo off

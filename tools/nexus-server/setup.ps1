@@ -155,6 +155,14 @@ try {
             if ($j.PSObject.Properties['PythonUserSite'] -and $j.PythonUserSite) { $j.PythonUserSite = ([string]$j.PythonUserSite).Replace($OldBms, $NEWBMS) }
             ($j | ConvertTo-Json) | Set-Content -LiteralPath $path -Encoding UTF8
         }
+        # every saved address of the old folder (database, settings files) now points to the new folder - the copy only
+        $fix = & (Join-Path $NEWBMS '.venv\Scripts\python.exe') -B (Join-Path $Payload 'path_fix.py') $NEWBMS $OldBms fix 2>&1
+        Log "path_fix: $fix"
+        try { $fj = "$fix" | ConvertFrom-Json } catch { throw "Updating the saved folder addresses failed: $fix" }
+        $nDb = ($fj.db.PSObject.Properties | Measure-Object -Property Value -Sum).Sum; $nF = ($fj.files.PSObject.Properties | Measure-Object -Property Value -Sum).Sum
+        Ok "Saved addresses of the old folder updated: $([int]$nDb) in the database, $([int]$nF) in settings files"
+        foreach ($p in $fj.db.PSObject.Properties) { Info "  database $($p.Name): $($p.Value)" }
+        foreach ($p in $fj.files.PSObject.Properties) { Info "  file $($p.Name): $($p.Value)" }
         Remove-Item -LiteralPath (Join-Path $NEWBMS 'server_data\server_stop_requested') -Force -ErrorAction SilentlyContinue
         $act = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $NEWBMS 'AutoStart\Run_Installed_Server.ps1') + '"')
         Set-ScheduledTask -TaskName $BmsTask -Action $act | Out-Null
@@ -165,6 +173,11 @@ try {
         $after = DbCounts (Join-Path $NEWBMS '.venv\Scripts\python.exe') $NEWBMS
         if ($after -ne $BeforeCounts) { throw "Database counts differ after the move ($BeforeCounts / $after)." }
         Ok "Tarahum BMS runs from $NEWBMS - same households and distributions ($after)"
+        $left = & (Join-Path $NEWBMS '.venv\Scripts\python.exe') -B (Join-Path $Payload 'path_fix.py') $NEWBMS $OldBms check 2>&1
+        Log "path_fix check: $left"
+        try { $lj = "$left" | ConvertFrom-Json } catch { throw "Checking the saved folder addresses failed: $left" }
+        if ([int]$lj.left -ne 0) { throw "$($lj.left) saved address(es) still point to the old folder: $left" }
+        Ok 'Nothing in BMS points to the old folder any more (database and settings checked)'
         $photoTest = & (Join-Path $NEWBMS '.venv\Scripts\python.exe') -B (Join-Path $Payload 'photo_check.py') $NEWBMS 2>&1
         if ("$photoTest".Trim() -match '^(\d+) 0$') { Ok "Handover photos: all $($Matches[1]) open from the new folder" } else { throw "Some handover photos would not open from the new folder ($photoTest)." }
         # the tablet HTTPS settings remember the BMS folder (used only when HTTPS is repaired or its address is updated)
@@ -186,19 +199,32 @@ try {
 
     Head '3. Removing the old control windows and shortcuts (no duplicates)'
     $keep = Join-Path $NX "Old_Shortcuts_$Stamp"; $done.shortcuts = @()
-    $desks = @((Join-Path $env:PUBLIC 'Desktop')) + @(Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'Desktop'; Join-Path $_.FullName 'OneDrive\Desktop' })
-    $wsh = New-Object -ComObject WScript.Shell
+    $desks = @((Join-Path $env:PUBLIC 'Desktop'), (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'))
+    foreach ($u in Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue) { $desks += (Join-Path $u.FullName 'Desktop'); $desks += (Join-Path $u.FullName 'OneDrive\Desktop'); $desks += (Join-Path $u.FullName 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs') }
+    $wsh = New-Object -ComObject WScript.Shell; $retargeted = 0
     foreach ($d in $desks) {
         if (-not (Test-Path $d)) { continue }
-        foreach ($f in Get-ChildItem $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.lnk', '.bat', '.cmd', '.url' }) {
-            $target = ''; if ($f.Extension -eq '.lnk') { try { $target = $wsh.CreateShortcut($f.FullName).TargetPath + ' ' + $wsh.CreateShortcut($f.FullName).Arguments } catch { } }
-            if ($f.Name -match 'FuelTrack Server Control|BMS.*Server Control|Tarahum_Desktop|Donation Management Server|Tarahum BMS Server' -or ($OldBms -and $target -like "*$OldBms*" -and $target -match 'Tarahum_Desktop|Server_Control|server\.py')) {
+        foreach ($f in Get-ChildItem $d -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.lnk', '.bat', '.cmd', '.url' }) {
+            if ($f.Name -match 'Upgrade|Go[_ \-]?Back|Checkup|Export|Setup|Recovery') { continue }   # upgrade and tool files are never moved
+            $lnk = $null; $target = ''
+            if ($f.Extension -eq '.lnk') { try { $lnk = $wsh.CreateShortcut($f.FullName); $target = $lnk.TargetPath + ' ' + $lnk.Arguments + ' ' + $lnk.WorkingDirectory } catch { } }
+            elseif ($f.Extension -in '.bat', '.cmd') { try { $target = Get-Content -LiteralPath $f.FullName -Raw -ErrorAction Stop } catch { } }
+            $control = $f.Name -match 'FuelTrack Server Control|BMS.*Server Control|Tarahum_Desktop|Donation Management Server|Tarahum BMS Server' -or ($OldBms -and $target -like "*$OldBms*" -and $target -match 'Tarahum_Desktop|Server_Control|BMS_Run|server\.py')
+            if ($control) {
                 New-Item -ItemType Directory -Force -Path $keep | Out-Null
                 $to = Join-Path $keep ($f.Name); Move-Item -LiteralPath $f.FullName -Destination $to -Force
-                $done.shortcuts += @{ from = $f.FullName; to = $to }; Info "Old shortcut moved away: $($f.Name)"
+                $done.shortcuts += @{ from = $f.FullName; to = $to }; Info "Old control shortcut moved away: $($f.FullName)"
+            } elseif ($lnk -and $OldBms -and -not $Moved -and $target -like "*$OldBms*") {
+                # any other shortcut into the BMS folder (made by hand) now opens the same thing in the new folder
+                Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $NX ("$($f.BaseName)_before_move_$Stamp.lnk")) -Force
+                $lnk.TargetPath = $lnk.TargetPath.Replace($OldBms, $NEWBMS); $lnk.Arguments = $lnk.Arguments.Replace($OldBms, $NEWBMS); $lnk.WorkingDirectory = $lnk.WorkingDirectory.Replace($OldBms, $NEWBMS); $lnk.Save()
+                $retargeted++; Info "Shortcut now opens the new BMS folder: $($f.FullName)"
+            } elseif ($f.Extension -in '.bat', '.cmd' -and $OldBms -and -not $Moved -and $target -like "*$OldBms*") {
+                Warn "A batch file still names the old BMS folder - check it: $($f.FullName)"
             }
         }
     }
+    if ($retargeted) { Ok "$retargeted shortcut(s) re-pointed to the new BMS folder" }
     Ok "Old shortcuts: $($done.shortcuts.Count) moved to $keep"
     & sc.exe config $LogSvc DisplayName= "Tarahum Nexus - Logistics" | Out-Null
     if ($tun) { & sc.exe config $TunSvc DisplayName= "Tarahum Nexus - Website" | Out-Null }
