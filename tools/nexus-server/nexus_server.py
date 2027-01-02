@@ -242,10 +242,10 @@ def check_all(c, memo, full):
     parts = {}
     # Tarahum Logistics
     st, pid = service(c['logistics_service'])
-    code, ms, _ = http(c['logistics_url'] + '/api/health', 10)
+    code, ms, _ = http(c['logistics_url'] + '/api/health', 20)
     parts['logistics'] = {'name': 'Tarahum Logistics', 'service': st, 'ok': code == 200, 'ms': ms if code == 200 else None, 'mem_mb': mem_mb(pid)}
     # Tarahum BMS
-    code, ms, body = http(c['bms_url'] + '/api/server/health', 10)   # BMS's own health answer (no sign-in needed)
+    code, ms, body = http(c['bms_url'] + '/api/server/health', 20)   # BMS's own health answer (no sign-in needed)
     try:
         h = json.loads(body or b'{}'); code = 200 if code == 200 and h.get('application') == 'tarahum-bms' and not h.get('stopping') else (code or 0) and 503
     except Exception:
@@ -415,7 +415,15 @@ def round_once(c, memo, full):
         memo.d['since'].setdefault(key, time.time())
         if fails == 2:
             event(memo, 'problem', key, f'{LABEL[key]} is not answering', 'Found by the Nexus Server check.')
-        if fails >= 2 and c['allow'].get('restart'):
+        # a part that is not running at all is started after 2 checks (about 1 minute) - nothing is ended;
+        # a part that runs but answers slowly (busy with a big report or export) gets 6 checks (about 3 minutes) before a restart,
+        # so nobody's work is cut off by a short busy moment
+        need = 2
+        if key == 'logistics' and p.get('service') == 'running' and tcp('127.0.0.1', int(c['logistics_url'].rsplit(':', 1)[1])):
+            need = 6
+        if key == 'bms' and p.get('listeners'):
+            need = 6
+        if fails >= need and c['allow'].get('restart'):
             reason = reason or upgrading()
             if reason:
                 p['note'] = 'repair waits: ' + reason

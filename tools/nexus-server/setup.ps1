@@ -27,7 +27,7 @@ function DbCounts($py, $dir) {
 $script:Blocks = 0
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  TARAHUM NEXUS SERVER - SETUP  VERSION 2" -ForegroundColor Cyan
+Write-Host "  TARAHUM NEXUS SERVER - SETUP  VERSION 3" -ForegroundColor Cyan
 Write-Host "  Step 1: check everything (nothing is changed)" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
@@ -60,7 +60,8 @@ $Moved = $false; $OldBms = $null
 if ($found.Count -eq 0) { Bad 'Tarahum BMS folder (with server.py and its database) was not found.' }
 elseif ($found -contains $NEWBMS -and $found.Count -gt 1) { Bad "Tarahum BMS is in two places ($($found -join ' and ')). Nothing can be decided safely - ask for help." }
 elseif ($found -contains $NEWBMS) { $Moved = $true; $OldBms = $NEWBMS; Ok "Tarahum BMS is already in $NEWBMS" }
-else { $OldBms = $found[0]; Ok "Tarahum BMS found: $OldBms (it will move to $NEWBMS)" }
+else { $OldBms = $found[0]; Ok "Tarahum BMS found: $OldBms (it will move to $NEWBMS)"
+    if (Test-Path -LiteralPath $NEWBMS) { Bad "The folder $NEWBMS already exists (left from an earlier try?). Rename it, then run this again." } }
 $Py = $null
 if ($OldBms) {
     # the same Python the BMS start task uses: AutoStart\startup-config.json PythonExe, else the running BMS program, else .venv
@@ -85,12 +86,16 @@ if ($OldBms) {
     $task = Get-ScheduledTask -TaskName $BmsTask -ErrorAction SilentlyContinue
     if (-not $task) { Bad "The BMS start task '$BmsTask' is not installed." } else {
         $arg = ($task.Actions | Select-Object -First 1).Arguments
+        $OrigAction = $task.Actions | Select-Object -First 1
         if ($arg -like "*$OldBms*") { Ok "BMS start task points to $OldBms" } else { Bad "The BMS start task points somewhere else: $arg" }
     }
     if ($Py -and (Test-Path $Py)) {
         $cnt = DbCounts $Py $OldBms
         if ($cnt -match '^ok (\d+) (\d+)$') { $BeforeCounts = $cnt; Ok "BMS database is healthy: $($Matches[1]) households, $($Matches[2]) distributions" } else { Bad "BMS database check failed: $cnt" }
     }
+    $OwnerSid = $null
+    try { $prof = Get-CimInstance Win32_UserProfile -ErrorAction Stop | Where-Object { $_.LocalPath -and $OldBms.StartsWith($_.LocalPath.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1; if ($prof) { $OwnerSid = $prof.SID } } catch { }
+    if (-not $Moved) { if ($OwnerSid) { Ok "Privacy: the new folder will be open only to this Windows account ($OwnerSid), Administrators and the system - as on the Desktop now" } else { Bad 'Could not find which Windows account owns the BMS folder (needed to keep the ID scans private).' } }
     $size = [math]::Round(((Get-ChildItem $OldBms -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1GB, 2)
     $free = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
     if (-not $Moved -and $free -lt ($size * 2 + 2)) { Bad "Not enough disk space: $free GB free, $([math]::Round($size*2+2,1)) GB needed." } else { Ok "Disk space: $free GB free (BMS folder $size GB)" }
@@ -110,7 +115,9 @@ if ($script:Blocks -gt 0) {
 }
 Write-Host ""
 Write-Host "  All checks passed. The setup will now:" -ForegroundColor Green
-if (-not $Moved) { Write-Host "   - stop Tarahum BMS for about 1-3 minutes, copy it to $NEWBMS and start it from there" }
+if (-not $Moved) {
+    Write-Host "   - copy Tarahum BMS to $NEWBMS while it keeps working (about 20-60 minutes for $size GB - staff can keep working)"
+    Write-Host "   - then stop BMS for about 1-3 minutes, copy the last changes, and start it from the new folder" }
 Write-Host "   - keep the old BMS folder as a backup copy (renamed, not deleted)"
 Write-Host "   - remove the old control windows and shortcuts (no duplicate servers)"
 Write-Host "   - install the Nexus Server (watching and repairing every 30 seconds)"
@@ -125,17 +132,20 @@ function Rollback($why) {
     Head "Something did not pass: $why"
     Write-Host '  Putting everything back...' -ForegroundColor Yellow
     try { if (Get-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue; if ($done.wdNew) { Unregister-ScheduledTask -TaskName $WdTask -Confirm:$false } } } catch { }
+    if ($done.marker) { Remove-Item -LiteralPath (Join-Path $SRV 'installed.txt') -Force -ErrorAction SilentlyContinue; Ok 'Nexus Server marked as not installed (upgrades work as before)' }
     if ($done.moved) {
         try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $NEWBMS 'BMS_Server_Control.ps1') -Action Stop -InstallDir $NEWBMS | Out-Null } catch { }
         WaitFor { (Listeners 8765).Count -eq 0 } 60 | Out-Null
         if ($done.renamed) { try { Rename-Item -LiteralPath $done.renamed -NewName (Split-Path $OldBms -Leaf); Ok 'Old BMS folder name restored' } catch { Warn "Rename back failed: $($_.Exception.Message)" } }
-        try { $a = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $OldBms 'AutoStart\Run_Installed_Server.ps1') + '"'); Set-ScheduledTask -TaskName $BmsTask -Action $a | Out-Null; Ok 'BMS start task points to the old folder again' } catch { Warn "Start task: $($_.Exception.Message)" }
-        try { Rename-Item -LiteralPath $NEWBMS -NewName ("BMS_not_used_$Stamp") -ErrorAction Stop } catch { }
+        if ($done.task) { try { Set-ScheduledTask -TaskName $BmsTask -Action $OrigAction | Out-Null; Ok 'BMS start task is exactly as before again' } catch { Warn "Start task: $($_.Exception.Message)" } }
     }
+    if ($done.copyStarted -and (Test-Path -LiteralPath $NEWBMS)) { try { Rename-Item -LiteralPath $NEWBMS -NewName ("BMS_not_used_$Stamp") -ErrorAction Stop; Info "The unfinished copy was renamed BMS_not_used_$Stamp (not used, can be deleted later)" } catch { Warn "Could not rename the unfinished copy $NEWBMS - rename it before running the setup again." } }
     try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $OldBms 'BMS_Server_Control.ps1') -Action Start -InstallDir $OldBms | Out-Null } catch { }
     if (WaitFor { BmsUp } 120) { Ok 'Tarahum BMS runs from its old folder again' } else { Warn 'Tarahum BMS did not answer yet - restart the computer if it stays down.' }
     if ($done.https) { try { Copy-Item -LiteralPath $done.https -Destination (Join-Path $env:ProgramData 'Tarahum_BMS_HTTPS\state.json') -Force; Ok 'Tablet HTTPS settings put back' } catch { } }
     foreach ($m in $done.shortcuts) { try { Move-Item -LiteralPath $m.to -Destination $m.from -Force } catch { } }
+    foreach ($m in $done.relinks) { try { Copy-Item -LiteralPath $m.copy -Destination $m.file -Force } catch { } }
+    foreach ($n in $done.names) { try { & sc.exe config $n.svc DisplayName= $n.name | Out-Null } catch { } }
     Write-Host ""; Write-Host "  Everything was put back. Report: $LogFile" -ForegroundColor Yellow
     exit 1
 }
@@ -143,13 +153,24 @@ function Rollback($why) {
 try {
     if (-not $Moved) {
         Head '2. Moving Tarahum BMS'
+        # the new folder is private first: this Windows account, Administrators and the system only (like the Desktop)
+        New-Item -ItemType Directory -Force -Path $NEWBMS | Out-Null; $done.copyStarted = $true
+        & icacls.exe $NEWBMS /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*$($OwnerSid):(OI)(CI)F" /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Could not make the new BMS folder private.' }
+        Ok 'New folder created - private (this account, Administrators, system)'
+        Info "Copying $size GB while BMS keeps working - this takes a while, do not close this window..."
+        & robocopy.exe $OldBms $NEWBMS /E /COPY:DAT /DCOPY:T /R:1 /W:1 /MT:8 /NFL /NDL /NP /NJH /NJS | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "Copy failed (robocopy $LASTEXITCODE)." }
+        Ok 'First copy done (BMS was working all the time)'
         foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'Tarahum_Desktop' -and $_.Name -match 'python' })) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; Info "Old BMS desktop window closed (PID $($p.ProcessId))" }
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $OldBms 'BMS_Server_Control.ps1') -Action Stop -InstallDir $OldBms
         if (-not (WaitFor { (Listeners 8765).Count -eq 0 -and -not (BmsUp) } 90)) { throw 'Tarahum BMS did not stop.' }
-        Ok 'Tarahum BMS stopped'
+        Ok 'Tarahum BMS stopped for the last copy'
         $done.moved = $true
-        & robocopy.exe $OldBms $NEWBMS /E /COPY:DAT /DCOPY:T /R:2 /W:2 /NFL /NDL /NP /NJH | Out-Null
-        if ($LASTEXITCODE -ge 8) { throw "Copy failed (robocopy $LASTEXITCODE)." }
+        $BeforeCounts = DbCounts $Py $OldBms   # counted now, so records saved today before YES are included
+        if ($BeforeCounts -notmatch '^ok \d+ \d+$') { throw "BMS database check failed before the last copy: $BeforeCounts" }
+        & robocopy.exe $OldBms $NEWBMS /MIR /COPY:DAT /DCOPY:T /R:2 /W:2 /NFL /NDL /NP /NJH /NJS | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "Last copy failed (robocopy $LASTEXITCODE)." }
         $a = @(Get-ChildItem $OldBms -Recurse -File -Force).Count; $b = @(Get-ChildItem $NEWBMS -Recurse -File -Force).Count
         $h1 = (Get-FileHash (Join-Path $OldBms 'server_data\tarahum.db')).Hash; $h2 = (Get-FileHash (Join-Path $NEWBMS 'server_data\tarahum.db')).Hash
         if ($a -ne $b -or $h1 -ne $h2) { throw "The copy is not complete ($a / $b files, database same: $($h1 -eq $h2))." }
@@ -172,11 +193,12 @@ try {
         foreach ($p in $fj.db.PSObject.Properties) { Info "  database $($p.Name): $($p.Value)" }
         foreach ($p in $fj.files.PSObject.Properties) { Info "  file $($p.Name): $($p.Value)" }
         Remove-Item -LiteralPath (Join-Path $NEWBMS 'server_data\server_stop_requested') -Force -ErrorAction SilentlyContinue
-        $act = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $NEWBMS 'AutoStart\Run_Installed_Server.ps1') + '"')
-        Set-ScheduledTask -TaskName $BmsTask -Action $act | Out-Null
+        $nargs = ([string]$OrigAction.Arguments).Replace($OldBms, $NEWBMS)
+        $act = if ($OrigAction.WorkingDirectory) { New-ScheduledTaskAction -Execute $OrigAction.Execute -Argument $nargs -WorkingDirectory ([string]$OrigAction.WorkingDirectory).Replace($OldBms, $NEWBMS) } else { New-ScheduledTaskAction -Execute $OrigAction.Execute -Argument $nargs }
+        Set-ScheduledTask -TaskName $BmsTask -Action $act | Out-Null; $done.task = $true
         Ok "BMS start task now runs $NEWBMS"
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $NEWBMS 'BMS_Server_Control.ps1') -Action Start -InstallDir $NEWBMS
-        if (-not (WaitFor { BmsUp } 150)) { throw 'Tarahum BMS did not start from the new folder.' }
+        if (-not (WaitFor { BmsUp } 300)) { throw 'Tarahum BMS did not start from the new folder.' }
         $l = Listeners 8765; $cl = if ($l.Count -eq 1) { Cmdline $l[0] } else { '' }
         $after = DbCounts $NewPy $NEWBMS
         if ($after -ne $BeforeCounts) { throw "Database counts differ after the move ($BeforeCounts / $after)." }
@@ -206,7 +228,7 @@ try {
     }
 
     Head '3. Removing the old control windows and shortcuts (no duplicates)'
-    $keep = Join-Path $NX "Old_Shortcuts_$Stamp"; $done.shortcuts = @()
+    $keep = Join-Path $NX "Old_Shortcuts_$Stamp"; $done.shortcuts = @(); $done.relinks = @()
     $desks = @((Join-Path $env:PUBLIC 'Desktop'), (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'))
     foreach ($u in Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue) { $desks += (Join-Path $u.FullName 'Desktop'); $desks += (Join-Path $u.FullName 'OneDrive\Desktop'); $desks += (Join-Path $u.FullName 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs') }
     $wsh = New-Object -ComObject WScript.Shell; $retargeted = 0
@@ -224,7 +246,7 @@ try {
                 $done.shortcuts += @{ from = $f.FullName; to = $to }; Info "Old control shortcut moved away: $($f.FullName)"
             } elseif ($lnk -and $OldBms -and -not $Moved -and $target -like "*$OldBms*") {
                 # any other shortcut into the BMS folder (made by hand) now opens the same thing in the new folder
-                Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $NX ("$($f.BaseName)_before_move_$Stamp.lnk")) -Force
+                $copy = Join-Path $NX ("$($f.BaseName)_before_move_$Stamp.lnk"); Copy-Item -LiteralPath $f.FullName -Destination $copy -Force; $done.relinks += @{ file = $f.FullName; copy = $copy }
                 $lnk.TargetPath = $lnk.TargetPath.Replace($OldBms, $NEWBMS); $lnk.Arguments = $lnk.Arguments.Replace($OldBms, $NEWBMS); $lnk.WorkingDirectory = $lnk.WorkingDirectory.Replace($OldBms, $NEWBMS); $lnk.Save()
                 $retargeted++; Info "Shortcut now opens the new BMS folder: $($f.FullName)"
             } elseif ($f.Extension -in '.bat', '.cmd' -and $OldBms -and -not $Moved -and $target -like "*$OldBms*") {
@@ -234,6 +256,7 @@ try {
     }
     if ($retargeted) { Ok "$retargeted shortcut(s) re-pointed to the new BMS folder" }
     Ok "Old shortcuts: $($done.shortcuts.Count) moved to $keep"
+    $done.names = @(@{ svc = $LogSvc; name = $svc.DisplayName }); if ($tun) { $done.names += @{ svc = $TunSvc; name = $tun.DisplayName } }
     & sc.exe config $LogSvc DisplayName= "Tarahum Nexus - Logistics" | Out-Null
     if ($tun) { & sc.exe config $TunSvc DisplayName= "Tarahum Nexus - Website" | Out-Null }
     Ok 'Windows services named Tarahum Nexus - Logistics / Website'
@@ -262,6 +285,7 @@ try {
     $st = Join-Path $SRV 'state\status.json'
     if (-not (WaitFor { (Test-Path $st) -and ((Get-Date) - (Get-Item $st).LastWriteTime).TotalSeconds -lt 60 } 120)) { throw 'The Nexus Server did not start (no status written).' }
     Ok 'Nexus Server is running (checks every 30 seconds)'
+    $done.marker = -not (Test-Path (Join-Path $SRV 'installed.txt'))
     Set-Content -LiteralPath (Join-Path $SRV 'installed.txt') -Value "Installed $(Get-Date -Format o). BMS: $NEWBMS"
 
     Head '5. Final checks'
