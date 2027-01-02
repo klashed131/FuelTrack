@@ -63,8 +63,15 @@ elseif ($found -contains $NEWBMS) { $Moved = $true; $OldBms = $NEWBMS; Ok "Tarah
 else { $OldBms = $found[0]; Ok "Tarahum BMS found: $OldBms (it will move to $NEWBMS)" }
 $Py = $null
 if ($OldBms) {
-    $Py = Join-Path $OldBms '.venv\Scripts\python.exe'
-    if (-not (Test-Path $Py)) { Bad "BMS Python was not found ($Py)." } else { Ok 'BMS Python found' }
+    # the same Python the BMS start task uses: AutoStart\startup-config.json PythonExe, else the running BMS program, else .venv
+    $PyUserSite = $null
+    try { $sc = Get-Content (Join-Path $OldBms 'AutoStart\startup-config.json') -Raw -ErrorAction Stop | ConvertFrom-Json; if ($sc.PythonExe -and (Test-Path ([string]$sc.PythonExe))) { $Py = [string]$sc.PythonExe }; if ($sc.PSObject.Properties['PythonUserSite'] -and $sc.PythonUserSite) { $PyUserSite = [string]$sc.PythonUserSite } } catch { }
+    if (-not $Py) { try { $lp = @(Listeners 8765); if ($lp.Count -eq 1) { $pp = (Get-Process -Id $lp[0] -ErrorAction Stop).Path; if ($pp -match 'python') { $Py = $pp } } } catch { } }
+    if (-not $Py) { $v = Join-Path $OldBms '.venv\Scripts\python.exe'; if (Test-Path $v) { $Py = $v } }
+    if (-not $Py) { Bad 'The Python that runs BMS was not found (AutoStart\startup-config.json has no working PythonExe).' } else { Ok "BMS Python found: $Py" }
+    # after the move: a Python inside the BMS folder moves with it; a Python installed elsewhere stays where it is
+    $NewPy = if ($Py -and $Py.StartsWith($OldBms, [StringComparison]::OrdinalIgnoreCase)) { $NEWBMS + $Py.Substring($OldBms.Length) } else { $Py }
+    $NewPyUserSite = if ($PyUserSite -and $PyUserSite.StartsWith($OldBms, [StringComparison]::OrdinalIgnoreCase)) { $NEWBMS + $PyUserSite.Substring($OldBms.Length) } else { $PyUserSite }
     try { $build = (Get-Content (Join-Path $OldBms 'BMS_Release_Manifest.json') -Raw | ConvertFrom-Json).build_id } catch { $build = '' }
     $cn = [int](([regex]::Match([string]$build, 'C(\d+)$')).Groups[1].Value + '0') / 10
     if ($cn -lt 80) { Bad "Tarahum BMS is '$build' - run Tarahum_BMS_Upgrade_C80.bat (or newer) first (it knows the new folder)." } else { Ok "Tarahum BMS build $build" }
@@ -155,8 +162,9 @@ try {
             if ($j.PSObject.Properties['PythonUserSite'] -and $j.PythonUserSite) { $j.PythonUserSite = ([string]$j.PythonUserSite).Replace($OldBms, $NEWBMS) }
             ($j | ConvertTo-Json) | Set-Content -LiteralPath $path -Encoding UTF8
         }
+        $env:PYTHONNOUSERSITE = '1'; if ($NewPyUserSite) { $env:PYTHONPATH = $NewPyUserSite }   # same Python settings as the BMS start task
         # every saved address of the old folder (database, settings files) now points to the new folder - the copy only
-        $fix = & (Join-Path $NEWBMS '.venv\Scripts\python.exe') -B (Join-Path $Payload 'path_fix.py') $NEWBMS $OldBms fix 2>&1
+        $fix = & $NewPy -B (Join-Path $Payload 'path_fix.py') $NEWBMS $OldBms fix 2>&1
         Log "path_fix: $fix"
         try { $fj = "$fix" | ConvertFrom-Json } catch { throw "Updating the saved folder addresses failed: $fix" }
         $nDb = ($fj.db.PSObject.Properties | Measure-Object -Property Value -Sum).Sum; $nF = ($fj.files.PSObject.Properties | Measure-Object -Property Value -Sum).Sum
@@ -170,15 +178,15 @@ try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $NEWBMS 'BMS_Server_Control.ps1') -Action Start -InstallDir $NEWBMS
         if (-not (WaitFor { BmsUp } 150)) { throw 'Tarahum BMS did not start from the new folder.' }
         $l = Listeners 8765; $cl = if ($l.Count -eq 1) { Cmdline $l[0] } else { '' }
-        $after = DbCounts (Join-Path $NEWBMS '.venv\Scripts\python.exe') $NEWBMS
+        $after = DbCounts $NewPy $NEWBMS
         if ($after -ne $BeforeCounts) { throw "Database counts differ after the move ($BeforeCounts / $after)." }
         Ok "Tarahum BMS runs from $NEWBMS - same households and distributions ($after)"
-        $left = & (Join-Path $NEWBMS '.venv\Scripts\python.exe') -B (Join-Path $Payload 'path_fix.py') $NEWBMS $OldBms check 2>&1
+        $left = & $NewPy -B (Join-Path $Payload 'path_fix.py') $NEWBMS $OldBms check 2>&1
         Log "path_fix check: $left"
         try { $lj = "$left" | ConvertFrom-Json } catch { throw "Checking the saved folder addresses failed: $left" }
         if ([int]$lj.left -ne 0) { throw "$($lj.left) saved address(es) still point to the old folder: $left" }
         Ok 'Nothing in BMS points to the old folder any more (database and settings checked)'
-        $photoTest = & (Join-Path $NEWBMS '.venv\Scripts\python.exe') -B (Join-Path $Payload 'photo_check.py') $NEWBMS 2>&1
+        $photoTest = & $NewPy -B (Join-Path $Payload 'photo_check.py') $NEWBMS 2>&1
         if ("$photoTest".Trim() -match '^(\d+) 0$') { Ok "Handover photos: all $($Matches[1]) open from the new folder" } else { throw "Some handover photos would not open from the new folder ($photoTest)." }
         # the tablet HTTPS settings remember the BMS folder (used only when HTTPS is repaired or its address is updated)
         $hs = Join-Path $env:ProgramData 'Tarahum_BMS_HTTPS\state.json'
@@ -237,12 +245,12 @@ try {
     if (-not (Test-Path $keyFile)) { $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); [IO.File]::WriteAllText($keyFile, (-join ($bytes | ForEach-Object { $_.ToString('x2') }))) }
     & icacls.exe $SRV /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /Q | Out-Null   # SYSTEM and Administrators only
     $bdir = try { ((Get-Content (Join-Path $LogRoot 'app\appsettings.json') -Raw -ErrorAction Stop | ConvertFrom-Json).Backup.Folder) } catch { $null }
-    $cfg = [ordered]@{ logistics_url = 'http://127.0.0.1:5080'; logistics_service = $LogSvc; bms_url = 'http://127.0.0.1:8765'; bms_task = $BmsTask; bms_dir = $NEWBMS
+    $cfg = [ordered]@{ logistics_url = 'http://127.0.0.1:5080'; logistics_service = $LogSvc; bms_url = 'http://127.0.0.1:8765'; bms_task = $BmsTask; bms_dir = $NEWBMS; bms_python = $NewPy; bms_pythonpath = $NewPyUserSite
         tunnel_service = $TunSvc; site = 'https://tarahum-nexus.com'; https_task = $HttpsTask; sql_service = $sql.Name
         logistics_backup_dir = $(if ($bdir) { Join-Path $bdir 'daily' } else { Join-Path $LogRoot 'backups\daily' }); logistics_logs = @((Join-Path $LogRoot 'logs'))
         allow = [ordered]@{ restart = $true; backup = $true; disk = $true; night_restart = $true }; check_seconds = 30; summary_hour = 8 }
     ($cfg | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath (Join-Path $SRV 'config.json') -Encoding UTF8
-    $wpy = Join-Path $NEWBMS '.venv\Scripts\python.exe'
+    $wpy = $NewPy
     if (Get-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $WdTask -Confirm:$false } else { $done.wdNew = $true }
     $done.wdNew = $true
     $act = New-ScheduledTaskAction -Execute $wpy -Argument ('-B "' + (Join-Path $SRV 'nexus_server.py') + '"') -WorkingDirectory $SRV

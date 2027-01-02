@@ -376,10 +376,13 @@ def backup_logistics(c):
 
 
 def backup_bms(c):
-    py = Path(c['bms_dir']) / '.venv' / 'Scripts' / 'python.exe'
+    # the same Python (and package folder) the BMS start task uses
+    py = Path(c.get('bms_python') or (Path(c['bms_dir']) / '.venv' / 'Scripts' / 'python.exe'))
     if not py.exists():
         py = Path(sys.executable)
-    env = dict(os.environ, TARAHUM_DATA_DIR=str(Path(c['bms_dir']) / 'server_data'), TARAHUM_NO_SERVER='1')
+    env = dict(os.environ, TARAHUM_DATA_DIR=str(Path(c['bms_dir']) / 'server_data'), TARAHUM_NO_SERVER='1', PYTHONNOUSERSITE='1')
+    if c.get('bms_pythonpath'):
+        env['PYTHONPATH'] = c['bms_pythonpath']
     try:
         p = subprocess.run([str(py), '-B', '-c', 'import server;server.daily_database_backup()'], cwd=c['bms_dir'], env=env, capture_output=True, timeout=600, creationflags=NOWIN)
         return p.returncode == 0
