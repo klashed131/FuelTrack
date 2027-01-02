@@ -221,6 +221,35 @@ using (var scope = app.Services.CreateScope())
 
 }
 
+// v0.22.0 (2 Jan 2027): January 2027 was saved automatically with December's prices. The official prices set by the UAE Fuel
+// Price Committee on 31 Dec 2026 are put in once, and January's trips, bills and fleet days are re-calculated.
+app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
+{
+    const string key = "Maint.FuelPrices.Jan2027";
+    try
+    {
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        if (await db.AppSettings.AnyAsync(x => x.Key == key)) return;
+        var jan = new DateOnly(2027, 1, 1);
+        var rows = await db.FuelPrices.Where(p => p.Month == jan).ToListAsync();
+        var wrong = rows.Count == 0 || rows.Any(p => p.Source == PriceSource.Auto && p.Grade == FuelGrade.Super98 && p.PriceAed == 3.28m);
+        if (wrong)
+        {
+            var svc = scope.ServiceProvider.GetRequiredService<PriceService>();
+            var url = "UAE Fuel Price Committee, 31 Dec 2026 (WAM, The National, Khaleej Times)";
+            foreach (var (g, v) in new[] { (FuelGrade.Super98, 3.07m), (FuelGrade.Special95, 2.95m), (FuelGrade.EPlus91, 2.88m), (FuelGrade.Diesel, 3.54m) })
+                await svc.SetAsync(jan, g, v, PriceSource.Manual, url);
+            await db.SaveChangesAsync();
+            var n = await FuelPriceUpdater.RecalculateMonthAsync(scope.ServiceProvider, jan, CancellationToken.None);
+            app.Logger.LogInformation("January 2027 fuel prices corrected; {N} trips and bills re-calculated", n);
+        }
+        db.AppSettings.Add(new AppSetting { Key = key, Value = $"{DateTime.UtcNow:o} {(wrong ? "corrected" : "already right")}" });
+        await db.SaveChangesAsync();
+    }
+    catch (Exception ex) { app.Logger.LogWarning(ex, "Correcting the January 2027 fuel prices"); }
+}));
+
 // One-time after upgrading to v0.9.7: recalculate recent trips with the agreed rules (measured consumption, official /
 // personal split, impossible-odometer check). Runs in the background so the portal is available straight away.
 app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>

@@ -62,7 +62,8 @@ public class FuelPriceUpdater(IServiceScopeFactory scopes, IHttpClientFactory ht
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var have = await db.FuelPrices.Where(p => p.Month == month).Select(p => p.Grade).ToListAsync(ct);
             var label = month.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
-            if (have.Contains(FuelGrade.Special95) && have.Contains(FuelGrade.Super98) && have.Contains(FuelGrade.EPlus91))
+            if (have.Contains(FuelGrade.Special95) && have.Contains(FuelGrade.Super98) && have.Contains(FuelGrade.EPlus91)
+                && !await SuspectAsync(db, month, ct))
             {
                 results.Add(new PriceCheckResult(label, true, $"{label}: prices already saved."));
                 continue;
@@ -85,7 +86,11 @@ public class FuelPriceUpdater(IServiceScopeFactory scopes, IHttpClientFactory ht
             .GroupBy(f => $"{f.Prices[FuelGrade.Super98]}|{f.Prices[FuelGrade.Special95]}|{f.Prices[FuelGrade.EPlus91]}")
             .OrderByDescending(g => g.Count()).FirstOrDefault();
 
-        if (agreed is not null && agreed.Count() >= 2)
+        // v0.22.0 (2 Jan 2027): January 2027 was saved with December's prices (preview articles repeat last month's prices).
+        // Prices exactly the same as last month are never saved by themselves - the admin is asked to confirm them.
+        var prev = await db.FuelPrices.AsNoTracking().Where(p => p.Month == month.AddMonths(-1)).ToDictionaryAsync(p => p.Grade, p => p.PriceAed, ct);
+        bool SameAsLast(Dictionary<FuelGrade, decimal> x) => new[] { FuelGrade.Super98, FuelGrade.Special95, FuelGrade.EPlus91 }.All(g => prev.TryGetValue(g, out var v) && x.TryGetValue(g, out var n) && v == n);
+        if (agreed is not null && agreed.Count() >= 2 && !SameAsLast(agreed.First().Prices))
         {
             var prices = new Dictionary<FuelGrade, decimal>(agreed.First().Prices);
             var diesel = agreed.Where(f => f.Prices.ContainsKey(FuelGrade.Diesel)).GroupBy(f => f.Prices[FuelGrade.Diesel])
@@ -121,6 +126,15 @@ public class FuelPriceUpdater(IServiceScopeFactory scopes, IHttpClientFactory ht
             await db.SaveChangesAsync(ct);
         }
         return new PriceCheckResult(label, false, $"{label}: not announced or not found online yet.");
+    }
+
+    /// <summary>v0.22.0: prices saved automatically that are exactly last month's are checked again (self-repair).</summary>
+    private static async Task<bool> SuspectAsync(AppDbContext db, DateOnly month, CancellationToken ct)
+    {
+        var now = await db.FuelPrices.AsNoTracking().Where(p => p.Month == month).ToListAsync(ct);
+        if (!now.Any(p => p.Source == PriceSource.Auto)) return false;
+        var prev = await db.FuelPrices.AsNoTracking().Where(p => p.Month == month.AddMonths(-1)).ToDictionaryAsync(p => p.Grade, p => p.PriceAed, ct);
+        return new[] { FuelGrade.Super98, FuelGrade.Special95, FuelGrade.EPlus91 }.All(g => prev.TryGetValue(g, out var v) && now.Any(p => p.Grade == g && p.PriceAed == v));
     }
 
     /// <summary>Admin confirmed a suggestion (or typed prices).</summary>
@@ -190,6 +204,8 @@ public class FuelPriceUpdater(IServiceScopeFactory scopes, IHttpClientFactory ht
             .Select(u => new Uri(u))
             .Where(u => trusted.Any(d => u.Host.Equals(d, StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase)))
             .Where(u => u.AbsolutePath.ToLowerInvariant().Contains(monthSlug) || urls.Count <= 3)
+            // v0.22.0: previews ("will fuel become cheaper in January?", forecasts) repeat last month's prices - not used
+            .Where(u => !Regex.IsMatch(u.AbsolutePath.ToLowerInvariant(), @"(^|[-/])(will|forecast|forecasts|expected|expect|predict|prediction|could|likely|ahead|preview|what-to-expect)([-/.]|$)"))
             .DistinctBy(u => u.GetLeftPart(UriPartial.Path))
             .Take(10).ToList();
 
@@ -202,7 +218,7 @@ public class FuelPriceUpdater(IServiceScopeFactory scopes, IHttpClientFactory ht
                 var text = WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]+>", " "));
                 if (!text.Contains(label, StringComparison.OrdinalIgnoreCase)) continue;   // must be about this exact month
                 var prices = FuelPriceParser.Parse(MainPart(text, label));
-                if (!FuelPriceParser.IsComplete(prices)) continue;
+                if (!FuelPriceParser.IsSensible(prices)) continue;   // v0.22.0: the grades must fit together (no typos)
                 var outlet = trusted.First(d => u.Host.EndsWith(d, StringComparison.OrdinalIgnoreCase));
                 findings.Add(new PriceFinding(outlet, u.ToString(), prices));
             }
