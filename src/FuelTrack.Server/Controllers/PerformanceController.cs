@@ -569,8 +569,20 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
     {
         var v = (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == ManagersKey, ct))?.Value;
         if (!string.IsNullOrWhiteSpace(v)) return v.Split(',', ';').Any(x => Guid.TryParse(x.Trim(), out var g) && g == e.Id);
-        return (e.FullName ?? "").Contains("Faraz", StringComparison.OrdinalIgnoreCase);   // asked 31 Dec 2026: the only manager is Faraz Moula
+        // asked 31 Dec 2026: the only manager is Faraz Moula. v0.21.7 (asked 2 Jan 2027): his staff record FARAZ MOULA BUX only -
+        // not also his Developer login "Faraz Moula" (both have "Faraz" in the name, so he was listed twice)
+        var name = (e.FullName ?? "").Trim();
+        if (string.Equals(name, ManagerName, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!name.Contains("Faraz", StringComparison.OrdinalIgnoreCase) || IsSystemLogin(e)) return false;
+        return !await db.Employees.AsNoTracking().AnyAsync(x => x.IsActive && x.FullName == ManagerName, ct);
     }
+    const string ManagerName = "FARAZ MOULA BUX";
+    /// <summary>v0.21.7 (asked 2 Jan 2027): the Developer and System Administrator logins are left out of every performance list.</summary>
+    static bool IsSystemLogin(Employee e) => !string.Equals((e.FullName ?? "").Trim(), ManagerName, StringComparison.OrdinalIgnoreCase)
+        && (e.Role == UserRole.Developer || string.Equals((e.FullName ?? "").Trim(), "System Administrator", StringComparison.OrdinalIgnoreCase)
+            || new[] { "admin", "dev", "developer" }.Contains((e.EmployeeNo ?? "").Trim().ToLowerInvariant()));
+    private async Task<HashSet<Guid>> SystemLoginsAsync(CancellationToken ct) =>
+        (await db.Employees.AsNoTracking().ToListAsync(ct)).Where(IsSystemLogin).Select(e => e.Id).ToHashSet();
 
     private async Task<MyPerf> ManagerAsync(Employee e, DateOnly f, DateOnly t, CancellationToken ct)
     {
@@ -717,6 +729,9 @@ public class PerformanceController(AppDbContext db, IServiceProvider sp) : Contr
         var seesMgr = User.IsAdmin() || User.Role() == UserRole.Manager || User.SeesEveryone();   // the manager's score is not shown to all staff
         if (seesMgr) foreach (var e in await db.Employees.AsNoTracking().Where(e => e.IsActive).ToListAsync(ct))
             if (await IsManagerAsync(e, ct)) { var (kp, tm) = await PerfCache.GetAsync("department", f, t, () => DepartmentAsync(f, t, CancellationToken.None)); mg.Add((e.Id, e.FullName, ManagerScore(kp, tm))); }
+        var sys = await SystemLoginsAsync(ct);
+        d = d.Where(x => !sys.Contains(x.Id)).ToList(); h = h.Where(x => !sys.Contains(x.Id)).ToList(); s = s.Where(x => !sys.Contains(x.Id)).ToList();
+        st = st.Where(x => !sys.Contains(x.Id)).ToList(); mg = mg.Where(x => !sys.Contains(x.Id)).ToList();
         var me = User.UserId();
         int? Pos<T>(List<T> l, Func<T, Guid> id) { var i = l.FindIndex(x => id(x) == me); return i < 0 ? null : i + 1; }
         return Ok(new
