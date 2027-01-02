@@ -192,6 +192,33 @@ using (var scope = app.Services.CreateScope())
         catch (Exception ex) { app.Logger.LogWarning(ex, "Removing the 2 Jan test pieces"); }
     }
 
+    // v0.21.3: the same once more for the test pieces made after 0.21.2 (00866-00899, added before 13:30 UAE on 2 Jan 2027)
+    const string testKey2 = "Maint.RemoveTestPieces.20270102b";
+    if (!await db.AppSettings.AnyAsync(x => x.Key == testKey2))
+    {
+        try
+        {
+            var dayStart = new DateTime(2027, 1, 1, 20, 0, 0, DateTimeKind.Utc); var dayEnd = new DateTime(2027, 1, 2, 9, 30, 0, DateTimeKind.Utc);
+            var rows = await db.FleetItems.Where(i => (i.AddedSource == "Handover" || i.AddedSource == "Warehouse") && i.CreatedUtc >= dayStart && i.CreatedUtc < dayEnd
+                && i.StockStatus == "InStock" && i.BmsSubmissionId == null && i.Code != null).ToListAsync();
+            var test = rows.Where(i =>
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(i.Code!, @"(\d{5})$");
+                var by = (i.AddedBy ?? "").ToLowerInvariant();
+                return m.Success && int.Parse(m.Groups[1].Value) is >= 866 and <= 899 && (by.Contains("system administrator") || by.Contains("faraz"));
+            }).ToList();
+            var jobIds = test.Select(i => i.JobId).Distinct().ToList();
+            db.FleetItems.RemoveRange(test);
+            await db.SaveChangesAsync();
+            var emptyJobs = await db.FleetJobs.Where(j => jobIds.Contains(j.Id) && j.Status == FleetJobStatus.StockIn && !db.FleetItems.Any(i => i.JobId == j.Id)).ToListAsync();
+            db.FleetJobs.RemoveRange(emptyJobs);
+            db.AppSettings.Add(new AppSetting { Key = testKey2, Value = $"{DateTime.UtcNow:o} removed {test.Count}: {string.Join(", ", test.Select(i => i.Code))}" });
+            await db.SaveChangesAsync();
+            app.Logger.LogInformation("Test pieces removed: {Codes}", string.Join(", ", test.Select(i => i.Code)));
+        }
+        catch (Exception ex) { app.Logger.LogWarning(ex, "Removing the 2 Jan test pieces (2)"); }
+    }
+
 }
 
 // One-time after upgrading to v0.9.7: recalculate recent trips with the agreed rules (measured consumption, official /
