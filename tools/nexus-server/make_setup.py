@@ -1,12 +1,13 @@
 # Builds Tarahum_Nexus_Server_Setup.bat: one file, asks for administrator rights, carries setup.ps1 + nexus_server.py inside.
 import base64, io, zipfile, pathlib, sys
 here = pathlib.Path(__file__).parent
+FILES = ('update_watchdog.ps1', 'nexus_server.py') if '--update' in sys.argv else ('setup.ps1', 'nexus_server.py', 'photo_check.py', 'path_fix.py')
 buf = io.BytesIO()
 with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
-    for f in ('setup.ps1', 'nexus_server.py', 'photo_check.py', 'path_fix.py'):
+    for f in FILES:
         z.write(here / f, f)
 payload = base64.b64encode(buf.getvalue()).decode()
-head = r'''@echo off
+head0 = r'''@echo off
 setlocal
 title Tarahum Nexus Server - setup
 rem Tarahum Nexus Server setup (c) Faraz Moula. All rights reserved. Checks everything first; nothing changes until you type YES.
@@ -27,6 +28,13 @@ echo.
 pause
 exit /b %RC%
 '''
-out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else 'Tarahum_Nexus_Server_Setup.bat')
+head = head0
+if '--update' in sys.argv:
+    head = (head0.replace('title Tarahum Nexus Server - setup', 'title Tarahum Nexus Server - update 1.1')
+            .replace('rem Tarahum Nexus Server setup (c) Faraz Moula. All rights reserved. Checks everything first; nothing changes until you type YES.', 'rem Tarahum Nexus Server watchdog update 1.1 (c) Faraz Moula. All rights reserved. Only the watchdog changes.')
+            .replace('"%WORK%\\setup.ps1"', '"%WORK%\\update_watchdog.ps1"').replace('The setup could not be unpacked', 'The update could not be unpacked'))
+    assert 'update_watchdog.ps1' in head
+args = [a for a in sys.argv[1:] if not a.startswith('--')]
+out = pathlib.Path(args[0] if args else ('Tarahum_Nexus_Server_Update_1.1.bat' if '--update' in sys.argv else 'Tarahum_Nexus_Server_Setup.bat'))
 out.write_bytes((head.replace('\n', '\r\n') + '::PAYLOAD::\r\n' + payload + '\r\n').encode('ascii'))
 print('built', out, out.stat().st_size // 1024, 'KB')

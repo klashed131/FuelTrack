@@ -17,7 +17,7 @@ from pathlib import Path
 HOME = Path(os.environ.get('TARAHUM_NEXUS_HOME', r'C:\TarahumNexus\Server'))
 STATE = HOME / 'state'
 CFG_FILE = HOME / 'config.json'
-VERSION = '1.0'
+VERSION = '1.1'
 WIN = os.name == 'nt'
 NOWIN = 0x08000000 if WIN else 0   # CREATE_NO_WINDOW
 OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -74,6 +74,26 @@ def http(url, timeout=8, data=None, headers=None):
         return e.code, int((time.monotonic() - t) * 1000), b''
     except Exception:
         return 0, int((time.monotonic() - t) * 1000), b''
+
+
+def https_addresses():
+    """v1.1: the tablet HTTPS (Caddy) listens on the office address written in its own settings (bind), not on 127.0.0.1."""
+    out = []
+    try:
+        st = json.loads((Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'Tarahum_BMS_HTTPS' / 'state.json').read_text(encoding='utf-8-sig'))
+        if st.get('IP'): out.append(str(st['IP']))
+    except Exception:
+        pass
+    try:
+        out += [a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith('169.254.')]
+    except Exception:
+        pass
+    out.append('127.0.0.1')
+    return list(dict.fromkeys(out))
+
+
+def https_up():
+    return any(tcp(a, 443) for a in https_addresses())
 
 
 def tcp(host, port, timeout=2):
@@ -279,7 +299,7 @@ def check_all(c, memo, full):
     parts['website'] = {'name': 'Website (tarahum-nexus.com)', 'service': tst, 'ok': prev.get('ok', False) and tst == 'running',
                         'ms': prev.get('ms'), 'internet': prev.get('internet', True), 'mem_mb': mem_mb(tpid)}
     # Tablet HTTPS (BMS camera pages)
-    parts['https'] = {'name': 'Tablet HTTPS (BMS)', 'ok': tcp('127.0.0.1', 443), 'task': None}
+    parts['https'] = {'name': 'Tablet HTTPS (BMS)', 'ok': https_up(), 'task': None}
     # Backups
     lb = newest(c['logistics_backup_dir'], 'FuelTrack-*.bak')
     bb = newest(Path(c['bms_dir']) / 'server_data' / 'Backups', 'Database_*.db')
@@ -323,7 +343,7 @@ def restart(c, memo, part, parts):
         memo.d['site'] = {}
     elif part == 'https':
         ps(f"Start-ScheduledTask -TaskName '{c['https_task']}'", 40)
-        ok = wait(lambda: tcp('127.0.0.1', 443), 60)
+        ok = wait(https_up, 60)
     else:
         ok = False
     return ok
@@ -462,7 +482,8 @@ def round_once(c, memo, full):
                   f'{mb} MB of old log files were cleared.' if mb else 'No old log files to clear - more space is needed.', fixed=bool(mb))
     # last resort: restart the computer at night
     if c['allow'].get('night_restart') and 3 <= now().hour < 4:
-        stuck = [k for k, t in memo.d['since'].items() if time.time() - t > 1800]
+        # v1.1: only the core parts can restart the computer - never the tablet HTTPS or the website (an internet or network problem is not fixed by a restart)
+        stuck = [k for k, t in memo.d['since'].items() if k in ('logistics', 'bms', 'sql') and time.time() - t > 1800]
         if stuck and time.time() - memo.d.get('reboot', 0) > 86400 and not upgrading():
             memo.d['reboot'] = time.time()
             event(memo, 'fixed', 'computer', 'The server computer is restarting (night, last resort)',
