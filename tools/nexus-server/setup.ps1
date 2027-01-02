@@ -27,7 +27,7 @@ function DbCounts($py, $dir) {
 $script:Blocks = 0
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  TARAHUM NEXUS SERVER - SETUP  VERSION 3" -ForegroundColor Cyan
+Write-Host "  TARAHUM NEXUS SERVER - SETUP  VERSION 4" -ForegroundColor Cyan
 Write-Host "  Step 1: check everything (nothing is changed)" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
@@ -262,11 +262,21 @@ try {
     Ok 'Windows services named Tarahum Nexus - Logistics / Website'
 
     Head '4. Installing the Nexus Server'
-    New-Item -ItemType Directory -Force -Path $SRV, (Join-Path $SRV 'state'), (Join-Path $SRV 'logs') | Out-Null
+    # V4: the folder is made private FIRST and the files are written after, so every file gets SYSTEM + Administrators access by itself.
+    # (V3 locked the folder after copying - the files already inside were left with no access, so the watchdog could not even open itself.)
+    New-Item -ItemType Directory -Force -Path $SRV | Out-Null
+    if (@(Get-ChildItem -LiteralPath $SRV -Force -ErrorAction SilentlyContinue).Count -gt 0 -or -not (Test-Path -LiteralPath (Join-Path $SRV 'config.json'))) {
+        & takeown.exe /F $SRV /R /A /D Y 2>&1 | Out-Null            # files left by an earlier try: Administrators take them back
+        & icacls.exe $SRV /reset /T /C /Q 2>&1 | Out-Null
+    }
+    & icacls.exe $SRV /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null   # SYSTEM and Administrators only - the folder, inherited by all inside
+    if ($LASTEXITCODE -ne 0) { throw 'Could not set the access of the Nexus Server folder.' }
+    New-Item -ItemType Directory -Force -Path (Join-Path $SRV 'state'), (Join-Path $SRV 'logs') | Out-Null
     Copy-Item -LiteralPath (Join-Path $Payload 'nexus_server.py') -Destination (Join-Path $SRV 'nexus_server.py') -Force
     $keyFile = Join-Path $SRV 'key.txt'
     if (-not (Test-Path $keyFile)) { $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); [IO.File]::WriteAllText($keyFile, (-join ($bytes | ForEach-Object { $_.ToString('x2') }))) }
-    & icacls.exe $SRV /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /Q | Out-Null   # SYSTEM and Administrators only
+    foreach ($f in @('nexus_server.py', 'key.txt')) { try { $null = [IO.File]::ReadAllBytes((Join-Path $SRV $f)) } catch { throw "The Nexus Server file $f cannot be read after setting its access: $($_.Exception.Message)" } }
+    Ok 'Nexus Server folder ready (SYSTEM and Administrators only, every file readable)'
     $bdir = try { ((Get-Content (Join-Path $LogRoot 'app\appsettings.json') -Raw -ErrorAction Stop | ConvertFrom-Json).Backup.Folder) } catch { $null }
     $cfg = [ordered]@{ logistics_url = 'http://127.0.0.1:5080'; logistics_service = $LogSvc; bms_url = 'http://127.0.0.1:8765'; bms_task = $BmsTask; bms_dir = $NEWBMS; bms_python = $NewPy; bms_pythonpath = $NewPyUserSite
         tunnel_service = $TunSvc; site = 'https://tarahum-nexus.com'; https_task = $HttpsTask; sql_service = $sql.Name
@@ -274,6 +284,18 @@ try {
         allow = [ordered]@{ restart = $true; backup = $true; disk = $true; night_restart = $true }; check_seconds = 30; summary_hour = 8 }
     ($cfg | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath (Join-Path $SRV 'config.json') -Encoding UTF8
     $wpy = $NewPy
+    $trial = Join-Path $env:TEMP ("NexusTrial_$Stamp"); New-Item -ItemType Directory -Force -Path $trial | Out-Null
+    Copy-Item -LiteralPath (Join-Path $SRV 'nexus_server.py') -Destination $trial
+    $tc = Get-Content (Join-Path $SRV 'config.json') -Raw | ConvertFrom-Json; $tc.allow.restart = $false; $tc.allow.backup = $false; $tc.allow.disk = $false; $tc.allow.night_restart = $false
+    ($tc | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath (Join-Path $trial 'config.json') -Encoding UTF8
+    $env:TARAHUM_NEXUS_HOME = $trial; $sw = [Diagnostics.Stopwatch]::StartNew()
+    $trialOut = & $wpy -B (Join-Path $trial 'nexus_server.py') --once 2>&1 | Out-String
+    $trialCode = $LASTEXITCODE; $sw.Stop(); Remove-Item Env:\TARAHUM_NEXUS_HOME -ErrorAction SilentlyContinue
+    Log "trial round ($([int]$sw.Elapsed.TotalSeconds) s, exit $trialCode): $trialOut"
+    try { [IO.Directory]::Delete($trial, $true) } catch { }
+    if ($trialCode -ne 0 -or $trialOut -notmatch '"score"') { throw "The Nexus Server trial check failed: $(($trialOut -split "`n" | Select-Object -Last 6) -join ' ')" }
+    Ok "Nexus Server trial check passed ($([int]$sw.Elapsed.TotalSeconds) s, no repairs made)"
+    $FirstWait = [math]::Max(300, [int]$sw.Elapsed.TotalSeconds * 3 + 60)
     if (Get-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $WdTask -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $WdTask -Confirm:$false } else { $done.wdNew = $true }
     $done.wdNew = $true
     $act = New-ScheduledTaskAction -Execute $wpy -Argument ('-B "' + (Join-Path $SRV 'nexus_server.py') + '"') -WorkingDirectory $SRV
@@ -283,7 +305,11 @@ try {
     Register-ScheduledTask -TaskName $WdTask -Action $act -Trigger $trg -Principal $pri -Settings $set -Description 'Tarahum Nexus Server - watches and repairs Tarahum Logistics, Tarahum BMS, the database and the website.' -Force | Out-Null
     Start-ScheduledTask -TaskName $WdTask
     $st = Join-Path $SRV 'state\status.json'
-    if (-not (WaitFor { (Test-Path $st) -and ((Get-Date) - (Get-Item $st).LastWriteTime).TotalSeconds -lt 60 } 120)) { throw 'The Nexus Server did not start (no status written).' }
+    Info "Waiting for the Nexus Server's first report (up to $FirstWait s)..."
+    if (-not (WaitFor { (Test-Path $st) -and ((Get-Date) - (Get-Item $st).LastWriteTime).TotalSeconds -lt 120 } $FirstWait)) {
+        $why = @(); try { $why += 'Task result: ' + (Get-ScheduledTaskInfo -TaskName $WdTask -ErrorAction Stop).LastTaskResult } catch { }
+        $why += @(Get-Content (Join-Path $SRV 'logs\*.log') -Tail 5 -ErrorAction SilentlyContinue)
+        throw "The Nexus Server did not start (no status written). $($why -join ' | ')" }
     Ok 'Nexus Server is running (checks every 30 seconds)'
     $done.marker = -not (Test-Path (Join-Path $SRV 'installed.txt'))
     Set-Content -LiteralPath (Join-Path $SRV 'installed.txt') -Value "Installed $(Get-Date -Format o). BMS: $NEWBMS"
