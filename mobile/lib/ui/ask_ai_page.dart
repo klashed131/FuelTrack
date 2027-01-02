@@ -806,7 +806,7 @@ class _AskAiPageState extends State<AskAiPage> with TickerProviderStateMixin {
               ),
             ]),
             const SizedBox(height: 6),
-            Text('Tarahum Nexus · developed by Faraz Moula', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5)),
+            Text('Tarahum Nexus', style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5)),
           ]),
         )),
       ]),

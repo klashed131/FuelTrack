@@ -124,7 +124,7 @@ class _LoginPageState extends State<LoginPage> {
             Center(child: TextButton(onPressed: () => setState(() => _showServer = true),
                 child: const Text('Server settings', style: TextStyle(color: Brand.ink2, fontSize: 13)))),
           const SizedBox(height: 28),
-          Text('$copyright\nDeveloped by $developer', textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
+          Text(copyright, textAlign: TextAlign.center, style: const TextStyle(color: Brand.ink2, fontSize: 12)),
         ])),
       ]),
     );

@@ -516,7 +516,7 @@ async function appFilesCard() {
         ${field('New Android file (FuelTrack.apk from the latest GitHub release)', '<input type="file" id="apk" accept=".apk,application/vnd.android.package-archive">', 'full')}
         ${field('Version (staff see "New version available" when it is newer than theirs)', `<input id="apkVer" placeholder="e.g. 0.9.3" value="${esc(i.androidVersion || '')}">`)}
         <div class="field"><span>&nbsp;</span><button class="primary" id="upApk">Upload Android app</button></div>
-        <div class="muted small full">Files over 100 MB must be uploaded from the server PC (open http://localhost:5080 there), or copied into <code data-noi18n>${esc(i.folder)}\\FuelTrack.apk</code>.</div>
+        <div class="muted small full">Files over 100 MB must be uploaded from the server PC (open http://localhost:5080/?local=1 there), or copied into <code data-noi18n>${esc(i.folder)}\\FuelTrack.apk</code>.</div>
         <div class="field full" style="border-top:1px solid var(--line,#e5e7eb);padding-top:12px"><span>iPhone app (installed with AltStore)</span>
           <div>${i.ios ? `<span class="chip ok">Available</span> <span data-noi18n>${esc(i.iosVersion || '')} (${esc(i.iosBuild || '')})</span> · ${i.iosMb} MB · ${fmtDT(i.iosUtc)}` : '<span class="chip warn">Not uploaded yet</span>'}</div></div>
         ${field('New iPhone file (FuelTrack.ipa from the latest GitHub release). The version is read from the file.', '<input type="file" id="ipa" accept=".ipa">', 'full')}

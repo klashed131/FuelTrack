@@ -251,7 +251,7 @@ function Refresh-Status {
         $btnStart.Enabled = $false; $btnStop.Enabled = $false; $btnRestart.Enabled = $false
     } elseif ($svc.Status -eq 'Running' -and $h) {
         $ver = ''; if (Test-Path (Join-Path $Root 'version.txt')) { $ver = (Get-Content (Join-Path $Root 'version.txt') | Select-Object -First 1) }
-        Set-State 'Running' $Green ("Server v$($h.version)  -  http://localhost:$Port  -  starts by itself with Windows")
+        Set-State 'Running' $Green ("Server v$($h.version)  -  https://tarahum-nexus.com  -  starts by itself with Windows")
         $btnStart.Enabled = $false; $btnStop.Enabled = $true; $btnRestart.Enabled = $true
     } elseif ($svc.Status -eq 'Running') {
         Set-State 'Starting...' $Amber 'The service is running but the server is not answering yet.'
@@ -318,7 +318,7 @@ $btnRestart.Add_Click({
     catch { Fail "Could not restart: $($_.Exception.Message)" }
     Done
 })
-$btnDash.Add_Click({ Start-Process "http://localhost:$Port/" })
+$btnDash.Add_Click({ Start-Process "https://tarahum-nexus.com/" })   # v0.21.1: the website, not localhost
 $lnkUrl.Add_LinkClicked({ if ($lnkUrl.Text -like 'https://*') { Start-Process $lnkUrl.Text } })
 $btnCopy.Add_Click({ if ($lnkUrl.Text -like 'https://*') { [System.Windows.Forms.Clipboard]::SetText($lnkUrl.Text); $btnCopy.Text = 'Copied'; Wait-Ui 1200; $btnCopy.Text = 'Copy link' } })
 $btnLogs.Add_Click({ Start-Process explorer.exe $LogsDir })

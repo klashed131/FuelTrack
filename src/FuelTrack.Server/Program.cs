@@ -119,7 +119,7 @@ builder.Services.AddControllers(o => o.Filters.Add<FuelTrack.Server.Services.Ara
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
-    c.SwaggerDoc("v1", new OpenApiInfo { Title = "FuelTrack API", Version = "v1", Description = "Developed by Faraz Moula. All rights reserved." });
+    c.SwaggerDoc("v1", new OpenApiInfo { Title = "FuelTrack API", Version = "v1", Description = "© Faraz Moula. All rights reserved." });
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Type = SecuritySchemeType.Http, Scheme = "bearer", In = ParameterLocation.Header,

@@ -186,7 +186,7 @@ function openTarahumAi(ask) {
       <div class="tai-msgs" id="taiMsgs"></div>
       <form class="tai-in" id="taiForm"><button type="button" class="tai-mic live" id="taiLive2" title="${esc(tr('Live voice call'))}">${TAI_ICON.live}</button><button type="button" class="tai-mic" id="taiMic" title="${esc(tr('Speak'))}">${TAI_ICON.mic}</button><button type="button" class="tai-mic" id="taiAtt" title="${esc(tr('Attach a photo or PDF'))}" aria-label="${esc(tr('Attach a photo or PDF'))}">📎</button><input type="file" id="taiFile" accept="image/*,application/pdf" multiple hidden>
         <div class="tai-files" id="taiFiles" hidden></div><textarea id="taiQ" rows="1" placeholder="${esc(tr('Type or speak your question…'))}"></textarea><button class="tai-send" type="submit" title="${esc(tr('Send'))}">${TAI_ICON.send}</button></form>
-      <div class="tai-foot">${window.__taiHost?.app === 'bms' ? tr('Tarahum BMS · developed by Faraz Moula') : window.__taiHost ? tr('Tarahum Nexus · developed by Faraz Moula') : tr('Tarahum Logistics · developed by Faraz Moula')}</div>`;
+      <div class="tai-foot">${window.__taiHost?.app === 'bms' ? 'Tarahum BMS' : window.__taiHost ? 'Tarahum Nexus' : 'Tarahum Logistics'}</div>`;
     document.body.appendChild(p);
     $('#taiX').onclick = () => { p.classList.remove('open'); aiStopSpeak(); setTimeout(aiBubbles, 400); };
     $('#taiNew').onclick = () => { AI_CHAT.history = []; AI_CHAT.introduced = false; aiStopSpeak(); drawAi(); };

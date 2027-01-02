@@ -305,10 +305,11 @@ try {
     Set-Content -Path (Join-Path $Root 'version.txt') -Value $Version
     if (Test-Path $OldApp) { Remove-Item $OldApp -Recurse -Force -ErrorAction SilentlyContinue }
 
-    # Desktop shortcut to the dashboard
+    # v0.21.1: the desktop shortcut opens the website Tarahum Nexus (https), not http://localhost
     try {
-        $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'FuelTrack Dashboard.url'
-        Set-Content -Path $lnk -Value "[InternetShortcut]`r`nURL=http://localhost:$Port/`r`n" -Encoding ASCII
+        $desk = [Environment]::GetFolderPath('Desktop')
+        Remove-Item (Join-Path $desk 'FuelTrack Dashboard.url') -Force -ErrorAction SilentlyContinue
+        Set-Content -Path (Join-Path $desk 'Tarahum Nexus.url') -Value "[InternetShortcut]`r`nURL=https://tarahum-nexus.com/`r`n" -Encoding ASCII
     } catch { }
 
     # v0.17.88 (agreed 31 Dec 2026): Tarahum Nexus - tarahum-nexus.com (and www) on the same Cloudflare tunnel as tarahumdrive.com
@@ -390,12 +391,12 @@ if ($success) {
     Write-Host ""
     Write-Host "  =============================================" -ForegroundColor Green
     Write-Host "    Done!  FuelTrack v$Version is running." -ForegroundColor Green
-    Write-Host "    Dashboard:  http://localhost:$Port" -ForegroundColor Green
+    Write-Host "    Tarahum Nexus:  https://tarahum-nexus.com" -ForegroundColor Green
     Write-Host "    (a 'FuelTrack Dashboard' shortcut is on your desktop)" -ForegroundColor Green
     Write-Host "    Backup of the previous version: $bk" -ForegroundColor Green
     Write-Host "    To go back: run 'FuelTrack Go Back' on the desktop" -ForegroundColor Green
     Write-Host "  =============================================" -ForegroundColor Green
-    if ($env:FT_UNATTENDED -ne '1') { Start-Process "http://localhost:$Port/" }
+    if ($env:FT_UNATTENDED -ne '1') { Start-Process "https://tarahum-nexus.com/" }
 }
 # v0.20.0: a change made by the developer Tarahum AI runs this without anyone at the screen - it writes the result and closes
 if ($env:FT_RESULT) { try { Set-Content -Path $env:FT_RESULT -Value ($(if ($success) { 'ok' } else { 'failed' }) + "`n" + $LogFile) -Encoding UTF8 } catch { } }

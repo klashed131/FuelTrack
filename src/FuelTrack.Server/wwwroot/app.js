@@ -772,7 +772,7 @@ function renderShell(active) {
       <div class="side-shade" id="shade"></div>
       <div class="print-only print-head"><div class="ph-text"><b>${esc(S.brand.organizationName)}</b> · Tarahum Logistics report</div>${brandLogo('print-logo')}</div><img class="print-only print-wm" src="img/emblem.png" alt="">
       <div class="content" id="content"></div>
-      <footer class="app-foot">${esc(S.brand.copyright)} · Tarahum Logistics, developed by ${DEVELOPER}</footer>
+      <footer class="app-foot">${esc(S.brand.copyright)} · Tarahum Logistics</footer>
     </div></div>`;
   wireLangSwitch(app);
   // Phone: the menu slides in from the side
@@ -2215,7 +2215,7 @@ async function pageSettings(el) {
         ${isDev() && demo.exists ? `<div class="card" data-sec="sample"><h2>Sample data</h2>
           <p class="muted">Sample staff, cars, trips and bills from testing are still in the system. Remove them before real use. Your real staff and data are not touched.</p>
           <button class="danger" id="demoDel">Remove sample data</button></div>` : ''}
-        <div class="card" data-sec="about"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.7</dd><dt>Developed by</dt><dd>${DEVELOPER}</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
+        <div class="card" data-sec="about"><h2>About</h2><dl class="kv small"><dt>Dashboard</dt><dd>v0.7</dd><dt>API</dt><dd><a href="/swagger" target="_blank">Swagger</a></dd><dt>Health</dt><dd id="health">…</dd></dl></div>
       </div>
     </div>`;
   api('/api/health').then((h) => ($('#health').textContent = `OK · server v${h.version}`)).catch(() => ($('#health').textContent = 'not reachable'));

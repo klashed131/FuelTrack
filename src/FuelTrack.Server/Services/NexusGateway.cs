@@ -134,6 +134,15 @@ public static class NexusGateway
     static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase) { "Host", "Connection", "Transfer-Encoding", "Keep-Alive", "Upgrade", "Accept-Encoding", "Content-Length", "Content-Type",
         "X-Nexus-User", "X-Nexus-Name", "X-Nexus-Role", "X-Nexus-Ts", "X-Nexus-Sig", "X-Nexus-Extra" };
 
+    /// <summary>v0.21.1: this PC or the office network (not the website).</summary>
+    static bool LocalHost(string h)
+    {
+        if (h is "localhost" or "127.0.0.1" or "::1" or "[::1]") return true;
+        if (!System.Net.IPAddress.TryParse(h, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
+        var b = ip.GetAddressBytes();
+        return b[0] == 10 || (b[0] == 192 && b[1] == 168) || (b[0] == 172 && b[1] >= 16 && b[1] <= 31);
+    }
+
     public static bool IsNexusHost(HttpContext ctx) => (ctx.Request.Host.Host ?? "").Contains("tarahum-nexus", StringComparison.OrdinalIgnoreCase);
 
     public static void Use(WebApplication app, Func<string> webVersion)
@@ -142,8 +151,24 @@ public static class NexusGateway
         {
             var path = ctx.Request.Path.Value ?? "/";
             var get = HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method);
-            // v0.17.96: Nexus and BMS pages opened on tarahumdrive.com move to tarahum-nexus.com (Logistics itself stays on tarahumdrive.com)
             var host = ctx.Request.Host.Host ?? "";
+            // v0.21.1 (asked 2 Jan 2027): a page opened on this PC or the office network over plain http (http://localhost:5080,
+            // http://192.168.x.x:5080) goes to the website https://tarahum-nexus.com. Only pages - never /api, files or the phone apps.
+            // If the internet is down, add ?local=1 to stay on the local address (remembered until the browser closes).
+            if (get && !ctx.Request.IsHttps && LocalHost(host)
+                && ctx.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase)
+                && !ctx.Request.Headers.ContainsKey("CF-Ray") && !ctx.Request.Headers.ContainsKey("CF-Connecting-IP")
+                && !path.StartsWith("/api", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("/swagger", StringComparison.OrdinalIgnoreCase)
+                && !path.StartsWith("/app", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("/files", StringComparison.OrdinalIgnoreCase))
+            {
+                if (ctx.Request.Query["local"] == "1") ctx.Response.Cookies.Append("ft_local", "1", new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Lax });
+                else if (ctx.Request.Cookies["ft_local"] != "1")
+                {
+                    var to = path is "/" or "/index.html" || path.StartsWith("/nexus", StringComparison.OrdinalIgnoreCase) ? "/" : path;
+                    ctx.Response.Redirect("https://tarahum-nexus.com" + to + ctx.Request.QueryString); return;
+                }
+            }
+            // v0.17.96: Nexus and BMS pages opened on tarahumdrive.com move to tarahum-nexus.com (Logistics itself stays on tarahumdrive.com)
             if (get && host.EndsWith("tarahumdrive.com", StringComparison.OrdinalIgnoreCase)
                 && (ctx.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase))
                 && (path.Equals("/nexus", StringComparison.OrdinalIgnoreCase) || path.Equals("/nexus/", StringComparison.OrdinalIgnoreCase)

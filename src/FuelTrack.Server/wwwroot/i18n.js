@@ -2122,7 +2122,7 @@ const AR = {
   'January': 'يناير', 'February': 'فبراير', 'March': 'مارس', 'April': 'أبريل', 'May': 'مايو', 'June': 'يونيو', 'July': 'يوليو',
   'August': 'أغسطس', 'September': 'سبتمبر', 'October': 'أكتوبر', 'November': 'نوفمبر', 'December': 'ديسمبر',
   'none': 'لا يوجد', 'estimated': 'تقديري', 'ToppedUp': 'تمت التعبئة', 'Seed': 'أولي',
-  'Files over 100 MB must be uploaded from the server PC (open http://localhost:5080 there), or copied into': 'الملفات الأكبر من 100 ميغابايت تُرفع من جهاز الخادم (افتح http://localhost:5080 هناك)، أو تُنسخ إلى',
+  'Files over 100 MB must be uploaded from the server PC (open http://localhost:5080/?local=1 there), or copied into': 'الملفات الأكبر من 100 ميغابايت تُرفع من جهاز الخادم (افتح http://localhost:5080/?local=1 هناك)، أو تُنسخ إلى',
   // ---- general
   'Loading…': 'جارٍ التحميل…', 'Cancel': 'إلغاء', 'Save': 'حفظ', 'Close': 'إغلاق', 'Done': 'تم', 'Edit': 'تعديل', 'Open': 'فتح',
   'Open →': 'فتح ←', 'Saved': 'تم الحفظ', 'Submit': 'إرسال', 'Upload': 'رفع', 'Uploaded': 'تم الرفع', 'Import': 'استيراد',
